@@ -1,10 +1,7 @@
-/* BumbleBeam Puzzle: the share card of a find on /play, drawn on a canvas.
-   The key square of the find in a panel of its own, the site's logo, "I found the key of puzzle #N in 13 seconds", the key,
-   the puzzle's address over a ruler of its range with the key marked where it lay, the site, a round date stamp.
-   BBShare.FORMATS lists the sizes; BBShare.render(id, data) gives a canvas (a promise), data:
-   { n, secs, how, key: '0xdc2a04', address, date: '18.11.2026' } (secs null: a find of the pool's, "with the pool"
-   for the time, or with how 'lucky' the home page's lucky key, "by pure luck", and 'play' a find on /play whose time is not known,
-   "in my browser"). Only ever for a key already safe to show: a solved puzzle, or a find whose prize is spent and deep. */
+/* The share card of a find, drawn on a canvas. BBShare.FORMATS lists the sizes; BBShare.render(id, data) -> canvas,
+   data { n, secs, how ('lucky' | 'play' when secs is null; null secs alone: the pool), key, address, date }.
+   Only ever for a key already safe to show: a solved puzzle, or a find whose prize is spent and deep.
+   Also what /play and the find's card share to show and send it: message, options, picClass, drawAll, file, save, send. */
 (function () {
 'use strict';
 var W = 1200, H = 630, S3 = Math.sqrt(3), PI = Math.PI;
@@ -23,17 +20,15 @@ var BEE = new Image();
 function hexPath(c, cx, cy, r) { c.beginPath(); for (var i = 0; i < 6; i++) { var a = rad(30 + 60 * i); c.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a)); } c.closePath(); }
 function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 function width(c, t, font) { c.save(); c.font = font; var w = c.measureText(t).width; c.restore(); return w; }
-// several coloured runs on one line: [[text, color], ...]
+// [[text, color], ...] on one line
 function runs(c, list, x, y, font) { c.save(); c.font = font; var cx = x; list.forEach(function (r) { c.fillStyle = r[1]; c.fillText(r[0], cx, y); cx += c.measureText(r[0]).width; }); c.restore(); return cx - x; }
 function mono(c, t, x, y, fs, color, weight, align) { c.save(); c.font = (weight || 400) + ' ' + fs + 'px ' + MONO; c.fillStyle = color; c.textAlign = align || 'left'; c.fillText(t, x, y); c.restore(); }
-// the dark box of the key square, the key and the range: solid, with a thin muted gold rim
 function box(c, x, y, w, h, r, shadow) {
   if (shadow) { c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 30; c.shadowOffsetY = 10; rr(c, x, y, w, h, r); c.fillStyle = PANEL; c.fill(); c.restore(); }
   c.save(); rr(c, x + 0.5, y + 0.5, w - 1, h - 1, r); c.fillStyle = PANEL; c.fill(); c.strokeStyle = RIM; c.lineWidth = 1.5; c.stroke(); c.restore();
 }
 
 // ---------- the pieces ----------
-// a dark radial and the outlines of a comb, fading out toward the edges
 function background(c) {
   var g = c.createRadialGradient(W * 0.55, H * 0.45, 40, W * 0.55, H * 0.5, Math.max(W, H) * 0.78);
   g.addColorStop(0, '#0a3656'); g.addColorStop(1, '#010b16'); c.fillStyle = g; c.fillRect(0, 0, W, H);
@@ -46,7 +41,6 @@ function background(c) {
   }
   c.restore();
 }
-// the site's header: the bee with its glow, Bumble in white, Beam in the accent gradient, Puzzle muted
 function brand(c, x, y, s) {
   c.save(); c.shadowColor = 'rgba(247,147,26,.55)'; c.shadowBlur = s * 0.45; c.drawImage(BEE, x, y - s * 0.72, s, s); c.restore();
   var fx = x + s + s * 0.25, fs = s * 0.56;
@@ -54,18 +48,15 @@ function brand(c, x, y, s) {
   var g = c.createLinearGradient(fx + w1, y - fs, fx + w1 + w2, y); g.addColorStop(0, '#f7931a'); g.addColorStop(1, GOLD); c.fillStyle = g; c.fillText('Beam', fx + w1, y);
   c.font = '400 ' + (fs * 0.8) + 'px ' + SANS; c.fillStyle = 'rgba(255,255,255,.5)'; c.fillText('Puzzle', fx + w1 + w2 + fs * 0.3, y); c.restore();
 }
-// the key square as on the site (keysq.js), in a panel of size s: 64 hex digits in 8 x 8 cells, each digit's 16 values as
-// 4 x 4 dots; the known zeros light their zero quietly in white; a found digit's cell is tinted and rimmed in turquoise, its
-// value lit, the values it could have had dimly turquoise (the top digit only from its lowest possible value up)
+// the key square as on the site (keysq.js), in a panel of size s
 function keySquare(c, x, y, s) {
   var k = s / 437, cell = 44 * k, G = 7 * k, x0 = x + 18 * k, y0 = y + 18 * k;
   box(c, x, y, s, s, 18 * k, true);
   var open = Math.ceil(D.n / 4), known = 64 - open, digits = keyDigits();
   for (var i = 0; i < 64; i++) digitCell(c, x0 + (i % 8) * (cell + G), y0 + Math.floor(i / 8) * (cell + G), cell, i - known, digits[i - known]);
 }
-// the key's open hex digits as numbers, the top one first
 function keyDigits() { var open = Math.ceil(D.n / 4); return D.key.replace(/^0x/, '').padStart(open, '0').split('').map(function (h) { return parseInt(h, 16); }); }
-// one cell of the key square: j < 0 a known zero, else the j-th open digit with its value v
+// j < 0: a known zero digit; else the j-th open digit, value v
 function digitCell(c, cx, cy, cell, j, v) {
   var gtop = D.n % 4 || 4, p = Math.round(cell * 0.09), g = Math.max(2, Math.round(cell * 0.045)), d = (cell - 2 * p - 3 * g) / 4;
   c.save(); rr(c, cx, cy, cell, cell, cell * 0.12);
@@ -80,7 +71,6 @@ function digitCell(c, cx, cy, cell, j, v) {
     rr(c, dx, dy, d, d, d * 0.18); c.fill(); c.restore();
   }
 }
-// only the open digits of the key square, in a panel of width w: up to 12 a row, cells no bigger than max
 function keyStrip(c, x, y, w, max) {
   var digits = keyDigits(), n = digits.length, cols = Math.min(n, 12), rows = Math.ceil(n / cols), pad = 20, gap = 12;
   var cell = Math.min(max, (w - 2 * pad - (cols - 1) * gap) / cols), bw = cols * cell + (cols - 1) * gap + 2 * pad, bh = rows * cell + (rows - 1) * gap + 2 * pad;
@@ -88,14 +78,12 @@ function keyStrip(c, x, y, w, max) {
   digits.forEach(function (v, j) { digitCell(c, x + pad + (j % cols) * (cell + gap), y + pad + Math.floor(j / cols) * (cell + gap), cell, j, v); });
   return bh;
 }
-// "I found the key / of puzzle #N / in 13 seconds", shrunk if a line would run past w
 function heading(c, x, y, fs, lh, w) {
   var lines = [[['I found the key', '#fff']], [['of puzzle ', '#fff'], ['#' + D.n, GOLD]], D.how === 'lucky' ? [['by pure ', '#fff'], ['luck', TQ]] : D.secs == null && D.how === 'play' ? [['in my ', '#fff'], ['browser', TQ]] : D.secs == null ? [['with the ', '#fff'], ['pool', TQ]] : [['in ', '#fff'], [said(D.secs), TQ]]];
   var widest = Math.max.apply(null, lines.map(function (l) { return width(c, l.map(function (r) { return r[0]; }).join(''), '800 ' + fs + 'px ' + SANS); }));
   if (widest > w) { lh *= w / widest; fs *= w / widest; }
   lines.forEach(function (l, i) { runs(c, l, x, y + i * lh, '800 ' + fs + 'px ' + SANS); });
 }
-// the key in a pill of the panel's colours, shrunk if it would run past maxW
 function keyPill(c, x, y, fs, maxW) {
   var full = width(c, 'key ' + D.key, '700 ' + fs + 'px ' + MONO) + fs * 1.24; if (maxW && full > maxW) fs *= maxW / full;
   var lw = width(c, 'key ', '400 ' + fs + 'px ' + MONO), kw = width(c, D.key, '700 ' + fs + 'px ' + MONO), pad = fs * 0.62, h = fs * 1.77;
@@ -103,7 +91,6 @@ function keyPill(c, x, y, fs, maxW) {
   c.save(); c.textBaseline = 'middle'; c.fillStyle = 'rgba(255,255,255,.6)'; c.font = '400 ' + fs + 'px ' + MONO; c.fillText('key ', x + pad, y + h / 2 + 1);
   c.fillStyle = GOLD; c.font = '700 ' + fs + 'px ' + MONO; c.fillText(D.key, x + pad + lw, y + h / 2 + 1); c.restore();
 }
-// the puzzle's address in the key's gold, and under it the puzzle's range as a ruler, the key marked where it lay; s scales it
 function range(c, x, y, w, s) {
   var fs = 22 * s, aw = width(c, D.address, '700 ' + fs + 'px ' + MONO); if (aw > w) fs *= w / aw;
   mono(c, D.address, x, y + 26 * s, fs, GOLD, 700);
@@ -114,7 +101,7 @@ function range(c, x, y, w, s) {
   c.save(); c.shadowColor = 'rgba(0,246,210,.9)'; c.shadowBlur = 12 * s; c.fillStyle = TQ; c.fillRect(mx - 1.5 * s, by - 10 * s, 3 * s, 32 * s); c.restore();
   mono(c, Math.round(f * 100) + '%', Math.min(Math.max(mx, x + 18 * s), x + w - 18 * s), by - 16 * s, 15 * s, TQ, 700, 'center');
   var lab = 14 * s, ll = '0x' + lo.toString(16), lr = '0x' + hi.toString(16), lw2 = width(c, ll, lab + 'px ' + MONO);
-  if (lw2 * 2 + 20 * s > w) lab *= w / (lw2 * 2 + 20 * s); // a long range: the two ends shrink to fit side by side
+  if (lw2 * 2 + 20 * s > w) lab *= w / (lw2 * 2 + 20 * s);
   mono(c, ll, x, by + 36 * s, lab, 'rgba(255,255,255,.55)');
   mono(c, lr, x + w, by + 36 * s, lab, 'rgba(255,255,255,.55)', 400, 'right');
 }
@@ -122,8 +109,6 @@ function site(c, x, y, fs, align) {
   var parts = [['puzzle.', '#fff'], ['bumblebeam', GOLD], ['.org', '#fff']], font = '700 ' + fs + 'px ' + MONO;
   runs(c, parts, align === 'right' ? x - width(c, 'puzzle.bumblebeam.org', font) : x, y, font);
 }
-// a round stamp: KEY FOUND and BITCOIN PUZZLE #N around the rim, bitcoin signs between them, the date across the middle,
-// tilted so the date runs down from left to right
 function stamp(c, x, y, r) {
   var k = r / 90;
   c.save(); c.translate(x, y); c.rotate(rad(12));
@@ -146,7 +131,6 @@ function stamp(c, x, y, r) {
   c.font = '800 ' + (19 * k) + 'px ' + SANS; c.fillText(D.date, 0, 1);
   c.restore();
 }
-// the time in words: 13 seconds, 4 minutes, 2 hours
 function said(sec) {
   function n(v, u) { v = Math.round(v); return v.toLocaleString('en-US') + ' ' + u + (v === 1 ? '' : 's'); }
   if (!(sec >= 1)) return 'under a second';
@@ -158,7 +142,6 @@ function said(sec) {
 }
 
 // ---------- the three layouts ----------
-// wide, for a link preview: the square on the left, the words on the right, the range over them
 function linkCard(c) {
   var X = 64, Y = 140, P = 450, T = X + P + 64, TW = W - T - 56;
   background(c);
@@ -170,7 +153,6 @@ function linkCard(c) {
   site(c, T + 2, Y + P - 12, 26);
   stamp(c, W - 56 - 66, Y + P - 84, 66);
 }
-// square: the logo and the stamp on top, the words big, the key, only its open digits from the square, the range, the site
 function squareCard(c) {
   var X = 64, CW = W - 2 * X;
   background(c);
@@ -182,7 +164,6 @@ function squareCard(c) {
   range(c, X, 670 + sh + 30, CW, 1.25);
   site(c, X + 2, H - 52, 28);
 }
-// story: everything stacked, the square big in the middle
 function storyCard(c) {
   var X = 80, CW = W - 2 * X;
   background(c);
@@ -211,5 +192,45 @@ function render(id, data) {
     return cv;
   });
 }
-window.BBShare = { FORMATS: FORMATS, render: render, said: said };
+
+// ---------- sharing it: /play's solved puzzles (play.js) and the find's card (findview.js pics()) ----------
+// the words and the link that go with the picture. src: 'pool' | 'lucky' | else /play (secs: the search's, if known)
+function message(n, src, secs) {
+  return {
+    text: 'I found the key to Bitcoin Puzzle #' + n + (src === 'pool' ? ' with the BumbleBeam puzzle pool' : src === 'lucky' ? ' by pure luck, on the BumbleBeam puzzle page' : (secs != null ? ' in ' + said(secs) : '') + ', right in my browser'),
+    url: src === 'pool' ? 'https://puzzle.bumblebeam.org/proof' : src === 'lucky' ? 'https://puzzle.bumblebeam.org/' : 'https://puzzle.bumblebeam.org/play',
+  };
+}
+// the size buttons (a radio group), `on` the one chosen
+function options(on) {
+  return FORMATS.map(function (f) { return '<button type="button" class="share-opt' + (f.id === on ? ' on' : '') + '" role="radio" aria-checked="' + (f.id === on) + '" data-f="' + f.id + '"><b>' + f.label + '</b><span>' + f.w + ' × ' + f.h + '</span><p>' + f.hint + '</p></button>'; }).join('');
+}
+function picClass(id) { var f = FORMATS.filter(function (x) { return x.id === id; })[0]; return 'share-pic' + (f.h > f.w ? ' tall' : ''); }
+// every size drawn up front, one after the other: Share must have its file at the tap (no await before
+// navigator.share). each(id, png blob) as each is done; nothing more once stale() (another find drawn since)
+function drawAll(data, stale, each) {
+  FORMATS.reduce(function (chain, f) {
+    return chain.then(function () {
+      if (stale()) return;
+      return render(f.id, data).then(function (cv) { return new Promise(function (ok) { cv.toBlob(ok, 'image/png'); }); }).then(function (b) {
+        if (stale()) return;
+        each(f.id, b);
+      });
+    });
+  }, Promise.resolve());
+}
+function file(blob, n, id) { return new File([blob], 'bitcoin-puzzle-' + n + '-' + id + '.png', { type: 'image/png' }); }
+function save(url, name) { var a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+// the picture as a file where the device shares files, else the words and the link, else copied (navigator.share
+// needs https: a plain-http preview copies). m: message(); f: the picture's file or nothing; copy(text): a promise, or
+// nothing when it cannot copy. The button says "Copied" for a moment
+function send(btn, n, m, f, copy) {
+  var title = 'Bitcoin Puzzle #' + n;
+  if (f && navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: title, text: m.text + ': ' + m.url }).catch(function () { /* closed */ }); return; }
+  if (navigator.share) { navigator.share({ title: title, text: m.text, url: m.url }).catch(function () { /* closed */ }); return; }
+  var c = copy(m.text + ': ' + m.url);
+  if (c) c.then(function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Share'; }, 1600); }).catch(function () {});
+}
+
+window.BBShare = { FORMATS: FORMATS, render: render, said: said, message: message, options: options, picClass: picClass, drawAll: drawAll, file: file, save: save, send: send };
 })();

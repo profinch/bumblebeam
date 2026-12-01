@@ -1,18 +1,14 @@
-/* The pages' live numbers as HTML, one copy for the browser and the server: the page scripts (app.js, pooldash.js,
-   bench.js, proof.js, puzzle.js) draw them from /api, and puzzle-api (api/pages.js) writes the same markup into the
-   page before it is sent, so a crawler without JavaScript (and every visitor's first paint) gets the numbers, and
-   the page script's later drawing changes nothing that was there. Pure: no DOM, no network.
-   Each page's part returns { text: { id: string }, html: { id: string } }: the element with that id gets the text
-   (textContent) or the markup (innerHTML); on the server, the place marked <!--ssr:id-->…<!--/ssr--> in the page.
-   A classic script. Exposes BBRender. */
+/* BBRender: the pages' live numbers as HTML, one copy for the browser and the server (api/pages.js), so the first
+   paint has them and the page script's later drawing changes nothing. Pure: no DOM, no network.
+   Each part returns { text: { id: string }, html: { id: string } }: textContent / innerHTML of that id in the
+   browser, the <!--ssr:id-->…<!--/ssr--> span on the server; the two must render identically. */
 (function (root) {
   'use strict';
 
   // ---------- strings ----------
-  // the home page's strings (English only), in one table
   var STR = {
     lead: '<b>Over 900 bitcoin lie on the blockchain, waiting for whoever finds the right numbers.</b> In <code class="mark">2015</code>, in what became known as the Bitcoin puzzle (or the 1000 BTC puzzle), an unknown creator sent bitcoin to <code class="mark">256</code> addresses (<code class="mark">160</code> of which still count) and deliberately made the keys easy: the key for <code class="mark">puzzle #N</code> is simply a number with <code class="mark">N</code> binary digits. The small ones fell within weeks. The creator then kept raising the prizes, and today <code class="mark">#N</code> holds about <code class="mark">N/10</code> BTC. From <a href="/puzzle/65">puzzle #65</a> onwards, every fifth puzzle has its public key in the open, making it far easier to crack. The rest can only be guessed, number by number: <a href="/puzzle/71">puzzle #71</a>, the next one, has <code class="mark">2⁷⁰</code> keys to try. Everything here is read live from a Bitcoin node, and <a href="/learn#odds">the odds</a> are honest. Play for the thrill, not for a paycheck.',
-    openSolved: function (o, s) { return s + ' solved'; },
+    openSolved: function (o, s, u) { return s + ' solved' + (u ? ', ' + u + ' not read yet' : ''); },
     targetSub: function (b) { return b + ' BTC (brute force only)'; },
     targetTitle: function (n) { return 'Puzzle #' + n + ' → next in line'; },
     soonFor: function (finder, prize, years) { return 'The easiest unsolved puzzle. Its public key has never been revealed, so the only known way in is to try the keys in its range one by one. Alone, that is a lottery ticket: one RTX 4090 would need about ' + years + ' years to try them all. The BumbleBeam pool searches it together: each browser is given its own piece of the range, no two browsers get the same piece, and whoever finds the key gets <b>' + finder + '</b> of <b>' + prize + ' BTC</b>.'; },
@@ -29,6 +25,8 @@
     },
     claimingNow: function (p) { return 'Puzzle #' + p.n + ' is being claimed right now: a transaction spending ' + fmtBtc(p.balance) + ' BTC waits in the mempool.'; },
     sOpen: 'open', sSolved: 'solved', sClaiming: 'in mempool',
+    // an address the server has not read from the node yet (unread: true): open or solved, and what it holds, unknown
+    sUnread: 'not read yet', unreadTip: 'Our server has not read this address from the Bitcoin node yet: whether it is open or solved, and what it holds, shows once it has.',
     pkHidden: 'hidden', pkKnown: 'on chain', pkKnownTip: function (d) { return 'This address sent bitcoin out on ' + d + ', so its public key is visible on the blockchain. That makes the puzzle much easier to crack.'; },
   };
 
@@ -37,7 +35,6 @@
   function fmtBtc(x) { return x >= 100 ? x.toFixed(0) : x >= 1 ? (Math.round(x * 100) / 100).toString() : (Math.round(x * 1e4) / 1e4).toString(); }
   function fmtInt(x) { return Math.round(x).toLocaleString('en-US'); }
   function sup(n) { return String(n).split('').map(function (c) { return '⁰¹²³⁴⁵⁶⁷⁸⁹⁻'['0123456789-'.indexOf(c)] || c; }).join(''); }
-  // the home page's: 10⁴ and up as m × 10ⁿ
   function sci(x) {
     if (!isFinite(x)) return '∞';
     if (x < 1e4) return x >= 100 ? fmtInt(x) : (Math.round(x * 100) / 100).toString();
@@ -47,32 +44,35 @@
   // an amount to the satoshi (a knock of 555 sats is 0.00000555, not 0)
   function exact(x) { return Number(x).toFixed(8).replace(/0+$/, '').replace(/\.$/, ''); }
   function date(t) { return t ? new Date(t * 1000).toISOString().slice(0, 10) : ''; }
-  function rate(x) {
-    var u = ['', 'k', 'M', 'G', 'T', 'P'], i = 0;
-    while (x >= 1000 && i < u.length - 1) { x /= 1000; i++; }
-    return (Math.round(x * 10) / 10) + ' ' + u[i] + 'keys/s';
+  // keys a second: always two decimals ("16.50 Mkeys/s", "165.00 Mkeys/s"; none for nothing: "0 keys/s"), the unit
+  // chosen after rounding (999.996e6 is "1.00 Gkeys/s", never "1000.00 Mkeys/s"). The same as common.js's rate()
+  function rate(x, unit) {
+    var u = ['', 'k', 'M', 'G', 'T', 'P'], i = 0, f = function (v) { return v.toFixed(2); };
+    x = Number(x) || 0;
+    while (i < u.length - 1 && Number(f(x)) >= 1000) { x /= 1000; i++; }
+    return (x ? f(x) : '0') + ' ' + u[i] + (unit || 'keys/s');
   }
   function hexStart(n) { return '0x' + (BigInt(1) << BigInt(n - 1)).toString(16); }
   function hexEnd(n) { return '0x' + ((BigInt(1) << BigInt(n)) - BigInt(1)).toString(16); }
-  // big numbers in words: 8.6 billion, 1.18 sextillion
   function words(x) {
     var n = ['', 'thousand', 'million', 'billion', 'trillion', 'quadrillion', 'quintillion', 'sextillion', 'septillion'], i = 0;
     x = Number(x);
     if (!(x > 0)) return '0';
     while (x >= 1000 && i < n.length - 1) { x /= 1000; i++; }
-    return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10) + (n[i] ? ' ' + n[i] : '');
+    var r = x >= 100 ? Math.round(x) : Math.round(x * 10) / 10;
+    // rounded up to a thousand: the next word ("1 million", never "1000 thousand")
+    if (r >= 1000 && i < n.length - 1) { r = 1; i++; }
+    return r + (n[i] ? ' ' + n[i] : '');
   }
-  // one RTX 4090 brute-forcing, in keys a second: the speedometer's mark and the target text's yardstick (the
-  // calculator on /learn rates the card the same)
+  // one RTX 4090 brute-forcing, keys a second: the home page's yardstick (/learn's calculator rates it the same)
   var RTX4090 = 5e9;
-  // years for one such card to try every key of puzzle n, in two significant digits: 7,500 for #71
+  // years for one such card to try every key of puzzle n, two significant digits
   function cardYears(n) {
     var y = Math.pow(2, n - 1) / RTX4090 / 31557600, e = Math.pow(10, Math.max(0, Math.floor(Math.log10(y)) - 1));
     return fmtInt(Math.round(y / e) * e);
   }
-  // the same as a time: '7,500 years', or for a small puzzle '3 min'
   function cardTime(n) { var sec = Math.pow(2, n - 1) / RTX4090, y = sec / 31557600; return y >= 1e6 ? sci(y) + ' years' : sec > 86400 * 730 ? cardYears(n) + ' years' : C.dur(sec); }
-  // the pool's and the benchmark's numbers (common.js formats them alike for /play and /learn)
+  // the pool's and the benchmark's numbers: keep in step with common.js, which formats them for /play and /learn
   var C = {
     int: fmtInt,
     sci: function (x) {
@@ -81,11 +81,7 @@
       var e = Math.floor(Math.log10(x)), m = x / Math.pow(10, e);
       return m.toFixed(2).replace(/\.?0+$/, '') + ' × 10' + sup(e);
     },
-    rate: function (x, unit) {
-      var u = ['', 'k', 'M', 'G', 'T'], i = 0;
-      while (x >= 1000 && i < u.length - 1) { x /= 1000; i++; }
-      return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10) + ' ' + u[i] + (unit || 'keys/s');
-    },
+    rate: rate,
     dur: function (sec) {
       if (!isFinite(sec)) return '∞';
       if (sec < 1) return '< 1 s';
@@ -98,18 +94,13 @@
       return (y >= 1e6 ? C.sci(y) : fmtInt(y)) + ' years';
     },
   };
-  // a transaction as its first and last six characters, linked to our explorer (through /api/go)
   function txLink(txid) { return '<a class="mono" href="/api/go/tx/' + esc(txid) + '" target="_blank" rel="noopener" title="' + esc(txid) + '">' + esc(txid.slice(0, 6) + '…' + txid.slice(-6)) + '</a>'; }
-  function addrLink(a) { return '<a class="mono" href="/api/go/address/' + esc(a) + '" target="_blank" rel="noopener">' + esc(a) + '</a>'; }
-  // a puzzle's address, linked to the puzzle's page here (its balance on the explorer is linked from there)
   function pzAddrLink(n, a) { return '<a class="mono" href="/puzzle/' + n + '">' + esc(a) + '</a>'; }
-  // a puzzle's number linked to its own page here
-  function puzzleLink(n, p) { return n >= 1 && n <= 160 ? '<a href="/puzzle/' + n + '"' + (p ? ' title="' + esc(p.address) + '"' : '') + '>#' + n + '</a>' : '#' + n; }
+  function puzzleLink(n, p) { return n >= 1 && n <= 160 ? '<a href="/puzzle/' + n + '"' + (p ? ' title="' + esc(p.address) + '"' : '') + '>#' + n + '</a>' : '#' + esc(n); }
 
   // ---------- the home page ----------
   // d: /api/puzzles; events: /api/events' list; knocks: /api/knocks' list; pool: /api/pool (or null)
-  // o: { sort: { knocks: {k, dir}, solves: {k, dir} }, seen: { id: 1 } (rows already shown: the others drop in),
-  //      knocks: how many knock rows at most (the server's first paint: the box scrolls, the page fills the rest) }
+  // o: { sort: { knocks: {k, dir}, solves: {k, dir} }, seen: { id: 1 } (rows already shown), knocks: max rows }
   function bySort(st, when, n) {
     return function (a, b) { var x = st.k === 'n' ? (n(a) - n(b)) * st.dir : 0; return x || (when(a) - when(b)) * (st.k === 'when' ? st.dir : -1); };
   }
@@ -122,13 +113,14 @@
     text['t-open'] = fmtBtc(d.open_btc) + ' BTC';
     text['t-open-s'] = d.btc_usd ? '≈ $' + fmtInt(d.open_btc * d.btc_usd) : '\u00a0';
     text['t-count'] = d.open + '/' + ps.length;
-    text['t-count-s'] = s.openSolved(d.open, d.solved);
+    // a puzzle not read yet counts as neither (older answers have no `unread`)
+    var unread = ps.filter(function (p) { return p.unread; }).length;
+    text['t-count-s'] = s.openSolved(d.open, d.solved - ps.filter(function (p) { return p.unread && p.status !== 'open'; }).length, unread);
     var t = d.target && ps[d.target - 1];
     if (t) {
       text['t-target'] = '#' + t.n;
-      // the intro names the target too
       html.lead = s.lead.replace(/<a href="\/puzzle\/71">puzzle #71<\/a>, the next one, has <code class="mark">2⁷⁰/, '<a href="/puzzle/' + t.n + '">puzzle #' + t.n + '</a>, the next one, has <code class="mark">2' + sup(t.n - 1));
-      // the split: the prize's whole bitcoins but one to the finder, 1 BTC and the fraction (less the fees) to the pool
+      // the finder gets the prize's whole bitcoins but one (as BBKit.finderSats)
       var prize = t.n / 10;
       html.soon = s.soonFor(Math.max(0, Math.floor(prize) - 1), prize, cardYears(t.n));
       text['t-target-s'] = s.targetSub(fmtBtc(t.balance));
@@ -153,7 +145,6 @@
     html.rows = rows(d);
     return { text: text, html: html, solved: solved };
   }
-  // the pool in the target card: who searches now, how far it got (the speedometer is the page's own)
   function poolFacts(p) {
     var on = p.speed && p.active;
     return {
@@ -167,7 +158,7 @@
     var s = STR;
     return ps.filter(function (p) { return p.claiming; }).map(function (p) { return '<div class="note bad radar-now">🚨 ' + esc(s.claimingNow(p)) + ' ' + txLink(p.claiming.txid) + '</div>'; }).join('');
   }
-  // the knocks, one line per puzzle, day and amount ('6 × 555 sats'), with the radar's own events among them
+  // knocks grouped per puzzle, day and amount ('6 × 555 sats'), with the radar's own events among them
   function radarList(d, events, knocks, st, seen, max) {
     var s = STR, list = [];
     (knocks || []).forEach(function (k) {
@@ -176,16 +167,13 @@
       else list.push({ k: true, n: k.n, time: k.time, sats: k.sats, txid: k.txid, x: 1, note: k.note || '' });
     });
     (events || []).forEach(function (e) { if (e.kind !== 'claiming') list.push({ k: false, e: e, time: e.time, n: e.n }); });
-    // the radar's own events without a puzzle go after the numbered rows when sorting by #
     list.sort(bySort(st || SORT0.knocks, function (r) { return r.time; }, function (r) { return r.n || 1e9; }));
     if (max) list = list.slice(0, max);
-    // a row first seen on a later load drops in from the top
     var out = list.map(function (r) {
       var isNew = seen && !seen[rowId(r)];
       if (r.k) {
         return '<tr class="' + (isNew ? 'new' : '') + '"><td class="dim">' + date(r.time) + '</td><td class="name">' + puzzleLink(r.n, d.puzzles[r.n - 1]) + '</td><td class="num">' + s.knock(r.x, fmtInt(r.sats)) + '</td><td class="knote"' + (r.note ? ' title="' + esc(r.note) + '"><span>' + esc(r.note) + '</span>' : '>') + '</td><td>' + txLink(r.txid) + '</td></tr>';
       }
-      // the radar's own events (a prize raised, a key out, a solve, the target moving) span the knock and its tx
       var f = s.ev[r.e.kind];
       return '<tr class="ev' + (isNew ? ' new' : '') + '"><td class="dim">' + date(r.time) + '</td><td class="name">' + (r.n ? puzzleLink(r.n, d.puzzles[r.n - 1]) : '') + '</td><td colspan="2" title="' + esc(f ? f(r.e) : r.e.kind) + '">' + esc(f ? f(r.e) : r.e.kind) + '</td></tr>';
     }).join('');
@@ -198,11 +186,12 @@
     (events || []).forEach(function (e) { if (e.kind !== 'claiming') ids['e' + e.time + e.kind + e.n] = 1; });
     return ids;
   }
-  // all 160 rows, always: the table's data-f (the filter buttons) hides what is not asked for (puzzle.css), so the
-  // page has every puzzle in it, whatever is shown
+  // all 160 rows, always: the filter only hides rows (data-f, puzzle.css), so the page holds every puzzle
   function rows(d) {
     var s = STR;
     return d.puzzles.map(function (p) {
+      // not read yet: shown with the open ones (it may be one), neither open nor solved, no prize
+      if (p.unread) return '<tr class="is-unread' + (p.n === d.target ? ' is-target' : '') + '"><td class="name">' + puzzleLink(p.n, p) + '</td><td>' + pzAddrLink(p.n, p.address) + '</td><td class="mono dim">' + (p.n > 1 ? hexStart(p.n) : '0x1') + '</td><td class="num dim">—</td><td><span class="badge info tipped" title="' + esc(s.unreadTip) + '">' + esc(s.sUnread) + '</span></td><td></td><td class="dim"></td></tr>';
       var st = p.claiming ? '<span class="badge bad">' + esc(s.sClaiming) + '</span>' : p.status === 'open' ? '<span class="badge ok">' + esc(s.sOpen) + '</span>' : '<span class="badge dimmed">' + esc(s.sSolved) + '</span>';
       var pk = p.exposed ? '<span class="badge solo tipped" title="' + esc(s.pkKnownTip(date(p.exposed.time))) + '">' + esc(s.pkKnown) + '</span>' : (p.status === 'open' ? '<span class="dim">' + esc(s.pkHidden) + '</span>' : '');
       var prize = p.status === 'open' ? fmtBtc(p.balance) : (p.solved ? '<span class="dim">' + fmtBtc(p.solved.amount) + '</span>' : '');
@@ -230,16 +219,17 @@
   }
 
   // ---------- /bench: the table ----------
-  var UNSURE = '<span class="badge pending" title="The browser does not tell the exact model">not sure</span>';
-  function benchRows(list) {
+  var UNSURE = '<span class="badge pending">not sure</span>';
+  // n: the open target the last column is about (#71 unless told)
+  function benchRows(list, n) {
+    var half = Math.pow(2, (n || 71) - 2);
     return list.length ? list.map(function (r) {
-      return '<tr><td>' + esc(r.gpu) + (r.kind === 'cpu' ? ' <span class="badge info" title="Processors are grouped by their thread count: browsers do not tell the model">cpu</span>' : '') + (r.sure === false ? ' ' + UNSURE : '') + '</td><td class="num">' + (r.runs >= 3 ? C.rate(r.best) : '<span class="dim">none</span>') + '</td><td class="num">' + C.rate(r.median) + '</td><td class="num">' + r.runs + '</td><td class="num">' + C.dur(Math.pow(2, 69) / r.median) + '</td></tr>';
+      return '<tr><td>' + esc(r.gpu) + (r.kind === 'cpu' ? ' <span class="badge info" title="Processors are grouped by their thread count: browsers do not tell the model">cpu</span>' : '') + (r.sure === false ? ' ' + UNSURE : '') + '</td><td class="num">' + (r.runs >= 3 ? C.rate(r.best) : '<span class="dim">none</span>') + '</td><td class="num">' + C.rate(r.median) + '</td><td class="num">' + esc(r.runs) + '</td><td class="num">' + C.dur(half / r.median) + '</td></tr>';
     }).join('') : '<tr><td colspan="5" class="dim">No results yet: be the first.</td></tr>';
   }
 
   // ---------- /proof: a find ----------
-  // a time as the find's card writes it: kept in UTC, shown in the viewer's own time where the page is drawn in a
-  // browser (the server's first paint says UTC), the UTC time on hover: 20.11.2026, 17:57:45
+  // UTC on the server, the viewer's local time in a browser (UTC on hover)
   function day(t) {
     if (!t) return '';
     var d = new Date(t * 1000), two = function (n) { return (n < 10 ? '0' : '') + n; };
@@ -249,39 +239,51 @@
   }
   function kv(k, v) { return '<div><div class="k">' + k + '</div><div class="mono">' + v + '</div></div>'; }
   var STATUS = { pending: 'waiting for the prize to be spent', claimed: 'claimed by the pool transaction', taken: 'spent by a transaction not from the pool' };
-  // a value with ui's copy button (proof.js wires them), and where it leads (the icon of a link), no link on the text
   function cpv(v) { return '<button type="button" class="cp" data-copy="' + esc(v) + '" title="' + esc(v) + '" aria-label="Copy ' + esc(v) + '"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>'; }
   function gov(href, title, out) { return '<a class="cp" href="' + esc(href) + '"' + (out ? ' target="_blank" rel="noopener"' : '') + ' title="' + esc(title) + '" aria-label="' + esc(title) + '"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5M14 2 7.5 8.5M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>'; }
   function val(v, extra) { return '<span class="proof-v"><span>' + esc(v) + '</span>' + cpv(v) + (extra || '') + '</span>'; }
   function btcOf(sats) { return (Number(sats) / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, ''); }
-  var NO_FINDS = 'No key has been found by the pool yet. When one is, its commitment shows here at once, and everything else once its prize is spent.';
+  var NO_FINDS = 'No key has been found by the pool yet. When one is, its commitment shows here once its claim is in a block, and everything else once its claim is six blocks deep.';
   function proofCard(f) {
     var spent = f.status !== 'pending', c12 = f.commitment.slice(0, 12);
+    // a /play or lucky key kept without a payout address, given after it: its commitment is over none
+    var noAddr = f.commit_payout === '' && !!f.payout;
+    // the pool's own sweep (no finder): its payout address is the pool's, its finder's share none
+    var pooled = swept(f);
     var html = '<section class="panel proof-find" data-id="' + esc(f.commitment) + '"><div class="panel-head"><h2 class="panel-title"><a href="/puzzle/' + esc(f.puzzle) + '">Puzzle #' + esc(f.puzzle) + '</a></h2><div class="panel-meta">' + esc(STATUS[f.status] || f.status) + '</div></div>';
-    // the rows the find's own receipt has, in its order and with its names
+    // the same rows, order and names as the find's receipt
     html += '<div class="target-grid proof-grid">' +
       kv('Found', day(f.created)) +
       kv('Puzzle address', val(f.address, gov('/puzzle/' + f.puzzle, 'The page of puzzle #' + f.puzzle))) +
-      (spent && f.finder_sats ? kv('To the finder', '<span class="accent-text">' + esc(btcOf(f.finder_sats)) + ' BTC</span>') : '') +
-      kv('Payout address', '<span class="proof-v"><a href="/pool/' + encodeURIComponent(f.payout) + '">' + esc(f.payout) + '</a>' + cpv(f.payout) + '</span>') +
+      (spent && pooled ? kv('To the finder', 'none: no finder, the prize went to the pool') : spent && f.finder_sats ? kv('To the finder', '<span class="accent-text">' + esc(btcOf(f.finder_sats)) + ' BTC</span>') : '') +
+      kv(pooled ? 'Payout address (the pool’s)' : 'Payout address', '<span class="proof-v"><a href="/pool/' + encodeURIComponent(f.payout) + '">' + esc(f.payout) + '</a>' + cpv(f.payout) + '</span>') +
       kv('Commitment', val(f.commitment));
     if (spent) {
       html += kv('Key', f.key ? '<span class="proof-v"><span class="accent-text">' + esc(f.key) + '</span>' + cpv(f.key) + '</span>' : 'not received yet: the browser of the finder sends it on its next visit') +
         kv('Salt', f.salt ? val(f.salt) : 'none') +
-        kv('Piece', esc(f.piece.from) + ' … ' + esc(f.piece.to)) +
+        kv('Piece', f.piece ? esc(f.piece.from) + ' … ' + esc(f.piece.to) : noPiece(f) || 'none') +
         kv('Transaction', val(f.spend.txid, gov('/api/go/tx/' + f.spend.txid, 'The transaction on the block explorer', true)));
     }
     html += '</div><div class="actions-row proof-actions">' +
       '<button class="btn solid" type="button" data-verify' + (spent && f.key ? '' : ' disabled title="Once the prize is spent and the key published"') + '>Verify</button>' +
       (f.ots ? '<a class="btn ghost" href="/api/pool/finds/' + esc(f.commitment) + '.ots" download="puzzle-find-' + esc(c12) + '.ots" title="The OpenTimestamps proof that this commitment existed when its calendars wrote it to Bitcoin">Timestamp proof (.ots)</a>' : '<span class="dim">no calendar stamped it</span>') +
-      (spent && f.key ? '<button class="btn ghost" type="button" data-bytes title="The bytes key ‖ payout address ‖ salt: their SHA-256 is the commitment">Committed data<svg class="btn-fp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 18v-6a8 8 0 0 1 13.9-5.4"/><path d="M20 10.5V18"/><path d="M8 21v-9a4 4 0 0 1 8 0v6"/><path d="M12 12v9"/></svg></button>' : '') +
+      (spent && f.key ? '<button class="btn ghost" type="button" data-bytes title="' + (noAddr ? 'The bytes key ‖ salt (the key was found with no payout address, given after it)' : 'The bytes key ‖ payout address ‖ salt') + ': their SHA-256 is the commitment">Committed data<svg class="btn-fp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 18v-6a8 8 0 0 1 13.9-5.4"/><path d="M20 10.5V18"/><path d="M8 21v-9a4 4 0 0 1 8 0v6"/><path d="M12 12v9"/></svg></button>' : '') +
       '</div><ul class="checks proof-checks" hidden></ul>' +
       '<p class="dim proof-how">' + (spent && f.key
-        ? 'The time of the commitment: open <a href="https://opentimestamps.org" target="_blank" rel="noopener">opentimestamps.org</a> and drop the timestamp proof there, then the committed data (key, payout address and salt, whose SHA-256 is the commitment). Once the calendars have written it to Bitcoin (a few hours after the find), it shows when the commitment existed: compare it with the block of the transaction.'
-        : 'The timestamp proof shows when this commitment existed. The key, the salt and the transaction come once the prize is spent, and with them the committed data to check it on opentimestamps.org.') + '</p></section>';
+        ? 'The time of the commitment: open <a href="https://opentimestamps.org" target="_blank" rel="noopener">opentimestamps.org</a> and drop the timestamp proof there, then the committed data (key, ' + (noAddr ? 'no payout address' : 'payout address') + ' and salt, whose SHA-256 is the commitment). Once the calendars have written it to Bitcoin (a few hours after the find), it shows when the commitment existed: compare it with the block of the transaction.'
+        : 'The timestamp proof shows when this commitment existed. The key, the salt and the transaction come once the claim is six blocks deep, and with them the committed data to check it on opentimestamps.org.') + '</p></section>';
     return html;
   }
-  // the whole list, or the words for none
+  // a /play or lucky key has no piece, found outside the pool's pieces: what its Piece row says (the card, the
+  // check in proof.js); null for a pool find
+  // A swept find: the pool's own sweep of a /play or lucky key's prize (no payout address in time), or one whose payout
+  // is the pool's address: no finder, the prize all the pool's. The server says so (swept), its receipt and
+  // finder_sats are 0 (a pool find always has a share)
+  function swept(f) {
+    var b = f && f.receipt && f.receipt.body;
+    return !!f && (f.swept === true || (f.source !== 'pool' && ((f.finder_sats != null && Number(f.finder_sats) === 0) || (!!b && Number(b.finder_sats) === 0))));
+  }
+  function noPiece(f) { return f.source && f.source !== 'pool' ? 'none: found outside the pool (' + (f.source === 'lucky' ? 'the lucky key' : '/play') + ')' : null; }
   function proof(finds) {
     return { text: {}, html: { finds: finds.length ? finds.map(proofCard).join('') : '<section class="panel proof-empty"><div class="panel-head"><h2 class="panel-title">Finds</h2></div><p class="dim proof-none" id="finds-none">' + esc(NO_FINDS) + '</p></section>' } };
   }
@@ -290,15 +292,15 @@
   var SITE = 'https://puzzle.bumblebeam.org';
   // p: /api/puzzles/<n> (with its history); d: /api/puzzles (the target, the price), or null
   function puzzle(p, d) {
-    var n = p.n, open = p.status === 'open', usd = d && d.btc_usd, isTarget = !!(d && d.target === n);
-    // numbers, powers, dates and ranges in the text as the home page's intro has them (code marks)
+    var n = p.n, unread = !!p.unread, open = !unread && p.status === 'open', usd = d && d.btc_usd, isTarget = !!(d && d.target === n);
     function mk(x) { return '<code class="mark">' + esc(x) + '</code>'; }
     var keys = Math.pow(2, n - 1), pow = '2' + sup(n - 1), range = mk(n > 1 ? hexStart(n) : '0x1') + ' and ' + mk(hexEnd(n));
     var pkSince = p.exposed ? date(p.exposed.time) : '';
     var text = {}, html = {}, intro;
-    // the puzzle's name in its text: its address's balance on the explorer (the one place the site links there)
     var self = '<a href="/api/go/address/' + esc(p.address) + '" target="_blank" rel="noopener" title="' + esc(p.address) + ' on the block explorer">Puzzle #' + n + '</a>';
-    if (open) {
+    if (unread) {
+      intro = self + '’s address has not been read from the Bitcoin node yet: whether it is open or solved, and what it holds, shows here once it has. The key is a number between ' + range + ' (' + mk(pow) + ' keys).';
+    } else if (open) {
       intro = self + ' is open: its address holds <b>' + fmtBtc(p.balance) + ' BTC</b>' + (usd ? ' (about $' + fmtInt(p.balance * usd) + ')' : '') + ', and its key has not been published by anyone. ' +
         'The key is a number between ' + range + ': ' + mk(pow + ' ≈ ' + sci(keys)) + ' keys. ';
       intro += p.exposed
@@ -307,7 +309,7 @@
       if (isTarget) intro += ' It is the easiest open puzzle, the one <a href="/pool">the pool</a> searches now.';
       if (p.claiming) intro += ' <b>Right now a transaction spending it waits in the mempool:</b> someone is taking the prize.';
     } else if (!p.solved) {
-      // solved, but how is not read yet
+      // solved, but the solve is not read yet
       intro = self + ' is solved: its prize has been taken. The key was a number between ' + range + ' (' + mk(pow) + ' keys).';
     } else {
       var sv = p.solved;
@@ -319,51 +321,49 @@
     }
     html['pz-intro'] = intro;
     text['pz-title'] = 'Bitcoin Puzzle #' + n;
-    text['pz-prize'] = (open ? fmtBtc(p.balance) : fmtBtc((p.solved && p.solved.amount) || p.peak || 0)) + ' BTC';
-    text['pz-prize-s'] = open ? (usd ? '≈ $' + fmtInt(p.balance * usd) : '\u00a0') : p.solved ? 'taken ' + date(p.solved.time) : 'taken';
-    // what the address holds now (for a solved puzzle, the dust sent to it since): the one link to the explorer's
-    // balance on the site; every other link to a puzzle leads to its page here
-    html['pz-bal'] = '<a href="/api/go/address/' + esc(p.address) + '" target="_blank" rel="noopener" title="' + esc(p.address) + ' on the block explorer">' + exact(p.balance || 0) + ' BTC</a>';
+    text['pz-prize'] = unread ? '—' : (open ? fmtBtc(p.balance) : fmtBtc((p.solved && p.solved.amount) || p.peak || 0)) + ' BTC';
+    text['pz-prize-s'] = unread ? STR.sUnread : open ? (usd ? '≈ $' + fmtInt(p.balance * usd) : '\u00a0') : p.solved ? 'taken ' + date(p.solved.time) : 'taken';
+    // the explorer's balance is linked only from a puzzle's own page; every other puzzle link leads here
+    html['pz-bal'] = '<a href="/api/go/address/' + esc(p.address) + '" target="_blank" rel="noopener" title="' + esc(p.address) + ' on the block explorer">' + (unread ? '—' : exact(p.balance || 0) + ' BTC') + '</a>';
     text['pz-bal-s'] = 'on the block explorer';
-    text['pz-status'] = open ? (p.claiming ? 'being claimed' : 'open') : 'solved';
-    text['pz-status-s'] = open ? (isTarget ? 'next in line' : p.exposed ? 'public key known' : 'public key hidden') : (p.exposed ? 'by kangaroo' : 'by brute force');
+    text['pz-status'] = unread ? STR.sUnread : open ? (p.claiming ? 'being claimed' : 'open') : 'solved';
+    text['pz-status-s'] = unread ? 'from the Bitcoin node' : open ? (isTarget ? 'next in line' : p.exposed ? 'public key known' : 'public key hidden') : (p.exposed ? 'by kangaroo' : 'by brute force');
     text['pz-keys'] = '2' + sup(n - 1);
     text['pz-keys-s'] = '≈ ' + sci(keys) + ' keys';
     text['pz-card'] = cardTime(n);
     text['pz-card-s'] = 'all keys on one RTX 4090';
-    // the address as text, with ui's copy button (puzzle.js) and its balance on the explorer (the link icon)
     html['pz-addr'] = '<span class="pz-a">' + esc(p.address) + '</span><button type="button" class="cp" data-copy="' + esc(p.address) + '" title="' + esc(p.address) + '" aria-label="Copy the address"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><rect x=\"5\" y=\"5\" width=\"9\" height=\"9\" rx=\"1.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/><path d=\"M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"/></svg></button><a class="cp" href="/api/go/address/' + esc(p.address) + '" target="_blank" rel="noopener" title="Its balance and transactions on the block explorer" aria-label="Its balance on the block explorer"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M9 2h5v5M14 2 7.5 8.5M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></a>';
     text['pz-range'] = (n > 1 ? hexStart(n) : '0x1') + ' … ' + hexEnd(n);
-    html['pz-pubkey'] = p.exposed ? 'on the blockchain since ' + esc(pkSince) + ' ' + txLink(p.exposed.txid) : esc(open ? 'never revealed' : 'not revealed before the solve');
-    html['pz-solved'] = p.solved ? esc(date(p.solved.time)) + ' ' + txLink(p.solved.txid) : 'not yet';
+    html['pz-pubkey'] = unread ? esc(STR.sUnread) : p.exposed ? 'on the blockchain since ' + esc(pkSince) + ' ' + txLink(p.exposed.txid) : esc(open ? 'never revealed' : 'not revealed before the solve');
+    html['pz-solved'] = unread ? esc(STR.sUnread) : p.solved ? esc(date(p.solved.time)) + ' ' + txLink(p.solved.txid) : 'not yet';
     html['pz-actions'] = (open && isTarget ? '<a class="btn solid" href="/pool">Join the search</a><a class="btn ghost" href="/play?n=lottery">A lottery ticket</a>' : '') +
-      (!open && n >= 10 && n <= 48 ? '<a class="btn solid" href="/play?n=' + n + '">Find it in your browser</a>' : '') +
+      (!open && !unread && n >= 10 && n <= 48 ? '<a class="btn solid" href="/play?n=' + n + '">Find it in your browser</a>' : '') +
       '<a class="btn ghost" href="/learn">How the puzzle works</a>';
     var hist = (p.history || []).slice(0, 200);
     html['pz-txs'] = hist.length ? hist.map(function (x) {
-      // the note some senders write into their transaction (OP_RETURN), shown once approved, as on the radar
+      // x.note: a sender's OP_RETURN note, present only once approved
       return '<tr><td class="dim">' + date(x.time) + '</td><td>' + txLink(x.txid) + '</td><td class="num">' + (x.in ? '+' + exact(x.in) : '') + '</td><td class="num">' + (x.out ? '−' + exact(x.out) : '') + '</td><td class="knote"' + (x.note ? ' title="' + esc(x.note) + '"><span>' + esc(x.note) + '</span>' : '>') + '</td></tr>';
     }).join('') : '<tr><td colspan="5" class="dim">No transactions read yet.</td></tr>';
     text['pz-txs-n'] = (p.history || []).length + ' transaction' + ((p.history || []).length === 1 ? '' : 's') + (hist.length < (p.history || []).length ? ', the latest ' + hist.length + ' here' : '');
     html['pz-nav'] = (n > 1 ? '<a class="btn ghost" href="/puzzle/' + (n - 1) + '">← #' + (n - 1) + '</a>' : '') + '<a class="btn ghost" href="/">All 160 puzzles</a>' + (n < 160 ? '<a class="btn ghost" href="/puzzle/' + (n + 1) + '">#' + (n + 1) + ' →</a>' : '');
-    var title = open ? 'Bitcoin Puzzle #' + n + ': Address, ' + fmtBtc(p.balance) + ' BTC Prize, Key Range' : p.solved ? 'Bitcoin Puzzle #' + n + ': Solved ' + date(p.solved.time) + ', ' + fmtBtc(p.solved.amount || p.peak || 0) + ' BTC' : 'Bitcoin Puzzle #' + n + ': Solved';
-    var desc = !open && !p.solved ? 'Bitcoin puzzle #' + n + ' (' + p.address + ') is solved. Its key range and every transaction of the address.' : open
+    var title = unread ? 'Bitcoin Puzzle #' + n + ': Address, Key Range' : open ? 'Bitcoin Puzzle #' + n + ': Address, ' + fmtBtc(p.balance) + ' BTC Prize, Key Range' : p.solved ? 'Bitcoin Puzzle #' + n + ': Solved ' + date(p.solved.time) + ', ' + fmtBtc(p.solved.amount || p.peak || 0) + ' BTC' : 'Bitcoin Puzzle #' + n + ': Solved';
+    var desc = unread ? 'Bitcoin puzzle #' + n + ' (' + p.address + '): its key lies in ' + (n > 1 ? hexStart(n) : '0x1') + '…' + hexEnd(n) + ' (2^' + (n - 1) + ' keys). Its address is not read from the Bitcoin node yet.' : !open && !p.solved ? 'Bitcoin puzzle #' + n + ' (' + p.address + ') is solved. Its key range and every transaction of the address.' : open
       ? 'Bitcoin puzzle #' + n + ' (' + p.address + '): ' + fmtBtc(p.balance) + ' BTC, unsolved. The key lies in ' + (n > 1 ? hexStart(n) : '0x1') + '…' + hexEnd(n) + ' (2^' + (n - 1) + ' keys); public key ' + (p.exposed ? 'on the blockchain since ' + pkSince : 'never revealed') + '. Live from a Bitcoin node, with every transaction.'
       : 'Bitcoin puzzle #' + n + ' (' + p.address + ') was solved on ' + date(p.solved && p.solved.time) + ': ' + fmtBtc((p.solved && p.solved.amount) || p.peak || 0) + ' BTC taken, ' + (p.exposed ? 'by the Pollard kangaroo (its public key was known)' : 'by brute force') + '. The key range, the solve transaction and every transaction of the address.';
     var url = SITE + '/puzzle/' + n;
     var ld = { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
       { '@type': 'ListItem', position: 1, name: 'The Bitcoin puzzle', item: SITE + '/' },
       { '@type': 'ListItem', position: 2, name: 'Puzzle #' + n, item: url }] };
-    // the page's own address and structured data, for its head (the server's page only: puzzle.js has no use for them)
+    // for the server's <head> only
     html.head = '<link rel="canonical" href="' + url + '">\n<meta property="og:url" content="' + url + '">\n<script type="application/ld+json">' + JSON.stringify(ld) + '</script>';
     return { text: text, html: html, head: { title: title + ' | BumbleBeam', description: desc, url: url, ogTitle: title } };
   }
 
   root.BBRender = {
     STR: STR, esc: esc, fmtBtc: fmtBtc, fmtInt: fmtInt, sup: sup, sci: sci, date: date, rate: rate, words: words, hexStart: hexStart, hexEnd: hexEnd,
-    cardYears: cardYears, RTX4090: RTX4090, C: C, txLink: txLink, addrLink: addrLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
+    cardYears: cardYears, RTX4090: RTX4090, C: C, txLink: txLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
     home: home, poolFacts: poolFacts, radarList: radarList, radarIds: radarIds, rows: rows, bySort: bySort,
-    poolTiles: poolTiles, benchRows: benchRows, proof: proof, proofCard: proofCard, NO_FINDS: NO_FINDS, puzzle: puzzle,
+    poolTiles: poolTiles, benchRows: benchRows, proof: proof, proofCard: proofCard, noPiece: noPiece, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.BBRender;
 })(typeof self !== 'undefined' ? self : globalThis);

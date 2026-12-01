@@ -31,7 +31,7 @@
     <form class="search" id="search" role="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
-      <kbd id="search-kbd" title="Press / to search">/</kbd>
+      <kbd title="Press / to search">/</kbd>
     </form>
     <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
     <nav class="main-nav" aria-label="Main">
@@ -47,12 +47,11 @@
 </header>
 <script src="/head.js?v=dev"></script>
 <script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
 
 <main>
-  <!-- /pool/<address>: a searcher's page. Your own (the address this browser searches under): your numbers, the
-       search, your invite. Someone else's: their numbers only -->
+  <!-- /pool/<address>: your own (the address this browser searches under) or someone else's (numbers only) -->
   <div class="page-head"><h1 class="page-title" id="s-title">Your search</h1></div>
-  <!-- the page's address, marked out; beside it ui's copy button and its balance on the block explorer (the wallet's link icon) -->
   <div class="s-addr-row"><span class="s-addr mono" id="s-addr">&nbsp;</span><button type="button" class="cp" id="s-copy" title="Copy the address" aria-label="Copy the address"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><a class="cp s-bal" id="s-bal" href="/pool" target="_blank" rel="noopener" title="Its balance and transactions on the block explorer" aria-label="Its balance on the block explorer"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5M14 2 7.5 8.5M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div>
 
   <div class="tiles" id="me-tiles">
@@ -61,7 +60,6 @@
     <div class="tile"><div class="k"><span class="tipped" title="Pieces finished and credited: every one passed its hidden check keys.">Pieces</span></div><div class="v" id="m-pieces"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="m-pieces-s">&nbsp;</div></div>
     <div class="tile"><div class="k"><span class="tipped" title="Searchers who came through the invite link of this address, and how many keys they checked.">Invited</span></div><div class="v" id="m-refs"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="m-refs-s">&nbsp;</div></div>
   </div>
-  <!-- in place from the start, all dimmed; the ones earned light up -->
   <div class="badges me-badges" id="me-badges"><span class="badge dimmed">a billion keys</span><span class="badge dimmed">10 billion</span><span class="badge dimmed">100 billion</span><span class="badge dimmed">a trillion keys</span><span class="badge dimmed">first piece</span><span class="badge dimmed">10 pieces</span><span class="badge dimmed">100 pieces</span><span class="badge dimmed">1,000 pieces</span><span class="badge dimmed">first invite</span><span class="badge dimmed">10 invited</span><span class="badge dimmed">100 invited</span></div>
 
   <!-- which parts show is set before the page is drawn (head.js, html[data-pool]: own, other), so nothing jumps -->
@@ -74,15 +72,17 @@
       <button class="btn ghost" type="button" id="j-stop" disabled>Stop</button>
       <label class="check bg-switch"><input type="checkbox" data-bg> <span class="tipped" title="Off: the search stops while you look at another tab, so your graphics card is never busy without you knowing. On: it keeps going in the background until you close this tab or press Stop.">Keep searching when this tab is in the background</span></label>
     </div>
+    <!-- why Start is off (pool.js startWhy), and the card's test while it is paused -->
+    <div class="start-why" id="j-why" hidden><span id="j-why-t"></span> <button class="btn small ghost" type="button" id="j-test" hidden>Test the card now</button></div>
     <div class="dev-line mono" id="j-dev">&nbsp;</div>
-    <!-- the search's own parts are in place from the start and only filled in, so nothing jumps when it starts -->
+    <!-- in place from the start, so nothing jumps when the search starts -->
     <div class="live"><div class="k live-k"><i class="live-dot" id="j-dot"></i>Live: keys/s</div><div class="chart-box" id="j-chart"></div></div>
-    <div class="tiles run-tiles" id="j-run">
-      <div class="tile"><div class="k"><span class="tipped" title="How many keys your graphics card checks per second.">Speed</span></div><div class="v accent" id="r-rate">&nbsp;</div><div class="s" id="r-gpu">&nbsp;</div></div>
+    <div class="tiles run-tiles">
+      <div class="tile rate-tile"><div class="k"><span class="tipped" title="How many keys your graphics card checks per second.">Speed</span></div><div class="v accent" id="r-rate">&nbsp;</div><div class="s" id="r-gpu">&nbsp;</div></div>
       <div class="tile"><div class="k"><span class="tipped" title="The part of the range your browser is checking right now. Nobody else gets it.">This piece</span></div><div class="v" id="r-piece">&nbsp;</div><div class="s" id="r-range">press Start</div></div>
       <div class="tile"><div class="k"><span class="tipped" title="Pieces finished and credited since you pressed Start.">This session</span></div><div class="v" id="r-done">0 pieces</div><div class="s" id="r-keys">&nbsp;</div></div>
     </div>
-    <div class="bar accent" id="r-barw"><i id="r-bar" style="width:0%"></i></div>
+    <div class="bar accent"><i id="r-bar" style="width:0%"></i></div>
     <div class="k term-k">Terminal</div>
     <pre class="log term" id="r-log"></pre>
   </section>
@@ -125,15 +125,11 @@
 <script src="/engine/secp.js?v=dev"></script>
 <script src="/engine/tx.js?v=dev"></script>
 <script src="/engine/puzzles.js?v=dev"></script>
-<script src="/engine/claimkit.js?v=dev"></script>
 <script src="/engine/seal.js?v=dev"></script>
 <script src="/engine/gpu.js?v=dev"></script>
 <script src="/ui/charts/charts.js?v=dev"></script>
 <script src="/engine/gpuname.js?v=dev"></script>
 <script src="/common.js?v=dev"></script>
-<script src="/findview.js?v=dev"></script>
-<script src="/claim.js?v=dev"></script>
-<script src="/found.js?v=dev"></script>
 <script src="/pool.js?v=dev"></script>
 </body>
 </html>

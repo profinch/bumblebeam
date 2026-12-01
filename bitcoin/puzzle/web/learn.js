@@ -1,20 +1,18 @@
-/* /learn: how the puzzle works, for anyone. The key -> address machine,
-   the haystack slider, a live race of brute force, meet in the middle (BSGS) and the kangaroo on a hidden key, the
-   creator's clue with all 160 puzzles replayed over the years, and the odds calculator (moved here from the home
-   page: what one person's own hardware can expect, searching alone). */
+/* /learn: the key -> address machine, the haystack slider, a live race (brute force, BSGS, kangaroo), the 160
+   puzzles over the years, and the odds calculator. */
 (function () {
   'use strict';
-  // window listeners of this page, taken off when another page is shown in its place (nav.js), so moving back and
-  // forth does not pile them up
+  // window listeners, removed on 'bb:leave' (nav.js) so moving back and forth does not pile them up
   var offs = [];
   function onResize(f) { window.addEventListener('resize', f); offs.push(function () { window.removeEventListener('resize', f); }); }
   var P = window.BBP, S = P.S;
   function $(id) { return document.getElementById(id); }
-  var esc = window.BB.esc; // ui/components/bb.js
+  var esc = window.BB.esc;
+  // the number steppers (stepper.js arms a page once: this one is new on each visit, nav.js)
+  if (window.BB && BB.steppers) BB.steppers();
   function fmtBtc(x) { return x >= 100 ? x.toFixed(0) : x >= 1 ? (Math.round(x * 100) / 100).toString() : (Math.round(x * 1e4) / 1e4).toString(); }
   function fmtInt(x) { return Math.round(x).toLocaleString('en-US'); }
   function date(t) { return t ? new Date(t * 1000).toISOString().slice(0, 10) : ''; }
-  // a time in plain words: minutes, days, years, and big years as words (620 thousand years)
   function when(sec) {
     if (!isFinite(sec)) return 'forever';
     var y = sec / 31557600;
@@ -22,23 +20,18 @@
     if (y >= 2) return 'about ' + fmtInt(y) + ' years';
     return P.dur(sec);
   }
-  // keys a second in words: 263 thousand keys a second
-  function speed(x) { return P.words(x) + ' keys a second'; }
-  var TAB = 3e7, RTX4090 = 5e9; // a browser tab and one RTX 4090, brute force, as the calculator rates them
+  var TAB = 3e7, RTX4090 = 5e9; // keys a second, as the calculator rates them
   var data = null;
 
   // ---------- 1. a key is just a number ----------
   var addrs = {}, prevAddr = '';
-  // the field takes digits only, up to the last key (n-1, 78 digits: a bigger number becomes it), so it always
-  // holds a valid key, and an empty field or a zero becomes 1
-  var MAXLEN = 78, TOP = S.N - 1n; // every key: 1 to n-1 (n, the curve's order, has 78 digits)
+  // the field always holds a valid key, 1 to n-1 (n, the curve's order, has 78 digits): digits only, clamped
+  var MAXLEN = 78, TOP = S.N - 1n;
   function clean() {
     var el = $('k-in'), raw = el.value, v = raw.replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, MAXLEN);
     if (!v) v = '1';
-    // a 78-digit number past the last key becomes the last key
     if (v.length === MAXLEN && BigInt(v) > TOP) v = TOP.toString();
     if (raw !== v) {
-      // keep the caret where it was: count the digits kept before it
       var at = el.selectionStart == null ? raw.length : el.selectionStart;
       var before = raw.slice(0, at).replace(/[^0-9]/g, '').length - (raw.replace(/[^0-9]/g, '').length - raw.replace(/[^0-9]/g, '').replace(/^0+/, '').length);
       el.value = v;
@@ -47,7 +40,6 @@
     return v;
   }
   function key() { return BigInt(clean()); }
-  // the new address with the characters that changed since the last one marked: there is no getting warmer
   function diff(a, b) {
     if (!b) return esc(a);
     var o = '';
@@ -57,7 +49,7 @@
   function chain() {
     var k = key();
     var p = S.mulG(k), pub = S.compressedHex(p), sha = S.toHex(S.sha256(S.fromHex(pub))), h = S.wordsToHex(S.hash160Words(p[0], p[1])), a = S.hash160ToAddress(h);
-    // the puzzles' own addresses are built into the page (engine/puzzles.js): known at once, no wait for the API
+    // the puzzle addresses are built into the page (engine/puzzles.js): no wait for the API
     var bits = k.toString(2).length, n = addrs[a] || (window.BBPuzzles ? window.BBPuzzles.which(h) : 0);
     var rows = [
       ['Your number (the private key)', esc(k.toString()), { html: bits + (bits === 1 ? ' binary digit' : ' binary digits') + ', <span class="hexv">0x' + k.toString(16) + '</span> in hex' }],
@@ -86,11 +78,10 @@
   chain();
 
   // ---------- 2. how big is the haystack ----------
-  // the haystack as a race on a log time scale: how long a browser tab and an RTX 4090 need for an even chance,
-  // two bars against everyday and cosmic events. Times as log10 of seconds, on one scale for all 160 puzzles (under
-  // a nanosecond to past the protons) seen through a fisheye centred on the tab's end
+  // two bars (a browser tab, an RTX 4090: time for an even chance) on one log10-seconds scale for all 160 puzzles,
+  // against everyday and cosmic events, seen through a fisheye centred on the tab's end
   var YR = 31557600, L = Math.log10;
-  // big numbers in words, past where P.words stops (it ends at septillion; the last puzzles reach nonillions)
+  // past where P.words stops (septillion; the last puzzles reach nonillions)
   function bigWords(x) {
     var n = ['', 'thousand', 'million', 'billion', 'trillion', 'quadrillion', 'quintillion', 'sextillion', 'septillion', 'octillion', 'nonillion', 'decillion'], i = 0;
     if (x < 1000) return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10).toString();
@@ -106,8 +97,7 @@
     if (s < 730 * 86400) return P.dur(s);
     return bigWords(s / YR) + ' years';
   }
-  // [seconds, emoji, name on the scale, how the caption says it]; each about a tenfold or more from the next, so they
-  // never sit on top of each other however the lens squeezes them
+  // [seconds, emoji, name on the scale, caption]; keep each a tenfold or more from the next, or they overlap
   var EV = [
     [1e-9, '💡', 'light crosses 30 cm', 'it takes light to cross 30 cm'], [3e-5, '⚡', 'a lightning strike', 'a lightning strike lasts'], [1e-3, '📸', 'a camera flash', 'a camera flash lasts'],
     [0.02, '🐦', 'a hummingbird wing beat', 'a hummingbird wing beat takes'], [0.3, '😉', 'a blink', 'a blink takes'], [60, '⏲️', 'a minute', 'a minute'], [3600, '🕐', 'an hour', 'an hour'], [86400, '📅', 'a day', 'a day'], [YR, '🎂', 'a year', 'a year'], [80 * YR, '👵', 'a lifetime', 'a human life'],
@@ -119,8 +109,6 @@
     [13.8e24 * YR, '🌌', 'a quadrillion ages of the universe', 'a quadrillion ages of the universe'], [13.8e27 * YR, '🌌', 'a quintillion ages of the universe', 'a quintillion ages of the universe'],
     [1e30 * YR, '🕳️', 'the last stars fall into black holes', 'it takes the last stars to fall into black holes'], [1e34 * YR, '🔬', 'protons may last this long', 'protons may last']
   ];
-  // one plain comparison with the nearest event, and that event's emoji: "about as long as …", "4.2 times as long
-  // as …", "16 hours", "38 million ages of the universe"
   function compare(v) {
     var prev = null, next = null;
     EV.forEach(function (m) { if (m[0] <= v) prev = m; else if (!next) next = m; });
@@ -134,7 +122,6 @@
     return [e, (r < 10 ? +r.toFixed(1) : r < 1000 ? Math.round(r) : bigWords(r)) + ' times as long as ' + prev[3]];
   }
   var tl = $('h-tl');
-  // both bars in one svg; each name is cut out of its bar's fill through a mask, so the page shows through
   function barDefs(k, y, c, o0) {
     return '<linearGradient id="h-gr' + k + '"><stop offset="0" stop-color="' + c + '" stop-opacity="' + o0 + '"/><stop offset="1" stop-color="' + c + '"/></linearGradient>' +
       '<mask id="h-mk' + k + '" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="60"><rect x="0" y="0" width="100%" height="60" fill="#fff"/>' +
@@ -153,10 +140,8 @@
     var ln = document.createElement('div'); ln.className = 'tl-line'; tl.appendChild(ln);
     return { nm: nm, em: nm.firstChild, name: nm.lastChild, ln: ln, l: L(m[0]), w: 0, no: 0, io: 0, want: false, iw: false, minor: / ages of the universe$|coffee|hummingbird/.test(m[2]) ? 1 : 0 };
   });
-  // the whole scale at once, nothing scrolls: a fisheye centred on the tab bar's end spreads the events near it apart
-  // (named) and squeezes the far ones (icons, then nothing). The lens follows the slider, which runs smoothly between
-  // whole puzzles while dragged; a name or an icon shows as far as the room around it allows, so they fade rather
-  // than pop
+  // the fisheye spreads events near the lens (named) and squeezes far ones (icons, then nothing); names and icons
+  // fade by the room they have rather than pop
   var G = L(RTX4090 / TAB), LO = -11, HI = 42, K = 2, KL = 2, PADX = 10, GAP = 34; // the bars' gap; the scale's ends (log10 s); the lens; an icon's room
   var tgt = null, view = null, laidOut = 0, raf = 0, settled = false;
   function frame() {
@@ -165,7 +150,6 @@
     var moving = Math.abs(tgt.lt - view.lt) > 1e-4;
     view.lt = moving ? view.lt + (tgt.lt - view.lt) * 0.3 : tgt.lt;
     var c = (view.lt - LO) / (HI - LO);
-    // the lens: 0..1 to 0..1, flat around c, each side squeezed toward its end
     function lens(u) {
       if (u >= c) { var s = (u - c) / (1 - c || 1); return c + (1 - c) * (1 + K) * s / (1 + K * s); }
       var s2 = (c - u) / (c || 1); return c - c * (1 + KL) * s2 / (1 + KL * s2); // the past side squeezed less
@@ -173,10 +157,8 @@
     function x(l) { return PADX + lens((l - LO) / (HI - LO)) * (W - 2 * PADX); }
     if (laidOut !== W) {
       laidOut = W; EVS.forEach(function (o) { var s = o.nm.style, d = s.display; s.display = ''; o.w = o.name.offsetWidth; s.display = d; });
-      // the events this width can hold: on a phone the scale has a few pixels per tenfold, so only those far enough
-      // apart take part (fixed for the width, so none swaps in or out as the slider moves); on a wide screen nearly all
-      // the plain events first, then the fillers (multiples of the universe's age) where they still fit, so a phone
-      // keeps the black holes rather than a quintillion ages of the universe
+      // the events this width can hold, fixed per width so none swaps in or out as the slider moves; plain events
+      // before fillers (ages of the universe), so a phone keeps the black holes
       var apart = GAP / ((W - 2 * PADX) / (HI - LO)), on = [];
       [0, 1].forEach(function (minor) {
         EVS.forEach(function (o) {
@@ -187,11 +169,8 @@
       });
     }
     var end = view.lt, xs = EVS.map(function (o) { return x(o.l); });
-    // which icons show: on each side, the events in turn out from the lens, each while it clears the one before it by
-    // GAP and stays inside the card; the first that does not ends that side. The lens squeezes harder toward the
-    // edges, so that is where it gets tight first: the icons go from the edge in, one after another (several at once
-    // take turns, below), and come back the same way. A little more room to come back than to stay, so nothing at
-    // the edge of fitting flickers
+    // icons out from the lens while each clears the last by GAP; a little more room to come back than to stay, so
+    // nothing at the edge of fitting flickers
     [EVS.map(function (o, k) { return k; }).filter(function (k) { return EVS[k].l <= end; }).reverse(),
      EVS.map(function (o, k) { return k; }).filter(function (k) { return EVS[k].l > end; })].forEach(function (side) {
       var last = null, open = true;
@@ -202,8 +181,7 @@
         if (o.iw) last = k; else open = false;
       });
     });
-    // the names over the icons shown, nearest the lens first: each clears the name room of every shown icon nearer
-    // the lens (which of two on one side is nearer never changes until the lens passes them, so names do not swap)
+    // names nearest the lens first, so names do not swap
     EVS.forEach(function (o, k) {
       var xx = xs[k], a = xx - o.w / 2, near = Math.abs(o.l - end), pad = o.want ? 8 : 20;
       o.want = o.iw && a >= 0 && a + o.w <= W && EVS.every(function (q, j) {
@@ -213,7 +191,7 @@
     });
     [EVS.map(function (o, k) { return k; }).filter(function (k) { return EVS[k].l <= end; }).reverse(),
      EVS.map(function (o, k) { return k; }).filter(function (k) { return EVS[k].l > end; })].forEach(function (side) {
-      // several that change at once take turns, 90 ms apart: going, the farthest first; coming, the nearest first
+      // several changing at once take turns, 90 ms apart
       var now = performance.now();
       side.forEach(function (k) { var o = EVS[k]; if (o.iw === !!o.shown) { o.dir = undefined; o.at = undefined; } });
       var going = side.filter(function (k) { return !EVS[k].iw && EVS[k].shown; }).reverse(), coming = side.filter(function (k) { return EVS[k].iw && !EVS[k].shown; });
@@ -221,11 +199,10 @@
       coming.forEach(function (k, i) { var o = EVS[k]; if (o.at === undefined || o.dir !== 1) { o.at = now + i * 90; o.dir = 1; } });
       side.forEach(function (k) { var o = EVS[k]; if (o.dir !== undefined && (o.dir === 1) === o.iw && now >= o.at) { o.shown = o.iw; o.dir = undefined; o.at = undefined; } if (o.dir !== undefined) moving = true; });
     });
-    // the first frame shows everything in place at once: taking turns and fading are for changes, not for arriving
+    // the first frame shows everything at once: turns and fades are for changes
     if (!settled) { settled = true; EVS.forEach(function (o) { o.shown = o.iw; o.dir = o.at = undefined; o.io = o.iw ? 1 : 0; o.no = o.want && o.iw ? 1 : 0; }); }
     EVS.forEach(function (o, k) {
       var nx = xs[k];
-      // in and out over a few frames: an icon shrinks away rather than blinking out
       var want = o.want && o.shown ? 1 : 0, iwant = o.shown ? 1 : 0;
       o.no = Math.abs(want - o.no) < 0.03 ? want : o.no + (want - o.no) * 0.3;
       o.io = Math.abs(iwant - o.io) < 0.03 ? iwant : o.io + (iwant - o.io) * 0.3;
@@ -239,8 +216,7 @@
       o.ln.style.transform = 'translate3d(' + nx.toFixed(2) + 'px,0,0)';
       o.nm.classList.toggle('past', past);
     });
-    // each name inside by the round end, its time after the bar, or inside too when the bar runs near the edge
-    // (then on a phone the short name, or the time alone, so nothing runs off the left)
+    // the time goes inside the bar too when it runs near the edge, so nothing runs off
     [['t', view.lt], ['g', view.lt - G]].forEach(function (a) {
       var k = a[0], b = BAR[k], w = Math.min(W, Math.max(6, x(a[1]))), nw = textW(b.name), sw = textW(b.time, true);
       var lab = $('h-l' + k), tn = $('h-tn' + k), ts = $('h-ts' + k);
@@ -267,10 +243,9 @@
   var shown = 0;
   function hay() {
     var hin = $('h-in'), v = Number(hin.value), n = Math.round(v);
-    // the track filled up to the thumb's centre (16 px thumb)
+    // filled to the thumb's centre (16 px thumb)
     var f = (v - 1) / 159;
     hin.style.setProperty('--p', 'calc(' + (f * 100) + '% + ' + (8 - 16 * f) + 'px)');
-    // the scale follows the slider itself, between whole puzzles too
     tgt = { lt: L(Math.pow(2, v - 1) / 2 / TAB) };
     if (!view) view = { lt: tgt.lt };
     kick();
@@ -279,30 +254,27 @@
     var keys = Math.pow(2, n - 1), tt = keys / 2 / TAB, tg = keys / 2 / RTX4090;
     $('h-n').textContent = '#' + n;
     BAR.t.time = span(tt); BAR.g.time = span(tg);
-    // the numbers: the puzzle and its keys, both racers' time for an even chance, how much sooner the card is
     function item(k, v, cls, s) { return '<div><div class="k">' + k + '</div><div class="v ' + cls + '">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; }
     $('h-sum').innerHTML = item('Even chance at', '#' + n, 'a', (keys < 1e6 ? fmtInt(keys) : bigWords(keys)) + (keys === 1 ? ' key' : ' keys')) +
       item('Browser tab', span(tt), 't', fmtInt(TAB / 1e6) + ' million keys a second') +
       item('RTX 4090', span(tg), 'g', fmtInt(RTX4090 / 1e9) + ' billion keys a second') +
       item('Difference', Math.round(RTX4090 / TAB) + '× faster', '', tt - tg >= 1 ? span(tt - tg) + ' sooner' : 'both in a blink');
-    // and the fact: how long that is, against the events on the scale
     var ct = compare(tt), cg = compare(tg);
     $('h-fact').innerHTML = '<span class="em">' + ct[0] + '</span>A browser tab would need ' + ct[1] + '.<br><span class="em">' + cg[0] + '</span>' +
       (tg >= 1 ? 'Even an RTX 4090 would need ' : 'An RTX 4090 needs ') + cg[1] + '.';
   }
   var hin = $('h-in'), touched = false;
-  // the pool's target, from the server: the texts that name it, and where the slider starts (unless moved already)
+  // the pool's target from the server; the slider starts there unless already moved
   function target(n) {
     if (n) {
       var keys = Math.pow(2, n - 1), sand = keys / 7.5e18, prize = n / 10; // grains of sand on Earth's beaches, a common estimate
       document.querySelectorAll('[data-tn]').forEach(function (el) { el.textContent = '#' + n; });
-      // and where it is a link, to its page here
       var p = data && data.puzzles[n - 1];
       document.querySelectorAll('[data-tn-link]').forEach(function (el) { el.textContent = 'puzzle #' + n; el.href = '/puzzle/' + n; el.removeAttribute('target'); if (p) el.title = p.address; });
       document.querySelectorAll('[data-tn-addr]').forEach(function (el) { el.textContent = 'Puzzle #' + n; el.href = '/puzzle/' + n; el.removeAttribute('target'); if (p) el.title = p.address; });
       $('t-keys').textContent = bigWords(keys);
       $('t-sand').textContent = sand >= 1.5 ? 'about ' + (sand >= 100 ? Math.round(sand / 10) * 10 : Math.round(sand)) + ' times all the grains of sand on all the beaches of Earth' : sand >= 0.8 ? 'about as many as the grains of sand on all the beaches of Earth' : 'about ' + Math.max(1, Math.round(sand * 100)) + '% of the grains of sand on all the beaches of Earth';
-      $('t-share').innerHTML = '<b>' + Math.max(0, Math.floor(prize) - 1) + '</b> of the <b>' + fmtBtc(prize) + ' BTC</b>'; // bold as on the home page
+      $('t-share').innerHTML = '<b>' + Math.max(0, Math.floor(prize) - 1) + '</b> of the <b>' + fmtBtc(prize) + ' BTC</b>';
       if (!touched) hin.value = n;
     }
     hay();
@@ -310,9 +282,8 @@
   hin.addEventListener('pointerdown', function () { touched = true; });
   hin.addEventListener('keydown', function () { touched = true; });
   hin.addEventListener('input', hay);
-  // let go: settle on the nearest whole puzzle (the scale glides there)
   hin.addEventListener('change', function () { hin.value = Math.round(Number(hin.value)); hay(); });
-  // the keys step whole puzzles, not the drag's hundredths
+  // keys step whole puzzles, not the drag's hundredths
   hin.addEventListener('keydown', function (e) {
     var s = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[e.key];
     if (!s) return;
@@ -332,22 +303,20 @@
     data.puzzles.forEach(function (p, i) { var c = hist.cells[i]; if (c) c.setAttribute('class', histState(p, t)); });
     $('hist-yr').textContent = new Date(t * 1000).getUTCFullYear();
   }
-  // the 160 as honeycomb, 20 to a row, every other row shifted half a cell; each cell its puzzle's number, and a link
-  // to its page (out of the tab order: the comb is a picture to the reader, the puzzles are linked in the text)
+  // cell links are out of the tab order: the comb is a picture, the puzzles are linked in the text
   function histInit(d) {
     var box = $('hist'), r = 10, w = r * Math.sqrt(3), cols = 20, rows = Math.ceil(d.puzzles.length / cols);
     var W = w * (cols + 0.5), H = r * (1.5 * (rows - 1) + 2), h = '<svg viewBox="0 0 ' + W.toFixed(1) + ' ' + H.toFixed(1) + '" role="img" aria-label="All 160 puzzles">';
     d.puzzles.forEach(function (p, i) {
       var col = i % cols, row = Math.floor(i / cols), cx = w / 2 + col * w + (row % 2 ? w / 2 : 0), cy = r + row * r * 1.5, pts = [];
       for (var q = 0; q < 6; q++) { var a = Math.PI / 3 * q + Math.PI / 6; pts.push((cx + (r - 0.6) * Math.cos(a)).toFixed(2) + ',' + (cy + (r - 0.6) * Math.sin(a)).toFixed(2)); }
-      var tip = '#' + p.n + ': ' + (p.status === 'solved' && p.solved ? 'solved ' + date(p.solved.time) + ', ' + fmtBtc(p.solved.amount) + ' BTC' : 'open, ' + fmtBtc(p.balance) + ' BTC');
+      var tip = '#' + p.n + ': ' + (p.unread ? 'not read yet' : p.status === 'solved' && p.solved ? 'solved ' + date(p.solved.time) + ', ' + fmtBtc(p.solved.amount) + ' BTC' : 'open, ' + fmtBtc(p.balance) + ' BTC');
       h += '<a href="/puzzle/' + p.n + '" tabindex="-1"><g><title>' + esc(tip) + '</title><polygon points="' + pts.join(' ') + '"/><text x="' + cx.toFixed(1) + '" y="' + cy.toFixed(1) + '" dominant-baseline="central">' + p.n + '</text></g></a>';
     });
     box.innerHTML = h + '</svg>';
     hist.cells = Array.prototype.slice.call(box.querySelectorAll('g'));
     histMarks(d); histTo(HT1);
   }
-  // the timeline: a track from 2015 to today with every solve marked, a thumb to drag, and play
   var HT0 = Date.UTC(2015, 0, 1) / 1000, HT1 = Date.now() / 1000;
   function histTo(t, fromUser) {
     if (fromUser) clearInterval(hist.timer);
@@ -366,7 +335,6 @@
       var f = (p.solved.time - HT0) / (HT1 - HT0), x = 8 + f * (w - 16), k = histState(p, HT1) === 'g';
       c.fillStyle = k ? 'rgba(218, 104, 245, 0.85)' : 'rgba(0, 246, 210, 0.7)'; c.fillRect(Math.round(x), 2, 1.5, h - 4);
     });
-    // every year where there is room for it; on a narrow track the first, then every other one back from this year
     var ys = '', y1 = new Date(HT1 * 1000).getUTCFullYear(), every = w / (y1 - 2014) >= 46;
     for (var y = 2015; y <= y1; y++) { var fy = (Date.UTC(y, 0, 1) / 1000 - HT0) / (HT1 - HT0); ys += '<span style="left:calc(8px + ' + (fy * 100) + '% - ' + (16 * fy) + 'px)">' + (every || y === 2015 || ((y1 - y) % 2 === 0 && y > 2016) ? y : '') + '</span>'; }
     $('hist-years').innerHTML = ys;
@@ -382,7 +350,7 @@
   });
   onResize(function () { if (data) histMarks(data); });
 
-  // every "#N" in the paragraphs marked data-plinks links to that puzzle's address (through /api/go), as elsewhere
+  // every "#N" in [data-plinks] text links to that puzzle's page
   function puzzleLinks(d) {
     document.querySelectorAll('[data-plinks]').forEach(function (el) {
       var walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [], n;
@@ -405,7 +373,6 @@
     data = d;
     d.puzzles.forEach(function (p) { addrs[p.address] = p.n; });
     chain(); target(d.target); histInit(d); odds(d); puzzleLinks(d);
-    // a cold server may not have the price yet: ask for it on its own
     if (!d.btc_usd) P.get('/api/price').then(function (x) { if (x && x.usd) { d.btc_usd = x.usd; if (odds.calc) odds.calc(); } }).catch(function () {});
   }).catch(function () { /* the numbers stay as they are */ });
 
@@ -415,30 +382,27 @@
   var css = getComputedStyle(document.documentElement);
   function col(name, fb) { return (css.getPropertyValue(name) || fb).trim(); }
 
-  // a dial per method: a ring of 48 comb cells, the whole haystack from the top clockwise (pale: covered, bright: where
-  // it looks now), and inside an arc of the work done on a log scale, 1 to the haystack's size, with ticks at 2√N
-  // (where the clever ones finish) and N/2 (where one by one does, on average); the hidden number a white line
+  // a dial per method: a ring of 48 cells for the haystack, inside it the work done on a log scale with ticks at 2√N
+  // and N/2; the hidden number a white line
   var DIAL = { brute: ['#f7931a', '#f4ce4a', 'keys'], bsgs: ['#00f6d2', '#00f6d2', 'steps'], kangaroo: ['#c39bff', '#c39bff', 'hops'] }, CELLS = 48;
   function draw(m) {
     var L = lanes[m], cv = L.cv, dpr = window.devicePixelRatio || 1, w = cv.clientWidth;
     if (!w) return;
-    // the bitmap is resized only when the dial's size changes: resetting it on every frame cleared it to nothing
-    // between frames, which showed as a blink on some screens; otherwise it is just wiped and redrawn
+    // resize the bitmap only when the size changes: resetting it every frame blinks on some screens
     var px = Math.round(w * dpr);
     if (cv.width !== px || cv.height !== px) { cv.width = px; cv.height = px; }
     var c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, w); c.globalAlpha = 1;
     var cx = w / 2, cy = w / 2, R = w / 2 - 8, RR = R * .86, D = DIAL[m];
-    // which cells: covered (1) and the one being looked at (2)
+    // cells: covered (1), being looked at (2)
     var cells = new Array(CELLS).fill(0), cur = -1, f;
     if (m === 'brute' && (L.ops || L.done)) { f = Math.min(1, L.pos); cur = Math.min(CELLS - 1, Math.floor(f * CELLS)); for (var i = 0; i < cur; i++) cells[i] = 1; }
-    if (m === 'bsgs' && L.done && race) { f = Number((L.done.key - race.from) * 10000n / race.size) / 10000; cur = Math.min(CELLS - 1, Math.floor(f * CELLS)); for (i = 0; i < cur; i++) cells[i] = 1; } // its strides reached the number
+    if (m === 'bsgs' && L.done && L.done.key != null && race) { f = Number((L.done.key - race.from) * 10000n / race.size) / 10000; cur = Math.min(CELLS - 1, Math.floor(f * CELLS)); for (i = 0; i < cur; i++) cells[i] = 1; }
     else if (m === 'bsgs' && (L.ops || L.done)) {
       if (L.pos < 0.5) cur = 0;
       else { f = Math.min(1, (L.pos - 0.5) * 2 * L.cover); cur = Math.min(CELLS - 1, Math.floor(f * CELLS)); for (i = 0; i < cur; i++) cells[i] = 1; }
     }
     if (m === 'kangaroo') L.marks.forEach(function (x, k) { if (x >= 0 && x <= 1) { var j = Math.min(CELLS - 1, Math.floor(x * CELLS)); cells[j] = 1; if (k === L.marks.length - 1) cur = j; } });
     if (cur >= 0) cells[cur] = 2;
-    // the ring: each cell turned to face the centre, a flat side against its neighbour's
     var chord = 2 * RR * Math.sin(Math.PI / CELLS), r = (chord - 0.6) / Math.sqrt(3);
     for (i = 0; i < CELLS; i++) {
       var an = i / CELLS * Math.PI * 2 - Math.PI / 2, px = cx + RR * Math.cos(an), py = cy + RR * Math.sin(an), v = cells[i];
@@ -446,7 +410,6 @@
       c.globalAlpha = v === 2 ? 1 : v === 1 ? .55 : .07; c.fillStyle = v === 2 ? D[0] : v === 1 ? D[1] : '#fff'; c.fill();
     }
     c.globalAlpha = 1;
-    // the work arc, 270° from the bottom left
     var bits = race ? Math.log2(Number(race.size)) : 32, lg = function (v) { return Math.max(0, Math.min(1, Math.log2(Math.max(1, v)) / bits)); };
     var AR = R * .66, a0 = Math.PI * .75, span = Math.PI * 1.5;
     c.lineCap = 'round'; c.lineWidth = 6; c.strokeStyle = 'rgba(255,255,255,.1)'; c.beginPath(); c.arc(cx, cy, AR, a0, a0 + span); c.stroke();
@@ -455,19 +418,16 @@
     [bits / 2 + 1, bits - 1].forEach(function (b) { var an = a0 + span * b / bits; c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(cx + (AR - 6) * Math.cos(an), cy + (AR - 6) * Math.sin(an)); c.lineTo(cx + (AR + 6) * Math.cos(an), cy + (AR + 6) * Math.sin(an)); c.stroke(); });
     var fs = Math.max(11, Math.round(w / 12));
     c.textAlign = 'center'; c.fillStyle = '#fff'; c.font = '600 ' + fs + 'px ' + (css.getPropertyValue('--font-mono') || 'monospace');
-    var big = L.ops ? short(L.ops) : '0', mono = (css.getPropertyValue('--font-mono') || 'monospace'); // always short (885K, 15.4B): a word that came and went made the dial blink
-    // fits inside the arc: smaller, then short (981K) on a narrow dial
+    var big = L.ops ? short(L.ops) : '0', mono = (css.getPropertyValue('--font-mono') || 'monospace'); // always short: a word coming and going makes the dial blink
     while (fs > 9 && c.measureText(big).width > AR * 1.5) { fs--; c.font = '600 ' + fs + 'px ' + mono; }
     c.fillText(big, cx, cy + fs * .3);
     c.fillStyle = 'rgba(255,255,255,.5)'; c.font = Math.round(fs * .62) + 'px ' + (css.getPropertyValue('--font-mono') || 'monospace'); c.fillText(L.ff ? '⏩ ' + D[2] : D[2], cx, cy + fs * 1.3);
-    // the hidden number, once shown
     if (race && race.reveal) {
       var sf = Number((race.secret - race.from) * 10000n / race.size) / 10000, sa = sf * Math.PI * 2 - Math.PI / 2;
       c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.moveTo(cx + (RR - 9) * Math.cos(sa), cy + (RR - 9) * Math.sin(sa)); c.lineTo(cx + (RR + 9) * Math.cos(sa), cy + (RR + 9) * Math.sin(sa)); c.stroke();
     }
   }
-  // the three heads over the dials as tall as the tallest one (a name or a note may wrap on a narrow screen), so the
-  // dials stay level without room kept for lines that are not there
+  // the heads as tall as the tallest (a name may wrap), so the dials stay level
   function levelHeads() {
     var hs = [].slice.call(document.querySelectorAll('.lane-h'));
     hs.forEach(function (h) { h.style.minHeight = ''; });
@@ -478,11 +438,9 @@
   function drawAll() { Object.keys(lanes).forEach(draw); }
   onResize(drawAll);
 
-  // under each dial: a status line, then a few short label / value rows (the count itself is on the dial)
   function short(x) { return P.words(x).replace(/ thousand/, 'K').replace(/ million/, 'M').replace(/ billion/, 'B').replace(/ trillion/, 'T'); }
   function laneText(m, status, rows) {
-    // built once, then only the texts that changed are touched: a new status (or a row that was not there) fades
-    // in as in the wallet; a value that changes is just rewritten, nothing else moves or blinks
+    // touch only changed texts: new rows fade in, changed values are rewritten, nothing else blinks
     var el = $('v-' + m);
     if (!el.firstChild) el.innerHTML = '<div class="lv-st"></div>';
     var st = el.firstChild;
@@ -533,7 +491,7 @@
         var sec = j.seconds();
         lanes[m].done = { key: key, sec: sec };
         var ok = key === secret;
-        var ops = lanes[m].ops, unit = m === 'brute' ? ' keys' : m === 'bsgs' ? ' steps' : ' hops';
+        var unit = m === 'brute' ? ' keys' : m === 'bsgs' ? ' steps' : ' hops';
         laneText(m, ok ? '✅ found' : '❌ not found', [['time', P.dur(sec)]].concat(m !== 'brute' ? [['expected', '~' + short(expect) + unit]] : []));
         race.finished++;
         if (lanes.bsgs.done && lanes.kangaroo.done) reveal();
@@ -545,17 +503,18 @@
     if (race.reveal) return;
     race.reveal = true;
     $('r-secret').textContent = 'The number was 0x' + race.secret.toString(16) + ' (the white line).';
-    // brute force gets three more seconds, then an estimate
+    // brute force gets three more seconds, then an estimate and a clearly marked fast-forward to the number (of this
+    // race, on this page: not after another page or race came)
+    var mine = race;
     setTimeout(function () {
+      if (left || race !== mine) return;
       if (lanes.brute.done || !jobs.brute) return finishRace();
       var sec = jobs.brute.seconds(), ops = lanes.brute.ops || 1, keysTo = Number(race.secret - race.from + 1n);
       jobs.brute.stop();
       lanes.brute.realSec = sec; lanes.brute.realOps = ops;
       var est = when(keysTo / (ops / sec)), L = lanes.brute, p0 = L.pos, o0 = ops, p1 = Number((race.secret - race.from) * 10000n / race.size) / 10000, t0 = performance.now(), run = race;
-      // its time is how long reaching the number would really take at the speed it ran (the rest is fast-forwarded)
       var rowsB = [['time', est], ['speed', short(ops / sec) + '/s']];
       laneText('brute', '⏩ fast-forward', rowsB);
-      // then a fast-forward to the number, clearly marked, so its dial too ends at the white line
       L.ff = true;
       (function ff() {
         if (race !== run) return;
@@ -566,14 +525,12 @@
       finishRace();
     }, 3000);
   }
-  // the race's lesson, scaled up: one by one through the target puzzle at this device's own measured speed
+  // the race's lesson, scaled up to the target puzzle at this device's measured speed
   function finishRace() {
     $('r-go').disabled = false; $('r-stop').disabled = true; drawAll();
-    // the speed one by one really ran at: measured when it was stopped (before the fast-forward moves its count) or
-    // when it found the number itself; not the clock afterwards, nor the fast-forward's count
+    // the speed brute force really ran at, never the fast-forward's count
     var B = lanes.brute, sec = B.realSec || (B.done ? B.done.sec : jobs.brute ? jobs.brute.seconds() : 0), ops = B.realOps || B.ops || 0, n = (data && data.target) || 71;
     if (sec > 0.5 && ops > 0) {
-      // an info card, as the key machine's: the puzzle links to its page, the pool to the pool
       var p = data && data.puzzles[n - 1], pz = '<a href="/puzzle/' + n + '"' + (p ? ' title="' + esc(p.address) + '"' : '') + '>Puzzle #' + n + '</a>';
       $('r-after').innerHTML = '<span class="key-info-badge" aria-hidden="true">i</span>On this device, checking one by one through ' + pz + ' would take <b>' + esc(when(Math.pow(2, n - 1) / 2 / (ops / sec))) + '</b> for an even chance. That is why <a href="/pool">a pool</a> splits the range across many browsers.';
       $('r-after').classList.remove('pending');
@@ -587,9 +544,9 @@
     requestAnimationFrame(function () { setTimeout(tickDraw, 80); });
   }
   $('r-go').addEventListener('click', go);
-  // another page shown in place of this one (nav.js): the race ends
-  window.addEventListener('bb:leave', function () { stopAll(); clearInterval(hist.timer); offs.forEach(function (f) { f(); }); }, { once: true });
-  $('r-stop').addEventListener('click', function () { var b = jobs.brute; if (race) race.reveal = true; $('r-secret').textContent = race ? 'The number was 0x' + race.secret.toString(16) + ' (the white line).' : ''; finishRace(); stopAll(); void b; });
+  var left = false;
+  window.addEventListener('bb:leave', function () { left = true; stopAll(); clearInterval(hist.timer); offs.forEach(function (f) { f(); }); }, { once: true });
+  $('r-stop').addEventListener('click', function () { if (race) race.reveal = true; $('r-secret').textContent = race ? 'The number was 0x' + race.secret.toString(16) + ' (the white line).' : ''; finishRace(); stopAll(); });
   document.querySelectorAll('#r-size button').forEach(function (b) {
     b.addEventListener('click', function () { document.querySelectorAll('#r-size button').forEach(function (x) { x.classList.toggle('on', x === b); }); });
   });
@@ -598,7 +555,7 @@
   // ---------- 5. your odds ----------
   // brute force: the key is uniform in a range of 2^(n-1) keys, so p = keys checked / range.
   // kangaroo with a known public key: expected 2.08·√range jumps; P(found by x expected runs) ≈ 1 - exp(-π/4·x²).
-  // The RTX 4090's brute-force rate is the home page's yardstick too (its speedometer mark, the target text).
+  // Keep the RTX 4090's rate in step with render.js RTX4090 (the home page's yardstick).
   function odds(data) {
     if (!$('odds') || !window.BB || !BB.dropdown) return;
     var DEVICES = [
@@ -607,8 +564,6 @@
       { id: 'r4090', label: 'RTX 4090', bf: 5e9, kg: 6e9, w: 450 },
       { id: 'custom', label: 'My own number', bf: null, kg: null, w: 300 },
     ];
-    function fmtBtc(x) { return x >= 100 ? x.toFixed(0) : x >= 1 ? (Math.round(x * 100) / 100).toString() : (Math.round(x * 1e4) / 1e4).toString(); }
-    function fmtInt(x) { return Math.round(x).toLocaleString('en-US'); }
     function sup(n) { return String(n).split('').map(function (c) { return '⁰¹²³⁴⁵⁶⁷⁸⁹'['0123456789'.indexOf(c)] || c; }).join(''); }
     function sci(x) {
       if (!isFinite(x)) return '∞';

@@ -1,10 +1,6 @@
-// What a crawler without JavaScript gets (a search engine's first pass, the AI crawlers): robots.txt leaves the JSON
-// API open and names the sitemap, every page in the sitemap answers with its own canonical address, a link preview
-// (Open Graph, Twitter) and valid structured data, a searcher's page is kept out of results, /learn/ is /learn, no
-// <sup> in the text (a crawler reads 2<sup>70</sup> as 270), and every link in llms.txt answers. The live numbers are
-// in the HTML itself (api/pages.js writes them in): the 160 puzzles, the tiles, a page for each puzzle with its own
-// title and canonical; with the API down the pages still come, as they are. Against the real API and tests/serve.js
-// (nginx's routes and headers). Run: node bitcoin/puzzle/tests/seo.js
+// What a crawler without JavaScript gets: robots.txt, sitemap, canonicals, previews, structured data, noindex on
+// searcher pages, no <sup> in text (read as 2<sup>70</sup> -> 270), llms.txt links, live numbers in the HTML, pages
+// still served with the API down. Against the real API and serve.js. Run: node bitcoin/puzzle/tests/seo.js
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -32,7 +28,7 @@ const WEB = path.join(__dirname, '..', 'web');
     console.log('the sitemap\'s pages');
     const sm = await get('/sitemap.xml');
     const locs = [...(await sm.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-    ok(sm.status === 200 && locs.length === 167 && locs.filter((l) => /\/puzzle\/\d+$/.test(l)).length === 160, 'sitemap.xml: the 7 pages and the 160 puzzles\' own', locs.length);
+    ok(sm.status === 200 && locs.length === 168 && locs.filter((l) => /\/puzzle\/\d+$/.test(l)).length === 160, 'sitemap.xml: the 8 pages and the 160 puzzles\' own', locs.length);
     const titles = new Set();
     for (const loc of locs) {
       const p = loc.slice(SITE.length) || '/', r = await get(p), html = await r.text();
@@ -55,7 +51,7 @@ const WEB = path.join(__dirname, '..', 'web');
       const text = html.replace(/<script[\s\S]*?<\/script>/g, '');
       ok(!/<sup>/.test(text), p + ': no <sup> in the text (2⁷⁰, not 2<sup>70</sup>)');
     }
-    eq(titles.size, 167, 'every page has its own title');
+    eq(titles.size, 168, 'every page has its own title');
     const home = await (await get('/')).text();
     ok((home.match(/<tr class="is-(open|solved)/g) || []).length === 160 && home.includes(PZ.address(71)) && home.includes(PZ.address(160)), '/: all 160 puzzles in the HTML, with their addresses');
     ok(/id="t-count">\d+\/160</.test(home) && /id="t-open">[\d.]+ BTC</.test(home), '/: the tiles\' numbers in the HTML, no loader');

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bitcoin Puzzle | BumbleBeam</title>
 <meta name="description" content="One puzzle of the Bitcoin puzzle, live from a Bitcoin node: its address, prize, key range, public key and every transaction.">
-<!-- one page for each of the 160 puzzles (/puzzle/<n>): puzzle-api (api/pages.js) writes the puzzle's title,
-     description, canonical address and numbers into this page before it is sent; puzzle.js draws the same from /api -->
+<!-- /puzzle/<n>: api/pages.js writes the title, description, canonical and numbers in before sending; puzzle.js
+     draws the same from /api -->
 <!--ssr:head--><!--/ssr-->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="BumbleBeam Puzzle">
@@ -32,7 +32,7 @@
     <form class="search" id="search" role="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
-      <kbd id="search-kbd" title="Press / to search">/</kbd>
+      <kbd title="Press / to search">/</kbd>
     </form>
     <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
     <nav class="main-nav" aria-label="Main">
@@ -48,6 +48,7 @@
 </header>
 <script src="/head.js?v=dev"></script>
 <script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
 
 <main>
   <div class="page-head"><h1 class="page-title" id="pz-title"><!--ssr:pz-title-->Bitcoin Puzzle<!--/ssr--></h1></div>

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How the Bitcoin Puzzle Works: Keys, Brute Force, Kangaroo &amp; Your Odds | BumbleBeam</title>
 <meta name="description" content="How a Bitcoin private key becomes an address, and three ways to find one in a range: brute force, baby-step giant-step and the Pollard kangaroo, raced live in your browser. And an honest odds calculator: your cards, the chance, the electricity.">
-<!-- the page's one address, and how a link to it looks when shared (brand/src/og_puzzle.py draws the picture) -->
+<!-- og:image is drawn by brand/src/og_puzzle.py -->
 <link rel="canonical" href="https://puzzle.bumblebeam.org/learn">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="BumbleBeam Puzzle">
@@ -32,7 +32,7 @@
     <form class="search" id="search" role="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
-      <kbd id="search-kbd" title="Press / to search">/</kbd>
+      <kbd title="Press / to search">/</kbd>
     </form>
     <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
     <nav class="main-nav" aria-label="Main">
@@ -48,6 +48,7 @@
 </header>
 <script src="/head.js?v=dev"></script>
 <script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
 
 <main>
   <div class="page-head"><h1 class="page-title">How the puzzle works</h1></div>
@@ -56,7 +57,6 @@
   <section class="panel">
     <div class="panel-head"><h2 class="panel-title">A key is just a number</h2><div class="panel-meta tagline">one-way machine</div></div>
     <p class="target-text">A Bitcoin address works like a locked mailbox, and its key is just a number. Type any number below and watch it turn into an address. The machine only runs one way. Going from a key to an address takes a millisecond. Going back is something nobody knows how to do. So the only way to open the box is to try numbers until one fits.</p>
-    <!-- the machine on the left, what to try on the right (under it on a phone) -->
     <div class="key-lab">
       <div class="key-lab-main">
       <div class="row keyin-row">
@@ -86,7 +86,6 @@
     <div class="panel-head"><h2 class="panel-title">Three ways to search</h2><div class="panel-meta tagline">raced live on your device</div></div>
     <p class="target-text">We hide a random number, and three methods race to find it, right here on your device. Each dial represents the whole haystack: its ring of comb cells shows where a method is looking, and the arc inside shows how much work it has done so far (on a log scale, with ticks at twice the square root and at half the haystack). Checking one by one only needs the address. The two clever methods need the public key, and that changes everything. They need about twice the square root of the haystack: for a trillion keys, about two million hops instead of half a trillion tries.</p>
     <div class="race-row">
-      <!-- the race's controls in one bar: the haystack's size on the left, race and stop on the right -->
       <div class="race-bar">
         <span class="rb-k">Haystack</span>
         <div class="seg" id="r-size"><button type="button" data-b="32">32</button><button type="button" data-b="36" class="on">36</button><button type="button" data-b="40">40</button></div>
@@ -96,8 +95,7 @@
         <button class="btn ghost" type="button" id="r-stop" disabled>Stop</button>
       </div>
       <div class="dim mono r-secret" id="r-secret"></div>
-      <!-- the dials and, right of them where there is room (under them otherwise), the race's lesson as an info card;
-           its place is kept from the start (invisible until the race is over), so nothing moves when it shows -->
+      <!-- the race's lesson: its place kept from the start, so nothing moves when it shows -->
     <div class="race" id="race">
       <div class="lane" data-m="brute"><div class="lane-h"><b>One by one</b><span class="dim">needs the address</span></div><canvas></canvas><div class="mono lane-v" id="v-brute"></div></div>
       <div class="lane" data-m="bsgs"><div class="lane-h"><b>Meet in the middle</b><span class="dim">needs the public key</span></div><canvas></canvas><div class="mono lane-v" id="v-bsgs"></div></div>
@@ -124,8 +122,6 @@
       <b class="hist-yr" id="hist-yr">2026</b>
       <div class="hist-track"><canvas id="hist-marks" aria-hidden="true"></canvas><input type="range" id="hist-sl" min="0" max="1000" value="1000" aria-label="Year"><div class="hist-years" id="hist-years"></div></div>
     </div>
-    <!-- the timeline, then the comb with its legend on the right (under it on a phone); the timeline: play, and a track of the
-         years with every solve marked on it (cyan one by one, purple by kangaroos), to drag through -->
     <div class="hist-wrap">
       <div class="hist" id="hist" aria-hidden="true"></div>
       <div class="hist-leg"><span><i class="o"></i>open</span><span><i class="x"></i>open with public key out</span><span><i class="b"></i>solved by trying numbers</span><span><i class="g"></i>solved by kangaroos</span></div>
@@ -152,8 +148,7 @@
 
   <section class="panel cta">
     <div class="panel-head"><h2 class="panel-title">Want to try your luck?</h2></div>
-    <p class="target-text">Start small. The first puzzles were solved years ago, so you can find their keys in your browser in seconds and see exactly what a win looks like. When you are ready, join the search for <a data-tn-link href="/puzzle/71">puzzle #71</a>. Your browser checks its own slice of the range, with keys never the same as those of anyone else. If your slice holds the key, you get <span id="t-share"><b>6</b> of the <b>7.1 BTC</b></span>. The odds are tiny. It is a lottery for fun.</p>
-    <!-- the main way in first and widest on a phone, the other two beside each other under it -->
+    <p class="target-text">Start small. The first puzzles were solved years ago, so you can find their keys in your browser in seconds and see exactly what a win looks like. When you are ready, join the search for <a data-tn-link href="/puzzle/71">puzzle #71</a>. Your browser checks its own slice of the range, with keys never the same as those of anyone else. If your slice holds the key, you get <span id="t-share"><b>6</b> of the <b>7.1 BTC</b></span>, a share fixed before you start: your browser seals the key for our server, which sends the claim. The odds are tiny. It is a lottery for fun.</p>
     <div class="actions-row cta-row"><a class="btn solid cta-main" href="/pool">Join the search for <span data-tn>#71</span></a><a class="btn solid" href="/play">Try a small puzzle</a><a class="btn ghost" href="/rules">Read the rules</a></div>
   </section>
 </main>

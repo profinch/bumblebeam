@@ -51,8 +51,23 @@ bb-logo[size="32"] { width: 32px; height: 32px; } bb-logo[size="28"] { width: 28
 .logo { width: 42px; height: 42px; overflow: visible; }
 
 /* Logo animation, in the Beam Explorer's manner (soft opacity pulses, 1.5 s), plus the bee: wings
-   flutter, the body bobs, the light trail streams. Everything stops under prefers-reduced-motion. */
+   flutter, the body bobs, the light trail streams. Everything stops under prefers-reduced-motion.
+   <bb-logo>'s hexagon glows by a layer of its own under the logo, blurred once (a mask) and pulsed by its opacity
+   alone: the compositor runs it, nothing is painted again for it (an animated drop-shadow on the hexagon was painted
+   anew every frame). The logo itself is a layer of its own, so the bee's frames repaint only its 42 px. A bare
+   svg.logo (no <bb-logo> around it) keeps the drop-shadow. */
 .logo .hex { filter: drop-shadow(0 0 0 rgba(var(--accent-rgb), 0)); animation: logo-glow 3s ease-in-out infinite; }
+bb-logo { position: relative; }
+bb-logo > .logo { position: relative; will-change: transform; }
+bb-logo > .logo .hex { filter: none; animation: none; }
+bb-logo::before {
+  content: ""; position: absolute; left: -65.625%; top: -65.625%; width: 231.25%; height: 231.25%; pointer-events: none;
+  background: rgba(var(--accent-rgb), .55); opacity: 0; will-change: opacity; animation: logo-glow-o 3s ease-in-out infinite;
+  /* the hexagon (viewBox 0 0 32 32) blurred as drop-shadow(0 0 6px) blurs it on the logo (a standard deviation of 6
+     of its units: matched pixel by pixel, bitcoin/puzzle/tests/pages.js), on a box 21 units (3.5 of them) wider each side */
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-21 -21 74 74'%3E%3Cfilter id='b' x='-21' y='-21' width='74' height='74' filterUnits='userSpaceOnUse'%3E%3CfeGaussianBlur stdDeviation='6'/%3E%3C/filter%3E%3Cpath d='M16 2 28 9v14L16 30 4 23V9z' filter='url(%23b)'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-21 -21 74 74'%3E%3Cfilter id='b' x='-21' y='-21' width='74' height='74' filterUnits='userSpaceOnUse'%3E%3CfeGaussianBlur stdDeviation='6'/%3E%3C/filter%3E%3Cpath d='M16 2 28 9v14L16 30 4 23V9z' filter='url(%23b)'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}
 .logo .bee { animation: logo-bob 3s ease-in-out infinite; }
 .logo .wing { transform-box: fill-box; transform-origin: 50% 100%; animation: logo-flutter .22s ease-in-out infinite alternate; }
 .logo .wr { animation-delay: -.11s; }
@@ -60,13 +75,14 @@ bb-logo[size="32"] { width: 32px; height: 32px; } bb-logo[size="28"] { width: 28
 .logo .trail .t2 { animation-delay: -.5s; }
 .logo .eye { animation: logo-blink 4s steps(1) infinite; }
 @keyframes logo-glow { 0%, 100% { filter: drop-shadow(0 0 0 rgba(var(--accent-rgb), 0)); } 50% { filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), .55)); } }
+@keyframes logo-glow-o { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
 @keyframes logo-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.9px); } }
 @keyframes logo-flutter { from { transform: rotate(-9deg) scaleY(.92); } to { transform: rotate(9deg) scaleY(1.05); } }
 @keyframes logo-trail { 0%, 100% { stroke-opacity: .25; transform: translateX(1.2px); } 50% { stroke-opacity: .85; transform: translateX(-1px); } }
 @keyframes logo-blink { 0%, 93%, 100% { opacity: 1; } 95%, 98% { opacity: 0; } }
 .brand:hover .logo .wing { animation-duration: .14s; }
 @media (prefers-reduced-motion: reduce) {
-  .logo .hex, .logo .bee, .logo .wing, .logo .trail path, .logo .eye { animation: none; }
+  .logo .hex, .logo .bee, .logo .wing, .logo .trail path, .logo .eye, bb-logo::before { animation: none; }
   .logo .trail path { stroke-opacity: .6; }
 }
 .search {
@@ -643,6 +659,9 @@ td .kv { font-size: 11px; gap: 2px 10px; }
 
 /* a value still on its way: three honeycomb cells in the accent lighting up in turn, one line high (a tile's .v) */
 .bb-wait { display: inline-flex; align-items: center; gap: 4px; height: 1em; vertical-align: middle; }
+/* in a tile's number: at the line's top, inside its line box (middle reached a fraction of a pixel past it, and the
+   tiles grew by that once the number came, moving the page below by a pixel) */
+.tile .v .bb-wait { vertical-align: top; }
 .bb-wait i { width: 10px; height: 11.5px; background: var(--accent); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); opacity: 0.18; animation: bb-hex 1.2s ease-in-out infinite; }
 .bb-wait i:nth-child(2) { animation-delay: 0.2s; } .bb-wait i:nth-child(3) { animation-delay: 0.4s; }
 @keyframes bb-hex { 30% { opacity: 1; transform: scale(1.15); } 60% { opacity: 0.18; transform: none; } }

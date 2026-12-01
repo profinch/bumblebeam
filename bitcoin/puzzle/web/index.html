@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bitcoin Puzzle: Live Status of All 160, Pool &amp; Radar | BumbleBeam</title>
 <meta name="description" content="The Bitcoin puzzle live from a Bitcoin node: all 160 puzzle addresses, prizes, which keys are found, the shared search for #71 and the puzzle radar.">
-<!-- the page's one address, and how a link to it looks when shared (brand/src/og_puzzle.py draws the picture) -->
+<!-- og:image is drawn by brand/src/og_puzzle.py -->
 <link rel="canonical" href="https://puzzle.bumblebeam.org/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="BumbleBeam Puzzle">
@@ -35,7 +35,7 @@
     <form class="search" id="search" role="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
-      <kbd id="search-kbd" title="Press / to search">/</kbd>
+      <kbd title="Press / to search">/</kbd>
     </form>
     <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v"><!--ssr:btc-price-v-->loading…<!--/ssr--></b></span>
     <nav class="main-nav" aria-label="Main">
@@ -51,6 +51,7 @@
 </header>
 <script src="/head.js?v=dev"></script>
 <script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
 
 <main>
   <div class="page-head"><h1 class="page-title">The Bitcoin puzzle</h1></div>
@@ -78,8 +79,7 @@
           <a class="btn solid" href="/pool">Join the search</a>
           <a class="btn ghost" href="/rules">How it works</a>
         </div>
-        <!-- a key from the range, drawn at random: the same digits the square lights up, new with each of its tries -->
-        <div class="target-try"><div class="k"><span class="clover" aria-hidden="true">🍀</span> <span class="tipped" title="Every 1.6 seconds your browser draws a random key from the range of the puzzle, the same one the square shows, and checks right here whether it opens the address of the puzzle. The odds are about 1 in 1.18 sextillion, so it is just for fun. If a key ever fits, the draw stops on it, the prize appears next to it, and the page sends it to the payout address saved in your browser through a private relay (without one, the key is kept on our server and you write to support). The key itself shows only once the prize is safe: whoever sees it before could take the coins." id="target-try-title">Your lucky key</span></div><div class="mono" id="target-try"><span class="kx">0x</span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="o"></i><i class="o"></i></span><span class="kg"><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i></span><span class="kg"><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i></span><button type="button" class="cp" title="Copy the key" aria-label="Copy the key"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><span class="bal tipped" title="What the address of this key holds. Every key in the range opens its own address, and all of them are empty except one: the address of the puzzle, with its prize. The check is done in your browser against the address of the puzzle.">0 BTC</span></div></div>
+        <div class="target-try"><div class="k"><span class="clover" aria-hidden="true">🍀</span> <span class="tipped" title="Every 1.6 seconds your browser draws a random key from the range of the puzzle, the same one the square shows, and checks right here whether it opens the address of the puzzle. The odds are about 1 in 1.18 sextillion, so it is just for fun. If a key ever fits, the draw stops on it, the prize appears next to it, and the page seals it for our server, which sends your share of the prize, as in the pool, to the payout address saved in your browser (without one, the card asks you for it). The key itself shows only once our server publishes it, when the prize is safe: whoever sees it before could take the coins." id="target-try-title">Your lucky key</span></div><div class="mono" id="target-try"><span class="kx">0x</span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i></span><span class="kg"><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="z">0</i><i class="o"></i><i class="o"></i></span><span class="kg"><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i></span><span class="kg"><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i></span><button type="button" class="cp" title="Copy the key" aria-label="Copy the key"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button><span class="bal tipped" title="What the address of this key holds. Every key in the range opens its own address, and all of them are empty except one: the address of the puzzle, with its prize. The check is done in your browser against the address of the puzzle.">0 BTC</span></div></div>
       </div>
       <div class="target-key">
         <div class="k"><span class="tipped" title="A Bitcoin private key has 64 hex digits, each one of 16 values (0 to f). Each square here is one digit, its 16 small squares its 16 values. For this puzzle the first digits are zero and known, and the last ones are what the pool tries.">Private key representation</span><span class="key-count" id="key-count"></span></div>
@@ -89,7 +89,7 @@
         <div class="k"><span class="tipped" title="How many keys all the browsers in the pool check per second together, as they report it. The scale grows ten times at each mark.">Pool speed</span></div>
         <div class="gauge" id="pl-gauge"></div>
         <div class="target-facts">
-          <div><span class="k"><span class="tipped" title="Browsers that took or finished a piece of the range in the last ten minutes.">Searching now</span></span><b id="pl-active"><!--ssr:pl-active--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></b><div class="dim small-s" id="pl-active-s"><!--ssr:pl-active-s-->&nbsp;<!--/ssr--></div></div>
+          <div><span class="k"><span class="tipped" title="Browsers searching a piece of the range right now: each one has reported its work in the last 30 seconds.">Searching now</span></span><b id="pl-active"><!--ssr:pl-active--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></b><div class="dim small-s" id="pl-active-s"><!--ssr:pl-active-s-->&nbsp;<!--/ssr--></div></div>
           <div><span class="k"><span class="tipped" title="Every key the pool has checked on this puzzle so far, against all the keys in its range.">Keys checked</span></span><b id="pl-keys"><!--ssr:pl-keys--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></b><div class="dim small-s" id="pl-of"><!--ssr:pl-of-->&nbsp;<!--/ssr--></div></div>
         </div>
       </aside>
@@ -97,14 +97,13 @@
   </section>
 
 
-  <!-- the lucky key's claim, when a draw opens the target (prize.js, loaded then) -->
+  <!-- the lucky key's card (found.js, loaded when a draw opens it) -->
   <section class="panel found" id="lucky-claim" hidden></section>
 
   <section class="panel" id="radar">
     <div class="panel-head"><h2 class="panel-title">Radar</h2></div>
     <p class="target-text">A Bitcoin node checks every open puzzle address once a minute, in new blocks and in the mempool. A spend waiting in the mempool means someone is taking a prize at this very moment, and once it confirms, the puzzle is solved. Small payments into an address are knocks: a sign that someone is keeping an eye on it.</p>
     <div id="radar-now"><!--ssr:radar-now--><!--/ssr--></div>
-    <!-- two columns of the same height, each scrolling on its own, the last two rows fading out until the end -->
     <div class="radar-cols">
       <div class="radar-knocks">
         <h3 class="sub-title"><span class="tipped" title="Small payments into an open puzzle address, with nothing going out. Nobody knows why people send them (marks, tests, luck), but they show which puzzles are watched.">Knock knock</span></h3>
@@ -117,7 +116,6 @@
       </div>
       <div>
         <h3 class="sub-title"><span class="tipped" title="Every puzzle whose prize has been taken, newest first: when, how much, and how. Brute force means only the address was known and someone tried keys until one fit. Kangaroo means the public key was on the chain, which makes the search far shorter.">Recent solves</span></h3>
-        <!-- the head stays put: its own table, the same columns as the scrolling body -->
         <div class="radar-head"><table class="solves-t"><colgroup><col class="c-when"><col class="c-n"><col class="c-prize"><col class="c-how"><col class="c-tx"></colgroup>
           <thead><tr><th class="sortable" data-t="solves" data-sort="when" tabindex="0">When</th><th class="sortable" data-t="solves" data-sort="n" tabindex="0">Puzzle #</th><th class="num">Prize</th><th>How</th><th>Transaction</th></tr></thead>
         </table></div>
@@ -158,6 +156,8 @@
 <script src="/ui/components/gauge.js?v=dev"></script>
 <script src="/ui/components/confetti.js?v=dev"></script>
 <script src="/engine/secp.js?v=dev"></script>
+<script src="/engine/tx.js?v=dev"></script>
+<script src="/engine/puzzles.js?v=dev"></script>
 <script src="/engine/seal.js?v=dev"></script>
 <script src="/keysq.js?v=dev"></script>
 <script src="/render.js?v=dev"></script>

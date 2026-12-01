@@ -1,5 +1,5 @@
-// The site as nginx serves it (deploy/docker/containers/puzzle-web/default.conf: the page routes, ui/ beside it),
-// with /api/ passed to a local API, for the browser tests. Usage: node serve.js <port> <api port>
+// The site as nginx serves it (deploy/docker/containers/puzzle-web/default.conf), /api/ passed to a local API.
+// Keep the routes and headers in step with default.conf. Usage: node serve.js <port> <api port>
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -20,6 +20,8 @@ function serve(port, apiPort, host) {
   const api = () => (typeof apiPort === 'function' ? apiPort() : apiPort);
   const srv = http.createServer((q, s) => {
     const u = q.url.split('?')[0];
+    // as nginx: the filled pages only through their own addresses (with this server's headers), never as /api/page/...
+    if (u.startsWith('/api/page/')) { s.writeHead(404, { 'content-type': 'application/json' }); s.end('{"error":"not found"}'); return; }
     if (u.startsWith('/api/')) {
       const p = http.request({ host: '127.0.0.1', port: api(), path: q.url, method: q.method, headers: { 'content-type': q.headers['content-type'] || 'application/json' } }, (r) => { s.writeHead(r.statusCode, r.headers); r.pipe(s); });
       p.on('error', () => { s.writeHead(502); s.end('{"error":"the API is down"}'); });
@@ -54,7 +56,7 @@ function serve(port, apiPort, host) {
     if (u.startsWith('/ui/')) f = path.join(ROOT, u);
     else if (u.startsWith('/_tpl/')) f = path.join(WEB, u.slice(5));
     else if (u === '/') f = path.join(WEB, 'index.html');
-    else if (/^\/(pool|play|learn|bench|rules|proof)$/.test(u)) f = path.join(WEB, u + '.html');
+    else if (/^\/(pool|play|learn|bench|rules|proof|send)$/.test(u)) f = path.join(WEB, u + '.html');
     else if (/^\/pool\/[A-Za-z0-9]{25,90}$/.test(u)) f = path.join(WEB, 'searcher.html');
     else f = path.join(WEB, u);
     if (!f.startsWith(ROOT)) { s.writeHead(403); s.end(); return; }

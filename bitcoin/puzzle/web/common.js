@@ -1,5 +1,5 @@
-/* Shared by the Play, Learn and Benchmark pages: number formatting, the GPU engine (created and self-tested once),
-   CPU searches on Web Workers, and the rule that work runs only while the tab is visible. Exposes BBP. */
+/* BBP, shared by /play, /learn, /bench and the pool pages: formatting, the log, the GPU engine (created and
+   self-tested once), CPU searches on Web Workers, and pausing work while the tab is hidden. */
 (function () {
   'use strict';
   var S = window.BBSecp;
@@ -12,44 +12,48 @@
     var e = Math.floor(Math.log10(x)), m = x / Math.pow(10, e);
     return m.toFixed(2).replace(/\.?0+$/, '') + ' × 10' + sup(e);
   }
+  // keys a second: always two decimals ("16.50 Mkeys/s", "165.00 Mkeys/s"; none for nothing: "0 keys/s"), the unit
+  // chosen after rounding (999.996e6 is "1.00 Gkeys/s", never "1000.00 Mkeys/s"). The same as render.js's rate()
   function rate(x, unit) {
-    var u = ['', 'k', 'M', 'G', 'T'], i = 0;
-    while (x >= 1000 && i < u.length - 1) { x /= 1000; i++; }
-    return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10) + ' ' + u[i] + (unit || 'keys/s');
+    var u = ['', 'k', 'M', 'G', 'T', 'P'], i = 0, f = function (v) { return v.toFixed(2); };
+    x = Number(x) || 0;
+    while (i < u.length - 1 && Number(f(x)) >= 1000) { x /= 1000; i++; }
+    return (x ? f(x) : '0') + ' ' + u[i] + (unit || 'keys/s');
   }
-  // big numbers in words: 8.6 billion, 1.18 sextillion
   function words(x) {
     var n = ['', 'thousand', 'million', 'billion', 'trillion', 'quadrillion', 'quintillion', 'sextillion', 'septillion'], i = 0;
     x = Number(x);
     if (!(x > 0)) return '0';
     while (x >= 1000 && i < n.length - 1) { x /= 1000; i++; }
-    return (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10) + (n[i] ? ' ' + n[i] : '');
+    var r = x >= 100 ? Math.round(x) : Math.round(x * 10) / 10;
+    // rounded up to a thousand: the next word ("1 million", never "1000 thousand")
+    if (r >= 1000 && i < n.length - 1) { r = 1; i++; }
+    return r + (n[i] ? ' ' + n[i] : '');
   }
-  // a log <pre>: one line per thing worth reading, the time in front, the oldest lines go after 300.
-  // log.busy(text) adds a live last line: a spinning snake (⣾⣽⣻…), the text and the seconds so far, so a wait is
-  // never a silent one; it returns { set(text), done(final) }: set changes the text, done removes the line (and
-  // logs `final` if given). log.clear() empties it all.
+  // A GPU search runs on this page: nothing animates (CSS animations paused, the log's spinner turns once a second).
+  // A page that keeps drawing holds WebGPU back behind the compositor (on Linux, in an occluded window, ~30x slower).
+  function quiet(on) { document.documentElement.classList.toggle('bb-gpu-busy', !!on); }
+  function isQuiet() { return document.documentElement.classList.contains('bb-gpu-busy'); }
+  // a log <pre>, at most 300 lines. log.busy(text) adds a live last line (spinner, text, seconds) and returns
+  // { set(text), done(final) }; log.clear()
   var SNAKE = '⣾⣽⣻⢿⡿⣟⣯⣷';
   function logTo(el) {
     var lines = [], live = null, timer = null, span = null;
-    function esc(t) { return String(t).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
-    function stamp() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+    var esc = window.BB.esc;
+    function stamp() { var d = new Date(), two = window.BB.two; return two(d.getHours()) + ':' + two(d.getMinutes()); }
     function liveText() {
       var sec = Math.floor((Date.now() - live.t0) / 1000);
       return live.stamp + '  ' + SNAKE[live.i % SNAKE.length] + ' ' + live.text + (sec >= 2 ? ' (' + sec + ' s)' : '');
     }
-    // the whole log written anew: when a line is added or the live line comes or goes
     function render() {
       var stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
-      // a star (a find) in the accent colour
       var html = lines.map(function (l) { return esc(l).replace(/★/g, '<span class="star">★</span>'); }).join('\n');
       if (live) html += (html ? '\n' : '') + '<span class="busy">' + esc(liveText()) + '</span>';
       el.innerHTML = html;
       span = live ? el.lastChild : null;
       if (stick) el.scrollTop = el.scrollHeight;
     }
-    // the spinner's frames (8 a second) and a new text for the live line change that line alone: the log above it
-    // (up to 300 lines) is not parsed and laid out again each time
+    // spinner frames touch the live line alone: the 300 lines above are not laid out again 8 times a second
     function renderLive() {
       if (!live || !span || span.parentNode !== el) { render(); return; }
       var stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
@@ -64,7 +68,8 @@
     log.busy = function (text) {
       var me = { text: text, t0: Date.now(), i: 0, stamp: stamp() };
       live = me;
-      if (!timer) timer = setInterval(function () { if (live) { live.i++; renderLive(); } }, 120);
+      // (once a second while a GPU search runs: quiet())
+      if (!timer) timer = setInterval(function () { if (live) { live.i++; if (!isQuiet() || live.i % 8 === 0) renderLive(); } }, 120);
       render();
       return {
         set: function (t) { me.text = t; },
@@ -74,14 +79,12 @@
         },
       };
     };
-    // the log moves to another element (the /pool page shown again): everything so far is drawn there
     log.attach = function (el2) { el = el2; render(); };
     log.idle = function () { live = null; clearInterval(timer); timer = null; render(); };
     log.clear = function () { lines = []; live = null; clearInterval(timer); timer = null; render(); };
     return log;
   }
-  // the GPU engine started quietly: its steps (compile, every self-test) show only when it fails; a live line
-  // meanwhile, and a limit (gpu() gives up after GPU_WAIT)
+  // the GPU engine started quietly: its steps show only when it fails
   async function gpuQuiet(log) {
     var steps = [], ts = performance.now(), e;
     var b = log.busy ? log.busy('Starting the graphics card') : null;
@@ -89,7 +92,12 @@
     try { e = await gpu(function (m) { steps.push(m); }); }
     catch (err) { if (b) b.done(); steps.forEach(function (m) { log('  ' + m); }); throw err; }
     var sec = (performance.now() - ts) / 1000;
-    var ok = '✓ ' + gpuName(e) + ' is ready: the self-test found every planted key' + (sec > 1 ? ' (' + sec.toFixed(1) + ' s)' : '') + '.';
+    // words that name no card ("ANGLE", "Mozilla") are not shown
+    var nm = gpuName(e), std = window.BBGpuName ? BBGpuName.of(nm, navigator.userAgent) : null;
+    if (window.BBGpuName) nm = std ? std.name : 'The graphics card';
+    // a start-up self-test that failed is shown even so
+    steps.filter(function (m) { return /✗/.test(m); }).forEach(function (m) { log(m.trim()); });
+    var ok = '✓ ' + nm + ' is ready: the self-test found every planted key' + (sec > 1 ? ' (' + sec.toFixed(1) + ' s)' : '') + '.';
     if (b) b.done(ok); else log(ok);
     return e;
   }
@@ -105,66 +113,86 @@
     return (y >= 1e6 ? sci(y) : int(y)) + ' years';
   }
   function hex(b) { return '0x' + b.toString(16); }
+  // 1st, 2nd, 3rd, 4th, 11th, 21st
+  function nth(n) { var t = n % 100, d = n % 10; return n + (t >= 11 && t <= 13 ? 'th' : d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'); }
 
   // ---------- visibility: work only while the tab is visible ----------
-  // "Keep searching in the background" (off by default, remembered in this browser): when on, a hidden tab
-  // does not pause the work
+  // "Keep searching in the background" (off by default): a hidden tab then does not pause the work
+  // (without storage: in memory for the page's life)
+  var bgMem = false;
   function background(on) {
-    if (on === undefined) { try { return localStorage.getItem('bb-bg') === '1'; } catch (_) { return false; } }
-    try { localStorage.setItem('bb-bg', on ? '1' : '0'); } catch (_) { /* no storage */ }
+    if (on === undefined) { var v = window.BB.store('bb-bg'); return v === null ? bgMem : v === '1'; }
+    bgMem = !!on;
+    window.BB.store('bb-bg', on ? '1' : '0');
     tell();
     syncBg();
     return on;
   }
   function hidden() { return document.visibilityState === 'hidden' && !background(); }
-  // the jobs that pause and resume with the tab; a finished job's handler answers false and is dropped
+  // a handler returning false is dropped
   var visHandlers = [];
   function tell() { var h = hidden(); visHandlers = visHandlers.filter(function (f) { return f(h) !== false; }); }
   document.addEventListener('visibilitychange', tell);
-  // a checkbox wired to it: <label class="bg-switch"><input type="checkbox" data-bg> ...</label>. One listener on the
-  // document, so a checkbox on a page shown later (nav.js) works too; syncBg sets every one to the stored state
+  // input[data-bg]: one listener on the document, so a checkbox on a page shown later (nav.js) works too
   function syncBg() { document.querySelectorAll('input[data-bg]').forEach(function (cb) { cb.checked = background(); }); }
   document.addEventListener('change', function (e) { if (e.target && e.target.matches && e.target.matches('input[data-bg]')) background(e.target.checked); });
   syncBg();
 
   // ---------- GPU ----------
   var gpuP = null;
-  var GPU_WAIT = 90000;
-  // The engine's shape (keys a step, threads) that suits this card, kept in this browser with the card it was
-  // found for: tune() finds it on the first start (a few seconds, once), /bench measures it again
+  var GPU_WAIT = window.BBGpuWait || 90000; // (tests shorten it)
+  // the shape (K, threads) tune() found, kept with the card it was found for and when (t); /bench measures it again,
+  // and so does the next start a week on (a pick on a busy day is not kept for good)
+  var SHAPE_DAYS = 7;
   function cardId(e) { var i = (e && e.info) || {}; return [i.vendor, i.architecture, i.device, i.description].join('|'); }
   function keptShape(e) {
-    try { var k = JSON.parse(localStorage.getItem('bb-gpu-cfg') || 'null'); return k && k.v === 2 && k.gpu === cardId(e) && e.fits(k.K, k.threads) ? k : null; } catch (_) { return null; }
+    try { var k = JSON.parse(window.BB.store('bb-gpu-cfg') || 'null'), age = Date.now() - (Number(k && k.t) || 0); return k && k.v === 3 && k.gpu === cardId(e) && age >= 0 && age < SHAPE_DAYS * 86400000 && e.fits(k.K, k.threads) ? k : null; } catch (_) { return null; }
   }
-  function keepShape(e, s) { try { localStorage.setItem('bb-gpu-cfg', JSON.stringify({ v: 2, K: s.K, threads: s.threads, gpu: cardId(e) })); } catch (_) { /* no storage */ } }
+  function keepShape(e, s) { window.BB.store('bb-gpu-cfg', JSON.stringify({ v: 3, K: s.K, threads: s.threads, gpu: cardId(e), t: Date.now() })); }
   function gpu(log, opts) {
     if (!gpuP) {
-      // a start that never ends (a stuck driver, a GPU busy elsewhere) is given up after GPU_WAIT: the next
-      // Start then asks the browser for the graphics card afresh instead of waiting on the stuck one
+      // a start that never ends (stuck driver) is given up after GPU_WAIT, so the next Start asks for the card afresh
       var gaveUp = false;
       var limit = new Promise(function (_, no) { setTimeout(function () { gaveUp = true; no(new Error('The graphics card did not start in ' + GPU_WAIT / 1000 + ' s. Close other tabs or programs that use it (games, video, another search), or reload the page, then press Start again.')); }, GPU_WAIT); });
       gpuP = Promise.race([limit, (async function () {
         log && log('Starting WebGPU and compiling the engine (the first time takes a few seconds, then the browser keeps it)…');
         var e = await window.BBGpu.create(Object.assign({}, opts, { log: log }));
-        // given up already (GPU_WAIT passed): this late engine goes back, its memory with it, instead of lingering
+        // too late: free its memory instead of lingering
         if (gaveUp) { try { e.device.destroy(); } catch (_) { /* gone */ } throw new Error('started too late'); }
-        // a GPU lost later (a driver reset, the card taken by another program) is forgotten here, so the next Start
-        // asks the browser for the card afresh instead of getting the dead engine until the page is reloaded
+        // a GPU lost later (driver reset) is forgotten, so the next Start does not get the dead engine
         e.device.lost.then(function () { if (gpuP === mine) gpuP = null; });
         log && log('Compiled in ' + (e.compileMs / 1000).toFixed(1) + ' s.');
+        // given up meanwhile (a tune or a self-test that took too long): the engine freed, not left running for nobody
+        function late() { if (gaveUp) { try { e.device.destroy(); } catch (_) { /* gone */ } throw new Error('started too late'); } }
         if (!opts) {
           var k = keptShape(e);
-          // nothing kept for this card (or no memory for it now): measured now. Not in a hidden tab, whose slow
-          // timers would measure a slow card: it runs on the engine's small default shape until a visible start
+          // not tuned in a hidden tab: its slow timers would measure a slow card (the default shape runs instead)
           if (k && (await e.tryShape(k.K, k.threads))) { /* the kept shape */ }
           else if (document.visibilityState !== 'hidden') {
             log && log('Fitting the engine to this graphics card (once)…');
             k = await e.tune({ seconds: 0.3, warm: 0.6 });
             keepShape(e, k);
           }
+          late();
         }
-        log && log((2 * e.K + 1) + ' keys a step, ' + e.threads + ' threads. Self-test against the reference:');
-        await e.selftest(function (m) { log && log('  ✓ ' + m); });
+        // The self-test: keys in random places, every thread working (a new card, or one back after its driver
+        // reset). A failure is a hard fault like the search's: counted, the test again; at the limit of faults the
+        // error says so (paused), and the pool page starts again by itself later.
+        for (;;) {
+          log && log((2 * e.K + 1) + ' keys a step, ' + e.threads + ' threads. Self-test against the reference:');
+          try { await e.selftest(function (m) { log && log('  ✓ ' + m); }); late(); break; } catch (err) {
+            if (gaveUp) throw err;
+            if (e.lostReason && e.lostReason()) throw err;
+            var why = String(err && err.message || err).replace(/^self-test: /, '');
+            log && log('  ✗ ' + why);
+            if (card.fault()) {
+              try { e.device.destroy(); } catch (_) { /* gone */ }
+              var pe = new Error('The graphics card failed its self-test (' + why + '), its ' + nth(card.get().length) + ' fault in 30 minutes');
+              pe.paused = true; throw pe;
+            }
+          }
+        }
+        card.suspect = false;
         return e;
       })()]);
       var mine = gpuP;
@@ -172,8 +200,55 @@
     }
     return gpuP;
   }
-  // WebGPU tells only the vendor and the generation ("nvidia — ampere"); WebGL in Chrome and Edge still tells the
-  // model ("ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x...) Direct3D11 ...)"). Shown here, kept nowhere.
+  // The card's hard faults (its checks failed for good, a report failed, a self-test failed, the device was lost):
+  // their times over the last 30 minutes, every tab's, in localStorage (else in memory) so a reload does not forget
+  // them. Only same-origin pages can write there; what does not parse as written here is ignored.
+  var HEALTH = 'bb-gpu-health', HEALTH_MS = 30 * 60000, healthMem = [], pauseMem = 0;
+  var card = {
+    LIMIT: 3,
+    // a fault since this page's engine last passed a full self-test: it is tested before it searches again
+    suspect: false,
+    get: function () {
+      var h = null, now = Date.now();
+      try { h = JSON.parse(window.BB.store(HEALTH) || 'null'); } catch (_) { h = null; }
+      return (h && Array.isArray(h.fails) ? h.fails : healthMem).filter(function (t) { return typeof t === 'number' && now - t < HEALTH_MS && t <= now + 60000; }).slice(-10);
+    },
+    // a hard fault, counted: true at the LIMIT-th in 30 minutes (the search pauses)
+    fault: function () {
+      var f = card.get();
+      f.push(Date.now()); healthMem = f; faults.faults++; card.suspect = true;
+      window.BB.store(HEALTH, JSON.stringify({ fails: f })); // else in memory
+      return f.length >= card.LIMIT;
+    },
+    // this tab's search, paused by the faults until `until` (sessionStorage: a reload of the tab keeps it);
+    // paused(): that time, or 0
+    pause: function (until) { pauseMem = until; try { sessionStorage.setItem('bb-gpu-pause', String(until)); } catch (_) { /* in memory */ } },
+    unpause: function () { pauseMem = 0; try { sessionStorage.removeItem('bb-gpu-pause'); } catch (_) { /* in memory */ } },
+    paused: function () {
+      var u = pauseMem;
+      try { u = Number(sessionStorage.getItem('bb-gpu-pause')) || u; } catch (_) { /* in memory */ }
+      return u > 0 ? Math.min(u, Date.now() + 3600000) : 0;
+    },
+    // A relapse (logged and counted, nothing more): gpu-wrong again within 30 minutes of a self-test that replayed
+    // the keys the card got wrong and passed. The replay walks them in a one-step dispatch: a fault that depends on
+    // the dispatch's shape passes it, and the card searches and fails again. replayed(): such a test passed;
+    // wrong(): a gpu-wrong, the minutes since that test if it is a relapse (counted), else -1
+    replayAt: 0,
+    replayed: function () { card.replayAt = Date.now(); },
+    wrong: function () {
+      var t = card.replayAt, now = Date.now();
+      card.replayAt = 0;
+      if (!t || now - t >= HEALTH_MS || now < t) return -1;
+      faults.relapses++;
+      return Math.round((now - t) / 60000);
+    },
+  };
+  // the engine's troubles since the last credited report, sent with it for the pool's statistics (api/pool.js
+  // fault_stats): failed checks, repair passes, hard faults, pauses, relapses. Counted here, taken by a report
+  var faults = { checks: 0, repairs: 0, faults: 0, pauses: 0, relapses: 0 };
+  function takeFaults() { var s = faults; faults = { checks: 0, repairs: 0, faults: 0, pauses: 0, relapses: 0 }; return s; }
+  function countFault(k) { if (faults[k] !== undefined) faults[k]++; }
+  // WebGPU tells only vendor and generation; WebGL in Chrome and Edge still tells the model. Shown, kept nowhere.
   var glName;
   function webglModel() {
     if (glName !== undefined) return glName;
@@ -195,8 +270,7 @@
     return model ? model + (gen ? ' (' + gen + ')' : '') : gen || 'GPU';
   }
   function hasGpu() { return !!(navigator.gpu); }
-  // why there is no WebGPU here, in words a visitor can act on: browsers give WebGPU only to secure pages
-  // (https, or localhost), Safari from version 26, Firefox from 141 on Windows only
+  // why there is no WebGPU here, in words a visitor can act on
   function noGpuWhy() {
     if (navigator.gpu) return '';
     if (!window.isSecureContext) return 'Browsers allow WebGPU only on a secure page (https), and this one was opened over plain http. Open it at its https address.';
@@ -207,7 +281,7 @@
     return 'This browser has no WebGPU. Chrome or Edge 113 or newer, or Safari 26, has it.';
   }
 
-  // ---------- CPU: a worker per core, each with its own slice ----------
+  // ---------- CPU: a worker per thread, each with its own slice ----------
   function threads() { return Math.max(1, Math.min(16, (navigator.hardwareConcurrency || 4) - 1)); }
   function worker() { return new Worker('/engine/cpu-worker.js'); }
 
@@ -256,7 +330,7 @@
     return handle;
   }
 
-  // one worker running one job (the Learn page's races)
+  // one worker running one job (/learn's races)
   function cpuJob(msg, onProgress) {
     var w = worker(), resolve, finished = false, t0 = performance.now(), pausedAt = 0;
     var handle = { done: new Promise(function (r) { resolve = r; }) };
@@ -265,7 +339,7 @@
     handle.seconds = function () { return (performance.now() - t0) / 1000; };
     w.onmessage = function (e) {
       if (e.data.type === 'progress') { if (onProgress) onProgress(e.data, (performance.now() - t0) / 1000); }
-      else finish(e.data.key ? BigInt('0x' + e.data.key) : null);
+      else if (e.data.type === 'done') finish(e.data.key ? BigInt('0x' + e.data.key) : null);
     };
     w.onerror = function (err) { console.error(err); finish(null); };
     visHandlers.push(function (h) {
@@ -277,7 +351,46 @@
     return handle;
   }
 
-  function get(path) { return fetch(path, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
+  // The server's clock minus this device's (ms), from the Date header of its answers to a POST (never cached): the
+  // pool's deadlines are the server's (a lease's `expires`), and a device's clock may be hours off. 0 while within 30 s.
+  // Taken only from an answer known to be the API's own (noteDate(a) by its caller, pool.js api(), once it has checked
+  // the answer): a captive portal's or a proxy's page with a wrong Date would have the pool's deadlines look past
+  function noteDate(a) {
+    var d = Date.parse((a && a._date) || '');
+    if (isFinite(d)) { var k = d - Date.now(); skew = Math.abs(k) > 30000 ? k : 0; }
+  }
+  var skew = 0;
+  // the server's time now, ms
+  function serverNow() { return Date.now() + skew; }
+  // head.js's: an Error with .status on a refusal
+  function get(path) { return window.BBLive.get(path); }
+  // A refusal that asking again cannot change carries .refused: the API's own JSON answer ({ error }) with a 4xx other
+  // than 408, 429 or 403. Any answer that is not the API's JSON (a proxy's or a portal's page, also a 404, 409 or 410:
+  // a wrong route or maintenance in front of it says nothing of the lease), a 429 or 403 from a proxy or CDN in front
+  // (nginx's rate zone, Cloudflare), a 5xx, no network or no answer in `ms` (30 s) may pass later: no .refused
+  // (.status where there is one), so a finished piece's report is sent again, not thrown away
+  function post(path, body, ms) {
+    var ctl = window.AbortController ? new AbortController() : null, wait = ms || window.BBPostMs || 30000;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, wait) : 0;
+    return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined })
+      .then(function (r) {
+        // (its Date, for noteDate once the caller knows the answer is the API's own)
+        var date = r.headers ? r.headers.get('date') : null;
+        return r.text().catch(function () { return ''; }).then(function (t) {
+          var j = null;
+          try { j = JSON.parse(t); } catch (_) { j = null; }
+          if (r.ok) { var out = j && typeof j === 'object' ? j : {}; try { Object.defineProperty(out, '_date', { value: date, enumerable: false }); } catch (_) { /* frozen */ } return out; }
+          var api = !!(j && typeof j === 'object' && typeof j.error === 'string'), st = r.status;
+          var err = new Error(api ? j.error : 'the server answered ' + st);
+          err.status = st;
+          err.refused = api && st >= 400 && st < 500 && st !== 408 && st !== 429 && st !== 403;
+          throw err;
+        });
+      }, function (e) {
+        throw e && e.name === 'AbortError' ? new Error('no answer in ' + Math.round(wait / 1000) + ' s') : e;
+      })
+      .finally(function () { clearTimeout(timer); });
+  }
 
-  window.BBP = { S: S, sup: sup, int: int, sci: sci, rate: rate, words: words, dur: dur, hex: hex, hidden: hidden, background: background, gpu: gpu, gpuQuiet: gpuQuiet, keepShape: keepShape, syncBg: syncBg, logTo: logTo, gpuName: gpuName, hasGpu: hasGpu, noGpuWhy: noGpuWhy, threads: threads, cpuSearch: cpuSearch, cpuJob: cpuJob, get: get };
+  window.BBP = { S: S, card: card, takeFaults: takeFaults, countFault: countFault, quiet: quiet, sup: sup, int: int, sci: sci, rate: rate, words: words, dur: dur, hex: hex, hidden: hidden, background: background, gpuQuiet: gpuQuiet, keepShape: keepShape, syncBg: syncBg, logTo: logTo, gpuName: gpuName, hasGpu: hasGpu, noGpuWhy: noGpuWhy, threads: threads, cpuSearch: cpuSearch, cpuJob: cpuJob, get: get, post: post, serverNow: serverNow, noteDate: noteDate };
 })();

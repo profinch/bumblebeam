@@ -1,45 +1,49 @@
-/* /pool: the shared search. Lease a piece from /api/pool, search it on the GPU with the puzzle's target and the
-   piece's check keys, report the check keys, repeat. A hit on the puzzle's own target stops everything and hands
-   the key to found.js, which commits to it, sends the split through MARA Slipstream and only then tells the
-   pool. A payout address is required: it is in the commitment and the transactions from the first second.
-
-   Two parts. The search lives in this page for as long as the tab does: while it runs, nav.js moves between the
-   site's pages without leaving this one, so the work goes on. A searcher's page (/pool/<address>, searcher.html)
-   is attached each time it is shown: run again, this script only re-attaches. On your own page (the address this
-   browser searches under) it shows your numbers, the search and your invite; on someone else's, their numbers
-   only. The pool's own page (/pool) is pooldash.js. */
+/* The searcher page /pool/<address> (searcher.html): lease a piece, search it on the GPU with the puzzle's target
+   and the piece's check keys, report, repeat; a hit goes to keep.js at once. The search outlives the page: nav.js
+   swaps pages without unloading this script, and a rerun only re-attaches. /pool itself is pooldash.js. */
 (function () {
   'use strict';
   if (window.BBPool) { window.BBPool.attach(); return; }
   var P = window.BBP, S = P.S, T = window.BBTx;
-  // an element of the /pool page, or a stand-in while another page is shown (writes go nowhere)
+  // a stand-in while another page is shown: writes go nowhere
   var NONE = document.createElement('div');
   function $(id) { return document.getElementById(id) || NONE; }
   function onPool() { return !!document.getElementById('j-start'); }
-  var esc = window.BB.esc; // ui/components/bb.js
-  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) { /* no storage */ } return null; }
+  var esc = window.BB.esc;
+  var store = window.BB.store;
   var short = window.BB.short;
   var log = P.logTo($('r-log'));
-  // a refusal by the server carries .refused (asking again changes nothing); a network failure or a 5xx does not
-  function post(path, body) {
-    return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-      .then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (j) {
-          if (r.ok) return j;
-          var err = new Error(j.error || r.status); err.refused = r.status < 500; throw err;
-        });
-      });
+  // a final refusal carries .refused (the API's own; see common.js); a proxy's 429 or 403, a 5xx or no network do not
+  var post = P.post;
+  // a 200 that is not the API's own answer (a captive portal's, a proxy's page: P.post gives {} for one not JSON) says
+  // nothing: thrown as no answer (no .refused), so it is asked again. valid(a): the API's own answer (default: ok true)
+  function isLease(a) { return typeof a.lease === 'string' && typeof a.from === 'string'; }
+  function api(p, valid) {
+    return p.then(function (a) {
+      if (!a || !(valid ? valid(a) : a.ok === true)) throw new Error('the answer was not our server\'s');
+      // the API's own: its clock is the server's
+      P.noteDate(a);
+      return a;
+    });
   }
+  // the server's time, s (deadlines are the server's: this device's clock may be off)
+  function nowS() { return P.serverNow() / 1000; }
+  // fire and forget, or a beacon as the tab closes
+  function notify(path, body, beacon) {
+    if (!beacon) post(path, body).catch(function () {});
+    else if (navigator.sendBeacon) navigator.sendBeacon(path, new Blob([JSON.stringify(body)], { type: 'application/json' }));
+  }
+  function release(id, beacon) { notify('/api/pool/release', { lease: id }, beacon); }
+  function idle(id, beacon) { notify('/api/pool/ping', { lease: id, idle: true }, beacon); }
 
-  // ---------- whose page ----------
   var stats = null;
-  // pageAddr: the address in the path; mode: own or other, as head.js set it on <html data-pool>
+  // pageAddr: the address in the path; mode: 'own' | 'other', from head.js
   var pageAddr = null, mode = null;
-  // the address searched under: on your own page its address, on someone else's none (and so no search)
+  // no search on someone else's page
   function addr() { return mode === 'own' ? pageAddr : null; }
 
-  // ---------- invite: link + QR ----------
-  var invBlob = null; // the QR code as a png file, for Share
+  // ---------- invite ----------
+  var invBlob = null;
   function inviteLink(a) { return location.origin + '/pool?ref=' + encodeURIComponent(a); }
   function invite() {
     var a = addr();
@@ -50,13 +54,12 @@
     if (!window.BB || !BB.qr || !onPool()) return;
     qrLib().then(function () {
       if (inviteLink(addr() || '') !== link || !onPool()) return; // another page meanwhile
-      // ui's QR code (ui/components/qr.js, the wallet's Receive card): the chain's colours, our logo in the middle
       BB.qr($('inv-qr'), link, BB.qrSizes.s);
-      // the png made now, so Share has its file at the tap (a phone allows sharing only straight from the tap)
+      // the png made now: a phone allows sharing a file only synchronously from the tap
       BB.qrBlob(link, $('inv-qr')).then(function (b) { if (inviteLink(addr() || '') === link) invBlob = new File([b], 'bumblebeam-puzzle-invite.png', { type: 'image/png' }); }).catch(function () { /* Share sends the words */ });
     }, function () { $('inv-qr').textContent = 'QR code unavailable'; });
   }
-  // the QR library (48 KB) is loaded only where an invite is shown, your own page, with the page's own version
+  // the QR library (48 KB) loads only where an invite is shown
   var qrP = null;
   function qrLib() {
     if (window.QRCodeStyling) return Promise.resolve();
@@ -69,24 +72,17 @@
     return qrP;
   }
 
-  // ---------- the searcher's numbers: the tiles at the top and the badges ----------
+  // ---------- the searcher's numbers ----------
   var BADGES = [
     ['keys', 1e9, 'a billion keys'], ['keys', 1e10, '10 billion'], ['keys', 1e11, '100 billion'], ['keys', 1e12, 'a trillion keys'],
     ['chunks', 1, 'first piece'], ['chunks', 10, '10 pieces'], ['chunks', 100, '100 pieces'], ['chunks', 1000, '1,000 pieces'],
     ['refs', 1, 'first invite'], ['refs', 10, '10 invited'], ['refs', 100, '100 invited'],
   ];
-  // a tile's value: the first one fades in over the honeycomb loader (ui's .bb-wait, .bb-fade), later ones just change
-  function put(id, text) {
-    var el = $(id), first = !!el.querySelector('.bb-wait');
-    if (el.textContent !== text || first) el.textContent = text;
-    if (first) { el.classList.remove('bb-fade'); void el.offsetWidth; el.classList.add('bb-fade'); }
-  }
-  // a date in the viewer's own time (kept in UTC): 20.11.2026
-  function day(t) { var d = new Date(t * 1000), two = function (n) { return (n < 10 ? '0' : '') + n; }; return two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear(); }
-  function ago(t) {
-    var x = Math.max(0, Date.now() / 1000 - t);
-    return x < 60 ? 'just now' : x < 3600 ? Math.floor(x / 60) + ' min ago' : x < 86400 ? Math.floor(x / 3600) + ' h ago' : Math.floor(x / 86400) + ' d ago';
-  }
+  // the first value fades in over the loader (head.js)
+  function put(id, text) { window.BB.put($(id), text); }
+  // local time: 20.11.2026
+  function day(t) { return window.BB.day(t * 1000); }
+  var ago = window.BB.ago;
   function me() {
     if (!onPool() || !pageAddr) return;
     var a = pageAddr;
@@ -96,54 +92,110 @@
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
       put('m-pieces', P.int(m.chunks)); $('m-pieces-s').textContent = m.last && m.chunks ? 'last on ' + day(m.last) : '\u00a0';
       put('m-refs', P.int(m.refs)); $('m-refs-s').textContent = m.refs ? P.sci(m.ref_keys) + ' keys by them' : 'nobody yet';
-      // the referrals: who came through this address's link, with their numbers
       var R = m.referrals || [];
       $('ref-meta').textContent = R.length ? R.length + ' invited | ' + P.sci(m.ref_keys) + ' keys by them' : 'your link carries your address';
       $('ref-rows').innerHTML = R.length ? R.map(function (r) {
         return '<tr><td><a class="mono" href="/pool/' + encodeURIComponent(r.addr) + '" title="' + esc(r.addr) + '">' + esc(short(r.addr)) + '</a></td><td class="num">' + (r.chunks ? P.sci(r.keys) : '<span class="dim">no piece yet</span>') + '</td><td class="num">' + P.int(r.chunks) + '</td><td class="dim">' + day(r.first) + '</td><td class="dim">' + ago(r.last) + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nobody yet: share your link or the QR code.</td></tr>';
-      // only on your own page does the search panel say who invited you, as the server has it
       $('j-ref').textContent = mode === 'own' && m.ref ? 'invited by ' + m.ref : '';
       $('me-badges').innerHTML = BADGES.map(function (b) { var ok = (m[b[0]] || 0) >= b[1]; return '<span class="badge ' + (ok ? 'ok' : 'dimmed') + '">' + esc(b[2]) + '</span>'; }).join('');
-    }).catch(function () { if (a === pageAddr && window.BBNoData) window.BBNoData($('me-tiles')); }); // the API is down: dashes, not loaders
+    }).catch(function (err) {
+      if (a !== pageAddr) return;
+      // too many requests (nginx's zone for a network's reads: a farm's tabs): the numbers shown stay, asked again
+      // soon; else the API is down: dashes, not loaders
+      if (busy(err)) later('me', me); else if (window.BBNoData) window.BBNoData($('me-tiles'));
+    });
   }
-  // the pool's numbers the search needs: the prize's split for the log, the pool's address for a claim
-  function refresh() { P.get('/api/pool').then(function (s) { stats = s; }).catch(function () { /* later */ }); }
+  // the prize split and puzzle number for the log
+  function refresh() { P.get('/api/pool').then(function (s) { stats = s; paint(); }).catch(function (err) { if (busy(err)) later('pool', refresh); /* else later */ }); }
+  // a read answered 429 (P.get's .status): asked again in 10-15 s, once per kind
+  function busy(err) { return !!err && err.status === 429; }
+  var again = {};
+  function later(k, f) { if (again[k]) return; again[k] = setTimeout(function () { again[k] = 0; f(); }, 10000 + Math.floor(Math.random() * 5000)); }
+  // after each credited piece: the searcher's numbers and the pool's, at most once in READ_GAP: a farm's tabs are
+  // each credited a piece every few seconds, and two reads for each would fill nginx's zone for a network's reads
+  var READ_GAP = 5000, readAt = 0, readT = 0;
+  function reread() {
+    if (readT) return;
+    readT = setTimeout(function () { readT = 0; readAt = Date.now(); me(); refresh(); }, Math.max(0, readAt + READ_GAP - Date.now()));
+  }
 
-  // ---------- the run's view: kept here, painted onto /pool whenever it is shown ----------
+  // ---------- the run's view: kept here, painted whenever the page is shown ----------
   var view = { gpu: '', piece: '', range: 'press Start', rate: '', done: '0 pieces', keys: '\u00a0', bar: 0 };
   var WAIT = '<span class="bb-wait"><i></i><i></i><i></i></span>';
-  // a run value: text, or while the search starts (running, nothing yet) the honeycomb loader, else a blank
+  // text, the loader while starting, else blank
   function val(id, text) {
     var el = $(id), want = text ? 'text' : running ? 'wait' : 'blank', had = el.dataset.v || '';
     if (text) {
       if (el.textContent !== text) el.textContent = text;
-      if (had !== 'text') { el.classList.remove('bb-fade'); void el.offsetWidth; el.classList.add('bb-fade'); } // the first value fades in
+      if (had !== 'text') { el.classList.remove('bb-fade'); void el.offsetWidth; el.classList.add('bb-fade'); }
     } else if (had !== want) el.innerHTML = want === 'wait' ? WAIT : '&nbsp;';
     el.dataset.v = want;
   }
+  // Why Start cannot start a search now, in words ('' when it can): the payout address, WebGPU, a find that holds it,
+  // the card paused after faults. The page's own address while storage keeps nothing is in memory (head.js BB.addr)
+  function startWhy() {
+    if (!addr()) return window.BB.noStorage() ? 'This browser keeps nothing for this site (a private window, or storage turned off), so it does not know this address is yours: enter it on the Pool page and press Start there (it is kept while this tab is open).' : 'Searching needs your payout address: add it on the Pool page.';
+    if (!P.hasGpu()) return P.noGpuWhy();
+    var f = findBlocks();
+    if (f) return 'A key was found in this browser (puzzle #' + f + '): its card is below. Start works again once its claim is in a block and the pool has moved on to the next puzzle.';
+    if (tooSlow) return slowWhy();
+    var until = pausedNow();
+    if (until) return 'The graphics card computed wrong results ' + CARD.get().length + ' times in the last 30 minutes, so the search is paused: it starts again by itself ' + (until > Date.now() ? 'at ' + hhmm(until / 1000) : 'soon') + ', with a full test of the card first.' + (testingNow ? ' Testing the card now…' : ' Or test the card now:');
+    return '';
+  }
+  // A card too slow to finish a piece while the pool holds it (pings extend a lease to 4 x its minutes, 6 hours): such
+  // a search never ends, so it stops and Start says why (until a reload). Judged by three minutes of searching in a
+  // row, each at under 80% of the speed a piece needs in that time: a slow minute alone (the computer asleep, another
+  // program on the card for a while) is not enough, nor a speed near the line; minutes in a hidden tab do not count.
+  // tooSlow: { rate, keys }
+  var tooSlow = null;
+  function holdS() { return 4 * ((stats && stats.lease_minutes) || 90) * 60; }
+  function slowWhy() { return 'This graphics card searches about ' + P.rate(tooSlow.rate).trim() + ': a piece of the pool (' + P.words(tooSlow.keys) + ' keys) would take it ' + P.dur(tooSlow.keys / tooSlow.rate) + ', longer than the ' + P.dur(holdS()) + ' the pool holds a piece for, so it would never be finished. A faster device can search; if another program was using the graphics card (a game, video), close it and reload this page to try again.'; }
+  // the card's pause, while it lasts (once over, Start runs the test the automatic try would)
+  function pausedNow() { var u = CARD.paused(); return u > Date.now() ? u : 0; }
+  // A find kept here holds Start (its puzzle's number) until the pool has moved past its puzzle (its claim in a block:
+  // /api/pool's target is another one) or its key is published. One our server refused for good holds nothing: its
+  // card stays, with the reason. 0: Start is free
+  function findBlocks() {
+    if (!winData) return 0;
+    var r = window.BBKeep.get('pool'), pz = (r && r.puzzle) || (winData.L && winData.L.puzzle) || 0;
+    // (no record: the key is still in this page, being sealed)
+    if (r && (r.refused || r.done)) return 0;
+    if (stats && stats.puzzle && pz && stats.puzzle !== pz) return 0;
+    return pz || -1;
+  }
+  // writes only on change: paint() runs on every engine report
+  function prop(id, k, v) { var el = $(id); if (el[k] !== v) el[k] = v; }
   function paint() {
-    // only on the searcher's page: another page (/play) has elements of the same names, its own
+    // "a GPU search runs" (nothing animates, the home page's lucky key draws nothing) on every page of the site, set
+    // and cleared here whatever page is shown: a search that ended on another page left it on
+    P.quiet(running);
+    // other pages (/play) use the same element ids for their own things
     if (!onPool()) { cta(); return; }
-    var busy = running || !!winData;
-    // no WebGPU: Start is off and its tip says why (the pool searches on the graphics card only); not your own
-    // page: off too (its panel is not shown)
-    $('j-start').disabled = busy || !P.hasGpu() || !addr(); $('j-start').title = !addr() ? 'Searching needs your payout address: add it on the Pool page.' : P.hasGpu() ? '' : P.noGpuWhy();
-    $('j-stop').disabled = !running;
-    $('r-gpu').textContent = view.gpu || '\u00a0';
-    val('r-piece', view.piece); $('r-range').textContent = view.range;
+    var why = running ? '' : startWhy();
+    prop('j-start', 'disabled', running || !!why); prop('j-start', 'title', why);
+    // the reason under the buttons too (a disabled button shows no tooltip on a phone); while paused, the test
+    prop('j-why', 'hidden', !why); prop('j-why-t', 'textContent', why);
+    prop('j-test', 'hidden', running || !pausedNow() || !!findBlocks() || !addr() || !P.hasGpu()); prop('j-test', 'disabled', testingNow);
+    prop('j-stop', 'disabled', !running);
+    prop('r-gpu', 'textContent', view.gpu || '\u00a0');
+    val('r-piece', view.piece); prop('r-range', 'textContent', view.range);
     val('r-rate', view.rate);
-    $('r-done').textContent = view.done; $('r-keys').textContent = view.keys;
+    prop('r-done', 'textContent', view.done); prop('r-keys', 'textContent', view.keys);
     barKick();
     $('j-dot').classList.toggle('on', running);
     cta();
   }
   function set(k, v) { view[k] = v; paint(); }
-  // the piece's bar, drawn frame by frame: it glides to each new value instead of stepping from one report of the
-  // engine to the next; a kept piece fills up to where it stopped in a second, easing in and out; a new piece starts from 0 at once
+  // the bar glides between engine reports; a kept piece eases up to where it stopped; a new one starts at 0
   var bar = { shown: 0, from: 0, t0: 0, dur: 0, raf: 0 };
   function barFill(ms) { bar.from = bar.shown; bar.t0 = performance.now(); bar.dur = ms; barKick(); }
-  function barKick() { if (!bar.raf) bar.raf = requestAnimationFrame(barTick); }
+  // while searching (quiet) it jumps to each report instead: no frame drawn between them
+  function barKick() {
+    if (running && !bar.dur && onPool()) { if (bar.raf) { cancelAnimationFrame(bar.raf); bar.raf = 0; } bar.shown = view.bar; $('r-bar').style.width = bar.shown + '%'; return; }
+    if (!bar.raf) bar.raf = requestAnimationFrame(barTick);
+  }
   function barTick() {
     bar.raf = 0;
     if (!onPool()) return;
@@ -154,7 +206,7 @@
     $('r-bar').style.width = bar.shown + '%';
     if (bar.shown !== target || bar.dur) barKick();
   }
-  // the header's Start button says a search runs, on every page (no percent: the piece's bar shows that)
+  // the header's button on every page; ctaPct is for pooldash.js via state()
   var ctaPct = -1;
   function cta() {
     var b = document.querySelector('.top .cta-top');
@@ -163,8 +215,7 @@
     if (b.textContent !== t) b.textContent = t;
   }
 
-  // ---------- the live line of your speed (as on /bench): the speed over the last half second, a point a second,
-  // the last ten minutes on one axis of the session's time, a dotted line where each new piece begins ----------
+  // ---------- the live speed chart: a point a second over the last half second, ten minutes shown ----------
   var live = { pts: [], marks: [], t0: 0 };
   function liveStart() { live = { pts: [], marks: [], t0: performance.now() }; drawLive(); }
   function liveFeed(mark) {
@@ -188,142 +239,363 @@
     if (!onPool() || !window.BBCharts) return;
     var box = $('j-chart');
     if (live.pts.length < 2) { box.innerHTML = BBCharts.frame(running ? 'starting…' : 'press Start to see your speed here', { labelChars: 8 }); box.dataset.on = ''; return; }
-    if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; } // the line comes in softly, once
+    if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; }
     box.innerHTML = BBCharts.line(live.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: clock, peak: true, marks: live.marks, labelChars: 8, title: 'Your speed' });
   }
-  // the card found: its standard name (engine/gpuname.js) on its own line under the form, the browser's words on hover
+  // gpuname.js drops names that name no card ("ANGLE", "Mozilla": browsers that hide the model)
   var gpuSeen = '';
   function seen(name) { if (name) gpuSeen = name; device(); }
   function device() {
     var el = $('j-dev');
     if (!P.hasGpu()) { el.textContent = 'No WebGPU in this browser: the pool searches on the graphics card'; return; }
     var n = gpuSeen && window.BBGpuName && BBGpuName.of(gpuSeen, navigator.userAgent);
-    el.innerHTML = 'Graphics card: <b>' + esc(n ? n.name : gpuSeen || 'looking…') + '</b>' + (n && !n.sure ? ' (not sure)' : '');
-    el.title = gpuSeen ? 'The browser says: ' + gpuSeen : '';
+    el.innerHTML = 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ' (not sure)' : '');
   }
   if (P.hasGpu()) navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then(function (a) { if (!gpuSeen) seen(a ? P.gpuName({ info: a.info || {} }) : 'none found'); }).catch(function () { if (!gpuSeen) seen('none found'); });
 
   // ---------- the loop ----------
-  // runId: each Start gets its own number, so a loop left over from an earlier Start (still awaiting the GPU or
-  // the server) sees it is stale and ends, giving back any piece it holds, instead of running beside the new one
+  // per Start: a loop left over from an earlier Start (still awaiting the GPU or the server) sees it is stale and
+  // ends, giving back its piece, instead of running beside the new one
   var runId = 0;
   var running = false, current = null, lease = null, frac = 0, session = { pieces: 0, keys: 0, t0: 0, started: 0 }, winData = null, engine = null;
-  // the next piece, asked for once the current one is half done, so the GPU goes straight on when it ends (no idle
-  // gap for the report, the lease and the setup, which also lets a laptop GPU drop its clock): { p, L, err }
+  // asked for at half the current piece, so the GPU goes straight on (an idle gap lets a laptop GPU drop its
+  // clock): { p, L, err }
   var next = null;
+  // a piece given back by a Stop before its first progress, held until its search has ended: { h, L }
+  var releaseAfter = null;
   function askNext() {
     var n = { L: null, err: null };
-    n.p = post('/api/pool/lease', { addr: runAddr, ref: store('bb-ref') }).then(function (L) { n.L = L; return n; }, function (e) { n.err = e; return n; });
+    n.p = api(post('/api/pool/lease', leaseBody()), isLease).then(function (L) { n.L = L; return n; }, function (e) { n.err = e; return n; });
     return n;
   }
-  // a next piece not started goes back to the pool (Stop, a find, leaving)
   function dropNext() {
     var n = next; next = null;
-    if (n) n.p.then(function () { if (n.L) post('/api/pool/release', { lease: n.L.lease }).catch(function () {}); });
+    if (n) n.p.then(function () { if (n.L) release(n.L.lease); });
   }
-  // a finished piece is reported while the next one is searched; a network failure is tried again (three times)
-  function report(L, checks, rate, pieceNo, resumed, took) {
-    var tries = 0;
+  // who: this browser's random token (a failed report sends back only the pieces credited under it); without
+  // storage, one for as long as the page lives
+  var whoMem = null;
+  function leaseBody() {
+    var w = store('bb-who');
+    if (!/^[0-9a-f]{32}$/.test(w || '')) { w = whoMem || S.toHex(crypto.getRandomValues(new Uint8Array(16))); store('bb-who', w); }
+    whoMem = w;
+    return { addr: runAddr, ref: store('bb-ref'), slots: window.BBGpu.maxTargets, who: w };
+  }
+  // the last moment the server takes a lease's report (its end + 10 minutes), ms. While this page cannot reach the API
+  // (its last ping or report got no answer of the API's own: no network, a proxy's page, a 5xx: L.unreached), the
+  // server may be holding the lease for an outage in front of it, up to L.hold more (the server's word, in the lease
+  // and every ping's answer: api/pool.js HOLD_MAX less what it held the lease for already): the piece is searched on
+  // and its report sent until then, never dropped before. HOLD_S: for a piece kept before the server said it
+  // (pool.test.js checks it is HOLD_MAX)
+  var HOLD_S = 1800;
+  function reportDeadline(L) { return (L.expires + 600 + (L.unreached ? (typeof L.hold === 'number' ? L.hold : HOLD_S) : 0)) * 1000; }
+  // runs while the next piece is searched. Anything but a final refusal (a proxy's 429, a 5xx, no network) is sent
+  // again, 5 s, 10, 20 .. then every 2 minutes, while the server still takes it (reportDeadline). Kept in
+  // bb-pieces (`report`: what is sent) until the server answers for good, so a tab closed meanwhile sends it on the
+  // next visit (resend). Only what this browser would send anyway: the server checks it as any report.
+  // saved: an entry left by an earlier page (no piece number: not this session's)
+  var sending = {};
+  function report(L, checks, rate, pieceNo, resumed, took, saved) {
+    var tries = 0, stats = saved ? saved.report.stats : P.takeFaults(), gpu = saved ? saved.report.gpu : engine ? P.gpuName(engine) : '';
+    var what = saved ? 'the piece searched before (' + L.from.slice(0, 12) + '…)' : 'piece ' + pieceNo;
+    sending[L.lease] = true;
+    var addr0 = saved ? saved.addr : runAddr || '', end = function () { delete sending[L.lease]; dropKept(L.lease); };
+    // t: the last try, so another tab of this browser leaves it to this one while it is being sent
+    var save = function () { keepOne({ L: L, checks: checks, addr: addr0, report: { rate: rate, stats: stats, gpu: gpu, t: Date.now() } }); };
     (function again() {
-      post('/api/pool/report', { lease: L.lease, keys: checks, rate: rate }).then(function () {
-        session.pieces++; session.keys += L.keys;
-        view.done = session.pieces + (session.pieces === 1 ? ' piece' : ' pieces'); view.keys = P.sci(session.keys) + ' keys'; paint();
-        log('✓ Piece ' + pieceNo + ' done' + (resumed ? '' : ' in ' + P.dur(took)) + ' at ' + P.rate(rate) + ', credited. ' + odds() + '.');
-        me(); refresh();
-      }, function (err) {
-        if (!err.refused && ++tries < 3) { setTimeout(again, 5000 * tries); return; }
-        log('✗ Report of piece ' + pieceNo + ': ' + err.message);
+      save();
+      api(post('/api/pool/report', { lease: L.lease, keys: checks, rate: rate, stats: stats, gpu: gpu })).then(credited, function (err) {
+        var wait = Math.min(120000, 5000 * Math.pow(2, Math.min(5, tries)));
+        // no answer of the API's own: kept up to the server's bound in an outage, in bb-pieces too at once (a tab
+        // closed before the next try sends it on the next visit until then, not only until its end + 10 minutes)
+        if (!err.refused && !L.unreached) { L.unreached = true; save(); }
+        if (!err.refused && P.serverNow() + wait < reportDeadline(L)) {
+          if (!tries++) log('Report of ' + what + ': ' + err.message + '; sent again shortly.');
+          setTimeout(again, wait); return;
+        }
+        // the API's "this lease is done": this report was credited before (its answer lost on the way, or sent from
+        // another tab: credited there, and said there)
+        if (err.refused && err.status === 409 && / is done$/.test(err.message)) { if (saved) end(); else credited(); return; }
+        end();
+        // (another tab's answer: said there)
+        if (saved && err.refused && err.status === 409) return;
+        log('✗ Report of ' + what + ': ' + err.message);
+        if (err.status === 422) cardFault('The pool’s hidden checks found keys missing in ' + what + ' (the pool searches it again, and the last pieces this browser was credited for): this graphics card may skip keys.');
       });
     })();
+    function credited() {
+      end();
+      if (!saved) {
+        session.pieces++; session.keys += L.keys;
+        view.done = session.pieces + (session.pieces === 1 ? ' piece' : ' pieces'); view.keys = P.sci(session.keys) + ' keys'; paint();
+      }
+      log('✓ ' + (saved ? 'The report of ' + what + ' got through: credited.' : 'Piece ' + pieceNo + ' done' + (resumed ? '' : ' in ' + P.dur(took)) + ' at ' + P.rate(rate) + ', credited. ' + odds() + '.'));
+      reread();
+    }
   }
-  // the honest odds of this session: keys checked against the whole range
+  // the reports an earlier page left unanswered, sent while the server still takes them; one another tab tried in the
+  // last RESEND_GAP (its longest pause) is left to it, and looked at again after that
+  var RESEND_GAP = 150000, resendTimer = 0;
+  function resend() {
+    var soon = Infinity;
+    keptList().forEach(function (k) {
+      if (!k.report || sending[k.L.lease]) return;
+      if (P.serverNow() >= reportDeadline(k.L)) { dropKept(k.L.lease); return; }
+      var age = Date.now() - (Number(k.report.t) || 0);
+      if (age >= 0 && age < RESEND_GAP) { soon = Math.min(soon, RESEND_GAP - age); return; }
+      report(k.L, k.checks, k.report.rate, 0, true, 0, k);
+    });
+    clearTimeout(resendTimer);
+    if (soon < Infinity) resendTimer = setTimeout(resend, soon + 1000);
+  }
+  // ---------- a card that computes wrong results: recovered with no click ----------
+  // A hard fault (the engine's checks failed for good, a report failed, the self-test failed, the card was lost) is
+  // counted for 30 minutes, across reloads (P.card). After one, the piece in progress and every piece kept (also by
+  // another tab) are kept to be searched again from their start, and the card is tested in full (every thread, keys
+  // in random places) before it searches again. At the third the search pauses for 10 minutes and then starts again
+  // by itself, in this tab (also after a reload of it), with the full test first; one that comes after a Stop leaves
+  // the search stopped, and the next Start tests the card. (tests: window.BBPauseMs shortens the pause)
+  var CARD = P.card, PAUSE_MS = window.BBPauseMs || 600000;
+  // the wait after the API's "too many pieces given back" (429) before a lease is asked again (tests: window.BBBackMs)
+  var BACK_MS = window.BBBackMs || 900000;
+  // the wait after a 429 "too many requests" (the API's leases a minute, or nginx's zone): RATE_MS plus up to
+  // RATE_JITTER_MS at random
+  var RATE_MS = 10000, RATE_JITTER_MS = 5000;
+  // "Test the card now" while paused: one test at a time (the engine's own serial() too)
+  var testingNow = false;
+  // a fault seen while a piece is searched (a failed report): the search stops, and the loop recovers
+  var faultWhy = null, paused = null;
+  function cardFault(why) {
+    // the kept pieces now (one being searched: when its search has stopped, below)
+    restartKept();
+    if (!running) { CARD.fault(); log('✗ ' + why + ' The card is tested before it searches again.'); return; }
+    faultWhy = why;
+    if (current) { paused = current; current.stop(); }
+  }
+  // the full self-test: null if passed, else why not
+  async function testCard(e) {
+    var b = log.busy('Testing the graphics card with keys in random places, every thread working'), why = null;
+    // the keys it got wrong at a gpu-wrong are asked for again in this test (gpu.js selftest0)
+    var replay = !!(e.failed && e.failed.length);
+    try { await e.selftest(); } catch (err) { if (e.lostReason && e.lostReason()) { b.done(); throw err; } why = 'The graphics card failed the self-test: ' + String(err && err.message || err).replace(/^self-test: /, '') + '.'; }
+    b.done();
+    if (!why) { CARD.suspect = false; if (replay) CARD.replayed(); log('✓ The graphics card passed the self-test: the search goes on.'); }
+    return why;
+  }
+  // after a hard fault: counted, then the card tested in full (a failed test is a fault as any); false once the
+  // search pauses
+  async function recover(e, why) {
+    while (why) {
+      log('✗ ' + why);
+      if (CARD.fault()) { pauseCard(); return false; }
+      why = await testCard(e);
+    }
+    return true;
+  }
+  // a gpu-wrong soon after a passed test of the keys the card got wrong: logged and counted (CARD.wrong)
+  function relapsed(fault) {
+    var m = fault && fault.code === 'gpu-wrong' ? CARD.wrong() : -1;
+    if (m >= 0) log('✗ Wrong again ' + (m ? m + ' min' : 'less than a minute') + ' after the card passed the test of the keys it had got wrong: that test walks them one step at a time, so a fault that comes only in longer runs passes it. Counted for the pool\'s statistics of graphics cards.');
+  }
+  var resumeTimer = 0;
+  function pauseCard() {
+    P.countFault('pauses');
+    CARD.pause(Date.now() + PAUSE_MS);
+    log('✗ The graphics card computed wrong results ' + CARD.get().length + ' times in the last 30 minutes. A card that computes wrong results could skip the key, so the search pauses for 10 minutes and then starts again by itself (with a full test first). Restarting the browser, updating the graphics driver or undoing an overclock may help.');
+    if (running) stop(true);
+    resumeLater();
+  }
+  // a search paused by faults starts again by itself once its pause is over (this tab's own pause: after a reload too)
+  function resumeLater() {
+    var until = CARD.paused();
+    clearTimeout(resumeTimer);
+    if (until) resumeTimer = setTimeout(function () { if (!running && !testingNow && !findBlocks() && onPool() && mode === 'own' && P.hasGpu() && CARD.paused()) go(); }, Math.max(0, until - Date.now()) + 1000);
+    paint();
+  }
+  // "Test the card now": the full self-test at once (every thread, keys in random places, and the keys it got wrong
+  // last, as gpu.js's selftest asks). Passed: the pause is over and the search goes on, as the automatic try's does.
+  // Failed: a fault counted as that try's, the pause kept, its next automatic try told. Nothing searches before a
+  // passed test: start() runs only after one
+  async function testNow() {
+    if (testingNow || running || !pausedNow() || findBlocks() || mode !== 'own' || !addr() || !P.hasGpu()) return;
+    testingNow = true; clearTimeout(resumeTimer); paint();
+    var why = null, counted = false;
+    try {
+      // a new engine (after a reload, or a card lost) is tested in full as it starts (common.js gpu()), and once more here
+      var e = await P.gpuQuiet(log);
+      engine = e;
+      why = await testCard(e);
+    } catch (err) {
+      // its start-up test failed at the limit of faults: counted there (common.js gpu())
+      if (err && err.paused) counted = true;
+      else why = 'The graphics card could not be tested: ' + String(err && err.message || err).replace(/\.$/, '') + '.';
+    }
+    testingNow = false;
+    if (!why && !counted) { log('The search goes on now.'); CARD.unpause(); go(); return; }
+    if (why) { log('✗ ' + why); CARD.fault(); }
+    log('The search stays paused: it starts again by itself at ' + hhmm(Math.max(CARD.paused(), Date.now()) / 1000) + ', with a full test of the card first.');
+    resumeLater();
+  }
   function odds() {
     var range = Math.pow(2, ((stats && stats.puzzle) || 71) - 1);
     return 'Odds this session: 1 in ' + P.words(range / Math.max(1, session.keys));
   }
-  // ---------- a stopped piece is kept: Stop (or closing the tab) keeps the lease and where the search stands, in
-  // this browser, and the next Start continues it, as long as the lease lasts and the address is the same ----------
-  var piece = null; // the piece being searched: { L, pos, pct, checks }
-  // Several tabs of this browser may each keep a piece: a list by lease ('bb-pieces'; 'bb-piece' was one), and a
-  // Start takes one out, so two tabs never continue the same piece
+  // ---------- kept pieces: Stop or closing the tab keeps the lease and position; the next Start under the same
+  // address continues it while the lease lasts ----------
+  var piece = null; // { L, pos, pct, checks }
+  // a list by lease, as several tabs may each keep one; a Start takes its piece out, so two tabs never continue the
+  // same piece. 'bb-piece' is the old single-piece key, migrated here
   function keptList() {
     var list = [];
     try { list = JSON.parse(store('bb-pieces') || '[]'); } catch (_) { list = []; }
     var one = null;
     try { one = JSON.parse(store('bb-piece') || 'null'); } catch (_) { one = null; }
     if (one) { store('bb-piece', null); list.push(one); }
-    return list.filter(function (k) { return k && k.L && k.pos && Array.isArray(k.checks); });
+    return list.filter(function (k) { return k && typeof k === 'object' && k.L && typeof k.L.lease === 'string' && (k.pos || (k.report && typeof k.report === 'object')) && Array.isArray(k.checks); });
   }
   function keptSave(list) { store('bb-pieces', list.length ? JSON.stringify(list) : null); }
   function keepOne(k) { keptSave(keptList().filter(function (x) { return x.L.lease !== k.L.lease; }).concat([k])); }
   function dropKept(lease) { keptSave(keptList().filter(function (x) { return x.L.lease !== lease; })); }
-  function keep() {
+  // a pos at a piece's start
+  function startPos(shape) { return { chunk: '0', done: 0, shape: shape }; }
+  // a piece kept to be searched again from its start (x: { L, addr }): with no check keys, as the run that failed is
+  // not trusted with them (the server takes a report only with all of them); the new run finds them itself
+  function restartEntry(x, shape) { return { L: x.L, pos: startPos(shape), pct: 0, checks: [], addr: x.addr }; }
+  // after a fault of the card: every kept piece not finished (this tab's, another tab's: the same card searched them)
+  // is searched again from its start, as the piece searched when the fault came is
+  function restartKept() { keptSave(keptList().map(function (k) { return k.report ? k : restartEntry(k, k.pos.shape); })); }
+  // lease L is no longer the one searched here
+  function forget(L) { if (piece && piece.L === L) piece = null; if (lease === L) lease = null; }
+  // this tab's id (sessionStorage): kept over a reload of the tab, so a tab that crashed continues its own live piece
+  // at once. Only a reload keeps it: a duplicated tab copies sessionStorage, and must not take the live piece of the
+  // tab it was copied from
+  var TAB = (function () {
+    var id = null, nav = null;
+    try { nav = performance.getEntriesByType('navigation')[0]; } catch (_) { nav = null; }
+    try { id = sessionStorage.getItem('bb-tab'); } catch (_) { id = null; }
+    if (!/^[0-9a-f]{16}$/.test(id || '') || !nav || nav.type !== 'reload') {
+      id = S.toHex(crypto.getRandomValues(new Uint8Array(8)));
+      try { sessionStorage.setItem('bb-tab', id); } catch (_) { /* no storage: this page's own */ }
+    }
+    return id;
+  })();
+  // live: kept while this tab still searches it (KEEP_MS below), so a tab that crashes or is killed loses little
+  function keep(live) {
     if (!piece || !piece.pos) return false;
-    keepOne({ L: piece.L, pos: piece.pos, pct: piece.pct || 0, checks: piece.checks, addr: runAddr || '' });
+    var k = { L: piece.L, pos: piece.pos, pct: piece.pct || 0, checks: piece.checks.slice(), addr: runAddr || '' };
+    if (live) { k.live = Date.now(); k.tab = TAB; }
+    keepOne(k);
     return true;
   }
-  // a kept piece of this address, taken out of the list; ones run out go back to the pool
+  // how often a piece being searched keeps its place in bb-pieces (tests: window.BBKeepMs)
+  var KEEP_MS = window.BBKeepMs || 30000;
+  // takes this address's piece out of the list; ones about to expire go back to the pool
   function kept() {
-    var list = keptList(), mine = null, now = Date.now() / 1000;
+    var list = keptList(), mine = null, now = nowS();
     list = list.filter(function (k) {
-      if (k.L.expires < now + 120) { post('/api/pool/release', { lease: k.L.lease }).catch(function () {}); return false; }
+      // a finished piece whose report waits (resend): never searched again nor given back
+      if (k.report) return true;
+      // one another tab is searching now (it keeps its place every KEEP_MS: below): not taken from under it, nor
+      // given back whatever its deadline kept here says (that tab's pings move it; a piece it finds must stay its
+      // lease). This tab's own (a reload after a crash) is continued at once
+      if (k.live && Date.now() - k.live < 3 * KEEP_MS && k.live <= Date.now() && k.tab !== TAB) return true;
+      if (k.L.expires < now + 120) { release(k.L.lease); return false; }
       if (!mine && k.addr === (runAddr || '')) { mine = k; return false; }
       return true;
     });
     keptSave(list);
     return mine;
   }
-  // the finder's part of the current prize, from the pool's stats: '6 of 7.1 BTC'
+  // Kept pieces of a puzzle the pool has moved past because it is solved (its find's claim in a block, or its coins
+  // taken): dropped, not searched for nothing (the server refuses their pings and reports: 410). Asked only when a
+  // piece of another puzzle than the pool's is kept; a lookup that fails keeps them (a 410 still stops one)
+  async function dropSolved() {
+    var other = keptList().filter(function (k) { return !k.report; });
+    if (!other.length || (stats && other.every(function (k) { return k.L.puzzle === stats.puzzle; }))) return;
+    try {
+      var s = await P.get('/api/pool'), solved = {}, q;
+      stats = s;
+      for (var i = 0; i < other.length; i++) {
+        var n = other[i].L.puzzle;
+        if (n === s.puzzle || n in solved) continue;
+        // (an address not read yet says solved with unread: true: it may be open)
+        solved[n] = !!(s.found && s.found.puzzle === n) || ((q = await P.get('/api/puzzles/' + encodeURIComponent(n))).status === 'solved' && !q.unread);
+      }
+      var list = keptList(), left = list.filter(function (k) { return k.report || !solved[k.L.puzzle]; });
+      if (left.length === list.length) return;
+      keptSave(left);
+      log('Puzzle #' + list.filter(function (k) { return left.indexOf(k) < 0; })[0].L.puzzle + ' is solved: the piece of it kept here is dropped' + (s.puzzle ? ', the search goes on with puzzle #' + s.puzzle : '') + '.');
+    } catch (_) { /* kept: the server's answer to its ping decides */ }
+  }
   function split() { return stats && stats.prize_btc ? stats.finder_btc + ' of ' + stats.prize_btc + ' BTC' : '6 of 7.1 BTC'; }
   function hhmm(t) { var d = new Date(t * 1000); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
 
-  var runAddr = null; // the address of the running search, fixed at Start
+  var runAddr = null; // fixed at Start
   async function start() {
     if (running) return;
     var my = ++runId;
     function stale() { return !running || my !== runId; }
-    if (mode === 'other') { running = false; return; } // someone else's page has no search
+    if (mode === 'other') { running = false; return; }
     runAddr = addr();
-    // the payout address goes into the commitment and the transactions the moment the key is found: no search
-    // without one
+    // no search without a payout address: it goes into the commitment the moment a key is found
     if (!runAddr) { running = false; log('✗ Searching needs your payout address: enter it on the Pool page and press Start there.'); return; }
     if (!P.hasGpu()) { log('✗ No WebGPU here, and the pool searches on the graphics card (on a CPU one piece would take hours). ' + P.noGpuWhy()); return; }
+    if (findBlocks() || testingNow || tooSlow) { paint(); return; }
     running = true; ctaPct = -1;
-    // the bar stays where it was until the piece is known: a new one starts it from 0, a kept one fills up to
-    // where it stopped, softly
+    // the bar stays until the piece is known
     view.piece = ''; view.rate = ''; view.range = 'starting'; liveStart(); paint();
+    CARD.unpause(); clearTimeout(resumeTimer);
     var e;
-    try { e = await P.gpuQuiet(log); } catch (err) { log('✗ ' + (err.message || err)); if (!stale()) stop(); return; }
+    try { e = await P.gpuQuiet(log); } catch (err) {
+      log('✗ ' + (err.message || err));
+      if (stale()) return;
+      // its start-up self-test failed at the limit of faults: paused, on again by itself
+      if (err.paused) pauseCard(); else stop();
+      return;
+    }
     if (stale()) return;
     engine = e;
-    seen(P.gpuName(e)); set('gpu', (2 * e.K + 1) + ' keys a step'); // the card on its own line, the engine's shape here
+    seen(P.gpuName(e)); set('gpu', (2 * e.K + 1) + ' keys a step');
     log('Searching for ' + short(runAddr) + '. If your piece holds the key, ' + split() + ' go to this address, sent by this page itself.');
     session = { pieces: 0, keys: 0, t0: performance.now(), started: 0 };
     view.done = '0 pieces'; view.keys = ' '; paint();
     while (!stale()) {
+      // a fault seen between pieces; a card with a fault since its last full test is tested before it searches
+      var fw = faultWhy || (CARD.suspect ? await testCard(e) : null);
+      faultWhy = null;
+      if (stale() || !(await recover(e, fw)) || stale()) return;
+      await dropSolved();
+      if (stale()) return;
       var got, resume = kept(), ask = null, nx = next;
       next = null;
-      // a piece asked for ahead that waited too long (a long pause): back to the pool, a fresh one instead
-      if (nx && nx.L && nx.L.expires < Date.now() / 1000 + 600) { next = nx; dropNext(); nx = null; }
+      // a piece asked for ahead that is near its end (a long pause): back to the pool, a fresh one instead
+      if (nx && nx.L && nx.L.expires < nowS() + 600) { next = nx; dropNext(); nx = null; }
       if (resume) { got = resume.L; if (nx) { next = nx; dropNext(); } }
       else try {
-        // the piece asked for ahead, or now; the line shows only while it is awaited
         if (!nx || (!nx.L && !nx.err)) ask = log.busy('Asking the pool for a piece');
-        got = nx ? await nx.p.then(function (n) { if (n.err) throw n.err; return n.L; }) : await post('/api/pool/lease', { addr: runAddr, ref: store('bb-ref') });
+        got = nx ? await nx.p.then(function (n) { if (n.err) throw n.err; return n.L; }) : await api(post('/api/pool/lease', leaseBody()), isLease);
         if (ask) ask.done();
       } catch (err) {
         if (!ask) ask = log.busy('');
-        // the key was found (by anyone in the pool): the search is paused, nothing to try again
-        if (/key was found/.test(err.message)) { ask.done('★ ' + err.message + '.'); stop(); return; }
+        // the API's own refusal (426: this page's engine is older than the pool's, a reload helps; 400: the address)
+        // does not change by asking again every 30 s
+        if (err.refused || err.status === 426) { ask.done('✗ ' + err.message + '.'); stop(); return; }
         ask.done('✗ No piece: ' + err.message + '.');
-        var wait = log.busy('Trying again in 30 s');
-        await new Promise(function (r) { setTimeout(r, 30000); });
+        // too many pieces given back unsearched (the API's 429): that count only falls as the day's pieces age or
+        // pieces are finished, so asking every 30 s changes nothing: much later. Too many requests (the API's 429 for
+        // leases a minute, or nginx's): a refusal does not count toward the limit, so soon, 10-15 s at random (the
+        // tabs of one network spread out). Too many pieces open, anything else: 30 s
+        var r429 = err.status === 429, back = r429 && /given back/.test(err.message), soon = r429 && !back && !/pieces open/.test(err.message);
+        var ms = back ? BACK_MS : soon ? RATE_MS + Math.floor(Math.random() * RATE_JITTER_MS) : 30000;
+        var wait = log.busy(back ? 'This browser or its address gave back too many pieces before searching them to the end. Trying again in ' + Math.round(ms / 60000) + ' min' : 'Trying again in ' + Math.round(ms / 1000) + ' s');
+        for (var until = Date.now() + ms; Date.now() < until && !stale();) await new Promise(function (r) { setTimeout(r, Math.min(1000, Math.max(0, until - Date.now()))); });
         wait.done();
         continue;
       }
-      if (stale()) { if (!resume) post('/api/pool/release', { lease: got.lease }).catch(function () {}); else keepOne(resume); return; }
+      if (stale()) { if (!resume) release(got.lease); else keepOne(resume); return; }
       lease = got;
-      var L = lease, from = BigInt(L.from), to = BigInt(L.to), checks = resume ? resume.checks.slice() : [], won = null, t0 = performance.now(), lastRate = 0;
+      // a continued piece keeps only the check keys found before its pos: the steps after it are walked again
+      var L = lease, from = BigInt(L.from), to = BigInt(L.to), checks = resume ? resume.checks.filter(function (k) { return !e.again || !e.again(from, to, resume.pos, k); }) : [], won = null, wonPz = null, wonKept = null, t0 = performance.now(), lastRate = 0;
       // the server is not trusted with the target: it must be the puzzle's own address, built into the page
       var PZ = window.BBPuzzles;
       if (!PZ || L.address !== PZ.address(L.puzzle) || String(L.targets[0]).toLowerCase() !== PZ.hash160(L.puzzle)) {
@@ -334,144 +606,248 @@
       else view.bar = 0;
       view.piece = P.sci(L.keys) + ' keys'; view.range = L.from.slice(0, 10) + '… of #' + L.puzzle; paint();
       var pieceNo = ++session.started, feed = liveFeed(pieceNo > 1 ? 'piece ' + pieceNo : '');
-      piece = { L: L, pos: resume ? resume.pos : null, checks: checks };
+      // a pos of another shape than the engine's: its search starts at that pos's chunk, from its start (gpu.js), and
+      // the check keys were kept for that; the pos kept says so too, so a Stop before its first progress keeps them agreed
+      var rpos = resume ? resume.pos : null;
+      if (rpos && e.shape && rpos.shape !== e.shape(from, to)) rpos = { chunk: rpos.chunk, done: 0, shape: e.shape(from, to) };
+      piece = { L: L, pos: rpos, checks: checks };
       if (resume && resume.pos.done && e.shape && resume.pos.shape !== e.shape(from, to)) log('Piece ' + pieceNo + ': the piece you stopped, searched again from its start (the shape of the engine changed since, and its steps would leave keys out).');
       else if (resume) log('Piece ' + pieceNo + ': continuing the piece you stopped' + (resume.pct ? ' at ' + resume.pct + '%' : '') + '.');
       else log('Piece ' + pieceNo + ': ' + P.words(L.keys) + ' keys from ' + L.from.slice(0, 12) + '…, nobody else gets it.');
-      // the heartbeat: every 5 s the server hears this browser is still searching, with its speed over those 5 s
-      var lastPing = performance.now(), lastChecked = resume ? -1 : 0, gone = false, h = null;
-      // a continued piece: tell the server at once that it is searched again
-      if (resume) post('/api/pool/ping', { lease: L.lease, rate: 0 }).catch(function () {});
+      // a ping every 5 s with the speed over those 5 s; a continued piece pings at once
+      var lastPing = performance.now(), lastChecked = resume ? -1 : 0, gone = false, h = null, pingWait = 5000, lastKeep = performance.now();
+      // the speed by the minute of searching (paused time not counted), and minutes in a row too slow (tooSlow)
+      var minute = { s: 0, c: -1, n: 0 }, slow = null;
+      if (resume) post('/api/pool/ping', { lease: L.lease, rate: 0 }).catch(function (err) { if (err.refused && lease === L && h) { gone = err; h.stop(); } });
       var busy = log.busy('Searching piece ' + pieceNo);
       h = current = e.search(from, to, L.targets, function (x) {
         frac = Number(x.checked) / Number(x.total);
         if (frac >= 0.5 && !next && lease === L && !stale()) next = askNext();
         if (lease === L) { piece.pos = x.pos; piece.pct = Math.floor(frac * 100); }
+        // its place kept every KEEP_MS while searched (Stop and closing the tab keep it too)
+        if (lease === L && piece && piece.L === L && x.pos && performance.now() - lastKeep >= KEEP_MS) { lastKeep = performance.now(); keep(true); }
         if (x.rate > 0) lastRate = x.rate;
         busy.set('Searching piece ' + pieceNo + ': ' + Math.floor(frac * 100) + '%' + (x.rate > 0 && frac > 0.01 ? ', about ' + P.dur(Number(x.total - x.checked) / x.rate) + ' left' : ''));
         var tn = performance.now();
-        if (tn - lastPing >= 5000 && lease === L) {
+        // past the lease's last moment for a report (its end + 10 minutes): no use searching it further
+        if (P.serverNow() > reportDeadline(L) && lease === L && h && !gone) { gone = true; h.stop(); }
+        // (counted only while the tab is seen: a hidden one's readbacks may be held back by the browser)
+        if (minute.c < 0 || document.visibilityState === 'hidden') minute = { s: x.seconds, c: Number(x.checked), n: 0 };
+        else if (x.seconds - minute.s >= 60) {
+          var mr = (Number(x.checked) - minute.c) / (x.seconds - minute.s);
+          minute = { s: x.seconds, c: Number(x.checked), n: mr < 0.8 * L.keys / holdS() ? minute.n + 1 : 0 };
+          if (minute.n >= 3 && lease === L && h && !slow) { slow = { rate: Math.max(1, x.rate > 0 ? x.rate : mr), keys: L.keys }; h.stop(); }
+        }
+        if (tn - lastPing >= pingWait && lease === L) {
           var c = Number(x.checked), r = lastChecked < 0 ? x.rate : (c - lastChecked) / ((tn - lastPing) / 1000);
           lastPing = tn; lastChecked = c;
-          // a lease near its end is extended while it is searched: the kept copy learns the new end
-          // the server no longer knows the lease (it ran out, or went to someone else while this browser was
-          // silent): this piece is stopped and the next one taken, instead of searching it for nothing
-          post('/api/pool/ping', { lease: L.lease, rate: r }).then(function (a) { if (a && a.expires) L.expires = a.expires; }).catch(function (err) { if (err.refused && lease === L && h) { gone = true; h.stop(); } });
+          // the answer may extend the lease; the API's own refusal means the lease is gone (expired, or given away while
+          // this browser was silent): stop searching it for nothing. A proxy's 429 or 403, a 5xx or no network: the
+          // search goes on and the next ping waits longer (up to a minute); the server's deadlines still rule
+          // (its end and the hold left, always: at its cap after an outage the end is the one the outage moved on)
+          api(post('/api/pool/ping', { lease: L.lease, rate: r })).then(function (a) { pingWait = 5000; L.unreached = false; if (a.expires) L.expires = a.expires; if (typeof a.hold === 'number') L.hold = a.hold; }).catch(function (err) {
+            if (err.refused && lease === L && h) { gone = err; h.stop(); return; }
+            L.unreached = true;
+            pingWait = Math.min(60000, pingWait * 2);
+          });
         }
         ctaPct = Math.floor(frac * 100);
         feed(Number(x.checked), x.seconds);
         view.rate = P.rate(x.rate); view.bar = 100 * frac; paint();
       }, {
         isPaused: P.hidden,
-        resume: resume ? resume.pos : null,
-        // a key whose address is any puzzle's is a win and stays here, whatever the server called it
+        resume: rpos,
+        onCheck: function () { P.countFault('checks'); }, onRepair: function () { P.countFault('repairs'); },
+        // a key of any puzzle's address is a win and stays here, whatever the server called it; sealed and kept by
+        // keep.js at once, not after the search ends (its last readback can still fail)
         onHit: function (key, i) {
-          if (i === 0 || PZ.which(S.hash160OfKey(key))) { won = key; return; }
-          checks.push('0x' + key.toString(16));
+          var pz = i === 0 ? null : PZ.which(S.hash160OfKey(key));
+          if (i === 0 || pz) {
+            if (won == null) {
+              won = key; wonPz = pz;
+              var wp = pz || L.puzzle;
+              wonKept = window.BBKeep.take({ source: 'pool', key: key, puzzle: wp, address: PZ.address(wp), payout: runAddr, lease: L.lease });
+              wonKept.catch(function () { /* win() says it */ });
+            }
+            return;
+          }
+          // dedupe: a resumed search walks again the steps after its last checked one
+          var hx = '0x' + key.toString(16);
+          if (checks.indexOf(hx) < 0) checks.push(hx);
         },
       });
-      var key = await h.done;
+      var key = null, fault = null;
+      try { key = await h.done; } catch (err) { fault = err; }
       // a Stop and a new Start meanwhile: `current` is the new run's search now, and stays
       if (current === h) current = null;
       busy.done();
+      // given back only now that its search is over: a readback already on its way when Stop was pressed can still
+      // bring the key, and a piece given back has its find refused (409)
+      if (releaseAfter && releaseAfter.h === h) { releaseAfter = null; if (key == null && won == null) release(L.lease); }
+      if (slow && key == null && won == null) {
+        dropKept(L.lease); forget(L); release(L.lease);
+        tooSlow = slow;
+        log('✗ Piece ' + pieceNo + ' given back to the pool. ' + slowWhy());
+        stop(); return;
+      }
       if (gone && key == null && won == null) {
-        log('✗ Piece ' + pieceNo + ' is no longer yours (the pool did not hear from this browser for a while): the next one.');
-        if (piece && piece.L === L) piece = null;
-        if (lease === L) lease = null;
+        dropKept(L.lease);
+        // 410: its puzzle is solved, or the lease ran out (its end and grace passed while this browser was not heard):
+        // the server's words. Else (404) the lease is gone
+        log('✗ Piece ' + pieceNo + (gone.status === 410 ? ': ' + gone.message + '. The piece ends here, without credit.' : ' is no longer yours (the pool did not hear from this browser for a while): the next one.'));
+        forget(L);
         continue;
       }
-      if (key != null || won != null) { piece = null; dropKept(L.lease); var wk = won != null ? won : key; win(wk, Object.assign({}, L, { puzzle: PZ.which(S.hash160OfKey(wk)) || L.puzzle, address: PZ.address(PZ.which(S.hash160OfKey(wk)) || L.puzzle) })); return; }
+      // a find stands whatever came after it
+      if (key != null || won != null) {
+        piece = null; dropKept(L.lease);
+        var wk = won != null ? won : key, pz = (won != null && wonPz) || PZ.which(S.hash160OfKey(wk)) || L.puzzle;
+        win(wk, Object.assign({}, L, { puzzle: pz, address: PZ.address(pz) }), won != null ? wonKept : null);
+        return;
+      }
+      // the engine's checks found wrong results for good, or a failed report stopped this search: the piece kept to be
+      // searched again from its start (keys may be missing before its pos), the card recovered, then on
+      var why2 = fault && fault.code === 'gpu-wrong' ? 'Piece ' + pieceNo + ': ' + fault.message + '.' : paused === h ? faultWhy : null;
+      if (fault && !why2) throw fault;
+      if (paused === h) { paused = null; faultWhy = null; }
+      // stopped meanwhile (the checks of the walk under way failed after the Stop): still searched again from its
+      // start and the card counted and tested before it searches again. The piece Stop kept is replaced; one a new
+      // Start has taken already is stopped there and recovered by that run
+      if (why2 && stale()) {
+        if (lease && lease.lease === L.lease && current && current !== h) { faultWhy = why2; paused = current; current.stop(); return; }
+        var was = keptList().filter(function (k) { return k.L.lease === L.lease && !k.report; })[0];
+        restartKept();
+        log('✗ ' + why2 + (was ? ' The piece is searched again from its start;' : '') + ' the card is tested before it searches again.');
+        relapsed(fault);
+        // the visitor's Stop stands: no pause that would start the search again by itself (the next Start tests the
+        // card in full, as the end of a pause would). A new Start searching another piece meanwhile is paused, as at
+        // any third fault
+        if (CARD.fault()) { if (running) { pauseCard(); return; } P.countFault('pauses'); log('✗ The graphics card computed wrong results ' + CARD.get().length + ' times in the last 30 minutes. The search stays stopped; the next Start tests the card in full first. Restarting the browser, updating the graphics driver or undoing an overclock may help.'); }
+        return;
+      }
+      if (why2) {
+        restartKept();
+        keepOne(restartEntry({ L: L, checks: checks, addr: runAddr || '' }, e.shape(from, to)));
+        forget(L);
+        relapsed(fault);
+        if (!(await recover(e, why2))) return;
+        continue;
+      }
       if (stale()) return;
-      // done: the piece is no longer held (nothing to keep or release) and is reported while the next one runs
-      if (piece && piece.L === L) piece = null;
-      if (lease === L) lease = null;
+      // a fault seen as this piece ended: it is not reported until the card passes its test, then searched again
+      if (faultWhy || CARD.suspect) {
+        keepOne(restartEntry({ L: L, checks: checks, addr: runAddr || '' }, e.shape(from, to)));
+        forget(L);
+        continue;
+      }
+      // done: every walk of it passed its checks (each thread's centre, a sentinel in every lane, every hit)
+      forget(L);
       report(L, checks, lastRate, pieceNo, !!resume, (performance.now() - t0) / 1000);
     }
   }
-  function stop() {
+  // byFaults: paused by the card's faults (it starts again by itself); else the visitor's Stop
+  function stop(byFaults) {
+    if (byFaults !== true) { CARD.unpause(); clearTimeout(resumeTimer); }
     running = false; if (!view.piece) view.range = 'press Start';
     log.idle();
     if (current) current.stop();
     dropNext();
-    // the piece stays yours: kept here with where the search stands; a piece not started yet goes back
+    // a started piece is kept; one not started yet goes back, once its search (if any) has ended without the key
     var held = lease && piece && piece.L === lease && keep();
-    if (lease && !held) post('/api/pool/release', { lease: lease.lease }).catch(function () {});
-    // kept: the server hears at once that nobody searches it right now (the speedometer drops)
-    if (held) post('/api/pool/ping', { lease: lease.lease, idle: true }).catch(function () {});
+    if (lease && !held) { if (current) releaseAfter = { h: current, L: lease }; else release(lease.lease); }
+    // so the pool's speed drops at once
+    if (held) idle(lease.lease);
     var heldL = held ? lease : null;
     lease = null; piece = null;
     paint(); drawLive();
     if (session.t0) log('Stopped. This session: ' + session.pieces + (session.pieces === 1 ? ' piece, ' : ' pieces, ') + P.words(session.keys) + ' keys in ' + P.dur((performance.now() - session.t0) / 1000) + '.');
-    if (heldL) log('Your piece is kept until ' + hhmm(heldL.expires) + ': Start continues it where it stopped. After that it goes back to the pool.');
+    // (the lease's end on this device's clock)
+    if (heldL) log('Your piece is kept until ' + hhmm(heldL.expires - (P.serverNow() - Date.now()) / 1000) + ': Start continues it where it stopped. After that it goes back to the pool.');
   }
-  // closing the tab keeps the piece the same way (Start on the next visit continues it)
   window.addEventListener('pagehide', function () {
-    // left while searching (a full page load, not a move inside the site): back on /pool, it continues by itself
+    // a full page load mid-search: the search continues by itself on return
     if (running) { try { sessionStorage.setItem('bb-autorun', '1'); } catch (_) { /* no storage */ } }
-    if (lease && piece && piece.L === lease && keep()) {
-      if (navigator.sendBeacon) navigator.sendBeacon('/api/pool/ping', new Blob([JSON.stringify({ lease: lease.lease, idle: true })], { type: 'application/json' }));
-      return;
-    }
-    if (lease && navigator.sendBeacon) navigator.sendBeacon('/api/pool/release', new Blob([JSON.stringify({ lease: lease.lease })], { type: 'application/json' }));
-    if (next && next.L && navigator.sendBeacon) navigator.sendBeacon('/api/pool/release', new Blob([JSON.stringify({ lease: next.L.lease })], { type: 'application/json' }));
+    // the piece asked for ahead was never searched: back to the pool, whatever happens to the current one
+    if (next && next.L) { release(next.L.lease, true); next = null; }
+    if (lease && piece && piece.L === lease && keep()) { idle(lease.lease, true); return; }
+    // one whose search has not ended (also after a Stop: releaseAfter) is not given back: a readback on its way can
+    // still bring the key, and a release that reached the server first would have the find refused (409). It goes
+    // back by itself (silent for 5 minutes, or at its end)
+    if (lease && !current) release(lease.lease, true);
   });
-  // the key: found.js takes it at once (commitment, Slipstream, then the pool) and shows it on the searcher's page;
-  // found while another page is shown, the site goes back to that page first
-  function win(key, L) {
-    // a search started again meanwhile (Stop, Start) would find the same key once more: it ends here
+  // keep.js seals and keeps the find before any network (keptP: already asked to, from onHit); found while another
+  // page is shown, the site goes back here
+  function win(key, L, keptP) {
     if (current) current.stop();
     running = false;
     dropNext();
-    // the piece that holds the key is never given back: no release, no "kept" piece, not even on closing the tab
+    // the piece that holds the key is never given back nor kept, not even on closing the tab
     if (L && L.lease) dropKept(L.lease);
     lease = null; piece = null;
-    winData = { key: key, L: L, payout: runAddr };
-    window.BBFound.found({ key: key, puzzle: L.puzzle, address: L.address, payout: runAddr, lease: L.lease, from: L.from, to: L.to, poolPayout: L.pool_payout || (stats && stats.payout_address) || null });
-    log('★ The key of the puzzle is in this piece. This page now stamps a commitment, sends your claim through MARA Slipstream, then tells the pool. The key stays hidden until the prize is spent.');
+    winData = { L: L, payout: runAddr };
+    // the key stays in this page until keep.js has sealed and kept the find: a seal that fails is tried again every
+    // 10 s while the tab is open (keep.js hold(), as /play and the lucky key; keep.js only seals and stores here, it
+    // sends once that is done). The first try is onHit's take() when it asked for one
+    var o = { source: 'pool', key: key, puzzle: L.puzzle, address: L.address, payout: runAddr, lease: L.lease };
+    log('★ This piece found the key of the puzzle. It is sealed for our server and kept in this browser, then sent: our server sends the claim. The key stays hidden until it is published.');
     paint();
-    if (onPool() && mode !== 'other') showFind(true);
-    else if (window.BBNav) window.BBNav.go(ownPath(), true, true);
+    window.BBKeep.hold(o, {
+      first: keptP,
+      kept: function () {
+        key = null; // kept by keep.js now, sealed; not here (hold() has dropped o.key)
+        if (onPool() && mode !== 'other') showFind(true);
+        else if (window.BBNav) window.BBNav.go(ownPath(), true, true);
+      },
+      failed: function (e) {
+        log('✗ The find could not be sealed in this browser yet (' + (e && e.message || e) + '): it is tried again every 10 s. Keep this tab open; if this goes on, write to support@bumblebeam.org.');
+      },
+    });
   }
-  // the page of the running search (or the one that found the key)
   function ownPath() { var a = (winData && winData.payout) || runAddr; return a ? '/pool/' + a : '/pool'; }
+  var cardTimer = 0;
   function showFind(scroll) {
     if (!winData || !onPool() || mode === 'other') return;
-    window.BBFound.show($('claim'));
-    if (scroll) $('claim').scrollIntoView({ behavior: 'smooth' });
+    window.BBKeep.card().then(function () {
+      if (!winData || !onPool() || mode === 'other') return;
+      window.BBFound.show($('claim'));
+      if (scroll) $('claim').scrollIntoView({ behavior: 'smooth' });
+    }).catch(function () {
+      if (!winData || !onPool()) return;
+      $('claim').hidden = false; $('claim').textContent = 'Your find is sealed and kept in this browser, but its card could not be loaded: tried again in 10 s, or reload the page.';
+      // (the scripts that failed are asked for again: keep.js drops their tags)
+      clearTimeout(cardTimer); cardTimer = setTimeout(function () { showFind(false); }, 10000);
+    });
   }
-  // a key found earlier in this browser: back on its page until the prize is spent or the key is forgotten
+  // a find kept by keep.js (until a week after publication)
   (function () {
-    var w = window.BBFound.kept();
-    if (w) winData = { key: BigInt(w.key), L: { puzzle: w.puzzle, address: w.address }, payout: w.payout };
-    window.BBFound.onForget(function () { winData = null; paint(); });
+    var w = window.BBKeep.get('pool');
+    if (w) winData = { L: { puzzle: w.puzzle, address: w.address }, payout: w.payout };
+    // (a refusal or the key's publication frees Start: painted again)
+    window.BBKeep.on(function (src, r) { if (src !== 'pool') return; if (!r && winData) winData = null; paint(); });
   })();
 
-  // whatever goes wrong inside the loop ends up in the log, never in silence
-  function go() { start().catch(function (err) { log('✗ ' + (err && err.message || err)); if (running) stop(); lost(); }); }
-  // the GPU lost under the search (a driver reset, the card taken by another program): the piece is kept (stop),
-  // and the search starts once more by itself on a fresh device (common.js forgets the lost one). A second loss
-  // within ten minutes is left to the visitor, so a card that keeps failing is not restarted over and over.
-  var lostAt = 0;
+  // whatever goes wrong in the loop ends up in the log, never in silence
+  function go() { window.BBKeep.card().catch(function () { /* at the find, again */ }); start().catch(function (err) { log('✗ ' + (err && err.message || err)); if (running) stop(); lost(); }); }
+  // device lost (driver reset etc.): a hard fault; the piece is kept and the search restarts on a fresh device,
+  // tested in full first; at the limit of faults it pauses
   function lost() {
     var why = engine && engine.lostReason && engine.lostReason();
     if (!why) return;
     engine = null;
-    if (Date.now() - lostAt < 600000) { log('The graphics card was lost again (' + why + '). Press Start to try once more, or reload the page.'); return; }
-    lostAt = Date.now();
-    log('The graphics card was lost (' + why + '): starting it again in 5 s, your piece continues.');
-    setTimeout(function () { if (!running && !winData && onPool() && mode === 'own') go(); }, 5000);
+    if (CARD.fault()) { log('The graphics card was lost (' + why + ').'); pauseCard(); return; }
+    log('The graphics card was lost (' + why + '): starting it again in 5 s (tested in full first), your piece continues.');
+    setTimeout(function () { if (!running && !findBlocks() && onPool() && mode === 'own') go(); }, 5000);
   }
 
-  // the tab hidden and back: one line on return, not one per switch. Searching in the background, it sums up
-  // what happened while away (from a minute on); paused, it says so and how long the pause was.
+  // one log line on return, not one per switch
   var away = null;
   document.addEventListener('visibilitychange', function () {
     if (!running) { away = null; return; }
     if (document.visibilityState === 'hidden') {
       away = { t: performance.now(), pieces: session.pieces, frac: frac, bg: P.background() };
       if (!away.bg) log('Paused: the tab is hidden (the piece is at ' + Math.round(frac * 100) + '%).');
-      // paused: the server hears the piece is kept, not abandoned (a browser silent for 5 minutes loses its piece)
-      if (!away.bg && lease) post('/api/pool/ping', { lease: lease.lease, idle: true }).catch(function () {});
+      // paused: tell the server the piece is kept (a browser silent for 5 minutes loses it)
+      if (!away.bg && lease) idle(lease.lease);
       return;
     }
     if (!away) return;
@@ -482,13 +858,12 @@
     away = null;
   });
 
-  // ---------- a searcher's page, attached each time it is shown ----------
-  // whose page it is, and the title and address that say so
+  // ---------- the page, attached each time it is shown ----------
   function whose() {
-    pageAddr = (location.pathname.match(/^\/pool\/([A-Za-z0-9]{25,90})$/) || [])[1] || null;
+    // bech32 lowercased: one searcher, and the address in the commitment must match the server's (keep.js)
+    pageAddr = window.BBKeep.norm((location.pathname.match(/^\/pool\/([A-Za-z0-9]{25,90})$/) || [])[1] || '') || null;
     if (pageAddr && !T.isAddress(pageAddr)) pageAddr = null;
     mode = (window.BBPoolMode && window.BBPoolMode()) || 'other';
-    // a path that is no address (a typo, a cut link): said so, with dashes for the numbers
     var bad = !pageAddr;
     if (bad) mode = 'other';
     var title = mode === 'own' ? 'Your search' : bad ? 'Not a Bitcoin address' : 'Searcher ' + short(pageAddr);
@@ -496,22 +871,24 @@
     $('s-title').textContent = title;
     document.title = (mode === 'own' ? 'Your search, ' + short(pageAddr) : title) + ' | BumbleBeam Puzzle';
     $('s-addr').textContent = pageAddr || '\u00a0';
-    $('s-copy').title = pageAddr || ''; // the copy button's tip: what it copies
+    $('s-copy').title = pageAddr || '';
     $('s-bal').href = pageAddr ? '/api/go/address/' + encodeURIComponent(pageAddr) : '/pool';
   }
+  function isPuzzle(a) { try { return !!(a && window.BBPuzzles && T.isAddress(a) && BBPuzzles.of(a)); } catch (_) { return false; } }
   function attach() {
     if (!onPool()) { cta(); return; }
     var q = new URLSearchParams(location.search);
     whose();
-    // someone else's page, and the address is yours after all (a new browser): search under it here
+    // "this address is mine" on someone else's page (a new browser)
     $('s-mine').addEventListener('click', function (e) {
       e.preventDefault();
       if (running) return;
-      store('bb-addr', pageAddr);
+      // a puzzle's own address is nobody's payout address
+      if (isPuzzle(pageAddr)) { this.parentNode.textContent = 'This is the address of puzzle #' + window.BBPuzzles.of(pageAddr) + ', not a searcher\'s: no share of a prize can go to it.'; return; }
+      window.BB.addr(pageAddr);
       var nav = document.getElementById('nav-my'); if (nav) { nav.hidden = false; nav.href = '/pool/' + pageAddr; }
       whose(); invite(); me(); paint();
     });
-    // the address's copy button (ui's .cp): a tick for 2 s once copied
     $('s-copy').addEventListener('click', function () {
       var b = this, ICON = b.innerHTML;
       if (!pageAddr || !navigator.clipboard) return;
@@ -520,15 +897,13 @@
         setTimeout(function () { b.innerHTML = ICON; b.classList.remove('done'); }, 2000);
       }).catch(function () { /* not allowed here */ });
     });
-    // Copy, then Copied for 2 s: one width for both words (ui's .btn.swap)
     $('inv-copy').addEventListener('click', function () {
       var b = this;
       navigator.clipboard.writeText($('inv-link').textContent).then(function () {
         b.classList.add('done'); clearTimeout(b._t); b._t = setTimeout(function () { b.classList.remove('done'); }, 2000);
       }).catch(function () { /* not allowed here */ });
     });
-    // Save image and Share, as on /play: the QR code as a png; Share sends it with the link where the browser shares
-    // files, the words and link where it shares only those, else copies them (navigator.share needs https)
+    // Share: the png and link where files can be shared, else the words, else copied (navigator.share needs https)
     $('inv-png').addEventListener('click', function () { var a = addr(); if (a && window.BB && BB.qrSave) BB.qrSave(inviteLink(a), 'bumblebeam-puzzle-invite', $('inv-qr')); });
     $('inv-share').addEventListener('click', function () {
       var b = this, a = addr(); if (!a) return;
@@ -543,31 +918,39 @@
       else words();
     });
     $('j-start').addEventListener('click', go);
-    $('j-stop').addEventListener('click', stop);
+    $('j-stop').addEventListener('click', function () { stop(); });
+    $('j-test').addEventListener('click', function () { testNow().catch(function (err) { testingNow = false; log('✗ ' + (err && err.message || err)); resumeLater(); }); });
     log.attach($('r-log'));
     paint(); device(); drawLive();
     invite(); me(); refresh();
-    // your numbers stay fresh while the page is open (a piece credited updates them at once, too)
-    var timer = setInterval(me, 30000);
-    window.addEventListener('bb:leave', function () { clearInterval(timer); }, { once: true });
+    // while the tab is seen (head.js); the search itself goes on hidden
+    var timer = window.BBLive.every(function () { me(); if (winData) refresh(); }, 30000);
+    window.addEventListener('bb:leave', function () { timer.stop(); }, { once: true });
     if (winData) showFind(false);
-    // sent here by Start on /pool: start at once
+    // the card's code, loaded in idle time before any find
+    else if (mode === 'own') window.BBKeep.idle();
+    // sent here by Start on /pool
     var want = null;
     try { want = sessionStorage.getItem('bb-start'); sessionStorage.removeItem('bb-start'); } catch (_) { /* no storage */ }
-    if (want === location.pathname && mode !== 'other' && !running && !winData && P.hasGpu()) go();
+    // (no storage: pooldash.js left it in memory, the move made by nav.js)
+    if (!want && window.BB.startAt) { want = window.BB.startAt; window.BB.startAt = null; }
+    if (want === location.pathname && mode !== 'other' && !running && !findBlocks() && !pausedNow() && P.hasGpu()) go();
+    // paused by the card's faults (in this tab, before a reload of it): on again by itself once the pause is over
+    else if (mode === 'own' && !running && !findBlocks() && P.hasGpu() && CARD.paused()) { log('The search paused after the graphics card computed wrong results: it starts again by itself ' + (CARD.paused() > Date.now() ? 'at ' + hhmm(CARD.paused() / 1000) : 'now') + ', with a full test first.'); resumeLater(); }
   }
 
-  // what /pool (pooldash.js) and head.js read: whether a search runs, under which address, how far
+  // read by pooldash.js and head.js
   window.BBPool = {
     running: function () { return running; }, attach: attach,
     runAddr: function () { return runAddr; },
     state: function () { return { running: running, addr: runAddr, pct: ctaPct, rate: view.rate, pieces: session.pieces, won: !!winData, path: running || winData ? ownPath() : null }; },
   };
   attach();
-  // back on /pool after a full page load that left it mid-search: continue the kept piece without a click
+  // back after a full page load that left mid-search (pagehide): continue the kept piece without a click
   (function () {
     var again = null;
     try { again = sessionStorage.getItem('bb-autorun'); sessionStorage.removeItem('bb-autorun'); } catch (_) { /* no storage */ }
-    if (again && keptList().length && P.hasGpu()) { log('You left mid-search: continuing.'); go(); }
+    if (again && keptList().some(function (k) { return !k.report; }) && P.hasGpu()) { log('You left mid-search: continuing.'); go(); }
   })();
+  resend();
 })();
