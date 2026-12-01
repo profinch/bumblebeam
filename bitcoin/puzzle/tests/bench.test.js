@@ -1,7 +1,5 @@
-// The benchmark table's proof (api/server.js: /api/bench/challenge, /api/bench/check, /api/bench), against the real
-// API in its own process (tests/stack.js): a run that searched its whole range gets in with the server's own timing;
-// one that stopped early, a made-up id, a form post and too many results a day do not; the table ranks by the median.
-// The search here is the reference in Node (slow), so the challenges ask for a low rate. Run: node bench.test.js
+// The benchmark's proof of speed (api/server.js /api/bench*) against the real API (stack.js). The reference search
+// is slow, so challenges ask for a low rate. Run: node bitcoin/puzzle/tests/bench.test.js
 'use strict';
 const { S, ok, eq, done } = require('./engine.js');
 const { stack } = require('./stack.js');
@@ -10,14 +8,13 @@ const { stack } = require('./stack.js');
   const st = await stack();
   const api = 'http://127.0.0.1:' + st.apiPort;
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
-  // (once more on a dropped connection: the search below blocks this process for seconds, and the server closes an idle
-  // kept-alive socket meanwhile)
+  // retried once: the search below blocks for seconds and the server closes the idle kept-alive socket
   const post = async (p, body, type, ip) => {
     const go = () => fetch(api + p, { method: 'POST', headers: { 'content-type': type || 'application/json', 'user-agent': UA, 'cf-connecting-ip': ip || '10.1.0.1' }, body: typeof body === 'string' ? body : JSON.stringify(body) });
     const r = await go().catch(go);
     return [r.status, await r.json().catch(() => ({}))];
   };
-  // search a challenge's range with the reference, as a page would with its engine; stopAfter: give up after that many
+  // stopAfter: give up after that many
   function solve(c, stopAfter) {
     const s = new S.Searcher(BigInt(c.from), BigInt(c.to), c.targets, 256), got = [];
     for (;;) {
@@ -40,6 +37,21 @@ const { stack } = require('./stack.js');
     eq(r[0], 200, 'the result goes in the table');
     let table = await (await fetch(api + '/api/bench')).json();
     ok(table.rows.length === 1 && Math.abs(table.rows[0].median - r[1].rate) <= 1, 'the table shows the server\'s rate, not the page\'s');
+
+    console.log('IPv6 counted by its /48, as the pool counts it');
+    {
+      [code, c] = await post('/api/bench/challenge', { kind: 'cpu', rate: 2e5 }, null, '2001:db8:5:1::1');
+      const k6 = solve(c);
+      // the check from another address of the same /48 (a phone's addresses change): the same client
+      r = await post('/api/bench/check', { id: c.id, keys: k6 }, null, '2001:db8:5:2::9');
+      ok(r[0] === 200 && r[1].rate > 0, 'a challenge from one address of a /48, checked from another of it: the same client', r[1]);
+      eq((await post('/api/bench/check', { id: c.id, keys: k6 }, null, '2001:db8:5:4::4'))[0], 409, '... checked again from a fourth address of it: "answered already" (its client)');
+      eq((await post('/api/bench/check', { id: c.id, keys: k6 }, null, '2001:db8:6::1'))[0], 404, '... from another /48: not its challenge (404)');
+      eq((await post('/api/bench', { id: c.id, threads: 8 }, null, '2001:db8:5:3::7'))[0], 200, '... its result posted from a third: taken');
+      r = await post('/api/bench', { id: 'ab'.repeat(16), threads: 8 }, null, '2001:db8:5:ffff::1');
+      ok(r[0] === 429 && /one result a minute/.test(r[1].error), 'another address of that /48 within the minute: one result a minute (429)', r);
+      eq((await post('/api/bench', { id: 'ab'.repeat(16), threads: 8 }, null, '2001:db8:6::1'))[0], 400, '... another /48: its own limit (here: no run behind it, 400)');
+    }
 
     console.log('runs that must not get in');
     [code, c] = await post('/api/bench/challenge', { kind: 'cpu', rate: 2e5 }, null, '10.1.0.2');

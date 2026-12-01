@@ -1,10 +1,5 @@
-// The pages with live numbers, written here before they are sent (a crawler without JavaScript, an AI agent and
-// every visitor's first paint get the numbers). nginx sends /, /pool, /bench, /proof and /puzzle/<n> to GET
-// /api/page/<name>; this takes that page's own HTML from puzzle-web (PUZZLE_WEB_URL/_tpl/<file>: always the release
-// the site serves, never a copy that could go stale), fills each <!--ssr:id-->…<!--/ssr--> with render.js's markup
-// (the page script draws the same, so nothing changes when it runs) from the data in memory, and sends it on. When it
-// cannot (the template out of reach, the data not read yet), it answers 503 and nginx sends the page as it is, with
-// its loaders.
+// GET /api/page/<name>: the page's HTML from puzzle-web (/_tpl/, so never a stale copy) with each
+// <!--ssr:id-->…<!--/ssr--> filled by render.js, for crawlers and first paint. On 503 nginx sends the page unfilled.
 'use strict';
 
 const TPL_FRESH = 60000, TPL_KEEP = 3600000, PAGE_FRESH = 10000;
@@ -32,7 +27,7 @@ function createPages(o) {
       throw e;
     }
   }
-  // every mark filled from v (text escaped, html as it is); a mark with nothing for it keeps the page's own content
+  // text escaped, html as is; a mark with nothing for it keeps the page's own content
   function fill(html, v) {
     html = html.replace(/<!--ssr:([a-z0-9-]+)-->([\s\S]*?)<!--\/ssr-->/g, (m, id, stub) => (v.html[id] != null ? v.html[id] : v.text[id] != null ? R.esc(v.text[id]) : stub));
     if (v.head) {
@@ -58,13 +53,13 @@ function createPages(o) {
     pages.set(key, { at: Date.now(), html });
     return [200, html];
   }
-  // GET /api/page/<name>[/<n>]: true when it answered
+  // true when it answered
   async function handle(req, res, url) {
     const m = url.pathname.match(/^\/api\/page\/(index|pool|bench|proof|puzzle\/(\d{1,3}))$/);
     if (!m) return false;
     const name = m[2] ? 'puzzle' : m[1], n = m[2] ? Number(m[2]) : 0;
     const [code, html] = await page(name, n);
-    // nginx adds the site's own headers (cache, policy); an error page is nginx's to choose
+    // nginx adds cache and policy headers and chooses the error page
     res.writeHead(code, { 'content-type': code === 200 ? 'text/html; charset=utf-8' : 'text/plain' });
     res.end(code === 200 && req.method !== 'HEAD' ? html : code === 200 ? undefined : String(code));
     return true;
