@@ -15,6 +15,9 @@ nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
 /* the BTC price chip: right of the brand; on phones (the brand takes the free room) left of the status */
 .chip{flex:none;padding:5px 10px;border-radius:99px;border:1px solid rgba(255,255,255,.2);font:700 11px var(--font-mono);letter-spacing:.04em;color:var(--muted);white-space:nowrap;cursor:help}.chip[hidden]{display:none}.chip b{color:var(--accent);letter-spacing:.02em}.chip i{font-style:normal}
 /* phones: the price alone in the chip, a smaller logo and word, so BumbleBeam 3BMiner, the price and the status fit one row */
+/* middle widths: when the menu does not fit the brand's row (hdr() decides: the camera board's menu is longer),
+   the brand, the price and the status keep the first row and the menu takes a row of its own on the right, as on the puzzle site */
+header.two #st{margin-left:auto}header.two nav{order:3;flex:1 1 100%;justify-content:flex-end;margin:0 0 6px}
 @media(max-width:480px){.chip i{display:none}.brand .logo{width:34px;height:34px}.brand{font-size:16px!important;gap:7px!important}}
 nav a[hidden]{display:none}nav a{color:var(--text-dim);font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;padding:8px 11px;border-bottom:2px solid transparent;white-space:nowrap}
 nav a:hover{color:#fff}nav a.on{color:#fff;border-bottom-color:var(--accent)}
@@ -247,6 +250,9 @@ const BN=I=>String(I.boardName||I.board||I.hwModel||'')
 const rejMsg=s=>s.lastRejectMsg!=null?(s.lastRejectMsg||'-'):(s.lastReject||'-'),rejCode=s=>s.lastRejectCode!==undefined?(s.lastRejectCode??'-'):'-';
 // values are written every 3 s and most do not change: an element is touched only when its text does (no layout work, and an
 // open tip or a selection inside it stays)
+// the header in two rows when its one row does not hold the menu (above the phone layout, which has its own)
+function hdr(){const H=document.querySelector('header');H.classList.remove('two');if(innerWidth<=760)return;const b=H.querySelector('.brand').getBoundingClientRect(),n=$('nav').getBoundingClientRect(),t=$('st').getBoundingClientRect();if(n.top>=b.bottom-4||t.top>=b.bottom-4)H.classList.add('two')}
+addEventListener('resize',hdr);addEventListener('DOMContentLoaded',hdr);
 const txt=(i,t)=>{const e=$(i);if(!e)return;t=String(t);if(e.textContent!==t)e.textContent=t;e.classList.remove('gone')},htm=(i,t)=>{const e=$(i);if(e&&e._h!==t){e._h=t;e.innerHTML=t}};
 // text from a board, the pool or another device on the LAN never goes into the page as markup
 const he=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -321,7 +327,7 @@ htm('up',ut(m.uptimeSeconds));txt('upr','last reset: '+(m.resetReasonText??m.res
 txt('pu',s.url||'-');{const h=(s.url||'').replace(/:\d+$/,''),l=$('pu-l');l.hidden=!h;if(h&&l.dataset.h!=h){l.dataset.h=h;l.href='https://'+h+'/'}}$('pu').className=s.url?'tipped':'';if(s.url)$('pu').setAttribute('data-tip','*stratum+tcp://*'+s.url.replace(/(:\d+)$/,'*$1*'));const u=s.user||'',i=u.indexOf('.'),a=i<0?u:u.slice(0,i);if($('wk').dataset.u!=u){$('wk').dataset.u=u;htm('wk','<span class=tipped title="'+he(i<0?u:u.slice(0,i+1)+'*'+u.slice(i+1)+'*')+'">'+he(a.length>13?a.slice(0,5)+'…'+a.slice(-5):a)+(i<0?'':'<span class=sm>'+he(u.slice(i))+'</span>')+'</span>')}   // rebuilt only when it changes, so an open tip stays
 txt('jb',(s.jobs??'-')+'/'+(s.submitted??'-'));txt('ld',sp(m.lastDiff));txt('sph',m.uptimeSeconds?(m.sAccepted*3600/m.uptimeSeconds).toFixed(0):'-');
 txt('r1',(s.rejStale??'-')+'/'+(s.rejDup??'-'));txt('r2',(s.rejLowDiff??'-')+'/'+(s.rejOther??'-'));txt('lr',rejMsg(s));txt('rcode',rejCode(s));txt('cd',(s.candDropped??0)+'/'+(s.staleDropped??0));
-txt('hn',d.identity.hostName);if(d.identity.camera&&$('nav-cam').hidden){$('nav-cam').hidden=false;if(view()=='camera')cvLoad()}txt('fw',d.identity.fwVersion);txt('bo',BN(d.identity));txt('rs',d.identity.rssi+' dBm');txt('hp',(m.freeHeap/1024).toFixed(0)+' KB');
+txt('hn',d.identity.hostName);if(d.identity.camera&&$('nav-cam').hidden){$('nav-cam').hidden=false;hdr();if(view()=='camera')cvLoad()}txt('fw',d.identity.fwVersion);txt('bo',BN(d.identity));txt('rs',d.identity.rssi+' dBm');txt('hp',(m.freeHeap/1024).toFixed(0)+' KB');
 txt('f-ver',d.identity.fwVersion);txt('f-bd',BN(d.identity));for(const r of $('f-boards').rows)r.classList.toggle('me',r.dataset.b==d.identity.boardId);txt('f-ker',(m.kernelCycles??'-')+' cycles/nonce');
 if(d.identity.build)txt('f-built',d.identity.build);if(d.identity.idf)txt('f-idf',d.identity.idf);if(d.identity.slot)txt('f-slot',d.identity.slot);if(m.timing)txt('f-tim',m.timing+' - kernel '+m.kernel);
 CK={t:d.identity.time||0,at:Date.now(),tz:d.identity.tz,sync:d.identity.ntpSync||0,src:d.identity.ntp};boardClock();
@@ -341,7 +347,7 @@ if(p&&p.USD){N.px=p;prices()}
 if(da&&typeof da.difficultyChange=='number'){N.da=da;dfn()}}
 // the pool difficulty card's second line: the network's difficulty and, once known, the next adjustment
 function dfn(){if(!D)return;htm('dfn','<span class=tipped title="The difficulty a hash needs to be a *Bitcoin* block, from the pool&#39;s job.">network '+he(sp(D.miner.networkDiff))+'</span>'+(N.da?'<br><span class=tipped title="The network re-sets its difficulty every 2016 blocks (about two weeks) so that a block takes 10 minutes on average. This is a *mempool* explorer (ours, else *mempool.space*)&#39;s estimate of the next change from how fast blocks come now. Up means a block gets harder to find.">next adjustment '+(N.da.difficultyChange>0?'+':'')+N.da.difficultyChange.toFixed(1)+'%</span>':''))}
-function prices(){const p=N.px;if(!p)return;const C={USD:'$',EUR:'€',GBP:'£'},main=cur();htm('px',C[main]+(+p[main]||0).toLocaleString('en'));txt('chipv',C[main]+Math.round(+p[main]||0).toLocaleString('en'));$('chip').hidden=false;   // numbers only: the answer is text from outside
+function prices(){const p=N.px;if(!p)return;const C={USD:'$',EUR:'€',GBP:'£'},main=cur();htm('px',C[main]+(+p[main]||0).toLocaleString('en'));txt('chipv',C[main]+Math.round(+p[main]||0).toLocaleString('en'));if($('chip').hidden){$('chip').hidden=false;hdr()}   // numbers only: the answer is text from outside
 htm('pxn',Object.keys(C).filter(c=>c!=main).map(c=>C[c]+(+p[c]||0).toLocaleString('en')).join('<br>'))}
 function cur(){try{return localStorage.getItem('currency')||'USD'}catch(e){return'USD'}}
 function clock(d,tz){let h12=false;try{h12=localStorage.getItem('clock')=='12'}catch(e){}const o={hour12:h12};if(tz)o.timeZone=tz;return d.toLocaleTimeString(h12?'en-US':'en-GB',o)}
