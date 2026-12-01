@@ -43,7 +43,8 @@ How it works, in the order a share travels:
 
 ## Run
 
-A full server setup, from packages to firewall, is in [`docs/deploy.md`](../../../docs/deploy.md).
+The production server setup (packages, firewall, compose, runbook) is kept outside this repo; `pool.toml` options are
+described above.
 
 ```sh
 cargo build --release

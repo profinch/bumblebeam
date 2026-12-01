@@ -107,7 +107,7 @@ Consensus is untouched: a node without the patch accepts these blocks, as both t
 
 ## Running it
 
-**Operator** ([deploy.md §7b](../../../docs/deploy.md)): a mining wallet of its own (its owner and miner
+**Operator** (the deploy runbook, kept outside this repo): a mining wallet of its own (its owner and miner
 keys in the node's config with `mine_online=1 mine_online_foreign=1 mine_online_reserve=65536`, its
 seed for the finalizer), `bb-finalizer` as a service, `[coinbase] enabled = true` in `pool.toml`.
 

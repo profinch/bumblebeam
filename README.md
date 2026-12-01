@@ -28,7 +28,8 @@ Each product keeps its own README, CHANGELOG and release tags (`miner-v*`, `3bmi
 builds only the folder that changed. The root `CMakeLists.txt` builds the oracle
 (`cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build`).
 
-Production runs from [`deploy/docker`](deploy/docker) as described in [`docs/deploy.md`](docs/deploy.md).
+The images are built by CI from [`deploy/docker/containers`](deploy/docker/containers); the production setup (servers,
+site configs, firewall, runbook) is kept outside this repo.
 Support: [support@bumblebeam.org](mailto:support@bumblebeam.org).
 
 ## License
