@@ -46,14 +46,29 @@ def ui_tokens(page):
     miss = set(re.findall(r'var\((--[\w-]+)', page)) - set(decl) - set(re.findall(r'(--[\w-]+)\s*:', page))
     if miss: sys.exit('variables the page uses that ui/tokens.css does not have: ' + ', '.join(sorted(miss)))
     return ':root{' + ';'.join(k + ':' + decl[k] for k in sorted(need)) + '}'
-for name in ('index', 'display'):
+# our own mempool explorer, asked before mempool.space: MEMPOOL_API from the environment or web/local.env (gitignored:
+# its address stays out of the public repository); without it the pages ask mempool.space only
+def mempool():
+    v = os.environ.get('MEMPOOL_API', '')
+    f = os.path.join(d, 'local.env')
+    if not v and os.path.exists(f):
+        for line in open(f):
+            if line.startswith('MEMPOOL_API='): v = line.split('=', 1)[1].strip()
+    if not v: return ''
+    if not re.fullmatch(r'https://[A-Za-z0-9.-]+(/[A-Za-z0-9/._-]*)?', v): sys.exit('MEMPOOL_API must be an https:// URL: ' + v)
+    return "'" + v.rstrip('/') + "',"
+MEMPOOL = mempool()
+def page(name, mp):
     s = open(os.path.join(d, name + '.html')).read().replace('{{LOGO}}', logo).replace('{{LOGOCSS}}', logocss)
-    s = s.replace('{{UI_TOKENS}}', ui_tokens(s))
-    s = slim(s)
+    s = s.replace('{{UI_TOKENS}}', ui_tokens(s)).replace('{{MEMPOOL}}', mp)
+    return slim(s)
+for name in ('index', 'display'):
+    s = page(name, MEMPOOL)
     open(os.path.join(o, name + '.html'), 'w').write(s)
     print(name + '.html', len(s.encode()), 'gzip', len(gzip.compress(s.encode(), 9)))
-# the firmware serves the built page as firmware/main/www/index.html
-shutil.copy(os.path.join(o, 'index.html'), os.path.join(www, 'index.html'))
+# the firmware serves the built page as firmware/main/www/index.html: that file is in the public repository, so it is
+# built without our explorer's address (mempool.space only) unless FIRMWARE_MEMPOOL=1 asks for it (a local image)
+open(os.path.join(www, 'index.html'), 'w').write(page('index', MEMPOOL if os.environ.get('FIRMWARE_MEMPOOL') == '1' else ''))
 if len(sys.argv) > 1:
     out = sys.argv[1]; os.makedirs(out, exist_ok=True)
     for f in ('index.html', 'display.html'): shutil.copy(os.path.join(o, f), out)

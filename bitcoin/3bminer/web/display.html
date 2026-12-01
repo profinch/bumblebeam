@@ -62,7 +62,11 @@ const ACC=getComputedStyle(document.documentElement).getPropertyValue('--accent'
 const Q=new URLSearchParams(location.search),DEV=Q.get('h')||'192.168.0.21',$=i=>document.getElementById(i),H=[];let D=null,N={};
 const ut=s=>{s=+s||0;const d=s/86400|0,h=s/3600%24|0,m=s/60%60|0;return d?d+'d '+h+'h':h?h+'h '+m+'m':m+'m '+(s%60|0)+'s'};
 async function tick(){try{D=await(await fetch('http://'+DEV+'/api/system/info')).json();H.push(D.miner.hashRate*1e6);if(H.length>200)H.shift();$('st').textContent=D.identity.hostName;$('st').className='pill ok';draw()}catch(e){$('st').textContent='offline';$('st').className='pill bad'}}
-async function net(){const g=async(p,j=1)=>{try{const r=await fetch('https://mempool.space/api'+p);return j?r.json():r.text()}catch(e){return null}};
+// the mempool explorers, ours first (put in by build.py from MEMPOOL_API in web/local.env), mempool.space when ours does not answer;
+// a source that failed is skipped for 10 minutes
+const MP=[{{MEMPOOL}}'https://mempool.space/api'],MPbad={};
+async function mpGet(p,j=1){for(const b of MP){if(Date.now()-(MPbad[b]||0)<6e5&&b!=MP[MP.length-1])continue;try{const r=await fetch(b+p,AbortSignal.timeout?{signal:AbortSignal.timeout(5000)}:{});if(!r.ok)throw 0;return j?await r.json():await r.text()}catch(e){MPbad[b]=Date.now()}}return null}
+async function net(){const g=mpGet;
 const [h,f,p]=await Promise.all([g('/blocks/tip/height',0),g('/v1/fees/recommended'),g('/v1/prices')]);if(h)N.h=+h;if(f)N.f=f;if(p)N.p=p.USD;draw()}
 // ---- display previews (canvas): the layouts a TFT build would draw
 let scr=0;$('d-tabs').onclick=e=>{const s=e.target.dataset.s;if(s==null)return;scr=+s;[...$('d-tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.s==s));draw()};
