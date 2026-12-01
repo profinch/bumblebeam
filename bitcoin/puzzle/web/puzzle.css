@@ -786,6 +786,9 @@ html[data-pool="other"] #run-panel, html[data-pool="other"] #inv-panel, html[dat
 /* a GPU search runs (common.js quiet()): nothing animates. A page that keeps drawing holds WebGPU back behind the
    compositor (on Linux, in an occluded window, ~30x slower). */
 html.bb-gpu-busy *, html.bb-gpu-busy *::before, html.bb-gpu-busy *::after { animation-play-state: paused !important; }
+/* ...but what fades in would stay at its first frame (opacity 0) while paused: the speed chart and new values stayed
+   blank until Stop. During a search they show at once, with no animation */
+html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-busy .lane-v .lv-in, html.bb-gpu-busy tr.new { animation: none !important; }
 
 /* a speed, always with two decimals (up to "888.88 Gkeys/s", 14 characters): on one line, smaller in a narrow tile
    (never cut, never wrapped), the line as high as at the tile's own size */
