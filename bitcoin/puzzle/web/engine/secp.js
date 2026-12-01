@@ -1,7 +1,5 @@
-/* BumbleBeam puzzle engine: the reference implementation in plain JS (BigInt). secp256k1, SHA-256, RIPEMD-160,
-   base58check, and a brute-force search over a key range with batched affine additions. Slow next to the GPU, but
-   simple enough to trust: the WebGPU engine checks itself against it.
-   A classic script: works in a page, a Web Worker (importScripts), Node (require) and Deno. Exposes BBSecp. */
+/* The reference engine in plain JS (BigInt): secp256k1, SHA-256, RIPEMD-160, base58check, a batched searcher. The
+   GPU engine and the server check against it. A classic script (page, worker, Node). Exposes BBSecp. */
 (function (root) {
   'use strict';
 
@@ -16,16 +14,16 @@
     while (e > 0n) { if (e & 1n) r = r * b % P; b = b * b % P; e >>= 1n; }
     return r;
   }
-  // 1/a mod P by the extended Euclidean algorithm: a quarter of the time of a^(P-2), with the same answer
+  // extended Euclid: 4x faster than a^(P-2), same answer (0 -> 0)
   function inv(a) {
     a = mod(a);
-    if (a === 0n) return 0n; // as pow(0, P - 2) was
+    if (a === 0n) return 0n;
     var r0 = P, r1 = a, x0 = 0n, x1 = 1n, q, t;
     while (r1 !== 0n) { q = r0 / r1; t = r0 - q * r1; r0 = r1; r1 = t; t = x0 - q * x1; x0 = x1; x1 = t; }
     return x0 < 0n ? x0 + P : x0;
   }
 
-  // Jacobian (a = 0): double and mixed add, for scalar multiplication
+  // Jacobian (a = 0): double and mixed add
   function jdbl(p) {
     if (p[2] === 0n) return p;
     var X = p[0], Y = p[1], Z = p[2];
@@ -51,30 +49,32 @@
     var zi = inv(p[2]), zi2 = zi * zi % P;
     return [p[0] * zi2 % P, p[1] * zi2 % P * zi % P];
   }
-  // k·G for 1 <= k < n (k is taken mod n; 0 gives null, the point at infinity). Fixed-base windows: the table
-  // holds d·16^j·G for d = 1..15 (affine), so k·G is one mixed addition per nonzero hex digit of k and one
-  // inversion, no doublings: a 70-bit key costs 18 additions instead of 70 doublings and ~35 additions. Window j
-  // of the table is made the first time a key needs it (a 70-bit key needs 18 of the 64, 270 points).
+  // many Jacobian points to affine with one inversion for all (Montgomery's trick); none may be the point at infinity
+  function toAffineAll(js) {
+    var n = js.length, pref = new Array(n), acc = 1n, out = new Array(n), i;
+    for (i = 0; i < n; i++) { pref[i] = acc; acc = acc * js[i][2] % P; }
+    var iv = inv(acc);
+    for (i = n - 1; i >= 0; i--) {
+      var zi = iv * pref[i] % P, zi2 = zi * zi % P;
+      iv = iv * js[i][2] % P;
+      out[i] = [js[i][0] * zi2 % P, js[i][1] * zi2 % P * zi % P];
+    }
+    return out;
+  }
+  // k·G (k mod n; 0 gives null): fixed-base 4-bit windows WIN[j][d] = d·16^j·G, one mixed addition per nonzero hex
+  // digit and one inversion, no doublings. Windows are built lazily
   var WIN = [];
   function winTable(j) {
     while (WIN.length <= j) {
-      var b = WIN.length ? WIN[WIN.length - 1][16] : [GX, GY], js = [], q = [b[0], b[1], 1n], d;
-      for (d = 1; d <= 16; d++) { js.push(q); q = jadd(q, b[0], b[1]); } // d·b in Jacobian, d = 1..16
-      // to affine with one inversion for all 16 (none is infinity: d·16^j < n)
-      var pref = [], acc = 1n, out = new Array(16), iv;
-      for (d = 0; d < 16; d++) { pref.push(acc); acc = acc * js[d][2] % P; }
-      iv = inv(acc);
-      for (d = 15; d >= 0; d--) {
-        var zi = iv * pref[d] % P, zi2 = zi * zi % P;
-        iv = iv * js[d][2] % P;
-        out[d] = [js[d][0] * zi2 % P, js[d][1] * zi2 % P * zi % P];
-      }
-      // out[d] = (d + 1)·b: entry 0 unused so that WIN[j][d] = d·16^j·G, and entry 16 = 16^(j+1)·G seeds the next
-      WIN.push([null].concat(out));
+      var b = WIN.length ? WIN[WIN.length - 1][16] : [GX, GY], js = [], q = [b[0], b[1], 1n];
+      for (var d = 1; d <= 16; d++) { js.push(q); q = jadd(q, b[0], b[1]); }
+      // entry 0 unused so WIN[j][d] = d·16^j·G; entry 16 = 16^(j+1)·G seeds the next window
+      WIN.push([null].concat(toAffineAll(js)));
     }
     return WIN[j];
   }
-  function mulG(k) {
+  // the same in Jacobian coordinates, before the inversion (k = 0 mod n: z = 0), for toAffineAll
+  function mulGJ(k) {
     k = BigInt(k) % N;
     if (k < 0n) k += N;
     var q = [0n, 1n, 0n];
@@ -82,8 +82,9 @@
       var d = Number(k & 15n);
       if (d) { var w = winTable(j)[d]; q = jadd(q, w[0], w[1]); }
     }
-    return toAffine(q);
+    return q;
   }
+  function mulG(k) { return toAffine(mulGJ(k)); }
   function addAffine(a, b) {
     if (!a) return b; if (!b) return a;
     if (a[0] === b[0]) { if (mod(a[1] + b[1]) === 0n) return null; return toAffine(jdbl([a[0], a[1], 1n])); }
@@ -100,40 +101,36 @@
     0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
   var W = new Uint32Array(64);
   function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
-  // SHA-256 of one padded 64-byte block given as 16 big-endian words; returns 8 words
-  function sha256Block(m) {
+  var IV = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  // the SHA-256 compression of state h (8 words) with the block's 16 big-endian words in W[0..15]; returns the new state
+  function compress(h) {
     var i;
-    for (i = 0; i < 16; i++) W[i] = m[i];
     for (i = 16; i < 64; i++) {
       var a = W[i - 15], b = W[i - 2];
       W[i] = (W[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + W[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10))) >>> 0;
     }
-    var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a, h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
-    var A = h0, B = h1, C = h2, D = h3, E = h4, F = h5, G = h6, H = h7;
+    var A = h[0], B = h[1], C = h[2], D = h[3], E = h[4], F = h[5], G = h[6], H = h[7];
     for (i = 0; i < 64; i++) {
       var t1 = (H + (rotr(E, 6) ^ rotr(E, 11) ^ rotr(E, 25)) + ((E & F) ^ (~E & G)) + KS[i] + W[i]) >>> 0;
       var t2 = ((rotr(A, 2) ^ rotr(A, 13) ^ rotr(A, 22)) + ((A & B) ^ (A & C) ^ (B & C))) >>> 0;
       H = G; G = F; F = E; E = (D + t1) >>> 0; D = C; C = B; B = A; A = (t1 + t2) >>> 0;
     }
-    return [(h0 + A) >>> 0, (h1 + B) >>> 0, (h2 + C) >>> 0, (h3 + D) >>> 0, (h4 + E) >>> 0, (h5 + F) >>> 0, (h6 + G) >>> 0, (h7 + H) >>> 0];
+    return [(h[0] + A) >>> 0, (h[1] + B) >>> 0, (h[2] + C) >>> 0, (h[3] + D) >>> 0, (h[4] + E) >>> 0, (h[5] + F) >>> 0, (h[6] + G) >>> 0, (h[7] + H) >>> 0];
+  }
+  // SHA-256 of one padded 64-byte block given as 16 big-endian words; returns 8 words
+  function sha256Block(m) {
+    for (var i = 0; i < 16; i++) W[i] = m[i];
+    return compress(IV);
   }
   function sha256(bytes) { // any length, for the address checksum and tests
     var len = bytes.length, nb = ((len + 9 + 63) >> 6), buf = new Uint8Array(nb * 64);
     buf.set(bytes); buf[len] = 0x80;
     var bits = len * 8;
     buf[nb * 64 - 4] = (bits >>> 24) & 255; buf[nb * 64 - 3] = (bits >>> 16) & 255; buf[nb * 64 - 2] = (bits >>> 8) & 255; buf[nb * 64 - 1] = bits & 255;
-    var h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var h = IV;
     for (var b = 0; b < nb; b++) {
-      var i;
-      for (i = 0; i < 16; i++) { var o = b * 64 + i * 4; W[i] = ((buf[o] << 24) | (buf[o + 1] << 16) | (buf[o + 2] << 8) | buf[o + 3]) >>> 0; }
-      for (i = 16; i < 64; i++) { var a = W[i - 15], c = W[i - 2]; W[i] = (W[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + W[i - 7] + (rotr(c, 17) ^ rotr(c, 19) ^ (c >>> 10))) >>> 0; }
-      var A = h[0], B = h[1], C = h[2], D = h[3], E = h[4], F = h[5], G = h[6], H = h[7];
-      for (i = 0; i < 64; i++) {
-        var t1 = (H + (rotr(E, 6) ^ rotr(E, 11) ^ rotr(E, 25)) + ((E & F) ^ (~E & G)) + KS[i] + W[i]) >>> 0;
-        var t2 = ((rotr(A, 2) ^ rotr(A, 13) ^ rotr(A, 22)) + ((A & B) ^ (A & C) ^ (B & C))) >>> 0;
-        H = G; G = F; F = E; E = (D + t1) >>> 0; D = C; C = B; B = A; A = (t1 + t2) >>> 0;
-      }
-      h = [(h[0] + A) >>> 0, (h[1] + B) >>> 0, (h[2] + C) >>> 0, (h[3] + D) >>> 0, (h[4] + E) >>> 0, (h[5] + F) >>> 0, (h[6] + G) >>> 0, (h[7] + H) >>> 0];
+      for (var i = 0; i < 16; i++) { var o = b * 64 + i * 4; W[i] = ((buf[o] << 24) | (buf[o + 1] << 16) | (buf[o + 2] << 8) | buf[o + 3]) >>> 0; }
+      h = compress(h);
     }
     var out = new Uint8Array(32);
     for (var j = 0; j < 8; j++) { out[j * 4] = h[j] >>> 24; out[j * 4 + 1] = (h[j] >>> 16) & 255; out[j * 4 + 2] = (h[j] >>> 8) & 255; out[j * 4 + 3] = h[j] & 255; }
@@ -216,16 +213,15 @@
   }
 
   // ---------- brute force over [from, to] ----------
-  // Searcher: B points P_i = (from + i)·G, stepped together by B·G with one shared inversion per step.
-  // targets: one hash160 hex or an array (the first is the main one). next(maxKeys) checks up to maxKeys keys in
-  // order and returns { checked, found (the main key or null), hits: [{ key, index }], done }.
+  // B points (from + i)·G stepped together by B·G, one shared inversion per step. targets: hash160 hex or an array
+  // (first = main). next(maxKeys) -> { checked, found (main key or null), hits: [{ key, index }], done }
   function Searcher(from, to, targets, batch) {
     var B = batch || 256, list = (Array.isArray(targets) ? targets : [targets]).map(hexToWords);
     from = BigInt(from); to = BigInt(to);
     var pts = [], p = mulG(from), i;
     for (i = 0; i < B; i++) { pts.push(p); p = addAffine(p, [GX, GY]); }
-    var step = mulG(BigInt(B)), sx = step[0], sy = step[1];
-    var base = from, pref = new Array(B);
+    var step = mulG(BigInt(B)), steps = new Array(B).fill(step);
+    var base = from;
     this.next = function (maxKeys) {
       var checked = 0, hits = [];
       while (checked < maxKeys) {
@@ -243,24 +239,16 @@
           }
         }
         checked += j;
-        // step every point by B·G: batch inversion of (sx - x_i)
-        var acc = 1n;
-        for (j = 0; j < B; j++) { pref[j] = acc; acc = acc * mod(sx - pts[j][0]) % P; }
-        var iv = inv(acc);
-        for (j = B - 1; j >= 0; j--) {
-          var dx = mod(sx - pts[j][0]), id = iv * pref[j] % P;
-          iv = iv * dx % P;
-          var l = mod(sy - pts[j][1]) * id % P, x3 = mod(l * l - pts[j][0] - sx);
-          pts[j] = [x3, mod(l * (pts[j][0] - x3) - pts[j][1])];
-        }
+        // a point equal to the step itself (key B: dx = 0) is added alone (batchAdd), or it would zero the shared
+        // product and every key after it would be wrong
+        pts = batchAdd(pts, steps);
         base += BigInt(B);
       }
       return { checked: checked, found: null, hits: hits, done: base > to };
     };
   }
 
-  // pts[i] + adds[i] for every i with one shared inversion; a pair with the same x (a doubling, or a point
-  // and its negation) is done on its own, so it cannot zero the shared product
+  // one shared inversion; a pair with equal x is done alone, or it would zero the shared product
   function batchAdd(pts, adds) {
     var n = pts.length, pref = new Array(n), acc = 1n, i, out = new Array(n), odd = [];
     for (i = 0; i < n; i++) {
@@ -285,10 +273,12 @@
 
   var api = {
     batchAdd: batchAdd, neg: neg, compressedHex: compressedHex,
-    P: P, N: N, GX: GX, GY: GY, mod: mod, inv: inv, mulG: mulG, addAffine: addAffine, jdbl: jdbl, jadd: jadd, toAffine: toAffine,
+    P: P, N: N, GX: GX, GY: GY, mod: mod, inv: inv, mulG: mulG, mulGJ: mulGJ, addAffine: addAffine, jdbl: jdbl, jadd: jadd, toAffine: toAffine, toAffineAll: toAffineAll,
     sha256: sha256, sha256Block: sha256Block, ripemdBlock: ripemdBlock, hash160Words: hash160Words, hash160OfKey: hash160OfKey,
     wordsToHex: wordsToHex, hexToWords: hexToWords, addressToHash160: addressToHash160, hash160ToAddress: hash160ToAddress,
     toHex: toHex, fromHex: fromHex, Searcher: Searcher,
+    // the hashes' constants, for the GPU engine's generated code (gpu.js)
+    rotr: rotr, SHA256_K: KS, RIPEMD160: { RL: RL, RR: RR, SL: SL, SR: SR, KL: KL, KR: KR },
   };
   root.BBSecp = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

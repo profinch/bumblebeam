@@ -1,10 +1,7 @@
-// The GPU engine's field arithmetic (web/engine/gpu.js: twenty 13-bit limbs in u32), without a GPU. Each routine is
-// a list of assignments that the engine turns into WGSL; here the same list runs on exact numbers. Every result
-// is compared with BigInt, and no value may reach 2^32 (a u32 would wrap there and the result would be wrong
-// without a sign of it). The worst case comes first: every limb at its limit gives the largest column of limb
-// products, the one place that comes near 2^32 (89% of it); after the first carries every limb is below 8192 and
-// the later sums stay under 2^30 whatever the input. Then the edge values (0, 1, p - 1, values around the folds) in every loose form,
-// and random ones. Run: node bitcoin/puzzle/tests/field.test.js
+// The GPU engine's field arithmetic (gpu.js: twenty 13-bit limbs in u32) run on exact numbers from the same
+// assignment lists the WGSL is generated from: every result against BigInt, and no intermediate may reach 2^32 (a u32
+// wraps silently). Worst case first (all limbs at their limit: the largest column of products, 89% of 2^32), then
+// edge values in every loose form, then random ones. Run: node bitcoin/puzzle/tests/field.test.js
 'use strict';
 const S = require('../web/engine/secp.js');
 globalThis.BBSecp = S;

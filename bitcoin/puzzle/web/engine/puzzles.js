@@ -1,6 +1,5 @@
 /* The 160 puzzle addresses (outputs 0..159 of 08389f34c98c606322740c0be6a7125d9860bb8d5cb182c02f98461e5fa6cd15),
-   built into the page so it does not have to trust any server about them: the pool client checks its main
-   target against this list and never sends anywhere a key whose address is one of them. Exposes BBPuzzles. */
+   built in so the page needn't trust the server: the pool page checks its lease target against them. Exposes BBPuzzles. */
 (function (root) {
   'use strict';
   var A = [
@@ -51,5 +50,8 @@
     hash160: function (n) { return H[n - 1] || null; },
     // the puzzle number whose hash160 this is, or 0
     which: function (h) { var i = H.indexOf(String(h).toLowerCase()); return i + 1; },
+    // the puzzle number whose own P2PKH address this is, or 0; a "1…" string that does not decode throws. The pages'
+    // one check of "a puzzle's address?" (refused as a payout address)
+    of: function (a) { a = String(a == null ? '' : a); return /^1/.test(a) ? root.BBPuzzles.which(root.BBSecp.addressToHash160(a)) : 0; },
   };
 })(typeof self !== 'undefined' ? self : globalThis);
