@@ -31,7 +31,7 @@ def ui_tokens(page):
     t = re.sub(r'/\*.*?\*/', '', open(os.path.join(d, '..', '..', '..', 'ui', 'tokens.css')).read(), flags=re.S)
     decl = {}
     for sel, body in re.findall(r'([^{}]+)\{([^{}]*)\}', t):
-        if sel.strip() not in (':root', ':root[data-chain="bitcoin"]'): continue
+        if not {x.strip() for x in sel.split(',')} & {':root', ':root[data-chain="bitcoin"]'}: continue   # 'a, b' selectors too
         for k, v in re.findall(r'(--[\w-]+)\s*:\s*([^;]+);', body): decl[k] = re.sub(r'\s+', ' ', v.strip())
     need, todo = set(), set(re.findall(r'var\((--[\w-]+)', page))
     while todo:

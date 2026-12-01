@@ -74,7 +74,9 @@ A desktop/CLI program that finds every supported board and sets it up:
   validation, an OTA image for another board refused, the engine check and the software hasher correct, the Swarm scan.
 - CI (GitHub Actions): both board builds, the host tests, terser on the page; the board script stays manual (needs boards).
 
-## New boards (ordered 2026-10-29) and temperature
+## New boards (ordered 2026-10-29, arrived 2026-12) and temperature
+The full list with ids and specs: [docs/boards.md](docs/boards.md). Arrived beyond the first order: ESP32-DevKitC 38-pin (WROOM-32D),
+ESP32-WROVER DevKit, ESP32-P4 Mini Core board with ESP32-C6.
 Ordered: Seeed XIAO ESP32-C6, ESP32-C3 SuperMini (two listings, one with an expansion board), CYD ESP32-2432S028R
 (classic ESP32, 2.8" 240x320 ILI9341), LILYGO T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789). When they arrive:
 - A board profile in `firmware/boards/` for each, built and flashed like the devkit; mining first, then the screen on the CYD and

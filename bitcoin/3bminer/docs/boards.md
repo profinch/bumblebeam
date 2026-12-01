@@ -1,0 +1,22 @@
+# Boards
+
+Every board 3BMiner runs on or is meant to run on, under one name each. The id is the folder in
+`firmware/boards/` and the `boardId` in `/api/system/info`. Planned ids are reserved here until the profile lands.
+
+| Id | Name | Chip | Memory | Screen | USB | Status |
+|---|---|---|---|---|---|---|
+| `devkit` | ESP32-DevKitC (ESP32-WROOM-32) | ESP32 (Xtensa LX6, 2 cores, 240 MHz) | 4 MB flash | none | CP2102 | mining, profile done |
+| `esp32cam` | AI-Thinker ESP32-CAM (+ ESP32-CAM-MB) | ESP32-D0WD-V3 | 4 MB flash, 4 MB PSRAM (8 MB chip) | OV2640 camera | CH340 on the MB | mining + camera, profile done |
+| `devkit32d` | ESP32-DevKitC 38-pin (ESP32-WROOM-32D) + GPIO expansion board | ESP32 | 4 MB flash | none | CP2102, USB-C | arrived 2026-12; same engine as `devkit`, likely the `devkit` image as is |
+| `wrover` | ESP32-WROVER DevKit (ESP32-WROVER-E) | ESP32 | 4 MB flash, 8 MB PSRAM (check the module marking) | none | check | arrived 2026-12; `devkit` engine, PSRAM like `esp32cam` |
+| `cyd` | ESP32-2432S028R "Cheap Yellow Display" | ESP32-WROOM-32 | 4 MB flash | 2.8" 240x320 ILI9341, resistive touch (XPT2046) | CH340, micro-USB | arrived 2026-12; `devkit` engine + screen |
+| `tdisplay-s3` | LILYGO T-Display-S3 | ESP32-S3R8 (Xtensa LX7, 2 cores) | 16 MB flash, 8 MB PSRAM (octal) | 1.9" 170x320 ST7789, 8-bit parallel | native USB-C | arrived 2026-12; new SHA kernel (S3 engine), screen |
+| `c3-supermini` | ESP32-C3 SuperMini (x2) | ESP32-C3 (RISC-V, 1 core, 160 MHz) | 4 MB flash | none | native USB-C | arrived 2026-12; S3-style SHA engine on RISC-V, one core |
+| `xiao-c6` | Seeed Studio XIAO ESP32-C6 | ESP32-C6 (RISC-V, 160 MHz + LP core) | 4 MB flash | none | native USB-C | arrived 2026-12; same as the C3, Wi-Fi 6 |
+| `p4-mini` | ESP32-P4 Mini Core board with ESP32-C6 (USB hub, MIPI DSI, MIPI CSI) | ESP32-P4 (RISC-V, 2 cores, 360-400 MHz) + ESP32-C6 for Wi-Fi | 16 MB flash, 32 MB PSRAM (N16R32) | DSI port (no panel) | USB-C + hub | arrived 2026-12; no Wi-Fi of its own (esp-hosted over the C6), SHA engine to measure |
+
+Notes
+- Names follow the maker's own spelling (LILYGO T-Display-S3, Seeed Studio XIAO ESP32-C6, ESP32-2432S028R); generic boards are
+  named by the Espressif reference board they copy (DevKitC) and their module.
+- Memory marked "check" is read over USB on arrival (`esptool flash_id`, the PSRAM line in the boot log) and written here.
+- Temperature: S3, C3, C6 and P4 have the on-chip sensor (`driver/temperature_sensor.h`); the classic ESP32 boards have none.
