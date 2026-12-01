@@ -1,14 +1,10 @@
-/* A request that carries a found key, or anything signed with one, sealed for our server alone: nothing between the
-   page and the API (Cloudflare, which ends the site's TLS; a proxy; a log of request bodies) can read it.
-   ECDH on P-256 between a fresh key of the page's, made for this one request, and the server's published key
-   (TRANSPORT_PUB); HKDF-SHA256 over the shared secret gives one AES-256-GCM key for the request and one for the
-   answer, the request's path bound in as associated data (a sealed body cannot be replayed to another endpoint).
-   The server's answer to a sealed request comes back sealed the same way; its refusals ({ error }) stay plain.
-   What it does not stop: whoever can change the page's own scripts (they are served through the same path).
-   WebCrypto only, so one copy runs in the browser and in Node (api/finds.js). A classic script. Exposes BBSeal. */
+/* Seals a request carrying a found key for our server alone, so Cloudflare (which ends TLS), proxies and body logs
+   can't read it. ECDH P-256 with a fresh page key against TRANSPORT_PUB; HKDF-SHA256 gives one AES-256-GCM key each
+   way; the path is bound in (no replay to another endpoint). Doesn't stop whoever can change the page's scripts.
+   WebCrypto only: the same file runs in the browser and Node. Exposes BBSeal. */
 (function (root) {
   'use strict';
-  // the public half of POOL_TRANSPORT_KEY (uncompressed P-256 point): api/server.js does not start with another key
+  // public half of POOL_TRANSPORT_KEY (uncompressed P-256): api/server.js refuses to start with another key
   var TRANSPORT_PUB = '042ecd9a89e7c560fe99cb8115556137f1269e7b9f2749f2a17bbd7785614cb9dd26903eea456bea0c4c76b3166ac3bb16299f78511049fe4acbe875294a1c176e';
   var CURVE = { name: 'ECDH', namedCurve: 'P-256' };
   var enc = new TextEncoder(), dec = new TextDecoder();
@@ -17,7 +13,6 @@
   function b64(bytes) { bytes = new Uint8Array(bytes); var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }
   function unb64(s) { var t = atob(String(s)), o = new Uint8Array(t.length); for (var i = 0; i < t.length; i++) o[i] = t.charCodeAt(i); return o; }
 
-  // the two AES keys of one exchange, from the ECDH secret
   async function keys(shared, path) {
     var base = await subtle().importKey('raw', shared, 'HKDF', false, ['deriveKey']);
     function one(way) {

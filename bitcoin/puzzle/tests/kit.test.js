@@ -1,9 +1,8 @@
-// Unit tests of the claim's code shared by the browser and the server: engine/tx.js (reading a sweep back,
-// checking its signatures) and engine/claimkit.js (the split, building, re-signing at a higher fee, checking a
-// signed sweep, the commitment, the OpenTimestamps file). Run: node bitcoin/puzzle/tests/kit.test.js
+// Unit tests of engine/tx.js, engine/claimkit.js and secp.js's reference Searcher.
+// Run: node bitcoin/puzzle/tests/kit.test.js
 'use strict';
 const crypto = require('crypto');
-const { S, T, K, KEY, FINDER, POOL, SHIELD, p2wpkh, COIN, FUND_HEX, ok, eq, throws, done } = require('./engine.js');
+const { S, T, K, PZ, KEY, FINDER, POOL, SHIELD, p2wpkh, COIN, FUND_HEX, ok, eq, throws, done } = require('./engine.js');
 
 const coins = { [COIN.txid + ':' + COIN.vout]: COIN.value };
 function outsOf(hex) { return T.parse(hex).outs.map((o) => ({ script: S.toHex(o.script), value: o.value })); }
@@ -31,19 +30,31 @@ console.log('tx.js: a sweep read back');
   throws(() => T.parse(t.hex.slice(0, 100)), /cut short/, 'parse: a cut transaction is refused');
 }
 
-console.log('claimkit.js: the split');
+console.log('claimkit.js: the split (the finder\'s share fixed per puzzle)');
 {
-  eq(K.finderShare(710000000), 600000000, '7.1 BTC: 6 to the finder');
-  eq(K.finderShare(720000000), 600000000, '7.2 BTC: 6 to the finder');
-  eq(K.finderShare(800000000), 700000000, '8.0 BTC: 7 to the finder');
-  eq(K.finderShare(150000000), 0, '1.5 BTC: no whole bitcoin but one, the finder\'s share is 0');
-  const o = K.split(710000000, 5000, FINDER, POOL);
-  eq(o[0].value, 600000000, 'the finder\'s output'); eq(o[1].value, 110000000 - 5000, 'the pool\'s output pays the fee');
-  const solo = K.split(710000000, 5000, FINDER, null);
-  eq(solo.length, 1, 'no pool address: one output'); eq(solo[0].value, 710000000 - 5000, 'no pool address: all to the finder less the fee');
-  throws(() => K.check([{ address: FINDER, value: 500000000, role: 'you' }, { address: POOL, value: 210000000 - 5000, role: 'the pool' }], 710000000, 5000, FINDER), /smaller than the share/, 'check: a finder\'s output under the share is refused');
-  throws(() => K.check([{ address: FINDER, value: 600000000, role: 'you' }, { address: POOL, value: 80000000, role: 'the pool' }], 710000000, 30000000, FINDER), /more than 0.3%/, 'check: fees over 0.3% of the prize are refused');
-  throws(() => K.check([{ address: FINDER, value: 600000000, role: 'you' }, { address: POOL, value: 100, role: 'the pool' }], 710000000, 109999900, FINDER), /not valid/, 'check: a dust output is refused');
+  eq(K.finderSats(71), 600000000, '#71: 6 BTC to the finder, fixed before the search');
+  eq(K.finderSats(79), 600000000, '#79: 6 BTC');
+  eq(K.finderSats(80), 700000000, '#80: 7 BTC');
+  eq(K.finderSats(20), 100000000, '#20: 1 BTC');
+  eq(K.finderSats(15), 0, '#15: no share');
+  const SIX = K.finderSats(71);
+  let o = K.split(710000000, 5000, SIX, FINDER, POOL);
+  eq(o[0].value, 600000000, '7.1 BTC: the finder\'s output'); eq(o[1].value, 110000000 - 5000, '... the pool\'s output pays the fee');
+  o = K.split(810000000, 5000, SIX, FINDER, POOL);
+  ok(o[0].value === 600000000 && o[1].value === 210000000 - 5000, '8.1 BTC (someone added 1 BTC before the claim): still 6 to the finder, the added coin to the pool', o);
+  o = K.split(600000000, 5000, SIX, FINDER, POOL);
+  ok(o.length === 1 && o[0].address === FINDER && o[0].value === 600000000 - 5000, 'less than the share and the fee on the address: the finder gets everything but the fee', o);
+  o = K.split(600000300, 5000, SIX, FINDER, POOL);
+  ok(o.length === 1 && o[0].value === 600000300 - 5000, 'a pool part below dust: the finder takes it, no dust output', o);
+  o = K.split(710000000, 5000, Infinity, FINDER, null);
+  ok(o.length === 1 && o[0].value === 710000000 - 5000, 'the whole prize (/play): one output, all but the fee', o);
+  o = K.split(710000000, 5000, SIX, FINDER, null);
+  ok(o.length === 1 && o[0].value === 710000000 - 5000, 'no pool address (tests only): all to the finder', o);
+  o = K.split(150000000, 5000, 0, FINDER, POOL);
+  ok(o.length === 1 && o[0].address === POOL, 'no share (a puzzle under #20): all to the pool', o);
+  throws(() => K.check([{ address: FINDER, value: 600000000 }, { address: POOL, value: 80000000 }], 710000000, 30000000), /more than 0.3%/, 'check: fees over 0.3% of the prize are refused');
+  throws(() => K.check([{ address: FINDER, value: 600000000 }, { address: POOL, value: 100 }], 710000000, 109999900), /not valid/, 'check: a dust output is refused');
+  throws(() => K.check([{ address: FINDER, value: 600000000 }, { address: POOL, value: 100000000 }], 710000000, 5000), /do not add up/, 'check: outputs that do not add up are refused');
 }
 
 console.log('claimkit.js: the fee rate, chosen without the finder');
@@ -52,38 +63,64 @@ console.log('claimkit.js: the fee rate, chosen without the finder');
   eq(K.chooseRate(45, 2), 45, 'the market\'s next-block rate');
   eq(K.chooseRate(12, 80), 80, 'the relay\'s minimum when it is higher');
   throws(() => K.chooseRate(5, 5000), /more than the most we pay/, 'a relay asking more than the cap is refused');
+  try { K.chooseRate(5, 5000); } catch (e) { eq(e.code, 'rate-above-top', '... with the code the server tells it by'); }
 }
 
-console.log('claimkit.js: build, check, bump');
+console.log('claimkit.js: build and check');
 {
-  const b = K.build({ key: KEY, utxos: [COIN], payout: FINDER, poolPayout: POOL, rate: 20 });
-  ok(!('rebar' in b), 'one transaction, for Slipstream (no Rebar any more)');
-  const c = K.checkTx(b.slip.hex, { key: KEY, coins, payout: FINDER, poolPayout: POOL });
-  eq(c.finder, 600000000, 'Slipstream\'s: 6 BTC to the finder'); eq(c.fee, b.slip.fee, 'Slipstream\'s: the fee as built');
-  ok(c.fee / c.size >= 20 && c.fee / c.size < 21, 'Slipstream\'s: about 20 sat/vB', c.fee / c.size);
-  throws(() => K.checkTx(b.slip.hex, { key: KEY, coins: { ['11'.repeat(32) + ':0']: COIN.value }, payout: FINDER, poolPayout: POOL }), /not one of the coins of the puzzle/, 'a transaction spending another coin is refused');
-  throws(() => K.checkTx(b.slip.hex, { key: KEY, coins, payout: p2wpkh(3), poolPayout: POOL }), /neither the finder nor the pool/, 'a transaction for another payout address is refused');
-  // a sweep that underpays the finder, and one that pays a stranger, both signed with the real key
-  const under = T.sweep(KEY, [COIN], [{ address: FINDER, value: 500000000 }, { address: POOL, value: 209990000 }]);
-  throws(() => K.checkTx(under.hex, { key: KEY, coins, payout: FINDER, poolPayout: POOL }), /less than the share/, 'a sweep paying the finder 5 of 7.1 BTC is refused');
-  const stranger = T.sweep(KEY, [COIN], [{ address: FINDER, value: 600000000 }, { address: POOL, value: 100000000 }, { address: '1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH', value: 9990000 }]);
-  throws(() => K.checkTx(stranger.hex, { key: KEY, coins, payout: FINDER, poolPayout: POOL }), /neither the finder nor the pool/, 'a sweep paying a stranger is refused');
-  // a fee bump at every rate up to the cap: the finder's output never changes, the pool's pays for it
-  let prev = b.slip, steady = true, poolDown = true;
-  for (let rate = 30; rate <= K.MAX_RATE; rate = Math.min(K.MAX_RATE, Math.ceil(rate * 1.5))) {
-    const n = K.bump(prev, { key: KEY, utxos: [COIN], payout: FINDER, poolPayout: POOL, rate });
-    const cn = K.checkTx(n.slip.hex, { key: KEY, coins, payout: FINDER, poolPayout: POOL });
-    if (cn.finder !== 600000000 || outsOf(n.slip.hex)[0].script !== spk(FINDER)) steady = false;
-    if (!(cn.pool < K.checkTx(prev.hex, { key: KEY, coins, payout: FINDER, poolPayout: POOL }).pool)) poolDown = false;
-    prev = n.slip;
+  const SIX = 600000000;
+  const b = K.build({ key: KEY, utxos: [COIN], payout: FINDER, poolPayout: POOL, rate: 20, share: SIX });
+  ok(typeof b.hex === 'string' && !('slip' in b) && !('rebar' in b), 'one transaction, for Slipstream');
+  eq(b.finder, SIX, 'the finder: 6 BTC'); eq(b.pool, COIN.value - SIX - b.fee, 'the pool: the rest less the fee');
+  const c = K.checkTx(b.hex, { key: KEY, coins, outs: b.outs });
+  eq(c.fee, b.fee, 'read back: the fee as built'); eq(c.txid, b.txid, 'read back: the txid');
+  ok(c.fee / c.size >= 20 && c.fee / c.size < 21, 'about 20 sat/vB', c.fee / c.size);
+  throws(() => K.checkTx(b.hex, { key: KEY, coins: { ['11'.repeat(32) + ':0']: COIN.value }, outs: b.outs }), /not one of the coins of the puzzle/, 'check: a transaction spending another coin is refused');
+  throws(() => K.checkTx(b.hex, { key: KEY, coins, outs: [{ address: p2wpkh(3), value: SIX }, b.outs[1]] }), /output 0 is not/, 'check: outputs other than the ones meant are refused');
+  throws(() => K.checkTx(b.hex, { key: KEY + 1n, coins, outs: b.outs }), /not signed by the puzzle key/, 'check: signed with another key: refused');
+  throws(() => K.checkTx('01' + b.hex.slice(2), { key: KEY, coins, outs: b.outs }), /version 1/, 'check: version 1 is refused');
+  throws(() => K.checkTx(b.hex.slice(0, -8) + 'a0860100', { key: KEY, coins, outs: b.outs }), /lock time/, 'check: a lock time is refused');
+  // at every rate up to the cap: the finder's output never changes, the pool's pays for it
+  let steady = true, poolDown = true, prev = b;
+  for (let rate = 30; ; rate = Math.min(K.MAX_RATE, Math.ceil(rate * 1.5))) {
+    const n = K.build({ key: KEY, utxos: [COIN], payout: FINDER, poolPayout: POOL, rate, share: SIX });
+    if (n.finder !== SIX || outsOf(n.hex)[0].script !== spk(FINDER)) steady = false;
+    if (!(n.pool < prev.pool)) poolDown = false;
+    prev = n;
     if (rate === K.MAX_RATE) break;
   }
-  ok(steady, 'bump 30 → 2000 sat/vB: the finder\'s output stays 6 BTC to the same address every time');
-  ok(poolDown, 'bump: the pool\'s output pays every increase');
-  // with no pool part, the finder's output is all but the fee: a higher fee would make it smaller, so no bump
-  const solo = K.build({ key: KEY, utxos: [COIN], payout: FINDER, poolPayout: null, rate: 20 });
-  throws(() => K.bump(solo.slip, { key: KEY, utxos: [COIN], payout: FINDER, poolPayout: null, rate: 100 }), /shrink the output of the finder/, 'bump with no pool part to pay for it: refused');
-  throws(() => K.build({ key: KEY, utxos: [COIN], payout: FINDER, poolPayout: POOL, rate: 5000 }), /outside 1 to 2000/, 'build: a rate above the cap is refused');
+  ok(steady, 'signed again 30 → 2000 sat/vB: the finder\'s output stays 6 BTC to the same address every time');
+  ok(poolDown, '... the pool\'s output pays every increase');
+  const added = { txid: 'ab'.repeat(32), vout: 0, value: 100000000 };
+  const b2 = K.build({ key: KEY, utxos: [COIN, added], payout: FINDER, poolPayout: POOL, rate: 20, share: SIX });
+  ok(b2.finder === SIX && b2.pool === COIN.value + added.value - SIX - b2.fee, 'a coin added before the claim: the finder still 6 BTC, the coin to the pool', b2.outs);
+  const all = K.build({ key: KEY, utxos: [COIN], payout: FINDER, poolPayout: null, rate: 20 });
+  ok(all.outs.length === 1 && all.finder === COIN.value - all.fee, 'no share given: the whole prize to the payout address (/play)');
+  throws(() => K.build({ key: KEY, utxos: [COIN], payout: FINDER, poolPayout: POOL, rate: 5000, share: SIX }), /outside 1 to 2000/, 'build: a rate above the cap is refused');
+}
+
+console.log('claimkit.js: maxRate, the top rate build() signs at');
+{
+  const SIX = 600000000;
+  eq(K.maxRate([COIN], SIX, FINDER, POOL), K.MAX_RATE, '7.1 BTC: the 0.3% cap is far off, MAX_RATE');
+  eq(K.maxRate([], SIX, FINDER, POOL), 0, 'no coins: 0');
+  const small = (v, i) => ({ txid: (0x500 + i).toString(16).padStart(64, '0'), vout: i, value: v });
+  const shapes = [
+    ['one coin, all to the finder', [small(1000000, 0)], Infinity, null],
+    ['one coin, the finder\'s share and the pool', [small(2000000, 0)], 400000, POOL],
+    ['three coins, the finder\'s share and the pool', [small(900000, 0), small(700000, 1), small(450000, 2)], 1000000, POOL],
+    ['two coins, no share given (the whole prize)', [small(1500000, 0), small(800000, 1)], undefined, null],
+  ];
+  for (const [name, u, share, pool] of shapes) {
+    const r = K.maxRate(u, share, FINDER, pool);
+    ok(r > 1 && r < K.MAX_RATE, name + ': the cap binds (' + r + ' sat/vB)', r);
+    let at = null;
+    try { at = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: pool, rate: r, share }); } catch (e) { at = e.message; }
+    ok(at && typeof at === 'object' && at.fee <= u.reduce((a, c) => a + c.value, 0) * K.MAX_FEE_SHARE, name + ': build() signs at maxRate', at);
+    let over = null;
+    try { K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: pool, rate: r + 1, share }); } catch (e) { over = e; }
+    ok(over && over.code === 'fee-cap' && /more than 0.3%/.test(over.message), name + ': one sat/vB more passes the fee cap', over && over.message);
+  }
 }
 
 console.log('claimkit.js: the commitment');
@@ -130,10 +167,10 @@ console.log('claimkit.js: the prize\'s own coins, never the dust');
   eq(coins.reduce((a, x) => a + x.value, 0), 710196696, 'the coins add up to 7.10196696 BTC');
   const u = K.spendable(coins);
   eq(u.map((x) => x.value).join(), '639000000,63900000,7100000', 'spendable: the three coins of the prize, largest first, no dust');
-  const low = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: 10 });
-  ok(T.parse(low.slip.hex).ins.length === 3 && low.slip.outs[0].value === 600000000, 'at 10 sat/vB: 3 inputs, the finder gets 6 BTC (' + low.slip.fee + ' sat in fees)');
-  const hi = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: K.MAX_RATE });
-  ok(hi.slip.fee <= 710000000 * 0.003, 'even at the most we pay (' + K.MAX_RATE + ' sat/vB) the fee is within 0.3% (' + hi.slip.fee + ' sat): hundreds of dust coins sent to the address change nothing');
+  const low = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: 10, share: K.finderSats(71) });
+  ok(T.parse(low.hex).ins.length === 3 && low.outs[0].value === 600000000, 'at 10 sat/vB: 3 inputs, the finder gets 6 BTC (' + low.fee + ' sat in fees)');
+  const hi = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: K.MAX_RATE, share: K.finderSats(71) });
+  ok(hi.fee <= 710000000 * 0.003, 'even at the most we pay (' + K.MAX_RATE + ' sat/vB) the fee is within 0.3% (' + hi.fee + ' sat): hundreds of dust coins sent to the address change nothing');
   const flood = dust.concat(Array.from({ length: 500 }, (_, i) => ({ txid: (1000 + i).toString(16).padStart(64, '0'), vout: 0, value: 600 }))).concat(big);
   eq(K.spendable(flood).length, 3, 'with 570 dust coins on the address: still the three');
   eq(K.spendable(dust).length, 20, 'an address with no coin of the prize: its largest coins, at most 20');
@@ -152,6 +189,19 @@ console.log('claimkit.js: the pool\'s receipt');
   ok(!K.receiptVerify(Object.assign({}, rc, { sig: '00'.repeat(64) })), 'a zero signature: refused');
   ok(!K.receiptVerify(null) && !K.receiptVerify({}), 'nothing: refused');
   ok(/^04[0-9a-f]{128}$/.test(K.RECEIPT_PUB) && K.RECEIPT_PUB !== rc.pub, 'the published key is a public key, not the test one');
+  const find = { commitment: body.commitment, payout: FINDER, puzzle: 20, lease: body.lease };
+  const f = K.receiptFits(rc, find);
+  ok(f.ok && !f.published && f.sats === 600000000, 'receiptFits: this find, the share, not the published key', f);
+  ok(!K.receiptFits(rc, Object.assign({}, find, { commitment: 'ce'.repeat(32) })).ok, 'receiptFits: another commitment');
+  ok(!K.receiptFits(rc, Object.assign({}, find, { payout: POOL })).ok, 'receiptFits: another payout');
+  ok(!K.receiptFits(rc, Object.assign({}, find, { puzzle: 21 })).ok, 'receiptFits: another puzzle');
+  ok(!K.receiptFits(rc, Object.assign({}, find, { lease: 'ac'.repeat(16) })).ok, 'receiptFits: another lease (a pool find)');
+  ok(K.receiptFits(rc, { commitment: body.commitment, payout: FINDER, puzzle: '20' }).ok, 'receiptFits: no lease asked (/play, lucky)');
+  ok(K.receiptFits(rc, { commitment: body.commitment, payout: null, given: FINDER, puzzle: 20 }).ok, 'receiptFits: a find with no address, the one given after it');
+  ok(!K.receiptFits(rc, { commitment: body.commitment, payout: null, given: POOL, puzzle: 20 }).ok, 'receiptFits: ... but not another one');
+  const bad = K.receiptFits(Object.assign({}, rc, { sig: '00'.repeat(64) }), find);
+  ok(!bad.ok && !bad.published && bad.sats === null, 'receiptFits: a broken signature', bad);
+  ok(!K.receiptFits(null, find).ok, 'receiptFits: no receipt');
 }
 
 console.log('a coin\'s amount, from the transaction that made it');
@@ -164,6 +214,50 @@ console.log('a coin\'s amount, from the transaction that made it');
   throws(() => K.outValue(lower, COIN.txid, 0), /hashes to something else/, 'an amount changed by 1 BTC: it no longer hashes to the txid');
   throws(() => K.outValue(FUND_HEX, COIN.txid, 1), /no output 1/, 'an output that is not there');
   throws(() => K.outValue(FUND_HEX.slice(0, -2), COIN.txid, 0), /cut short|after the end/, 'a cut transaction');
+}
+
+console.log('pastEnd: the key just past a piece\'s end, where the GPU engine also walks (proof.js, finds.js also())');
+{
+  const from = 1n << 33n, to = from + (1n << 33n) - 1n;
+  eq(K.pastEnd(from, to, to + 1n), 1n, 'the key after the last: 1 past the end');
+  eq(K.pastEnd('0x' + from.toString(16), '0x' + to.toString(16), to + 33554432n), 33554432n, '0.39% of 2^33 past it (the engine\'s most), from hex strings: so many keys');
+  eq(K.pastEnd(from, to, to + (1n << 26n)), 1n << 26n, '1/128 of the piece past it: still');
+  eq(K.pastEnd(from, to, to + (1n << 26n) + 1n), 0n, 'one more: 0 (no search of the piece walks there)');
+  eq(K.pastEnd(from, to, to), 0n, 'the piece\'s last key: 0 (inside)');
+  eq(K.pastEnd(from, to, from - 1n), 0n, 'below the piece: 0');
+}
+
+console.log('secp.js Searcher: a step that lands on the step point itself (P == Q, dx = 0) loses no key after it');
+{
+  // with batches of 256, key 256's point equals the step 256·G: dx = 0 would zero the batch's shared product
+  const all = (from, to, keys) => {
+    // (the first target is the main one, whose hit ends the search: a key outside the range)
+    const s = new S.Searcher(from, to, [S.hash160OfKey(99999n)].concat(keys.map((k) => S.hash160OfKey(k))), 256), got = [];
+    for (;;) { const r = s.next(1 << 12); r.hits.forEach((h) => got.push(h.key)); if (r.done) return got.sort((a, b) => (a < b ? -1 : 1)); }
+  };
+  const keys = [1n, 255n, 256n, 257n, 511n, 512n, 513n, 600n, 1999n, 2000n];
+  eq(all(1n, 2000n, keys).join(','), keys.join(','), '[1, 2000]: every key found, 256 and those after it too');
+  eq(all(200n, 1100n, [256n, 700n, 1100n]).join(','), '256,700,1100', '[200, 1100]: the same from another start');
+  const s = new S.Searcher(1n, 2000n, S.hash160OfKey(600n), 256);
+  let r; do { r = s.next(1 << 12); } while (!r.done);
+  eq(String(r.found), '600', 'the main target past it: found');
+}
+
+console.log('secp.js: SHA-256 (one compression for both forms) against Node\'s');
+{
+  const lens = [0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 1000];
+  ok(lens.every((n) => { const b = crypto.randomBytes(n); return S.toHex(S.sha256(b)) === crypto.createHash('sha256').update(b).digest('hex'); }), 'sha256 of ' + lens.join(', ') + ' bytes');
+  const k = 0x1234567n, pub = Buffer.from(S.compressedHex(S.mulG(k)), 'hex');
+  eq(S.hash160OfKey(k), crypto.createHash('ripemd160').update(crypto.createHash('sha256').update(pub).digest()).digest('hex'), 'hash160 (sha256Block, then RIPEMD-160)');
+}
+
+console.log('puzzles.js: of(), the pages\' check of a puzzle\'s address');
+{
+  eq(PZ.of(PZ.address(1)), 1, '#1\'s address');
+  eq(PZ.of(PZ.address(160)), 160, '#160\'s address');
+  eq(PZ.of(S.hash160ToAddress(S.hash160OfKey(2n ** 200n + 7n))), 0, 'another P2PKH address: 0');
+  eq(PZ.of(FINDER) + PZ.of('3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy') + PZ.of('') + PZ.of(null), 0, 'bech32, P2SH, nothing: 0');
+  throws(() => PZ.of(PZ.address(20).slice(0, -1) + 'x'), /checksum|base58/, 'a "1…" string that does not decode throws (the callers count it as no payout address)');
 }
 
 done();

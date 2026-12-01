@@ -1,143 +1,122 @@
-/* The claim's rules, one copy for the browser (the find, the manual claim, /proof's Verify) and the server
-   (api/finds.js), so both build and check the same thing:
-   - the split: the finder gets the coins' whole bitcoins but one (6 of 7.1 BTC on #71), the pool the rest; the
-     fees come out of the pool's part, so a higher fee never makes the finder's output smaller;
-   - building the sweep for MARA Slipstream (a normal miner fee) and building it again at a higher fee rate with the
-     same outputs;
-   - checking a signed sweep: it spends only the puzzle's coins, every signature verifies, and it pays nobody but
-     the finder and the pool, the finder the share;
-   - the commitment sha256(key ‖ payout address as UTF-8 ‖ salt) and the OpenTimestamps file for it.
-   Pure: nothing here talks to the network. A classic script; needs BBSecp and BBTx. Exposes BBKit. */
+/* The claim's rules, one copy for the server (builds and signs every claim) and the pages (share, commitment, .ots,
+   receipt): the split, building and checking a claim, the commitment sha256(key ‖ payout UTF-8 ‖ salt), the
+   OpenTimestamps file, the pool's receipt. No network. A classic script; needs BBSecp and BBTx. Exposes BBKit. */
 (function (root) {
   'use strict';
   var S = root.BBSecp, T = root.BBTx;
-  var DUST = 546, MAX_RATE = 2000, MAX_FEE_SHARE = 0.003, MAX_VSIZE = 99000, INPUT_VB = 148;
-  // the smallest coin a claim spends: the prize's own coins (6.39, 0.639 and 0.071 BTC on #71), never the dust
-  // anyone can send to the address (each such coin would only make the claim bigger and dearer, and hundreds of them
-  // could push its fee past the cap); a coin left behind is worth less than the fee it would cost
+  var DUST = 546, MAX_RATE = 2000, MAX_FEE_SHARE = 0.003, MAX_VSIZE = 99000;
+  // the smallest coin a claim spends: dust anyone can send would only grow the claim and could push its fee past the cap
   var MIN_COIN = 100000;
 
+  // an Error with a `code` the server tells its kind by (the message stays the text shown)
+  function coded(message, code) { var e = new Error(message); e.code = code; return e; }
   function btc(sats) { return (sats / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, ''); }
   function hex32(key) { return BigInt(key).toString(16).padStart(64, '0'); }
 
   // ---------- the split ----------
-  function finderShare(total) { return Math.max(0, Math.floor(total / 1e8) - 1) * 1e8; }
-  // outputs for a total and a fee; with no pool address (or too little left for it) the finder takes the rest
-  function split(total, fee, payout, poolPayout) {
-    var finder = finderShare(total);
-    var pool = total - finder - fee;
-    var outs = [];
-    if (poolPayout && pool >= DUST) outs.push({ address: payout, value: finder, role: 'you' }, { address: poolPayout, value: pool, role: 'the pool' });
-    else outs.push({ address: payout, value: total - fee, role: 'you' });
-    return outs;
+  // fixed per puzzle whatever the address holds, so nobody can add coins to it to take back part of the pool's share
+  function finderSats(n) { return Math.max(0, Math.floor(Number(n) / 10) - 1) * 1e8; }
+  // The fee comes from the pool's part, so a higher fee never shrinks the finder's output (unless the address holds
+  // less than share + fee). share Infinity: all to the finder. A dust part goes to the other side
+  function split(total, fee, share, payout, poolPayout) {
+    var left = total - fee, finder = Math.min(share, left), pool = left - finder;
+    if (!poolPayout || pool < DUST) return [{ address: payout, value: left, role: 'you' }];
+    if (finder < DUST) return [{ address: poolPayout, value: left, role: 'the pool' }];
+    return [{ address: payout, value: finder, role: 'you' }, { address: poolPayout, value: pool, role: 'the pool' }];
   }
-  // the outputs must be whole satoshis above dust, add up with the fee to the total, give the finder the full
-  // share (or everything but the fees when there is no pool part), and the fees must stay small
-  function check(outs, total, fee, payout) {
-    var sum = 0, mine = 0;
+  function check(outs, total, fee) {
+    var sum = 0;
     outs.forEach(function (o) {
       if (!Number.isSafeInteger(o.value) || o.value < DUST) throw new Error('an output of ' + o.value + ' sat to ' + o.address + ' is not valid');
       sum += o.value;
-      if (o.address === payout && o.role === 'you') mine += o.value;
     });
     if (!Number.isSafeInteger(fee) || fee < 0 || sum + fee !== total) throw new Error('outputs and fee do not add up to the coins spent');
-    if (fee > total * MAX_FEE_SHARE) throw new Error('the fees (' + btc(fee) + ' BTC) are more than ' + (MAX_FEE_SHARE * 100) + '% of the prize: refused');
-    if (mine < Math.min(finderShare(total), total - fee)) throw new Error('the output of the finder is smaller than the share: refused');
+    if (fee > total * MAX_FEE_SHARE) throw coded('the fees (' + btc(fee) + ' BTC) are more than ' + (MAX_FEE_SHARE * 100) + '% of the prize: refused', 'fee-cap');
   }
 
   // ---------- building ----------
-  // the prize's own coins: every confirmed coin of at least MIN_COIN, the largest first, at most 20 (if the address
-  // held no such coin, its largest ones)
+  // confirmed coins >= MIN_COIN, largest first, at most 20 (none such: the largest ones)
   function spendable(utxos) {
     var u = utxos.filter(function (x) { return x.confirmed !== false; });
     u.sort(function (a, b) { return b.value - a.value || (a.txid + a.vout < b.txid + b.vout ? -1 : 1); });
     var big = u.filter(function (x) { return x.value >= MIN_COIN; });
     return (big.length ? big : u).slice(0, 20);
   }
-  // the fee rate, chosen without asking anyone: at least the market's next-block rate and the relay's minimum,
-  // never under FLOOR (a find is worth a few thousand satoshis of fee), never above MAX_RATE
+  // sat/vB: max(FLOOR, market next-block, relay minimum), refused above MAX_RATE
   var FLOOR = 10;
   function chooseRate(market, relayMin) {
     var r = Math.max(FLOOR, Math.ceil(Number(market) || 0), Math.ceil(Number(relayMin) || 0));
-    if (r > MAX_RATE) throw new Error('the relay asks for ' + r + ' sat/vB, more than the most we pay (' + MAX_RATE + ')');
+    if (r > MAX_RATE) throw coded('the relay asks for ' + r + ' sat/vB, more than the most we pay (' + MAX_RATE + ')', 'rate-above-top');
     return r;
   }
-  // o: { key, utxos, payout, poolPayout, rate }
-  // returns { slip: { hex, txid, size, outs, fee, rate, relay, total } }
+  // size first, then outputs with the fee out: the fee can only drop an output, so the size never grows
+  function sizeOf(u, total, share, payout, poolPayout) { return T.sweepSize(u.length, split(total, 0, share, payout, poolPayout)); }
+  // The highest rate build() can sign a claim on these coins at: MAX_RATE, or what keeps the fee within the
+  // MAX_FEE_SHARE cap at build()'s size (one more sat/vB passes the cap). 0 with no coins
+  function maxRate(utxos, share, payout, poolPayout) {
+    if (!utxos.length) return 0;
+    var total = utxos.reduce(function (s, x) { return s + x.value; }, 0);
+    share = share == null ? Infinity : share;
+    return Math.max(1, Math.min(MAX_RATE, Math.floor(Math.floor(total * MAX_FEE_SHARE) / sizeOf(utxos, total, share, payout, poolPayout))));
+  }
+  // o: { key, utxos, payout, poolPayout, rate, share (satoshis; Infinity: the whole prize to payout) }
+  // returns the signed claim: { hex, txid, size, outs, fee, rate, total, finder, pool }
   function build(o) {
-    var u = o.utxos, rate = Math.ceil(o.rate);
+    var u = o.utxos, rate = Math.ceil(o.rate), share = o.share == null ? Infinity : o.share;
     if (!u.length) throw new Error('no coins to spend');
     if (!(rate >= 1 && rate <= MAX_RATE)) throw new Error('a fee rate of ' + rate + ' sat/vB is outside 1 to ' + MAX_RATE);
     if (!T.isAddress(o.payout)) throw new Error('the payout address is not a Bitcoin mainnet address');
     var total = u.reduce(function (s, x) { return s + x.value; }, 0);
-    var probe = split(total, 0, o.payout, o.poolPayout);
-    var fee = Math.ceil(T.sweepSize(u.length, probe) * rate);
-    var slipOuts = split(total, fee, o.payout, o.poolPayout);
-    check(slipOuts, total, fee, o.payout);
-    var slip = T.sweep(o.key, u, slipOuts);
-    Object.assign(slip, { outs: slipOuts, fee: fee, rate: rate, relay: 'slipstream', total: total });
-    if (slip.size > MAX_VSIZE) throw new Error('the transaction would be too large');
-    return { slip: slip };
-  }
-  // the same coins and outputs at a higher rate: the pool's output pays the extra fee, the finder's stays exactly
-  // as it was (refused otherwise). prev: the transaction it replaces (its outs); o as for build()
-  function bump(prev, o) {
-    var b = build(o), was = prev.outs.filter(function (x) { return x.role === 'you'; })[0];
-    [b.slip].forEach(function (t) {
-      var now = t.outs.filter(function (x) { return x.role === 'you'; })[0];
-      if (!was || !now || now.address !== was.address || now.value < was.value) throw new Error('a higher fee would shrink the output of the finder: refused');
-    });
-    return b;
+    var fee = Math.ceil(sizeOf(u, total, share, o.payout, o.poolPayout) * rate);
+    var outs = split(total, fee, share, o.payout, o.poolPayout);
+    check(outs, total, fee);
+    var t = T.sweep(o.key, u, outs);
+    if (t.size > MAX_VSIZE) throw new Error('the transaction would be too large');
+    var sum = function (role) { return outs.filter(function (x) { return x.role === role; }).reduce(function (s, x) { return s + x.value; }, 0); };
+    return Object.assign(t, { outs: outs, fee: fee, rate: rate, total: total, finder: sum('you'), pool: sum('the pool') });
   }
 
-  // ---------- checking a signed sweep (the server's and /proof's view) ----------
-  // ctx: { key (or point P), coins: { 'txid:vout': value }, payout, poolPayout }
-  // returns { txid, total, fee, finder, pool, size } or throws why it is refused
+  // ---------- checking a signed sweep before it is sent ----------
+  // ctx: { key or P, coins: { 'txid:vout': value }, outs: the exact outputs in order }. Throws why it is refused
   function checkTx(hex, ctx) {
     var tx = T.parse(hex), P = ctx.P || S.mulG(BigInt(ctx.key));
     if (tx.size > MAX_VSIZE) throw new Error('it is larger than a standard transaction');
-    // the form our sweeps have, and nothing that could hold it back: version 2, no lock time, every input final but
-    // replaceable (0xfffffffd, so a fee bump can replace it)
+    // version 2, no lock time, sequences 0xfffffffd (RBF for fee bumps): nothing that could hold it back
     if (tx.version !== 2) throw new Error('version ' + tx.version + ': a claim is version 2');
     if (tx.lock !== 0) throw new Error('a lock time of ' + tx.lock + ': a claim is sent to be mined at once');
-    tx.ins.forEach(function (x) { if (x.seq !== 0xfffffffd) throw new Error('an input with sequence ' + x.seq.toString(16) + ': the inputs of a claim are 0xfffffffd'); });
     var seen = {}, total = 0;
     tx.ins.forEach(function (x) {
       var id = x.txid + ':' + x.vout;
+      if (x.seq !== 0xfffffffd) throw new Error('an input with sequence ' + x.seq.toString(16) + ': the inputs of a claim are 0xfffffffd');
       if (seen[id]) throw new Error('it spends ' + id + ' twice');
       seen[id] = 1;
       if (!(id in ctx.coins)) throw new Error('it spends ' + id + ', which is not one of the coins of the puzzle');
       total += ctx.coins[id];
     });
     T.verifySweep(tx, P);
-    var role = {}, mine = 0, pool = 0, sum = 0;
-    function mark(addr, r) { if (addr) role[S.toHex(T.addressScript(addr).script)] = role[S.toHex(T.addressScript(addr).script)] || r; }
-    mark(ctx.payout, 'finder'); mark(ctx.poolPayout, 'pool');
-    tx.outs.forEach(function (o) {
-      var r = role[S.toHex(o.script)];
-      if (!r) throw new Error('it pays someone who is neither the finder nor the pool');
-      if (o.value < DUST) throw new Error('an output below dust');
+    if (tx.outs.length !== ctx.outs.length) throw new Error('it has ' + tx.outs.length + ' outputs, not ' + ctx.outs.length);
+    var sum = 0;
+    tx.outs.forEach(function (o, i) {
+      var want = ctx.outs[i];
+      if (S.toHex(o.script) !== S.toHex(T.addressScript(want.address).script) || o.value !== want.value) throw new Error('output ' + i + ' is not ' + btc(want.value) + ' BTC to ' + want.address);
       sum += o.value;
-      if (r === 'finder') mine += o.value; else pool += o.value;
     });
     var fee = total - sum;
     if (fee < 0) throw new Error('it pays out more than the coins hold');
-    if (fee > total * MAX_FEE_SHARE) throw new Error('its fees are more than ' + (MAX_FEE_SHARE * 100) + '% of the prize');
-    if (mine < Math.min(finderShare(total), total - fee)) throw new Error('it pays the finder ' + btc(mine) + ' BTC, less than the share of ' + btc(finderShare(total)) + ' BTC');
-    // and the pool its part: everything that is not the finder's share or the fees (a changed page could pay the
-    // finder everything and the pool nothing)
-    var poolWant = total - finderShare(total) - fee;
-    if (ctx.poolPayout && poolWant >= DUST && pool < poolWant) throw new Error('it pays the pool ' + btc(pool) + ' BTC, less than its part of ' + btc(poolWant) + ' BTC');
-    return { txid: tx.txid, total: total, fee: fee, finder: mine, pool: pool, size: tx.size, tx: tx };
+    if (fee > total * MAX_FEE_SHARE + (ctx.feeSlack || 0)) throw coded('its fees are more than ' + (MAX_FEE_SHARE * 100) + '% of the coins', 'fee-cap');
+    return { txid: tx.txid, total: total, fee: fee, size: tx.size, tx: tx };
   }
 
   // ---------- a coin's amount, proven ----------
-  // The amount of output `vout` of the transaction `hex`, which must hash to `txid`: a coin's txid is the hash of the
-  // transaction that made it, so an explorer cannot change the amount without the hash failing. A puzzle sweep's
-  // signatures do not cover the amounts, so a coin given as smaller than it is would hand the difference to the
-  // miner; read this way, no source has to be trusted for it. Legacy and segwit transactions (the txid leaves the
-  // witness out).
+  // An output's amount from the raw tx, checked against its txid, so no source is trusted for it: legacy signatures
+  // don't cover input amounts, so an understated coin would hand the difference to the miner. Legacy and segwit
   function outValue(hex, txid, vout) {
+    var values = outValues(hex, txid);
+    if (!(vout >= 0 && vout < values.length)) throw new Error('that transaction has no output ' + vout);
+    return values[vout];
+  }
+  // every output's amount, in order, once the raw tx hashes to txid
+  function outValues(hex, txid) {
     if (typeof hex !== 'string' || !/^([0-9a-f]{2})+$/i.test(hex)) throw new Error('not a transaction in hex');
     var b = S.fromHex(hex.toLowerCase()), p = 0;
     function take(n) { if (p + n > b.length) throw new Error('the transaction is cut short'); p += n; return b.subarray(p - n, p); }
@@ -146,12 +125,12 @@
     take(4);
     var seg = b[p] === 0 && b[p + 1] === 1;
     if (seg) p += 2;
-    var body = p, nIn = vi(), i, values = [], scripts = [];
+    var body = p, nIn = vi(), i, values = [];
     if (!nIn || nIn > 100000) throw new Error('no inputs');
     for (i = 0; i < nIn; i++) { take(36); take(vi()); take(4); }
     var nOut = vi();
     if (!nOut || nOut > 100000) throw new Error('no outputs');
-    for (i = 0; i < nOut; i++) { values.push(u(8)); scripts.push(S.toHex(take(vi()))); }
+    for (i = 0; i < nOut; i++) { values.push(u(8)); take(vi()); }
     var bodyEnd = p;
     if (seg) for (i = 0; i < nIn; i++) { var k = vi(); for (var j = 0; j < k; j++) take(vi()); }
     var lock = p;
@@ -161,20 +140,11 @@
     plain.set(b.subarray(0, 4)); plain.set(b.subarray(body, bodyEnd), 4); plain.set(b.subarray(lock, lock + 4), 4 + bodyEnd - body);
     var id = S.toHex(Uint8Array.from(S.sha256(S.sha256(plain))).reverse());
     if (id !== String(txid).toLowerCase()) throw new Error('the transaction given for ' + String(txid).slice(0, 12) + '… hashes to something else');
-    if (!(vout >= 0 && vout < values.length)) throw new Error('that transaction has no output ' + vout);
-    // the output must pay the address it is said to be on (opts.script, hex): a real coin of someone else's address
-    // would make a claim that no miner takes
-    if (outValue.script !== undefined && scripts[vout] !== outValue.script) throw new Error('that output is not on the address of the puzzle');
-    return values[vout];
-  }
-  // the same, also checking the output's script: outOn(hex, txid, vout, address)
-  function outOn(hex, txid, vout, address) {
-    outValue.script = S.toHex(T.addressScript(address).script);
-    try { return outValue(hex, txid, vout); } finally { outValue.script = undefined; }
+    return values;
   }
 
   // ---------- the commitment ----------
-  // the bytes committed to: the key (32 bytes, big-endian), the payout address as UTF-8, the salt (32 bytes)
+  // key (32 bytes big-endian) ‖ payout as UTF-8 ‖ salt (32 bytes)
   function preimage(key, payout, salt) {
     var a = S.fromHex(hex32(key)), b = new TextEncoder().encode(String(payout)), c = typeof salt === 'string' ? S.fromHex(salt) : salt;
     if (c.length !== 32) throw new Error('the salt must be 32 bytes');
@@ -183,12 +153,20 @@
     return o;
   }
   function commitment(key, payout, salt) { return S.toHex(S.sha256(preimage(key, payout, salt))); }
+  // the payout a published find's commitment was made over (/api/pool/finds' commit_payout: '' for a /play or lucky
+  // key kept without an address that was given later), else its payout
+  function commitPayout(f) { return f && typeof f.commit_payout === 'string' ? f.commit_payout : (f && f.payout) || ''; }
+  // How many keys past a piece's end `to` the key lies, if within what the GPU engine's search of [from, to] also
+  // walks (whole steps of 2K + 1 keys per thread pass `to` by up to ~0.4% of a pool piece; allowed: 1/128); else 0n.
+  // A key found there is the lease's find (pool page, /proof, the server's also())
+  function pastEnd(from, to, key) {
+    from = BigInt(from); to = BigInt(to); key = BigInt(key);
+    return key > to && key - to <= (to - from + 1n) / 128n ? key - to : 0n;
+  }
 
   // ---------- OpenTimestamps ----------
-  // A calendar answers POST /digest with a timestamp: the operations from our digest to its pending attestation.
-  // The .ots file is the standard one: the magic header, version 1, the file's hash operation (sha256), the digest,
-  // then the timestamps of every calendar merged into one tree (a fork marked 0xff before every branch but the
-  // last). The "file" it stamps is the committed bytes themselves: sha256 of them is the commitment.
+  // The standard .ots format: magic, version 1, sha256, the digest, then every calendar's timestamp merged into one
+  // tree (0xff before every branch but the last). The stamped "file" is the preimage, so its sha256 is the commitment
   var MAGIC = [0x00, 0x4f, 0x70, 0x65, 0x6e, 0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x73, 0x00, 0x00, 0x50, 0x72, 0x6f, 0x6f, 0x66, 0x00, 0xbf, 0x89, 0xe2, 0xe8, 0x84, 0xe8, 0x92, 0x94];
   var PENDING = '83dfe30d2ef90c8e', BITCOIN = '0588960d73d71901';
   var UNARY = { 0x08: 'sha256', 0x02: 'sha1', 0x03: 'ripemd160', 0x67: 'keccak256', 0xf2: 'reverse', 0xf3: 'hexlify' };
@@ -260,10 +238,9 @@
     return { digest: digest, pending: pending, bitcoin: bitcoin };
   }
   // ---------- the pool's receipt for a find ----------
-  // What the pool's server signs the moment it accepts a find: the puzzle, the lease, the commitment, the payout
-  // address, the finder's satoshis and the transactions it was given, and when. Its key is published (RECEIPT_PUB:
-  // here, on /rules and in the repository's history), so if the prize is ever spent in a way that does not pay this
-  // finder, the receipt is the pool's own signed word against it. Signed as ECDSA over sha256 of a fixed text.
+  // Signed when a find is recorded (ECDSA over sha256 of receiptText). RECEIPT_PUB is published (here, /rules, the
+  // repo's history), so the receipt is the pool's own word if the prize is spent without paying the finder.
+  // Don't change receiptText: old receipts must keep verifying
   var RECEIPT_PUB = '042c604f34ebfc297f0065d69130bbc2207cfb77e6be6d3332a56af7d284e196fe87b7aefc2d6c9dbe02a7fa02e7b9291390074c0dd7cb9dc28bf23e151ee8e1f3';
   var N_ = S.N;
   function receiptText(r) {
@@ -271,12 +248,14 @@
   }
   function receiptZ(r) { return BigInt('0x' + S.toHex(S.sha256(new TextEncoder().encode(receiptText(r))))) % N_; }
   function pubHex(d) { var P = S.mulG(BigInt(d)); return '04' + P[0].toString(16).padStart(64, '0') + P[1].toString(16).padStart(64, '0'); }
+  var signer = { d: null, pub: null }; // cached public key
   function receiptSign(d, r) {
-    var sig = T.sign(BigInt(d), receiptZ(r));
-    return { body: r, sig: sig.r.toString(16).padStart(64, '0') + sig.s.toString(16).padStart(64, '0'), pub: pubHex(d) };
+    d = BigInt(d);
+    if (signer.d !== d) signer = { d: d, pub: pubHex(d) };
+    var sig = T.sign(d, receiptZ(r));
+    return { body: r, sig: sig.r.toString(16).padStart(64, '0') + sig.s.toString(16).padStart(64, '0'), pub: signer.pub };
   }
-  // true when sig is the holder of pub signing this very receipt (pub: '04' x y); the caller compares pub with
-  // RECEIPT_PUB to know it is the pool's published key
+  // the signature only; the caller compares pub with RECEIPT_PUB
   function receiptVerify(rc) {
     try {
       if (!rc || !rc.body || !/^[0-9a-f]{128}$/.test(rc.sig) || !/^04[0-9a-f]{128}$/.test(rc.pub)) return false;
@@ -286,15 +265,24 @@
       return T.verify(pub, receiptZ(rc.body), { r: r, s: s });
     } catch (_) { return false; }
   }
+  // the receipt is for exactly this find (f.given: the payout given later for a kept key) and its signature holds.
+  // published: under BBKit.RECEIPT_PUB (read at call time: a test may set it); sats: the share it promises
+  function receiptFits(rc, f) {
+    var b = rc && rc.body || {};
+    var fits = b.commitment === f.commitment && ((b.payout || '') === (f.payout || '') || (!f.payout && !!b.payout && b.payout === f.given)) &&
+      Number(b.puzzle) === Number(f.puzzle) && (f.lease === undefined || b.lease === f.lease);
+    var ok = !!(fits && receiptVerify(rc));
+    return { ok: ok, published: ok && rc.pub === root.BBKit.RECEIPT_PUB, sats: ok ? Number(b.finder_sats) : null };
+  }
 
   function b64(bytes) { var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }
   function unb64(s) { var t = atob(s), o = new Uint8Array(t.length); for (var i = 0; i < t.length; i++) o[i] = t.charCodeAt(i); return o; }
 
   root.BBKit = {
-    DUST: DUST, MIN_COIN: MIN_COIN, MAX_RATE: MAX_RATE, MAX_FEE_SHARE: MAX_FEE_SHARE, MAX_VSIZE: MAX_VSIZE, INPUT_VB: INPUT_VB,
-    btc: btc, finderShare: finderShare, split: split, check: check, spendable: spendable, chooseRate: chooseRate, build: build, bump: bump, checkTx: checkTx, outValue: outValue, outOn: outOn,
-    preimage: preimage, commitment: commitment, otsFile: otsFile, otsRead: otsRead, b64: b64, unb64: unb64,
-    RECEIPT_PUB: RECEIPT_PUB, receiptText: receiptText, receiptSign: receiptSign, receiptVerify: receiptVerify, pubHex: pubHex,
+    DUST: DUST, MIN_COIN: MIN_COIN, MAX_RATE: MAX_RATE, MAX_FEE_SHARE: MAX_FEE_SHARE,
+    btc: btc, finderSats: finderSats, split: split, check: check, spendable: spendable, chooseRate: chooseRate, build: build, maxRate: maxRate, checkTx: checkTx, outValue: outValue, outValues: outValues,
+    preimage: preimage, commitment: commitment, commitPayout: commitPayout, pastEnd: pastEnd, otsFile: otsFile, otsRead: otsRead, b64: b64, unb64: unb64,
+    RECEIPT_PUB: RECEIPT_PUB, receiptSign: receiptSign, receiptVerify: receiptVerify, receiptFits: receiptFits, pubHex: pubHex,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.BBKit;
 })(typeof self !== 'undefined' ? self : globalThis);

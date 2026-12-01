@@ -1,69 +1,60 @@
-/* /proof: every find of the pool, from GET /api/pool/finds. A find still waiting for its prize to be spent shows
-   only its commitment and the .ots file (the piece or the key would let anyone take the prize); a spent one shows
-   everything, and Verify checks it again here, trusting our server for nothing:
-   - the key opens the puzzle's address (BBPuzzles: the addresses are built into the page);
-   - the key lies in the piece the server says it was found in;
-   - sha256(key ‖ payout address ‖ salt) is the commitment (BBKit.commitment);
-   - the .ots file stamps that commitment (and which calendars it waits on, or the block it is in);
-   - the claim transaction has the published txid, spends the puzzle's coins with the key's signatures and pays the
-     payout address the finder's share of the coins' total; the coins and the confirmation are checked with
-     mempool.space when it answers.
-   When the stamp was made, compared with the claim's block, is opentimestamps.org's to say: the page offers both
-   files it needs (the .ots and the committed bytes, whose SHA-256 is the commitment).
-   Run again on every visit (nav.js). Needs BBSecp, BBTx, BBPuzzles, BBKit, BBRender. */
+/* /proof: the pool's finds (GET /api/pool/finds), each re-verified in the browser trusting the server for nothing.
+   An unspent find shows only its commitment and .ots: the piece or the key would let anyone take the prize.
+   Runs again on every visit (nav.js). */
 (function () {
   'use strict';
-  var S = window.BBSecp, T = window.BBTx, PZ = window.BBPuzzles, K = window.BBKit;
-  var MEMPOOL = 'https://mempool.space/api';
+  var S = window.BBSecp, T = window.BBTx, PZ = window.BBPuzzles, K = window.BBKit, V = window.BBView;
+  var line = V.line, h88 = V.h88, hh = V.hh;
+  // the esplora APIs Verify asks, per request: mempool.bumblebeam.org first, mempool.space if it does not answer
+  var NODES = [['mempool.bumblebeam.org', 'https://mempool.bumblebeam.org/api'], ['mempool.space', 'https://mempool.space/api']];
+  var NONE = 'neither mempool.bumblebeam.org nor mempool.space answered';
   function $(id) { return document.getElementById(id); }
   if (!$('finds')) return;
-  var esc = window.BB.esc; // ui/components/bb.js
+  var esc = window.BB.esc;
   function getJson(url) {
     var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
     return fetch(url, { cache: 'no-store', signal: ctl.signal }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).finally(function () { clearTimeout(t); });
   }
-  function save(name, bytes) {
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
-    a.download = name; document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  // { j: the answer, by: the host that gave it }; no answer (no connection, 8 s, not 2xx, not JSON): the next one
+  async function esplora(path) {
+    for (var i = 0; i < NODES.length; i++) {
+      try { return { j: await getJson(NODES[i][1] + path), by: NODES[i][0] }; } catch (_) { /* the next one */ }
+    }
+    throw new Error(NONE);
   }
 
-  // a find's card: render.js's, as the server writes it into the page
   var card = window.BBRender.proofCard;
 
   // ---------- Verify ----------
-  function line(cls, name, text) { return '<li class="' + cls + '"><b>' + esc(name) + '</b><span>' + text + '</span></li>'; }
-  // the checks, named as the find's receipt names its rows (Key, Piece, Commitment, Timestamp, Pool receipt,
-  // Transaction, Prize spent)
-  function h88(x) { x = String(x || ''); return x.length > 20 ? x.slice(0, 8) + '…' + x.slice(-8) : x; }
-  // a time in the viewer's own time (it is kept in UTC)
-  function when(t) { var d = new Date(t * 1000), two = function (n) { return (n < 10 ? '0' : '') + n; }; return two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear() + ', ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
-  // a hash as 8…8, the whole on hover
-  function hh(x) { return '<span class="mono" title="' + esc(x) + '">' + esc(h88(x)) + '</span>'; }
+  // the check names match the receipt's row names
+  function when(t) { return V.when(t * 1000); }
   async function verify(f, box) {
     var out = [], key = null;
     box.hidden = false; box.innerHTML = line('wait', 'Checking', 'in this browser…');
     try { key = BigInt(f.key); } catch (_) { key = null; }
-    // 1. the key opens the puzzle's address, as the page knows it
+    // 1. the key opens the puzzle's address (built into the page, not the server's)
     var addr = PZ.address(f.puzzle), got = key ? S.hash160ToAddress(S.hash160OfKey(key)) : null;
     out.push(line(got && got === addr ? 'ok' : 'bad', 'Key', got === addr ? esc(f.key) + ' opens ' + esc(addr) + ', the address of puzzle #' + esc(f.puzzle) : 'the key gives ' + esc(got || 'nothing') + ', not ' + esc(addr)));
-    // 2. in its piece
-    var inPiece = false;
-    try { inPiece = key != null && key >= BigInt(f.piece.from) && key <= BigInt(f.piece.to); } catch (_) { /* malformed */ }
-    out.push(line(inPiece ? 'ok' : 'bad', 'Piece', inPiece ? 'the key lies between ' + esc(f.piece.from) + ' and ' + esc(f.piece.to) : 'the key is not between ' + esc(f.piece && f.piece.from) + ' and ' + esc(f.piece && f.piece.to)));
-    // 3. the commitment
-    var c = null;
-    try { c = K.commitment(key, f.payout, f.salt); } catch (e) { c = null; }
-    out.push(line(c === f.commitment ? 'ok' : 'bad', 'Commitment', c === f.commitment ? 'sha256(key ‖ payout address ‖ salt) is ' + esc(h88(f.commitment)) + ', as published' : 'sha256(key ‖ payout address ‖ salt) is ' + esc(h88(c || 'not computable')) + ', not the published ' + esc(h88(f.commitment))));
-    // 4. the .ots file stamps it
+    var inPiece = false, past = 0n;
+    try { inPiece = key != null && key >= BigInt(f.piece.from) && key <= BigInt(f.piece.to); past = key != null && !inPiece ? K.pastEnd(f.piece.from, f.piece.to, key) : 0n; } catch (_) { /* malformed */ }
+    // a /play or lucky key was found outside the pool's pieces: nothing to check
+    var none = !f.piece && window.BBRender.noPiece(f);
+    if (none) out.push(line('ok', 'Piece', none));
+    // just past the piece's end: the GPU engine's search of a piece walks a little past it (whole steps), and the
+    // puzzle's key met there is the find of that piece's lease (README)
+    else if (past) out.push(line('ok', 'Piece', 'the key lies ' + esc(past.toString()) + ' keys past the end of the piece searched, ' + esc(f.piece.from) + ' to ' + esc(f.piece.to) + ': a search of a piece walks a little past its end (whole steps of the graphics card), and the puzzle’s key met there is its find'));
+    else out.push(line(inPiece ? 'ok' : 'bad', 'Piece', inPiece ? 'the key lies between ' + esc(f.piece.from) + ' and ' + esc(f.piece.to) : 'the key is not between ' + esc(f.piece && f.piece.from) + ' and ' + esc(f.piece && f.piece.to)));
+    // over the payout as committed: none for a /play or lucky key kept without one, its address given after the find
+    var c = null, cp = K.commitPayout(f), later = cp === '' && !!f.payout && f.source !== 'pool', over = later ? 'key ‖ no address ‖ salt' : 'key ‖ payout address ‖ salt';
+    try { c = K.commitment(key, cp, f.salt); } catch (e) { c = null; }
+    var other = !later && cp !== f.payout;
+    out.push(line(c === f.commitment && !other ? 'ok' : 'bad', 'Commitment', other ? 'made over ' + esc(cp || 'no address') + ', not over the payout address ' + esc(f.payout) : c === f.commitment ? 'sha256(' + over + ') is ' + esc(h88(f.commitment)) + ', as published' + (later ? ' (made at the find with no payout address; the address was given after it)' : '') : 'sha256(' + over + ') is ' + esc(h88(c || 'not computable')) + ', not the published ' + esc(h88(f.commitment))));
     if (f.ots) {
       try {
         var o = K.otsRead(K.unb64(f.ots));
         out.push(line(o.digest === f.commitment ? 'ok' : 'bad', 'Timestamp', o.digest === f.commitment ? 'the timestamp proof is for this commitment, ' + (o.bitcoin.length ? 'written to Bitcoin in block ' + o.bitcoin.join(', ') : o.pending.length + ' calendars will write it to Bitcoin (' + o.pending.map(function (u) { return '<span class="mono">' + esc(u.replace(/^https:\/\//, '')) + '</span>'; }).join(', ') + ')') + '. Its time: drop the timestamp proof and the committed data on <a href="https://opentimestamps.org" target="_blank" rel="noopener">opentimestamps.org</a>' : 'the timestamp proof is for ' + esc(h88(o.digest)) + ', not for this commitment'));
       } catch (e) { out.push(line('bad', 'Timestamp', 'the timestamp proof cannot be read: ' + esc(e.message))); }
     } else out.push(line('warn', 'Timestamp', 'no calendar stamped this find'));
-    // 5. the pool receipt: its own signed word that it took this find, for this address and share
     var rc = f.receipt, b = rc && rc.body;
     if (!rc) out.push(line('warn', 'Pool receipt', 'none published for this find'));
     else {
@@ -71,21 +62,19 @@
       var good = fits && K.receiptVerify(rc), pubOk = rc.pub === K.RECEIPT_PUB;
       var at = ''; try { at = when(b.received); } catch (_) { at = 'an unreadable date'; }
       out.push(line(good && pubOk ? 'ok' : 'bad', 'Pool receipt', !fits ? 'it is about another find' : !good ? 'its signature does not hold' : !pubOk ? 'signed, but not with the published key of the pool' :
-        'signed with the published key at ' + esc(at) + ', ' + esc(K.btc(b.finder_sats)) + ' BTC to ' + esc(f.payout) +
+        'signed with the published key at ' + esc(at) + ', ' + (window.BBRender.swept(f) ? 'no finder’s share: the prize goes to the pool (' + esc(f.payout) + ')' : esc(K.btc(b.finder_sats)) + ' BTC to ' + esc(f.payout)) +
         (f.spend && f.spend.txid && b.txids.indexOf(f.spend.txid) < 0 ? ' (the transaction mined is a later fee bump of the same split)' : '')));
     }
-    // 6. the claim transaction (and what it paid, against the receipt's promise)
     out.push(await claim(f, key, b));
-    // 7. nothing of the prize left behind on the address
     out.push(await left(f));
     box.innerHTML = out.join('');
     box.dataset.result = out.every(function (l) { return !/class="bad"/.test(l); }) ? 'ok' : 'bad';
   }
   async function left(f) {
     try {
-      var big = (await getJson(MEMPOOL + '/address/' + PZ.address(f.puzzle) + '/utxo')).filter(function (u) { return u.value >= K.MIN_COIN; });
-      return line(big.length ? 'bad' : 'ok', 'Prize spent', big.length ? big.length + ' coins of the prize are still on the address' : 'no coin of the prize is left on the address (mempool.space)');
-    } catch (e) { return line('warn', 'Prize spent', 'mempool.space did not answer'); }
+      var a = await esplora('/address/' + PZ.address(f.puzzle) + '/utxo'), big = a.j.filter(function (u) { return u.value >= K.MIN_COIN; });
+      return line(big.length ? 'bad' : 'ok', 'Prize spent', (big.length ? big.length + ' coins of the prize are still on the address' : 'no coin of the prize is left on the address') + ' (' + a.by + ')');
+    } catch (e) { return line('warn', 'Prize spent', NONE); }
   }
   async function claim(f, key, rb) {
     if (f.status === 'taken') return line('bad', 'Transaction', 'the coins were spent by ' + esc(h88(f.spend.txid)) + ', not by the claim of the pool');
@@ -94,22 +83,26 @@
       var tx = T.parse(f.claim_hex);
       if (tx.txid !== f.spend.txid) throw new Error('the published transaction is ' + h88(tx.txid) + ', not ' + h88(f.spend.txid));
       T.verifySweep(tx, S.mulG(key));
-      // the coins it spends, and their values: the server's list, checked with mempool.space when it answers
+      // the coin values are the server's list, checked with mempool.bumblebeam.org (or mempool.space) when one answers
       var values = {}; (f.coins || []).forEach(function (u) { values[u.txid + ':' + u.vout] = u.value; });
-      var note = 'the coins as our server lists them (mempool.space did not answer)';
+      var note = 'the coins as our server lists them (' + NONE + ')', by = null;
       try {
-        var m = await getJson(MEMPOOL + '/tx/' + tx.txid);
+        var a = await esplora('/tx/' + tx.txid), m = a.j; by = a.by;
         if (!m.status || !m.status.confirmed) throw new Error('not confirmed');
         values = {}; m.vin.forEach(function (v) { values[v.txid + ':' + v.vout] = v.prevout.value; });
-        note = 'in block ' + m.status.block_height + ', checked with mempool.space';
-      } catch (e) { if (/confirmed/.test(e.message)) note = 'mempool.space does not show it confirmed'; }
+        note = 'in block ' + m.status.block_height + ', checked with ' + by;
+      } catch (e) { if (/confirmed/.test(e.message)) note = by + ' does not show it confirmed'; else if (by) note = 'the coins as our server lists them (' + by + '’s answer cannot be read)'; }
       var total = 0;
       tx.ins.forEach(function (x) { var v = values[x.txid + ':' + x.vout]; if (v == null) throw new Error('it spends ' + h88(x.txid) + ':' + x.vout + ', not a coin of the puzzle'); total += v; });
       var spk = S.toHex(T.addressScript(f.payout).script), paid = 0;
       tx.outs.forEach(function (o) { if (S.toHex(o.script) === spk) paid += o.value; });
-      var share = K.finderShare(total);
+      // the share is fixed per puzzle (BBKit.finderSats); a smaller prize goes to the finder whole, less the fee
+      var outs = 0; tx.outs.forEach(function (o) { outs += o.value; });
+      var fixed = K.finderSats(Number(f.puzzle)), share = Math.min(fixed, outs);
       if (paid < share) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the share of ' + K.btc(share) + ' BTC');
       if (rb && Number(rb.finder_sats) > paid) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the ' + K.btc(rb.finder_sats) + ' BTC the receipt promised');
+      // the pool's own sweep: no finder, so no share to name
+      if (window.BBRender.swept(f)) return line('ok', 'Transaction', 'signed with the key, spends ' + K.btc(total) + ' BTC and pays ' + K.btc(paid) + ' BTC to the pool’s address ' + esc(f.payout) + ' (no finder: the prize went to the pool), ' + esc(note));
       return line('ok', 'Transaction', 'signed with the key, spends ' + K.btc(total) + ' BTC and pays ' + K.btc(paid) + ' BTC to ' + esc(f.payout) + ' (the share is ' + K.btc(share) + ' BTC), ' + esc(note));
     } catch (e) { return line('bad', 'Transaction', esc(e.message)); }
   }
@@ -125,14 +118,14 @@
     if (first && finds.length) $('finds').classList.add('bb-fade');
   }
   $('finds').addEventListener('click', function (e) {
-    if (e.target.closest('button.cp[data-copy]')) return; // ui's copy buttons (bb.js)
+    if (e.target.closest('button.cp[data-copy]')) return; // ui's copy buttons handle themselves (bb.js)
     var sec = e.target.closest('.proof-find'); if (!sec) return;
     var f = list.filter(function (x) { return x.commitment === sec.dataset.id; })[0]; if (!f) return;
     if (e.target.closest('[data-verify]')) verify(f, sec.querySelector('.proof-checks'));
-    if (e.target.closest('[data-bytes]')) save('puzzle-find-' + f.commitment.slice(0, 12) + '.bin', K.preimage(BigInt(f.key), f.payout, f.salt));
+    if (e.target.closest('[data-bytes]')) V.saveFile(new File([K.preimage(BigInt(f.key), K.commitPayout(f), f.salt)], 'puzzle-find-' + f.commitment.slice(0, 12) + '.bin', { type: 'application/octet-stream' }));
   });
   // ---------- a receipt file, checked here ----------
-  // the file the find's card saves ({ …, signed_receipt: { body, sig, pub } }), or a bare signed receipt
+  // the card's saved file ({ …, signed_receipt: { body, sig, pub } }), or a bare signed receipt
   async function checkReceipt(file) {
     var out = $('rc-out'), rows = [];
     out.hidden = false; out.innerHTML = line('wait', 'Checking', 'in this browser…');
@@ -146,10 +139,15 @@
     rows.push(line(pubOk ? 'ok' : 'bad', 'Pool key', pubOk ? 'the published key of the pool (<a href="/rules">rules</a>)' : 'NOT the key the pool publishes: the receipt proves nothing'));
     var at = ''; try { at = when(b.received); } catch (_) { at = '?'; }
     rows.push(line('info', 'Puzzle', '#' + esc(b.puzzle) + ', signed at ' + esc(at)));
-    rows.push(line('info', 'To the finder', '<span class="accent-text">' + esc(K.btc(Number(b.finder_sats))) + ' BTC</span> to ' + esc(b.payout)));
+    // 0, not "0 BTC to" an address: the pool's own sweep (no finder), or a receipt with no share (a second find of
+    // the key, or a sweep not listed here)
+    var f = list.filter(function (x) { return x.commitment === b.commitment; })[0], none = Number(b.finder_sats) === 0;
+    rows.push(line('info', 'To the finder', !none ? '<span class="accent-text">' + esc(K.btc(Number(b.finder_sats))) + ' BTC</span> to ' + esc(b.payout)
+      : f && window.BBRender.swept(f) ? 'none: no finder, the prize went to the pool (' + esc(b.payout) + ')'
+      : 'none: a receipt with no share (another find of the key came first, or the prize went to the pool)'));
     rows.push(line('info', 'Commitment', hh(b.commitment)));
     rows.push(line('info', 'Transaction', (b.txids || []).map(hh).join(', ') || 'none'));
-    // the file's own rows (what the card showed) against the signed part: only the signed part counts
+    // only the signed part counts: the file's plain rows are checked against it
     var differ = [];
     if (j.signed_receipt) {
       if (j.commitment && j.commitment !== b.commitment) differ.push('the commitment');
@@ -158,8 +156,6 @@
       if (j.to_you && j.to_you !== K.btc(Number(b.finder_sats)) + ' BTC') differ.push('the share');
       rows.push(line(differ.length ? 'bad' : 'ok', 'Other rows', differ.length ? esc(differ.join(', ')) + ' in the file differ from the signed part: only the signed part counts' : 'they match the signed part'));
     }
-    // the find itself, on this page
-    var f = list.filter(function (x) { return x.commitment === b.commitment; })[0];
     rows.push(line(f ? 'ok' : 'warn', 'On this page', f ? 'the find of puzzle #' + esc(f.puzzle) + ', ' + esc(f.status === 'pending' ? 'waiting for the prize to be spent' : f.status === 'claimed' ? 'claimed by the pool transaction' : 'spent by a transaction not from the pool') : 'no find with this commitment here'));
     out.innerHTML = rows.join('');
     out.dataset.result = sigOk && pubOk && !differ.length ? 'ok' : 'bad';

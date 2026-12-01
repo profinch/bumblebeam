@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-chain="bitcoin">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Send a Sealed Find to the Puzzle Pool | BumbleBeam</title>
+<meta name="description" content="Send a found key of the Bitcoin puzzle to the BumbleBeam pool from any device: drop the sealed find (.bbfind) your browser saved, and see what our server made of it.">
+<!-- og:image is drawn by brand/src/og_puzzle.py -->
+<link rel="canonical" href="https://puzzle.bumblebeam.org/send">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="BumbleBeam Puzzle">
+<meta property="og:url" content="https://puzzle.bumblebeam.org/send">
+<meta property="og:title" content="Send a Sealed Find to the Puzzle Pool">
+<meta property="og:description" content="Send a found key of the Bitcoin puzzle to the BumbleBeam pool from any device: drop the sealed find (.bbfind) your browser saved, and see what our server made of it.">
+<meta property="og:image" content="https://puzzle.bumblebeam.org/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#042548">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","url":"https://puzzle.bumblebeam.org/send","name":"Send a Sealed Find to the Puzzle Pool","description":"Send a found key of the Bitcoin puzzle to the BumbleBeam pool from any device: drop the sealed find (.bbfind) your browser saved, and see what our server made of it.","inLanguage":"en","isPartOf":{"@type":"WebSite","url":"https://puzzle.bumblebeam.org/","name":"BumbleBeam Puzzle"}}</script>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/ui/tokens.css?v=dev">
+<link rel="stylesheet" href="/ui/base.css?v=dev">
+<link rel="stylesheet" href="/ui/components.css?v=dev">
+<link rel="stylesheet" href="/puzzle.css?v=dev">
+<script src="/ui/components/bb.js?v=dev"></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="/" aria-label="BumbleBeam Puzzle, home"><bb-logo></bb-logo><span class="word">Bumble<b>Beam</b> <i class="sub-word">Puzzle</i></span></a>
+    <a class="btn cta-top" href="/pool" data-route="pool">Start puzzle</a>
+    <form class="search" id="search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
+      <kbd title="Press / to search">/</kbd>
+    </form>
+    <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
+    <nav class="main-nav" aria-label="Main">
+      <a href="/">Puzzles</a>
+      <a href="/learn">Learn</a>
+      <a href="/play">Play</a>
+      <a href="/bench">Benchmark</a>
+      <a href="/rules">Rules</a>
+      <a href="/pool">Pool</a>
+      <a href="/" id="nav-my" hidden>My stats</a>
+    </nav>
+  </div>
+</header>
+<script src="/head.js?v=dev"></script>
+<script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
+
+<main>
+  <div class="page-head"><h1 class="page-title">Send a sealed find</h1></div>
+  <p class="intro">When your browser finds the key of a puzzle, it seals the find for our server and keeps it, then sends it. If it could not (no internet, our server down, a browser that keeps nothing), its card lets you save the sealed find as a file (<code class="mark">.bbfind</code>). <b>Drop that file here, from any device that is online</b>: this page sends it to our server as it is and shows what the server made of it. Only our server can open the file, so it is safe to send from anywhere, and it is the same find, with the same commitment, as your browser would have sent. A key found on Play or by the lucky key with no payout address: the address you gave on its card is in the file too, sealed, and goes right after the find; without it, give it on the card in the browser that found the key (only that browser can), or write to support.</p>
+
+  <!-- a saved sealed find, posted as it is (send.js) -->
+  <section class="panel proof-check" id="sf-box">
+    <div class="panel-head"><h2 class="panel-title">Your sealed find</h2></div>
+    <p class="dim">Drop the file here, or choose it. Nothing is sent before you see what it is.</p>
+    <div class="actions-row"><label class="btn ghost rc-pick">Choose the .bbfind file<input type="file" id="sf-file" accept=".bbfind,.json,application/json" hidden></label><span class="dim mono" id="sf-name"></span></div>
+    <ul class="checks" id="sf-what" hidden></ul>
+    <div class="actions-row" id="sf-acts" hidden><button class="btn solid" type="button" id="sf-send">Send it to our server</button><button class="btn ghost" type="button" id="sf-check" hidden>Check again</button></div>
+    <ul class="checks" id="sf-out" hidden></ul>
+  </section>
+
+  <section class="panel about-body rules">
+    <h2 class="panel-title">Or by mail</h2>
+    <p>You can also mail the file to <a href="mailto:support@bumblebeam.org?subject=Sealed%20find">support@bumblebeam.org</a>: we send its sealed part to our server exactly as this page does. Either way the key stays hidden from everyone but our server, which builds and sends the claim, signs your receipt, and publishes the key once the claim is six blocks deep (<a href="/proof">the proof page</a>, and the card of the find in your own browser).</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <a href="https://explorer.bumblebeam.org" target="_blank" rel="noopener">Explorer</a>
+  <a href="https://pool.bumblebeam.org" target="_blank" rel="noopener">Beam pool</a>
+  <a href="mailto:support@bumblebeam.org">Support</a>
+  <span class="pill-status" id="foot-status"><i></i><span id="foot-status-text">connecting…</span></span>
+  <bb-socials only="telegram x reddit youtube substack github"></bb-socials>
+  <p class="foot-copy"><span class="fp">© 2026 <a href="https://bumblebeam.org" target="_blank" rel="noopener">BumbleBeam</a></span><span class="fd d1"> · </span><span class="fp">a community search for the <a href="https://bitcoin.org" target="_blank" rel="noopener">Bitcoin (BTC)</a> puzzle</span><span class="fd d2"> · </span><span class="fp">open source under Apache-2.0 on <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/puzzle" target="_blank" rel="noopener">GitHub</a></span></p>
+</footer>
+
+<script src="/ui/components/tips.js?v=dev"></script>
+<script src="/ui/components/keys.js?v=dev"></script>
+<script src="/engine/secp.js?v=dev"></script>
+<script src="/engine/tx.js?v=dev"></script>
+<script src="/engine/claimkit.js?v=dev"></script>
+<script src="/findview.js?v=dev"></script>
+<script src="/send.js?v=dev"></script>
+</body>
+</html>

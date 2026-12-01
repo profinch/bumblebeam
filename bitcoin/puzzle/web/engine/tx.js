@@ -1,7 +1,5 @@
-/* BumbleBeam puzzle: claiming a found key. Address decoding (P2PKH, P2SH, bech32 P2WPKH / P2WSH, bech32m P2TR),
-   HMAC-SHA256, ECDSA with RFC 6979 nonces and low S, a legacy transaction that sweeps P2PKH outputs of a compressed
-   key to the given outputs, and reading such a sweep back with its signatures checked (the server's checks of a
-   find, /proof's Verify). Nothing here talks to the network.
+/* Claim transactions: mainnet address decoding (P2PKH, P2SH, P2WPKH, P2WSH, P2TR), ECDSA with RFC 6979 nonces and
+   low S, a legacy P2PKH sweep, and parsing one back with its signatures checked (server checks, /proof). No network.
    A classic script; needs BBSecp. Exposes BBTx. */
 (function (root) {
   'use strict';
@@ -59,8 +57,7 @@
     var p = S.addAffine(u1 ? S.mulG(u1) : null, u2 ? mulPoint(pub, u2) : null);
     return !!p && p[0] % N === sig.r;
   }
-  // double-and-add in Jacobian coordinates, as mulG: one inversion at the end (about ten times faster than on
-  // affine points, which matters when a claim with a dozen coins is checked signature by signature)
+  // Jacobian double-and-add, one inversion at the end (~10x faster than affine; a claim checks every signature)
   function mulPoint(P, k) {
     var q = [0n, 1n, 0n];
     for (var i = BigInt(k.toString(2).length - 1); i >= 0n; i--) {
@@ -135,10 +132,12 @@
     throw new Error('not a mainnet address');
   }
   function isAddress(a) { try { addressScript(a); return true; } catch (_) { return false; } }
+  // bech32 may come in capitals (links, QR): compare in lower case
+  function normAddr(a) { var s = String(a || '').trim(); return /^bc1/i.test(s) ? s.toLowerCase() : s; }
 
   // ---------- the sweep ----------
   // utxos: [{ txid, vout, value (sats) }] all on the P2PKH address of key; outputs: [{ address, value }]
-  // returns { hex, txid, size } (legacy, so vsize = size). Inputs signal RBF.
+  // returns { hex, txid, size } (legacy, so vsize = size). Inputs signal RBF (fee bumps replace it).
   function sweep(key, utxos, outputs) {
     key = BigInt(key);
     var P = S.mulG(key), pub = S.fromHex(S.compressedHex(P));
@@ -164,13 +163,13 @@
     var tx = build(sigs);
     return { hex: S.toHex(tx), txid: S.toHex(rev(sha256d(tx))), size: tx.length };
   }
-  // the size a sweep of n inputs to these outputs will have (signatures are 71-73 bytes; take 73)
+  // size upper bound: signatures are 71-73 bytes, take 73
   function sweepSize(nIn, outputs) {
     var o = outputs.reduce(function (s, x) { var l = addressScript(x.address).script.length; return s + 8 + 1 + l; }, 0);
     return 4 + varint(nIn).length + nIn * (32 + 4 + 1 + (1 + 73) + (1 + 33) + 4) + varint(outputs.length).length + o + 4;
   }
 
-  // ---------- reading a signed transaction back (the server's checks of a find, /proof's Verify) ----------
+  // ---------- reading a signed transaction back ----------
   // legacy only (our sweeps are): { version, ins: [{ txid, vout, script, seq }], outs: [{ value, script }], lock, txid, size }
   function parse(hex) {
     if (typeof hex !== 'string' || !/^([0-9a-f]{2})+$/i.test(hex)) throw new Error('not a transaction in hex');
@@ -225,6 +224,6 @@
     return true;
   }
 
-  root.BBTx = { addressScript: addressScript, isAddress: isAddress, sign: sign, verify: verify, der: der, hmac: hmac, nonce: nonce, sweep: sweep, sweepSize: sweepSize, parse: parse, verifySweep: verifySweep };
+  root.BBTx = { addressScript: addressScript, isAddress: isAddress, normAddr: normAddr, sign: sign, verify: verify, der: der, hmac: hmac, nonce: nonce, sweep: sweep, sweepSize: sweepSize, parse: parse, verifySweep: verifySweep };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.BBTx;
 })(typeof self !== 'undefined' ? self : globalThis);
