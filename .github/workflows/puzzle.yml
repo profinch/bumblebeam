@@ -1,0 +1,96 @@
+name: puzzle
+# puzzle.bumblebeam.org's own pipeline: the Node unit tests, then the two images, pushed to ghcr.io/profinch/<image>
+# (deploy/docker/.env: PUZZLE_WEB_IMAGE, PUZZLE_API_IMAGE). The other images are images.yml's.
+#   push to puzzle          -> the tests only
+#   push to main            -> the tests, then :sha-<7 chars> and :main of both images (a candidate, not a release)
+#   tag puzzle-vX.Y.Z       -> the tests, then bumblebeam-puzzle-web:X.Y.Z and bumblebeam-puzzle-api:X.Y.Z, only for a
+#                              commit on a branch in PUZZLE_RELEASE_BRANCHES (below)
+# No image is built unless the tests pass. Browser and GPU tests run by hand before a release.
+on:
+  push:
+    branches: [main, puzzle]
+    paths:
+      - 'bitcoin/puzzle/**'
+      - 'ui/**'                                   # puzzle-web serves ui/
+      - 'deploy/docker/containers/puzzle-web/**'
+      - 'deploy/docker/containers/puzzle-api/**'
+      - '.dockerignore'
+      - '.github/workflows/puzzle.yml'
+    tags: ['puzzle-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+env:
+  # the branches a puzzle-v* release tag may point into (space-separated): change it here only
+  PUZZLE_RELEASE_BRANCHES: main
+jobs:
+  # bitcoin/puzzle/tests/*.test.js, every one (a new test runs without a change here): plain Node, no network, no
+  # browser or GPU
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22' # 22.5+ for node:sqlite
+      - name: Unit tests
+        working-directory: bitcoin/puzzle
+        run: |
+          node --version
+          for f in tests/*.test.js; do
+            echo "::group::$f"
+            node --no-warnings "$f"
+            echo "::endgroup::"
+          done
+  image:
+    needs: tests
+    # main or a release tag, never the puzzle branch
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/puzzle-v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: bumblebeam-puzzle-web, file: deploy/docker/containers/puzzle-web/Dockerfile }
+          - { name: bumblebeam-puzzle-api, file: deploy/docker/containers/puzzle-api/Dockerfile }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: A release comes from an allowed branch (PUZZLE_RELEASE_BRANCHES)
+        if: startsWith(github.ref, 'refs/tags/puzzle-v')
+        run: |
+          for b in $PUZZLE_RELEASE_BRANCHES; do
+            git fetch --no-tags origin "$b" || continue
+            if git merge-base --is-ancestor "$GITHUB_SHA" "origin/$b"; then echo "on $b"; exit 0; fi
+          done
+          echo "::error::$GITHUB_REF_NAME is not on $PUZZLE_RELEASE_BRANCHES: no image"
+          exit 1
+      - name: Version and tags
+        id: tags
+        run: |
+          I=ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="${GITHUB_REF_NAME#puzzle-v}"; T="$I:$V"
+          else V="sha-${GITHUB_SHA::7}"; T="$I:$V,$I:main"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tags=$T" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          build-args: VERSION=${{ steps.tags.outputs.version }}
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

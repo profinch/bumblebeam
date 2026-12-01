@@ -90,7 +90,7 @@ services:
       - bumblebeam
 
   # puzzle.bumblebeam.org's API: the 160 Bitcoin puzzle addresses read from a Bitcoin node's REST API
-  # (PUZZLE_NODE_API in .env, not in the repo), the radar and its optional Telegram posts. Published nowhere.
+  # (PUZZLE_NODE_API in .env), the radar and its optional Telegram posts. Published nowhere.
   puzzle-api:
     image: ${PUZZLE_API_IMAGE:?set PUZZLE_API_IMAGE in .env}
     # a small init as PID 1: docker stop reaches node as SIGTERM, which writes its state down before it goes
@@ -102,18 +102,66 @@ services:
       NODE_API: ${PUZZLE_NODE_API:?set PUZZLE_NODE_API in .env}
       DATA_DIR: /data
       PUBLIC_URL: https://puzzle.bumblebeam.org
-      EXPLORER_URL: ${PUZZLE_EXPLORER_URL:-https://mempool.space}   # the site's tx/address links: our node's explorer
+      EXPLORER_URL: ${PUZZLE_EXPLORER_URL:-https://mempool.bumblebeam.org}   # the site's tx/address links: mempool.bumblebeam.org's explorer
       TG_BOT_TOKEN: ${PUZZLE_TG_BOT_TOKEN:-}
       TG_CHAT_ID: ${PUZZLE_TG_CHAT_ID:-}
+      TG_OWNER_CHAT_ID: ${PUZZLE_TG_OWNER_CHAT_ID:-}   # the owner's own chat with the bot: finds and the vault only
       POOL_SECRET: ${PUZZLE_POOL_SECRET:-}              # hex; empty = one made in /data on first start
       POOL_RECEIPT_KEY: ${PUZZLE_RECEIPT_KEY:-}         # hex; the key whose public half is claimkit.js RECEIPT_PUB (receipts for found keys)
       POOL_PAYOUT_ADDRESS: ${PUZZLE_POOL_PAYOUT:-}      # the pool's 1.1 BTC of a prize; required: the API does not start without it
       POOL_TRANSPORT_KEY: ${PUZZLE_TRANSPORT_KEY:-}     # 64 hex, P-256; finds come sealed for it (web/engine/seal.js TRANSPORT_PUB); required
+      POOL_TRANSPORT_KEYS_OLD: ${PUZZLE_TRANSPORT_KEYS_OLD:-}  # earlier transport keys (64 hex, comma-separated): files sealed for them still open
       POOL_VAULT_KEY: ${PUZZLE_VAULT_KEY:-}             # 64 hex; seals the vault's found keys (api/vault.js); required, keep a copy off the server
+      POOL_VAULT_KEY_ID: ${PUZZLE_VAULT_KEY_ID:-}       # 8 hex: the vault key's fingerprint (told when the vault is made); set, a wrong key stops the start
+      # empty = the API's default (bitcoin/puzzle/README.md, Environment)
+      POLL_SECONDS: ${PUZZLE_POLL_SECONDS:-}
+      LUCKY_HOURS: ${PUZZLE_LUCKY_HOURS:-}
+      FOUND_CHECK_SECONDS: ${PUZZLE_FOUND_CHECK_SECONDS:-}
+      FOUND_RESEND_SECONDS: ${PUZZLE_FOUND_RESEND_SECONDS:-}
+      FOUND_CONFIRMATIONS: ${PUZZLE_FOUND_CONFIRMATIONS:-}
+      FOUND_KEYS_PER_MINUTE: ${PUZZLE_FOUND_KEYS_PER_MINUTE:-}
+      FOUND_UNSIGNED_ALERT_MINUTES: ${PUZZLE_FOUND_UNSIGNED_ALERT_MINUTES:-}
+      FOUND_SMALL_HOLD_HOURS: ${PUZZLE_FOUND_SMALL_HOLD_HOURS:-}
+      # the pool's per-network limits (empty = the API's default). Raised above what puzzle-web's nginx zones allow
+      # (deploy/docker/containers/puzzle-web/default.conf: leases, reports, pings, reads), nginx answers 429 first:
+      # raise those too (a new puzzle-web image); lowered, nothing else to change
+      POOL_MAX_OPEN: ${PUZZLE_POOL_MAX_OPEN:-}
+      POOL_MAX_OPEN_CAP: ${PUZZLE_POOL_MAX_OPEN_CAP:-}
+      POOL_LEASES_PER_MINUTE: ${PUZZLE_POOL_LEASES_PER_MINUTE:-}
+      POOL_MAX_BACK_ADDR: ${PUZZLE_POOL_MAX_BACK_ADDR:-}
+      POOL_MAX_BACK_NET: ${PUZZLE_POOL_MAX_BACK_NET:-}
+      POOL_SHUFFLE_WAIT_MS: ${PUZZLE_POOL_SHUFFLE_WAIT_MS:-}
+      POOL_KEEP_DAYS: ${PUZZLE_POOL_KEEP_DAYS:-}
     volumes:
       - /data/bumblebeam/puzzle:/data       # state.json; owned by uid 1000 (node)
+    # on SIGTERM it lets a find under way finish (up to 30 s: the node's answer), then writes its state down
+    stop_grace_period: 40s
+    healthcheck:
+      # /api/health is 200 while the node's last full read is under five rounds old (503 until the first one). busybox
+      # wget (in node:22-alpine) exits 1 on a 503, and costs less than a node process every 30 s
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+    # nothing but /data is written (state.json, pool.db, the vault): the rest read-only, no capability, no setuid
+    read_only: true
+    tmpfs:
+      - /tmp                                # SQLite's temporary files, if it ever needs them
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "5"
+    # reached only from puzzle-web (puzzle, internal): no other container can call it, with a made-up CF-Connecting-IP,
+    # past puzzle-web's nginx. puzzle-out: its own way out (the node, Slipstream, Telegram), shared with nobody
     networks:
-      - bumblebeam
+      - puzzle
+      - puzzle-out
 
   # puzzle.bumblebeam.org: the static site and a read-only proxy to puzzle-api.
   puzzle-web:
@@ -123,8 +171,33 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8092:8080"             # for the host nginx
+    healthcheck:
+      # a static file from nginx itself (busybox wget is in the alpine image), so it says nginx is up, not the API
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/robots.txt"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    # nginx as shipped: a root master that drops to its worker user (CHOWN, SETUID, SETGID), writing only its pid and
+    # temp files (tmpfs); the logs go to docker
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /run
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "5"
+    # bumblebeam: its port for the host nginx; puzzle: the way to puzzle-api
     networks:
       - bumblebeam
+      - puzzle
 
   # Prerendered pages: headless Chromium fills each indexable page of the pool and the explorer
   # through the host nginx every 10 minutes and saves the HTML for pool-web and explorer-web to
@@ -264,7 +337,7 @@ services:
   # Web: pool.bumblebeam.org (and bumblebeam.org, www) through Cloudflare. Host
   # network, so the host firewall (Cloudflare ranges only on 80/443) applies; it
   # sends the pool's /api/ to pool-app on 127.0.0.1:8080 and its pages to pool-web
-  # on 127.0.0.1:8091. Same image as on h1: cron runs
+  # on 127.0.0.1:8091. Cron runs
   # nginx-reload.sh daily at 04:00, which reloads when certbot left a trigger.
   nginx:
     image: ${NGINX_IMAGE:?set NGINX_IMAGE in .env}
@@ -285,7 +358,7 @@ services:
       - pool-app
 
   # Let's Encrypt for bumblebeam.org + *.bumblebeam.org over Cloudflare DNS-01,
-  # same scripts as on h1: checked at start and daily at 03:00 UTC.
+  # checked at start and daily at 03:00 UTC.
   certbot:
     image: ${CERTBOT_IMAGE:?set CERTBOT_IMAGE in .env}
     container_name: bumblebeam-certbot
@@ -308,6 +381,13 @@ services:
 networks:
   bumblebeam:
     name: bumblebeam
+  # puzzle-web <-> puzzle-api only; internal: no way out through it
+  puzzle:
+    name: bumblebeam-puzzle
+    internal: true
+  # puzzle-api's way out alone
+  puzzle-out:
+    name: bumblebeam-puzzle-out
   wallet:
     name: bumblebeam-wallet
     internal: true
