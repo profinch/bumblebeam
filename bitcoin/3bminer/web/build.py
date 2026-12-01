@@ -6,7 +6,12 @@
 # (when installed: names stay, so inline handlers keep working); the source stays readable.
 import gzip, os, re, shutil, subprocess, sys
 d = os.path.dirname(os.path.abspath(__file__))
-logo, logocss = open(os.path.join(d, 'logo.svg')).read(), open(os.path.join(d, 'logo.css')).read()
+# the logo is the shared one (ui/components/bb.js, <bb-logo>), drawn here by node so the page needs no script for it
+_bb = os.path.join(d, '..', '..', '..', 'ui', 'components', 'bb.js')
+logo = subprocess.run(['node', '-e', 'global.window={};global.document={readyState:"complete"};require(process.argv[1]);'
+                       'process.stdout.write(window.BB.logoSvg(42))', _bb], capture_output=True, text=True, check=True).stdout
+if not logo.startswith('<svg'): sys.exit('no logo from ui/components/bb.js')
+logocss = open(os.path.join(d, 'logo.css')).read()
 def slim(s):
     s = re.sub(r'<!--.*?-->', '', s, flags=re.S)
     # CSS: comments out, no whitespace next to { } ; , > or after a property's colon, other runs to one space
