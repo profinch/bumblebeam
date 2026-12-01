@@ -13,6 +13,3 @@ beam/pool/server/pool.toml
 /beam/research/coinbase/bb-coinbase
 /deploy/docker/containers/nginx/conf/private/
 __pycache__/
-
-# 3BMiner: our mempool explorer address for the page build (not public)
-bitcoin/3bminer/web/local.env

@@ -4,7 +4,7 @@ The page: web/index.html -> `web/build.py [<dir>]` -> web/out/ and firmware/main
 
 ## Done in the preview (browser side, no firmware change)
 - Menu like the BumbleBeam pool header: Dashboard / Swarm / Settings / Firmware; the status pill sits on the right on phones.
-- Dashboard: block odds (expected years, 1 in N per day, best diff vs network diff on a log bar), BTC price, block height + halving countdown, fees, next difficulty adjustment (mempool.space, fetched by the browser), average hashrate since the page opened, shares/hour.
+- Dashboard: block odds (expected years, 1 in N per day, best diff vs network diff on a log bar), BTC price, block height + halving countdown, fees, next difficulty adjustment (mempool.bumblebeam.org, mempool.space when it does not answer, fetched by the browser), average hashrate since the page opened, shares/hour.
 - Swarm: the browser scans the subnet (/probe, then /api/system/info), understands NMMiner and AxeOS (Bitaxe/NerdQaxe) answers, sortable table, totals, restart, remembers addresses in localStorage.
 - Settings: Payout / Pool / Wi-Fi / Device; host:port parsing; fields the firmware lacks are marked "next fw".
 - Firmware: version, kernel, upload with a progress bar, engine check (/api/bench), restart.

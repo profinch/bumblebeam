@@ -48,7 +48,7 @@ canvas{zoom:1.25;border-radius:6px;box-shadow:0 0 0 6px #111,0 0 0 7px #333;imag
 .w{max-width:1200px}
 </style></head><body><div class=w>
 <header><a class=brand href="index.html">{{LOGO}}<span>Bumble<b>Beam</b> <em>3BMiner display layouts</em></span></a><span id=st class="pill bad" style="margin-left:auto">offline</span></header>
-<p class=hint style="margin:0 0 12px">Review page, not part of the web UI: the screens a firmware build for boards with a display would draw, fed with live data from the miner (<code>?h=&lt;ip&gt;</code>, default 192.168.0.21) and mempool.space.</p>
+<p class=hint style="margin:0 0 12px">Review page, not part of the web UI: the screens a firmware build for boards with a display would draw, fed with live data from the miner (<code>?h=&lt;ip&gt;</code>, default 192.168.0.21) and mempool.bumblebeam.org (mempool.space when it does not answer).</p>
 <section>
 <div class=p><div class=k>Screens for boards with a display</div><p class=hint>A preview drawn from the live data: the layout a TFT version of the firmware would show. Tap a screen to cycle pages, as the button on the board would.</p>
 <div class=tabs id=d-tabs><button class="btn on" data-s=0>Miner</button><button class=btn data-s=1>Network</button><button class=btn data-s=2>Clock</button></div>
@@ -62,9 +62,9 @@ const ACC=getComputedStyle(document.documentElement).getPropertyValue('--accent'
 const Q=new URLSearchParams(location.search),DEV=Q.get('h')||'192.168.0.21',$=i=>document.getElementById(i),H=[];let D=null,N={};
 const ut=s=>{s=+s||0;const d=s/86400|0,h=s/3600%24|0,m=s/60%60|0;return d?d+'d '+h+'h':h?h+'h '+m+'m':m+'m '+(s%60|0)+'s'};
 async function tick(){try{D=await(await fetch('http://'+DEV+'/api/system/info')).json();H.push(D.miner.hashRate*1e6);if(H.length>200)H.shift();$('st').textContent=D.identity.hostName;$('st').className='pill ok';draw()}catch(e){$('st').textContent='offline';$('st').className='pill bad'}}
-// the mempool explorers, ours first (put in by build.py from MEMPOOL_API in web/local.env), mempool.space when ours does not answer;
+// the mempool explorers: BumbleBeam's own first, mempool.space when it does not answer;
 // a source that failed is skipped for 10 minutes
-const MP=[{{MEMPOOL}}'https://mempool.space/api'],MPbad={};
+const MP=['https://mempool.bumblebeam.org/api','https://mempool.space/api'],MPbad={};
 async function mpGet(p,j=1){for(const b of MP){if(Date.now()-(MPbad[b]||0)<6e5&&b!=MP[MP.length-1])continue;try{const r=await fetch(b+p,AbortSignal.timeout?{signal:AbortSignal.timeout(5000)}:{});if(!r.ok)throw 0;return j?await r.json():await r.text()}catch(e){MPbad[b]=Date.now()}}return null}
 async function net(){const g=mpGet;
 const [h,f,p]=await Promise.all([g('/blocks/tip/height',0),g('/v1/fees/recommended'),g('/v1/prices')]);if(h)N.h=+h;if(f)N.f=f;if(p)N.p=p.USD;draw()}

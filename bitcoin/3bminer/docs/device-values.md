@@ -55,7 +55,7 @@ no value), 12-20 (number formatting and the page's own calculations). Still to t
 | 17 | reject %, shares per hour, expected time to a block, the "waiting for a share" bar |
 | 18 | average hashrate since start when the board has no `avg1hKhs` / `avg24hKhs` |
 | 19 | Swarm totals: hashrate, best difficulty, shares |
-| 20 | block height, fees, prices, halving: from mempool.space, not the board |
+| 20 | block height, fees, prices, halving: from mempool.bumblebeam.org (mempool.space when it does not answer), not the board |
 
 First impression: 1-5 are the same kind as the "v" (text added to or renamed from what the device says);
 6-11 translate device values into readable form; number formatting and computed values are normal.
