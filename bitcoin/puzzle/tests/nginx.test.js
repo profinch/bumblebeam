@@ -1,0 +1,204 @@
+// Both nginx configs (puzzle-web's own and the host's), read from the files: limit_req counts IPv6 by its /48 as the
+// API does (api/pool.js clientNet) and IPv4 as is; a path with a backslash or a dot segment is refused before any
+// location; every API location has its own add_header (so the server's Cache-Control is not added to the API's); the
+// host waits longer than puzzle-web for a find. The maps' regexes run here (PCRE and JS agree on these).
+// Run: node bitcoin/puzzle/tests/nginx.test.js
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { ok, eq, done } = require('./engine.js');
+
+const ROOT = path.join(__dirname, '..', '..', '..', 'deploy', 'docker', 'containers');
+const WEB_FILE = fs.readFileSync(path.join(ROOT, 'puzzle-web', 'default.conf'), 'utf8');
+// the lines every API location shares, in a file of their own (included; the Dockerfile copies it there)
+const INC_AT = '/etc/nginx/puzzle-api.inc';
+const INC = fs.readFileSync(path.join(ROOT, 'puzzle-web', 'puzzle-api.inc'), 'utf8');
+const DOCKERFILE = fs.readFileSync(path.join(ROOT, 'puzzle-web', 'Dockerfile'), 'utf8');
+// default.conf as nginx reads it: the include replaced by the file's lines
+const WEB = WEB_FILE.replace(/^( +)include \/etc\/nginx\/puzzle-api\.inc;\n/gm, (_, ind) => INC.split('\n').filter((l) => l.trim() && !l.startsWith('#')).map((l) => ind + l + '\n').join(''));
+const HOST = fs.readFileSync(path.join(ROOT, 'nginx', 'conf', 'bumblebeam.conf'), 'utf8');
+
+// a map block `map $from $name { ... }`: its lines in order, the default last; (value, vars) -> the result, the
+// default's variable given as vars[name] or as '$name'
+function mapOf(text, from, name) {
+  const m = new RegExp('map \\$' + from + ' \\$' + name + ' \\{([\\s\\S]*?)\\n\\}').exec(text);
+  if (!m) return null;
+  const rules = [];
+  let def = null;
+  for (const line of m[1].split('\n')) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    const d = /^default\s+"?([^";]*)"?;$/.exec(t);
+    if (d) { def = d[1]; continue; }
+    const q = /^"(~\*?)(.*?)"\s+"?([^";]*)"?;$/.exec(t) || /^(~\*?)(\S+)\s+"?([^";]*)"?;$/.exec(t);
+    if (q) rules.push({ re: new RegExp(q[2], q[1] === '~*' ? 'i' : ''), to: q[3] });
+  }
+  const fill = (s, g, vars) => s.replace(/\$([a-z_0-9]+)/g, (_, v) => (g && g[v] !== undefined ? g[v] : vars && vars[v] !== undefined ? vars[v] : '$' + v));
+  return (value, vars) => {
+    for (const r of rules) { const x = r.re.exec(value); if (x) return fill(r.to, x.groups, vars); }
+    return fill(def, null, vars);
+  };
+}
+// the API's own: api/pool.js clientNet, taken from the file (createPool needs a whole server)
+const clientNet = (() => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'api', 'pool.js'), 'utf8');
+  const m = /function clientNet\(ip\) \{[\s\S]*?\n {2}\}/.exec(src);
+  return new Function(m[0] + '; return clientNet;')(); // eslint-disable-line no-new-func
+})();
+// an IPv6 address as nginx writes it (ngx_inet6_ntop): small letters, no leading zeros, the longest run of zero
+// groups (the first of equal ones, two or more) as ::
+function ntop(g) {
+  let best = -1, len = 0;
+  for (let i = 0; i < 8;) {
+    if (g[i]) { i++; continue; }
+    let j = i; while (j < 8 && !g[j]) j++;
+    if (j - i > len) { best = i; len = j - i; }
+    i = j;
+  }
+  const h = g.map((x) => x.toString(16));
+  if (len < 2) return h.join(':');
+  return h.slice(0, best).join(':') + '::' + h.slice(best + len).join(':');
+}
+function randomV6() {
+  const g = Array.from({ length: 8 }, () => (crypto.randomInt(3) ? crypto.randomInt(65536) : 0));
+  if (crypto.randomInt(2)) { const a = crypto.randomInt(8), b = a + crypto.randomInt(8 - a) + 1; for (let i = a; i < b; i++) g[i] = 0; }
+  return g;
+}
+
+// a server's locations: { at, body }, one-line ones (`location = /404.html { internal; }`) too
+const blocks = (text) => [...text.matchAll(/\n {4}location ([^{\n]*)\{(?:([^\n]*)\}|([\s\S]*?)\n {4}\})/g)].map((m) => ({ at: m[1].trim(), body: m[2] || m[3] }));
+
+console.log('limit_req (puzzle-web): IPv4 as is, IPv6 by its /48, as the API counts');
+for (const [file, text, from, name, zone, raw] of [
+  ['puzzle-web/default.conf', WEB, 'http_cf_connecting_ip', 'puzzle_client_net', 'puzzle_api', 'http_cf_connecting_ip'],
+]) {
+  const map = mapOf(text, from, name);
+  ok(!!map, file + ': the map $' + name + ' read');
+  if (!map) continue;
+  ok(new RegExp('\\nlimit_req_zone \\$' + name + ' zone=' + zone + ':').test(text), file + ': the zone ' + zone + ' keyed on $' + name);
+  ok(!new RegExp('limit_req_zone \\$(binary_remote_addr|http_cf_connecting_ip|remote_addr) ').test(text), file + ': no zone on a full address');
+  const net = (ip) => map(ip, { [raw]: '<' + ip + '>', [from]: ip });
+  // IPv4: the address itself (the host: its binary form)
+  for (const ip of ['203.0.113.9', '10.1.0.1', '1.2.3.4']) eq(net(ip), raw === 'binary_remote_addr' ? '<' + ip + '>' : ip, file + ': ' + ip + ' as is');
+  eq(net('::ffff:1.2.3.4'), raw === 'binary_remote_addr' ? '<::ffff:1.2.3.4>' : '::ffff:1.2.3.4', file + ': an IPv4-mapped address as is');
+  eq(net(''), raw === 'binary_remote_addr' ? '<>' : '', file + ': no address: empty (nginx does not count an empty key), as before');
+  for (const [ip, want] of [['2001:db8:aa:1::1', '2001:db8:aa::/48'], ['2001:db8:aa:ffff:1:2:3:4', '2001:db8:aa::/48'], ['2001:db8::1', '2001:db8:0::/48'],
+    ['2a02:1:2:3:4:5:6:7', '2a02:1:2::/48'], ['fe80::1', 'fe80:0:0::/48'], ['::1', '0:0:0::/48'], ['2001:0:0:1::', '2001:0:0::/48'], ['2001:db8:0:0:1::1', '2001:db8:0::/48'],
+    ['::3568:2516:acd5:0:5d03:ea4f', '0:0:3568::/48'], ['::1:2:3:4:5:6:7', '0:1:2::/48'], ['1::2:3:4:5:6:7', '1:0:2::/48'], ['64:ff9b::1.2.3.4', '64:ff9b:0::/48'],
+    // ::ffff: before three groups, or two in hex: IPv6, not an IPv4-mapped address
+    ['::ffff:0:81ea:5d04', '0:0:0::/48'], ['::ffff:102:304', '0:0:0::/48']]) {
+    eq(net(ip), want, file + ': ' + ip + ' -> ' + want);
+    eq(net(ip), clientNet(ip), file + ': ' + ip + ': the API\'s clientNet says the same');
+  }
+  let same = 0;
+  const N = 2000;
+  for (let i = 0; i < N; i++) { const ip = ntop(randomV6()); if (net(ip) === clientNet(ip)) same++; else if (same >= 0) { ok(false, file + ': ' + ip + ': ' + net(ip) + ' vs clientNet ' + clientNet(ip)); same = -Infinity; } }
+  eq(same, N, file + ': ' + N + ' random addresses as nginx writes them: the same /48 as clientNet');
+}
+
+console.log('a backslash or a dot segment in the path: 400 before any location (puzzle-web)');
+{
+  const bad = mapOf(WEB, 'request_uri', 'puzzle_bad_path');
+  ok(!!bad, 'the map $puzzle_bad_path read');
+  ok(/\n {4}if \(\$puzzle_bad_path\) \{ return 400; \}\n/.test(WEB.slice(WEB.indexOf('server {'), WEB.indexOf('\n    location '))), '... and refused at the server\'s level, before the first location');
+  for (const u of ['/api/x/..\\page/index', '/api/x/%2e%2e/page/index', '/api/x/%2E%2e/page/index', '/api/x/.%2e/page/index', '/api/x/..%5cpage/index', '/api/x/..%5Cpage/index',
+    '/api/x/../page/index', '/api/./puzzles', '/api/puzzles/..', '/..', '/api/x/..?a', '/a\\b'])
+    eq(bad(u), '1', u + ': refused');
+  for (const u of ['/', '/api/puzzles', '/api/puzzles/71', '/pool/bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3', '/engine/gpu.js?v=1.2.3',
+    '/api/puzzles?x=a/../b\\c', '/a..b/c', '/api/knocks?offset=..', '/.well-known/x', '/x.y..z'])
+    eq(bad(u), '0', u + ': as before');
+}
+
+console.log('every API location has its own add_header: the server\'s Cache-Control is not added to the API\'s');
+{
+  const locs = blocks(WEB);
+  const api = locs.filter((l) => /proxy_pass http:\/\/\$api;/.test(l.body));
+  ok(api.length >= 13, api.length + ' locations proxy to the API');
+  for (const l of api) ok(/\n\s+add_header /.test(l.body), 'location ' + l.at + ': an add_header of its own');
+  for (const at of ['= /api/bench', '= /api/bench/challenge', '= /api/bench/check']) ok(api.some((l) => l.at === at), at + ' among them');
+  ok(/\n {4}add_header Cache-Control \$puzzle_cache always;/.test(WEB), '(the server\'s Cache-Control, which those drop)');
+}
+
+console.log('the API locations\' shared lines: one file, included by each, copied by the Dockerfile where it is included (not under conf.d)');
+{
+  const incs = [...WEB_FILE.matchAll(/\binclude ([^;]+);/g)].map((m) => m[1]);
+  ok(incs.length >= 13 && incs.every((x) => x === INC_AT), incs.length + ' includes, each of ' + INC_AT, incs);
+  ok(DOCKERFILE.includes('COPY deploy/docker/containers/puzzle-web/puzzle-api.inc ' + INC_AT + '\n') && !/conf\.d/.test(INC_AT), 'the Dockerfile copies puzzle-api.inc to ' + INC_AT + ', outside conf.d (nginx would read it there as a config of its own)');
+  for (const line of ['add_header X-Robots-Tag "noindex" always;', 'resolver 127.0.0.11 valid=30s;', 'set $api puzzle-api:8080;', 'proxy_pass http://$api;']) ok(INC.split('\n').includes(line), 'puzzle-api.inc: ' + line);
+  const api = blocks(WEB_FILE).filter((l) => /^= \/api\/|^\^~ \/api\/$/.test(l.at) && !/return 404/.test(l.body));
+  ok(api.length >= 13 && api.every((l) => /\n\s+include \/etc\/nginx\/puzzle-api\.inc;/.test(l.body) && !/proxy_pass|resolver|set \$api|limit_req_status/.test(l.body)), api.length + ' API locations, each with the include and none of its lines of its own');
+  ok(/\n {4}limit_req_status 429;\n/.test(WEB_FILE.slice(WEB_FILE.indexOf('server {'), WEB_FILE.indexOf('\n    location '))), 'limit_req_status 429 once, for the server (it was in every location with a zone)');
+}
+
+console.log('a find, a report, a lease and a ping each count in a zone of their own: the pings and page reads behind one NAT never 429 the others');
+{
+  const zones = {};
+  for (const m of WEB.matchAll(/\nlimit_req_zone (\S+) zone=(\w+):(\d+)m rate=(\d+)r\/s;/g)) zones[m[2]] = { key: m[1], mb: Number(m[3]), rate: Number(m[4]) };
+  for (const z of ['puzzle_api', 'puzzle_read', 'puzzle_send', 'puzzle_ping', 'puzzle_lease', 'puzzle_report']) ok(zones[z] && zones[z].key === '$puzzle_client_net' && zones[z].mb >= 10, 'the zone ' + z + ', keyed on $puzzle_client_net (the /48)', zones[z]);
+  eq(Object.keys(zones).length, 6, 'six zones, no other', Object.keys(zones));
+  const locs = blocks(WEB), lim = (at) => { const l = locs.find((x) => x.at === at); const m = l && /limit_req zone=(\w+) burst=(\d+) nodelay;/.exec(l.body); return m && { zone: m[1], burst: Number(m[2]) }; };
+  const zone = (at) => { const x = lim('= ' + at); return x && x.zone; };
+  for (const at of ['/api/pool/found', '/api/pool/solo', '/api/pool/found/address']) eq(zone(at), 'puzzle_send', at + ': puzzle_send');
+  for (const [at, z] of [['/api/pool/ping', 'puzzle_ping'], ['/api/pool/lease', 'puzzle_lease'], ['/api/pool/release', 'puzzle_lease'], ['/api/pool/report', 'puzzle_report']]) eq(zone(at), z, at + ': ' + z);
+  for (const at of ['/api/bench', '/api/bench/challenge', '/api/bench/check']) eq(zone(at), 'puzzle_api', at + ': puzzle_api as before');
+  eq(lim('^~ /api/').zone, 'puzzle_api', '^~ /api/ (the other GETs): puzzle_api as before');
+  // a searcher page's reads and a find's state: their own zone (a farm's two reads for each piece credited would
+  // take all of puzzle_api)
+  for (const at of ['/api/pool', '/api/pool/me', '/api/pool/found/check']) eq(zone(at), 'puzzle_read', at + ': puzzle_read');
+  for (const at of ['/api/pool', '/api/pool/me']) { const l = locs.find((x) => x.at === '= ' + at); ok(!!l && /limit_except GET HEAD \{ deny all; \}/.test(l.body), at + ': GET and HEAD only, as under ^~ /api/'); }
+  // every zone used, and only these: each POST of the pool by its exact path (an exact match wins over ^~ /api/)
+  const used = new Set(locs.map((l) => { const m = /limit_req zone=(\w+)/.exec(l.body); return m && m[1]; }).filter(Boolean));
+  eq([...used].sort().join(), Object.keys(zones).sort().join(), 'every zone used by a location');
+  // the sizes: ~200 searching browsers behind one network (an office, a CGNAT) or 8 x RTX 5090 behind one IP, the
+  // targets of the API's own limits (api/pool.js: 300 leases a minute plus 2 for each piece credited; 256 open plus 3
+  // for each browser credited); still a cap per network
+  const BROWSERS = 200, PING_S = 5, FARM_PER_MIN = 290;
+  ok(zones.puzzle_ping.rate >= BROWSERS / PING_S && zones.puzzle_ping.rate <= 100, 'pings: ' + zones.puzzle_ping.rate + ' a second, enough for ' + BROWSERS + ' tabs pinging every ' + PING_S + ' s (' + BROWSERS / PING_S + ' a second), at most 100');
+  ok(lim('= /api/pool/ping').burst >= BROWSERS / 2, '... a burst of ' + lim('= /api/pool/ping').burst + ' (pings of many tabs at once, after an outage)');
+  const api = fs.readFileSync(path.join(__dirname, '..', 'api', 'pool.js'), 'utf8'), base = Number(/envNum\('POOL_LEASES_PER_MINUTE', (\d+),/.exec(api)[1]);
+  for (const z of ['puzzle_lease', 'puzzle_report']) ok(zones[z].rate * 60 >= 2 * base && zones[z].rate * 60 >= 2 * FARM_PER_MIN && zones[z].rate <= 50, z + ': ' + zones[z].rate + ' a second, twice the API\'s base of ' + base + ' leases a minute and the farm\'s ' + FARM_PER_MIN + ' (with the pieces asked for ahead), at most 50');
+  for (const at of ['/api/pool/lease', '/api/pool/release', '/api/pool/report']) ok(lim('= ' + at).burst >= 40, at + ': a burst of ' + lim('= ' + at).burst);
+  ok(zones.puzzle_api.rate === 10 && zones.puzzle_send.rate === 10, 'puzzle_api and puzzle_send: 10 a second as before');
+  // the farm's tabs read /api/pool and /api/pool/me after a piece credited, at most once in 5 s each (web/pool.js
+  // READ_GAP); sized for two reads for every piece the farm is credited, twice over (a page's first reads, found/check)
+  const gap = Number(/var READ_GAP = (\d+)/.exec(fs.readFileSync(path.join(__dirname, '..', 'web', 'pool.js'), 'utf8'))[1]);
+  ok(gap >= 5000 && zones.puzzle_read.rate >= 2 * 2 * FARM_PER_MIN / 60 && zones.puzzle_read.rate <= 50 && lim('= /api/pool/me').burst >= 20, 'puzzle_read: ' + zones.puzzle_read.rate + ' a second, twice the farm\'s two reads for each of its ' + FARM_PER_MIN + ' pieces a minute (' + (2 * FARM_PER_MIN / 60).toFixed(1) + ' a second; a tab reads at most once in ' + gap / 1000 + ' s), at most 50');
+}
+
+console.log('found/check takes a sealed .ots (48k, as the API), a report 32k; every other body limit as before');
+{
+  const locs = blocks(WEB), size = (at) => { const l = locs.find((x) => x.at === '= ' + at); const m = l && /client_max_body_size (\w+);/.exec(l.body); return m && m[1]; };
+  eq(size('/api/pool/found/check'), '48k', '/api/pool/found/check: 48k (it was 4k: a check carrying a large .ots got 413)');
+  eq(size('/api/pool/report'), '32k', '/api/pool/report: 32k, as the API (254 check keys of #160; 8k did not past ~#105)');
+  const api = fs.readFileSync(path.join(__dirname, '..', 'api', 'pool.js'), 'utf8');
+  ok(/p === '\/api\/pool\/report' \? 32768 : 8192/.test(api), '... the API reads a report up to 32 KB, the rest up to 8 KB');
+  for (const [at, v] of [['/api/pool/found', '2m'], ['/api/pool/solo', '128k'], ['/api/pool/found/address', '16k'], ['/api/pool/lease', '8k'], ['/api/pool/ping', '8k'], ['/api/pool/release', '8k'], ['/api/bench', '4k'], ['/api/bench/challenge', '4k'], ['/api/bench/check', '4k']]) eq(size(at), v, at + ': ' + v + ' as before');
+  const host = HOST.slice(HOST.lastIndexOf('server_name puzzle.bumblebeam.org;')); // its server on 443 (the last; the one on 80 only moves to https)
+  ok(!/location = \/api\/pool\/found\/check/.test(host) && /\n {4}client_max_body_size 2m;/.test(host), 'the host: no location of its own for found/check, its server-wide 2m above 48k');
+}
+
+console.log('a find: the host waits longer than puzzle-web and the API');
+{
+  const inner = (at) => { const m = new RegExp('location = ' + at.replace(/\//g, '\\/') + ' \\{[\\s\\S]*?proxy_read_timeout (\\d+)s;').exec(WEB); return m && Number(m[1]); };
+  const host = HOST.slice(HOST.lastIndexOf('server_name puzzle.bumblebeam.org;')); // its server on 443 (the last; the one on 80 only moves to https)
+  const locs = blocks(host).map((l) => { const t = /proxy_read_timeout (\d+)(s|h);/.exec(l.body); return Object.assign(l, { t: t && Number(t[1]) * (t[2] === 'h' ? 3600 : 1) }); });
+  // nginx: an exact match first, then the regexes in order, else the longest prefix (here only `/`)
+  const pick = (u) => locs.find((l) => l.at === '= ' + u) || locs.find((l) => /^~ /.test(l.at) && new RegExp(l.at.slice(2)).test(u)) || locs.find((l) => l.at === '/');
+  for (const u of ['/api/pool/found', '/api/pool/solo', '/api/pool/found/address']) {
+    const h = pick(u), i = inner(u);
+    ok(i === 60 && h && h.t > i && /proxy_pass http:\/\/127\.0\.0\.1:8092;/.test(h.body) && /CF-Connecting-IP \$remote_addr/.test(h.body), u + ': the host waits ' + (h && h.t) + ' s, puzzle-web ' + i + ' s');
+  }
+  for (const u of ['/api/pool/found/check', '/api/pool/lease', '/api/puzzles', '/', '/api/pool/foundx', '/x/api/pool/found']) eq(pick(u).t, 30, u + ': 30 s as before');
+  eq(pick('/api/pool/live').t, 3600, '/api/pool/live: an hour as before');
+}
+
+console.log('deploy: the pool\'s per-network limits can be set in the server\'s .env');
+{
+  const D = path.join(__dirname, '..', '..', '..', 'deploy', 'docker');
+  const compose = fs.readFileSync(path.join(D, 'compose-bumblebeam.yaml'), 'utf8'), env = fs.readFileSync(path.join(D, '.env.example'), 'utf8');
+  for (const v of ['POOL_MAX_OPEN', 'POOL_MAX_OPEN_CAP', 'POOL_LEASES_PER_MINUTE', 'POOL_MAX_BACK_ADDR', 'POOL_MAX_BACK_NET', 'POOL_SHUFFLE_WAIT_MS', 'POOL_KEEP_DAYS']) {
+    ok(new RegExp('\\n {6}' + v + ': \\$\\{PUZZLE_' + v + ':-\\}\\n').test(compose) && new RegExp('\\nPUZZLE_' + v + '=\\n').test(env), v + ': passed to puzzle-api from PUZZLE_' + v + ' (empty: the API\'s default), listed in .env.example');
+  }
+}
+done();

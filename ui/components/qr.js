@@ -16,6 +16,7 @@
 //
 //   BB.qr(el, text, size)            draws into el (size x size px; el gets that size)
 //   BB.qrSave(text, name, at)        downloads it as a png, 1024 px (in the colours at element at)
+//   BB.qrBlob(text, at)              the same png as a Promise of a Blob (to share it: navigator.share)
 //   BB.qrSizes                       { s: 180, m: 220, l: 260 }
 //
 // Needs ui/vendor/qr-code-styling.js, and ui/components/bb.js for the logo.
@@ -106,23 +107,33 @@
     el.appendChild(m);
   };
 
-  // a png of 1024 px: the code as on screen at size M, its logo drawn in
-  const qrSave = (text, name = 'qr', at, at2) => {
-    if (typeof at === 'string') at = at2;              // the older (text, name, 'png', at): always a png now
-    if (!window.QRCodeStyling) return;
+  // a png of 1024 px: the code as on screen at size M, its logo drawn in (a Promise of the Blob, to share it)
+  const qrBlob = (text, at) => new Promise((ok, no) => {
+    if (!window.QRCodeStyling) { no(new Error('no QR library')); return; }
     const { n } = matrix(text), size = SIZES.m, cell = Math.ceil(1024 / n), holeR = HOLE / (size / n);
     const { c } = paint(text, cell, at, holeR);
     const img = new Image();
     img.onload = () => {
       const g = c.getContext('2d'), w = c.width * (LOGO / size);
       g.drawImage(img, (c.width - w) / 2, (c.width - w) / 2, w, w);
-      const a = document.createElement('a'); a.download = `${name}.png`; a.href = c.toDataURL('image/png'); a.click();
+      c.toBlob((b) => (b ? ok(b) : no(new Error('no png'))), 'image/png');
     };
+    img.onerror = () => no(new Error('no logo'));
     img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(logoSvg(at, 256).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '))));
+  });
+  // the same png, downloaded
+  const qrSave = (text, name = 'qr', at, at2) => {
+    if (typeof at === 'string') at = at2;              // the older (text, name, 'png', at): always a png now
+    return qrBlob(text, at).then((b) => {
+      const a = document.createElement('a'), url = URL.createObjectURL(b);
+      a.download = `${name}.png`; a.href = url; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }).catch(() => { /* nothing to save */ });
   };
 
   window.BB = window.BB || {};
   window.BB.qr = qr;
   window.BB.qrSave = qrSave;
+  window.BB.qrBlob = qrBlob;
   window.BB.qrSizes = SIZES;
 })();

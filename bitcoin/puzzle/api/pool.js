@@ -1,0 +1,1182 @@
+// The pool coordinator: hands out pieces (chunks) of the target puzzle's range with hidden check keys, takes the
+// reports, keeps totals and searchers. See README.
+//
+// Chunk order is a secret Feistel permutation (keyed from POOL_SECRET), so nobody can tell which parts are done. A
+// Shuffle is one permutation plus a counter; a new one starts every 210 blocks, keyed with that block's hash, and
+// skips chunks any Shuffle gave out (`issued`: one row per chunk handed out, so a lease costs one lookup at any number
+// of Shuffles). Given-back chunks go to `retry`, handed out first. The bookkeeping grows with the chunks handed out,
+// not with the 2^(N-1-33) pieces of puzzle #N's range (2^37 for #71).
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+function createPool(o) {
+  let stopped = false; // stop() below
+  // the module's timers, cleared by stop(): from then on they leave the database alone (it is closed next)
+  const timers = [];
+  const every = (ms, fn) => { timers.push(setInterval(fn, ms).unref()); };
+  const S = o.secp, TX = o.tx, KIT = o.kit, { envNum, addColumn } = require('./finds.js');
+  const CHUNK_BITS = envNum('POOL_CHUNK_BITS', 33, 8, 64, true); // 8.6e9 keys: minutes on a gaming GPU, half an hour on a weak one
+  // Check keys per piece: 1 + Poisson(CHECKS_MEAN - 1) at uniform places, padded with decoys to slots - 1. Poisson, not
+  // a fixed count: what a client found tells nothing about what is left, and skipping a share s passes with odds
+  // e^(-CHECKS_MEAN·s). At least one, so an empty report is never credited. All slots - 1 places (255) are drawn and
+  // hashed every time (ringers.js), so a lease's timing doesn't leak how many are real.
+  // A page whose engine holds fewer than TARGETS slots is told to reload (426): fewer slots, fewer checks, and skipping
+  // a share would pass far more often.
+  // A failed report sends back that browser's (`who`) last REDO_WINDOW credited pieces, or all of REDO_DAYS at a
+  // second failure within STRIKE_DAYS.
+  const CHECKS_MEAN = envNum('POOL_CHECKS_MEAN', 192, 1, 10000);
+  const TARGETS = envNum('POOL_TARGETS', 256, 2, 65536, true);
+  const REDO_WINDOW = envNum('POOL_REDO_WINDOW', 64, 1, 1e6, true), REDO_DAYS = envNum('POOL_REDO_DAYS', 30, 1, 3650), STRIKE_DAYS = envNum('POOL_STRIKE_DAYS', 7, 1, 3650);
+  const RINGERS = require('./ringers.js').makeRingers(o.secp);
+  RINGERS.build();
+  // Knuth's Poisson draw from crypto random bytes, capped at max
+  function poisson(mean, max) {
+    const L = Math.exp(-mean), rb = crypto.randomBytes(6 * (max + 1));
+    let k = 0, p = 1;
+    for (;;) { p *= (rb.readUIntBE(6 * k, 6) + 1) / 281474976710657; if (p <= L || k >= max) return Math.min(k, max); k++; }
+  }
+  const LEASE_MIN = envNum('POOL_LEASE_MINUTES', 90, 1, 1440, true);
+  // pings extend a lease up to LEASE_MAX (seconds from issue); a report is taken up to GRACE s after it ran out
+  const LEASE_MAX = 4 * LEASE_MIN * 60, GRACE = 600;
+  // a lease that pinged and then went silent (not idle) goes back after SILENT seconds
+  const SILENT = 300;
+  // caps on a browser's claimed speed (keys/s), so a made-up rate can't blow up the shown speed; UNPROVEN_MAX before
+  // its first finished piece
+  const RATE_MAX = 1e10;
+  const UNPROVEN_MAX = 5e9;
+  // bech32 in lower case, so BC1Q… and bc1q… are one searcher
+  const normAddr = TX.normAddr;
+  // ---------- per network (an IPv4 address or an IPv6 /48): leases a minute and pieces open at once ----------
+  // Sized for fast cards: an RTX 3090 (~1.7 G keys/s) searches a 2^33 piece in ~5 s, ~12 a minute; a 5090 up to ~36 a
+  // minute. A farm of 8 x 5090 behind one IP takes up to ~290 pieces a minute and holds ~16 open (each tab its piece
+  // and the next, asked for ahead); an office or CGNAT with 100 browsers holds ~200 open, at a few leases a minute.
+  // Leases a minute: LEASES_PER_MIN (300: that farm from a cold start) plus RATE_PER_DONE per piece a minute the
+  // network was credited over the last RATE_WINDOW s (twice what it proves it searches: a farm of any size, once it
+  // reports). Only leases given count: a refusal costs nothing, so a page waiting out a 429 doesn't push its window on.
+  // Open at once: MAX_OPEN (256: an office of 128 browsers from a cold start) plus OPEN_PER_BROWSER per browser (`who`)
+  // the network was credited a piece for in the last OPEN_WINDOW s (its piece, the next, one kept by a Stop).
+  // A flood of leases with no reports stays at MAX_OPEN open, and the pieces it gives back count against MAX_BACK_*:
+  // a hoarder gains only by searching for real.
+  // `who` is the page's own random token, so a new one per credited piece counts as a new browser each time: the whole
+  // is capped at OPEN_CAP (1024: an office of ~340 browsers credited lately, or 64 farms of 8 x 5090 behind one IP)
+  const MAX_OPEN = envNum('POOL_MAX_OPEN', 256, 1, 1e9, true), OPEN_PER_BROWSER = 3, OPEN_WINDOW = 2 * 3600;
+  // never under MAX_OPEN: the base is open to anyone
+  const OPEN_CAP = Math.max(MAX_OPEN, envNum('POOL_MAX_OPEN_CAP', 4 * MAX_OPEN, 1, 4e9, true));
+  const LEASES_PER_MIN = envNum('POOL_LEASES_PER_MINUTE', 300, 1, 1e9, true), RATE_PER_DONE = 2, RATE_WINDOW = 300;
+  // pieces given back unsearched a day beyond those finished, per payout address and per network
+  const MAX_BACK_ADDR = envNum('POOL_MAX_BACK_ADDR', 21, 0, 1e9, true);
+  const MAX_BACK_NET = envNum('POOL_MAX_BACK_NET', 210, 0, 1e9, true);
+  const PAYOUT = process.env.POOL_PAYOUT_ADDRESS || ''; // the pool's share of a prize goes here (from the env only)
+  envNum('POOL_TEST_PUZZLE', 0, 0, 160, true); // server.js's (tests only): checked with the others
+  // finder's share fixed per puzzle (claimkit finderSats); the pool keeps the rest and pays fees
+  const prizeBtc = (n) => n / 10;
+  const finderBtc = (n) => KIT.finderSats(n) / 1e8;
+  const SHUFFLE_BLOCKS = 210;
+
+  // ---------- the keys ----------
+  // a hex key: env if valid(text, true), else DATA_DIR/file if valid(text, false), else make() written there (0600)
+  function loadKey(envName, file, valid, make) {
+    const env = process.env[envName] || '';
+    if (env && valid(env, true)) return env;
+    const f = path.join(o.dataDir, file);
+    let t = '';
+    try { t = fs.readFileSync(f, 'utf8').trim(); } catch (_) { /* first start */ }
+    if (valid(t, false)) return t;
+    t = make();
+    fs.mkdirSync(o.dataDir, { recursive: true });
+    fs.writeFileSync(f, t, { mode: 0o600 });
+    return t;
+  }
+  const random32 = () => crypto.randomBytes(32).toString('hex');
+  const hex64 = (t) => /^[0-9a-f]{64}$/i.test(t);
+  if (process.env.POOL_SECRET && !/^([0-9a-f]{2}){16,}$/i.test(process.env.POOL_SECRET)) throw new Error('POOL_SECRET must be hex, 32 characters or more');
+  const secret = Buffer.from(loadKey('POOL_SECRET', 'pool-secret', (t) => Buffer.from(t, 'hex').length >= 16, random32), 'hex');
+  const hmac = (...parts) => crypto.createHmac('sha256', secret).update(parts.join('|')).digest();
+  // receipt signing key (finds.js); its public key must match claimkit.js RECEIPT_PUB or receipts are worthless.
+  // A bad env value is passed over, not refused
+  const receiptKey = BigInt('0x' + loadKey('POOL_RECEIPT_KEY', 'receipt-key', (t, env) => {
+    if (env && !hex64(t)) return false;
+    try { return BigInt('0x' + t) !== 0n; } catch (_) { return false; }
+  }, random32));
+
+  // vault key: from the env, never written on the server; a key on disk next to the vault is for tests only
+  // (server.js refuses it outside testing)
+  if (process.env.POOL_VAULT_KEY && !hex64(process.env.POOL_VAULT_KEY)) throw new Error('POOL_VAULT_KEY must be 64 hex digits');
+  const vaultKeyOnDisk = !process.env.POOL_VAULT_KEY;
+  // o.vaultKeyOnDisk false (server.js outside testing): refused here, before a key file or the vault's check file is
+  // written under a key that is not the real one (the next start with the real key would then be refused)
+  if (vaultKeyOnDisk && o.vaultKeyOnDisk === false) throw new Error('POOL_VAULT_KEY is not set: the vault\'s key would lie on this disk next to the keys it seals');
+  const vaultKey = Buffer.from(loadKey('POOL_VAULT_KEY', 'vault-key', (t) => Buffer.from(t, 'hex').length === 32, random32), 'hex');
+
+  // transport key (P-256) that finds are sealed for (seal.js TRANSPORT_PUB must match outside testing).
+  // POOL_TRANSPORT_KEYS_OLD are tried after it, so a .bbfind sealed before a key change still opens
+  const SEAL = (() => { for (const p of [path.join(__dirname, 'seal.js'), path.join(__dirname, '../web/engine/seal.js')]) if (fs.existsSync(p)) return require(p); throw new Error('seal.js not found'); })();
+  if (process.env.POOL_TRANSPORT_KEY && !hex64(process.env.POOL_TRANSPORT_KEY)) throw new Error('POOL_TRANSPORT_KEY must be 64 hex digits');
+  let transportD = loadKey('POOL_TRANSPORT_KEY', 'transport-key', hex64, () => { const e = crypto.createECDH('prime256v1'); e.generateKeys(); return e.getPrivateKey('hex').padStart(64, '0'); });
+  const oldD = String(process.env.POOL_TRANSPORT_KEYS_OLD || '').split(/[\s,]+/).filter(Boolean);
+  if (oldD.some((d) => !hex64(d))) throw new Error('POOL_TRANSPORT_KEYS_OLD: 64 hex digits each, separated by commas');
+  const imported = (d) => { const e = crypto.createECDH('prime256v1'); e.setPrivateKey(Buffer.from(d, 'hex')); const pub = e.getPublicKey('hex'); return { pub, key: SEAL.importPrivate(d, pub) }; };
+  const current = imported(transportD), transportPub = current.pub;
+  const transport = { seal: SEAL, keys: [current.key].concat(oldD.map((d) => imported(d).key)) };
+  transportD = null;
+
+  // ---------- database ----------
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(o.dataDir, 'pool.db'));
+  // statements cached by SQL (compiling costs more than running); shared with finds.js. Safe because each is run to
+  // its end (get, all, run) before the next caller
+  const stmts = new Map(), compile = db.prepare.bind(db);
+  db.prepare = (sql) => { let st = stmts.get(sql); if (!st) { st = compile(sql); stmts.set(sql, st); } return st; };
+  // WAL + NORMAL: a process crash loses nothing; a power cut may lose the last whole commits, never half of one
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    CREATE TABLE IF NOT EXISTS shuffles (puzzle INTEGER, idx INTEGER, height INTEGER, hash TEXT, counter INTEGER, PRIMARY KEY (puzzle, idx));
+    CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, puzzle INTEGER, chunk TEXT, addr TEXT, client TEXT, issued INTEGER,
+      expires INTEGER, checks TEXT, status TEXT, rate REAL, done_at INTEGER);
+    CREATE INDEX IF NOT EXISTS leases_open ON leases (status, expires);
+    CREATE INDEX IF NOT EXISTS leases_done ON leases (status, done_at);
+    CREATE TABLE IF NOT EXISTS retry (puzzle INTEGER, chunk TEXT, PRIMARY KEY (puzzle, chunk));
+    CREATE TABLE IF NOT EXISTS players (addr TEXT PRIMARY KEY, ref TEXT, first INTEGER, last INTEGER, chunks INTEGER DEFAULT 0, keys REAL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS totals (puzzle INTEGER PRIMARY KEY, chunks INTEGER DEFAULT 0, keys REAL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS leases_client ON leases (client, status, done_at);
+    CREATE INDEX IF NOT EXISTS leases_addr ON leases (addr, status, done_at);
+    -- the last day's pieces of an address or a network (lease's limit on pieces given back) and an address's first
+    -- piece (report): without them both walked every piece the address or network ever had
+    CREATE INDEX IF NOT EXISTS leases_addr_issued ON leases (addr, issued);
+    CREATE INDEX IF NOT EXISTS leases_client_issued ON leases (client, issued);
+    CREATE INDEX IF NOT EXISTS players_ref ON players (ref);
+    CREATE INDEX IF NOT EXISTS players_keys ON players (keys);
+  `);
+  // the invite is written with the searcher's first credited piece, not at lease (anyone can lease in any address's
+  // name); the lease carries it until then. The backfill drops invites stored the old way
+  addColumn(db, 'leases', 'ref', 'TEXT', 'UPDATE players SET ref = NULL WHERE chunks = 0');
+  // limit data for api/limits.js. No IPs: `client` is the keyed hash
+  // pinged: 1 once a ping came for it (any, idle too: one given back before that is a page's piece asked for ahead),
+  // 2 once a ping with a speed came (a piece being searched: back())
+  for (const [c, t] of [['who', 'TEXT'], ['open_client', 'INTEGER'], ['open_addr', 'INTEGER'], ['ext', 'INTEGER DEFAULT 0'], ['silent', 'INTEGER DEFAULT 0'], ['over', 'INTEGER'], ['pinged', 'INTEGER']]) addColumn(db, 'leases', c, t);
+  // held: the quiet time (an outage in front of the API, s) a ping wrote into the lease, moving its end and cap on by
+  // as much; at most HOLD_MAX in all (ping())
+  addColumn(db, 'leases', 'held', 'INTEGER DEFAULT 0');
+  // held_to: up to when a ping took the quiet time into account (into `held`, or covered by its extension): quiet
+  // time counts only after it, so an outage is not counted twice when the lease's last ping is unknown (an idle ping
+  // between, a restart: beats are memory only)
+  addColumn(db, 'leases', 'held_to', 'INTEGER');
+  // issue and report in ms, for a report's speed: a fast card's piece takes ~2 s, too short for whole seconds
+  addColumn(db, 'leases', 'issued_ms', 'INTEGER'); addColumn(db, 'leases', 'done_ms', 'INTEGER');
+  // joined: time of the first credited piece
+  addColumn(db, 'players', 'joined', 'INTEGER', "UPDATE players SET joined = (SELECT MIN(done_at) FROM leases l WHERE l.addr = players.addr AND l.status = 'done') WHERE chunks > 0");
+  db.exec('CREATE INDEX IF NOT EXISTS players_joined ON players (joined)');
+  db.exec('CREATE INDEX IF NOT EXISTS leases_who ON leases (who, status, done_at)');
+  // a lease's share in the limit on pieces given back (back() below): b given back (or failed) after a ping, u given
+  // back before any, p open and pinged with a speed, d done; none for a puzzle that was over
+  const BACK_OF = (r) => [`${r}.status IN ('released', 'failed', 'expired') AND ${r}.over IS NULL AND (${r}.pinged IS NOT NULL OR ${r}.status = 'failed')`,
+    `${r}.status IN ('released', 'expired') AND ${r}.over IS NULL AND ${r}.pinged IS NULL`, `${r}.status = 'open' AND ${r}.pinged = 2 AND ${r}.over IS NULL`, `${r}.status = 'done'`];
+  const BACK_SUMS = BACK_OF('leases').map((x, i) => `SUM(${x}) AS ${'bupd'[i]}`).join(', ').replace(/leases\./g, '');
+  db.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
+  // a meta value (undefined when there is none); written as given (every caller gives a string)
+  const metaGet = (k) => (db.prepare('SELECT v FROM meta WHERE k = ?').get(k) || {}).v;
+  const META_SET = 'INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v';
+  const metaSet = (k, v) => db.prepare(META_SET).run(k, v);
+  // back() reads the last day only: the counts keep the leases issued after `back_from` (meta; at least BACK_DAYS
+  // back, moved on by prune(), never back). The triggers pass over older ones, so prune() dropping an old piece costs
+  // one delete, not two writes into back_counts for minutes nobody reads. back() counts from the leases themselves
+  // when its day reaches past back_from (a clock set back). Moved on only, so every lease issued after it was counted
+  // at every write of it
+  const BACK_DAYS = 2;
+  const backFromSql = "CAST(COALESCE((SELECT v FROM meta WHERE k = 'back_from'), 0) AS INTEGER)";
+  let backFrom = Number(metaGet('back_from')) || 0;
+  // per payout address (col 'addr') and network ('client'), by minute of issue (m)
+  const add = (r, sign, col) => `INSERT INTO back_counts (col, k, m, b, u, p, d) SELECT '${col}', COALESCE(${r}.${col}, ''), CAST(COALESCE(${r}.issued, 0) AS INTEGER) / 60, ${BACK_OF(r).map((x) => `${sign}COALESCE(${x}, 0)`).join(', ')}
+      WHERE COALESCE(${r}.issued, 0) > ${backFromSql}
+      ON CONFLICT (col, k, m) DO UPDATE SET b = b + excluded.b, u = u + excluded.u, p = p + excluded.p, d = d + excluded.d;`;
+  const both = (r, sign) => add(r, sign, 'addr') + add(r, sign, 'client');
+  const BACK_DDL = `CREATE TABLE back_counts (col TEXT, k TEXT, m INTEGER, b INTEGER, u INTEGER, p INTEGER, d INTEGER, PRIMARY KEY (col, k, m)) WITHOUT ROWID;
+      CREATE TRIGGER leases_back_ins AFTER INSERT ON leases BEGIN ${both('new', '')} END;
+      CREATE TRIGGER leases_back_upd AFTER UPDATE OF status, over, pinged, issued, addr, client ON leases BEGIN ${both('old', '-')} ${both('new', '')} END;
+      CREATE TRIGGER leases_back_del AFTER DELETE ON leases BEGIN ${both('old', '-')} END;`;
+  // the counts' version: a hash of what makes them (the table, the triggers, BACK_SUMS). On a mismatch (BACK_OF
+  // changed, a trigger or the table missing) they are rebuilt from the leases, so the triggers and back() never count
+  // two ways
+  const BACK_VERSION = crypto.createHash('sha256').update(BACK_DDL + '\n' + BACK_SUMS).digest('hex').slice(0, 16);
+  const backHave = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('back_counts', 'leases_back_ins', 'leases_back_upd', 'leases_back_del')").get().n;
+  const backWas = metaGet('back_version');
+  if (backHave !== 4 || backWas !== BACK_VERSION) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec('DROP TRIGGER IF EXISTS leases_back_ins; DROP TRIGGER IF EXISTS leases_back_upd; DROP TRIGGER IF EXISTS leases_back_del; DROP TABLE IF EXISTS back_counts;');
+      // built from the leases of the last BACK_DAYS only (older minutes are never read), in one go
+      backFrom = Math.max(backFrom, Math.floor(Date.now() / 1000) - BACK_DAYS * 86400);
+      metaSet('back_from', String(backFrom));
+      db.exec(BACK_DDL);
+      for (const col of ['addr', 'client']) {
+        db.prepare(`INSERT INTO back_counts (col, k, m, b, u, p, d) SELECT '${col}', COALESCE(${col}, ''), CAST(COALESCE(issued, 0) AS INTEGER) / 60, ${BACK_OF('leases').map((x) => `SUM(COALESCE(${x}, 0))`).join(', ')}
+          FROM leases WHERE COALESCE(issued, 0) > ? GROUP BY 2, 3`).run(backFrom);
+      }
+      metaSet('back_version', BACK_VERSION);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS limit_log (t INTEGER, kind TEXT, client TEXT, addr TEXT, open_client INTEGER, open_addr INTEGER);
+    CREATE INDEX IF NOT EXISTS limit_log_t ON limit_log (t);`);
+  // a Map in last-touched order: past COUNTERS_MAX entries the oldest one goes, never the whole map (clearing it would
+  // reset every network's count, so asking from 20000 networks would reset one's own limit too)
+  const COUNTERS_MAX = 20000;
+  function touch(map, k, v) {
+    map.delete(k); map.set(k, v);
+    if (map.size > COUNTERS_MAX) map.delete(map.keys().next().value);
+  }
+  // a refusal logged at most once a minute per client and kind
+  const refusedAt = new Map();
+  function refused(kind, client, addr, openClient, openAddr) {
+    const k = kind + ':' + client;
+    if (now() - (refusedAt.get(k) || 0) < 60) return;
+    touch(refusedAt, k, now());
+    try {
+      db.prepare('INSERT INTO limit_log (t, kind, client, addr, open_client, open_addr) VALUES (?, ?, ?, ?, ?, ?)').run(now(), kind, client, addr || null,
+        openClient ?? openCount('client', client), addr ? (openAddr ?? openCount('addr', addr)) : null);
+    } catch (e) { console.error('limit_log:', e.message); }
+  }
+  // `+expires` keeps SQLite on the (client|addr, status) index, not (status, expires), which walks every open piece.
+  // Open: up to its end, its grace and the most an outage holds it past them (HOLD_MAX): a lease held by an outage is
+  // still its holder's
+  const byCol = (sql) => ({ client: db.prepare(sql('client')), addr: db.prepare(sql('addr')) });
+  const openSql = byCol((col) => `SELECT COUNT(*) AS n FROM leases WHERE ${col} = ? AND status = 'open' AND +expires > ?`);
+  function openCount(col, v) { return openSql[col].get(v, now() - GRACE - HOLD_MAX).n; }
+  // Pieces given back unsearched minus pieces finished, last 24 h, per address or network: stops taking pieces just
+  // to learn which ones others search. Not counted: pieces of a puzzle over (solved) when they ended (the pool ended
+  // them, 410: leases.over), and pieces given back or run out before their first ping (the page's piece asked for
+  // ahead, given back on a Stop or a closed tab), but only one such per open piece pinged with a speed (being
+  // searched, or kept by a Stop: its page asks for at most one ahead), not over. A finished piece already offsets one
+  // given back and a ping with no speed earns nothing, so a client that never searches counts every one.
+  // The four sums are kept per minute of issue in `back_counts` by triggers on `leases`, so every write of a lease, by
+  // any code, keeps them: back() adds the last day's whole minutes and reads only the leases of the edge minute
+  // (reading the whole day on every lease asked for, refused too, stalls the API at a farm's ~420k a day)
+  const backSql = byCol((col) => `SELECT ${BACK_SUMS} FROM leases WHERE ${col} = ? AND issued > ? AND issued < ?`);
+  const backMinutes = db.prepare('SELECT SUM(b) AS b, SUM(u) AS u, SUM(p) AS p, SUM(d) AS d FROM back_counts WHERE col = ? AND k = ? AND m > ?');
+  function back(col, v) {
+    const t = now() - 86400, m = Math.floor(t / 60);
+    // a day that reaches past back_from (a clock set back): its leases counted themselves
+    if (t < backFrom + 60) { const f = backSql[col].get(v, t, Number.MAX_SAFE_INTEGER); return (f.b || 0) + Math.max(0, (f.u || 0) - (f.p || 0)) - (f.d || 0); }
+    const e = backSql[col].get(v, t, (m + 1) * 60), r = backMinutes.get(col, v, m);
+    const n = (x) => (e[x] || 0) + (r[x] || 0);
+    return n('b') + Math.max(0, n('u') - n('p')) - n('d');
+  }
+  const tooBack = (addr, client) => back('addr', addr) >= MAX_BACK_ADDR || back('client', client) >= MAX_BACK_NET;
+  // what a browser (`who`, else its network) proved it searches: the highest speed of its last PROVEN_LAST finished
+  // pieces, or 0. The highest, not the last: a piece kept over a Stop or a hidden tab measures its whole time held
+  // (report()), and one such piece must not cap every ping of the network until the next
+  const PROVEN_LAST = 8;
+  const provenSql = (col) => db.prepare(`SELECT MAX(rate) AS r FROM (SELECT rate FROM leases WHERE ${col} = ? AND status = 'done' ORDER BY done_at DESC LIMIT ${PROVEN_LAST})`);
+  const provenClient = provenSql('client'), provenWho = provenSql('who');
+  function provenRate(client, who) {
+    const w = who ? provenWho.get(who).r : 0;
+    return w || provenClient.get(client).r || 0;
+  }
+
+  // Don't start if the secret or CHUNK_BITS changed: the piece order would break (pieces handed out twice, others never)
+  // (meta is made above, with back_counts)
+
+  // ---------- fault counters: statistics only ----------
+  // A credited report may carry the page's counts of its engine's troubles since its last report (failed checks,
+  // repair passes, hard faults, step-downs, pauses, relapses: gpu-wrong again within 30 min of a self-test that
+  // replayed the keys it got wrong and passed) and the card's words; kept per day, card, browser and network for
+  // `node api/faults.js`. They change nothing (credit, leases, limits). Only a credited report counts, so a row costs
+  // real work; each count is clamped and the card's name is made by gpuname.js from the browser's words, never trusted
+  db.exec(`CREATE TABLE IF NOT EXISTS fault_stats (day TEXT, gpu TEXT, browser TEXT, client TEXT, pieces INTEGER DEFAULT 0,
+    checks INTEGER DEFAULT 0, repairs INTEGER DEFAULT 0, faults INTEGER DEFAULT 0, steps INTEGER DEFAULT 0, pauses INTEGER DEFAULT 0,
+    PRIMARY KEY (day, gpu, browser, client))`);
+  addColumn(db, 'fault_stats', 'relapses', 'INTEGER DEFAULT 0');
+  const FAULT_KEYS = ['checks', 'repairs', 'faults', 'steps', 'pauses', 'relapses'], FAULT_MAX = 100;
+  const browserOf = (ua) => (/Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'other');
+  const faultSql = db.prepare(`INSERT INTO fault_stats (day, gpu, browser, client, pieces, ${FAULT_KEYS.join(', ')}) VALUES (?, ?, ?, ?, 1, ${FAULT_KEYS.map(() => '?').join(', ')})
+    ON CONFLICT (day, gpu, browser, client) DO UPDATE SET pieces = pieces + 1, ${FAULT_KEYS.map((k) => `${k} = ${k} + excluded.${k}`).join(', ')}`);
+  const faultCounts = (body) => {
+    const s = body.stats && typeof body.stats === 'object' ? body.stats : {};
+    return Object.fromEntries(FAULT_KEYS.map((k) => [k, Math.max(0, Math.min(FAULT_MAX, Math.floor(Number(s[k]) || 0)))]));
+  };
+  // the card's name as gpuname.js makes it, or null
+  function cardOf(body, ua) {
+    const g = o.gpuName ? o.gpuName(String(body.gpu || '').slice(0, 300), String(ua || '').slice(0, 400)) : null;
+    return (g && g.name) || null;
+  }
+  function countFaults(body, client, ua, gpu) {
+    const n = faultCounts(body);
+    faultSql.run(new Date(now() * 1000).toISOString().slice(0, 10), gpu || 'unknown', browserOf(String(ua || '').slice(0, 400)), String(client || ''), ...FAULT_KEYS.map((k) => n[k]));
+  }
+
+  // ---------- suspect pieces: kept for the owner, nothing acts on them ----------
+  // A card that computes wrong now and then is caught only sometimes in the piece where it happens, so pieces it was
+  // credited for before may hold a hole. A credited report with wrong-result counts (failed checks, repair passes,
+  // hard faults, relapses; not pauses, which come only with a hard fault, nor step-downs, a pace) lists the done
+  // pieces of the same network and card (an unnamed card: the network's, any card) credited since that pair's last
+  // such report, at most SUSPECT_HOURS back and SUSPECT_MAX pieces, the reported one among them. One row a piece,
+  // never dropped: a later listing adds its counts, a later credit (searched again) takes the row (lease, network,
+  // card). `node api/faults.js` counts them, the owner decides. A lying client can list only its own network's pieces,
+  // each pair's windows follow one another, and nothing is told
+  const SUSPECT_KEYS = ['checks', 'repairs', 'faults', 'relapses'], SUSPECT_HOURS = 24, SUSPECT_MAX = 20000;
+  addColumn(db, 'leases', 'gpu', 'TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS suspects (puzzle INTEGER, chunk TEXT, lease TEXT, client TEXT, gpu TEXT, done_at INTEGER, flagged_at INTEGER,
+      events INTEGER DEFAULT 1, ${SUSPECT_KEYS.map((k) => k + ' INTEGER DEFAULT 0').join(', ')}, PRIMARY KEY (puzzle, chunk));
+    CREATE TABLE IF NOT EXISTS suspect_events (t INTEGER, client TEXT, gpu TEXT, lease TEXT, ${SUSPECT_KEYS.map((k) => k + ' INTEGER').join(', ')}, listed INTEGER);
+    CREATE INDEX IF NOT EXISTS suspect_events_by ON suspect_events (client, gpu, t);`);
+  function flagSuspects(l, body, gpu) {
+    const n = faultCounts(body);
+    if (!SUSPECT_KEYS.some((k) => n[k] > 0)) return 0;
+    const t = now(), prev = db.prepare('SELECT MAX(t) AS t FROM suspect_events WHERE client = ? AND gpu IS ?').get(l.client, gpu).t;
+    const since = Math.max(t - SUSPECT_HOURS * 3600, prev || 0), c = SUSPECT_KEYS.map((k) => n[k]);
+    return atomic(() => {
+      const listed = db.prepare(`INSERT INTO suspects (puzzle, chunk, lease, client, gpu, done_at, flagged_at, ${SUSPECT_KEYS.join(', ')})
+        SELECT puzzle, chunk, id, client, gpu, done_at, ?, ${SUSPECT_KEYS.map(() => '?').join(', ')} FROM leases
+        WHERE client = ? AND status = 'done' AND done_at >= ? AND (? IS NULL OR gpu = ?) ORDER BY done_at DESC LIMIT ?
+        ON CONFLICT (puzzle, chunk) DO UPDATE SET events = events + 1, ${SUSPECT_KEYS.map((k) => `${k} = ${k} + excluded.${k}`).join(', ')},
+          ${['lease', 'client', 'gpu', 'done_at'].map((k) => `${k} = CASE WHEN excluded.done_at > done_at THEN excluded.${k} ELSE ${k} END`).join(', ')}`)
+        .run(t, ...c, l.client, since, gpu, gpu, SUSPECT_MAX).changes;
+      db.prepare(`INSERT INTO suspect_events (t, client, gpu, lease, ${SUSPECT_KEYS.join(', ')}, listed) VALUES (?, ?, ?, ?, ${SUSPECT_KEYS.map(() => '?').join(', ')}, ?)`).run(t, l.client, gpu, l.id, ...c, listed);
+      return listed;
+    });
+  }
+  {
+    const fp = hmac('fingerprint').toString('hex').slice(0, 16) + '/' + CHUNK_BITS;
+    const was = metaGet('fingerprint');
+    if (was === undefined) metaSet('fingerprint', fp);
+    else if (was !== fp) throw new Error('the pool\'s secret or POOL_CHUNK_BITS is not the one this database was made with: the order of the pieces would break (restore the secret, or start a new database)');
+  }
+
+  let statsCache = null;
+  // one transaction: a crash must not lose a piece. Every piece change goes through here (it also clears statsCache)
+  function atomic(f) {
+    db.exec('BEGIN IMMEDIATE');
+    let r;
+    try { r = f(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+    statsCache = null;
+    return r;
+  }
+  const now = () => Math.floor(Date.now() / 1000);
+  // pings (every 5 s) are kept in memory only: lease id -> { rate, seen[, idle] }; ALIVE s without one = not searching
+  const ALIVE = 30, beats = new Map();
+
+  // ---------- the permutation: a Feistel network over w bits, cycle-walking down to the chunk count ----------
+  // Don't change F, the split or the round order: the piece order of every existing Shuffle depends on it bit for bit
+  function feistel(key, w) {
+    const h = Math.ceil(w / 2), lo = BigInt(w - h), hiBits = BigInt(h);
+    const maskL = (1n << lo) - 1n, maskH = (1n << hiBits) - 1n;
+    // F = first 64 bits of HMAC-SHA256(key, "r:x"), with the pads prehashed (same bytes as createHmac, 7x faster)
+    const kb = Buffer.alloc(64);
+    (key.length > 64 ? crypto.createHash('sha256').update(key).digest() : key).copy(kb);
+    const IN = crypto.createHash('sha256').update(kb.map((b) => b ^ 0x36)), OUT = crypto.createHash('sha256').update(kb.map((b) => b ^ 0x5c));
+    const F = (r, x, bits) => OUT.copy().update(IN.copy().update(r + ':' + x.toString(16)).digest()).digest().readBigUInt64BE(0) & ((1n << bits) - 1n);
+    // L = high h bits, R = low w - h bits; four unbalanced rounds
+    function enc(x) {
+      let L = x >> lo, R = x & maskL;
+      for (let r = 0; r < 4; r++) {
+        if (r % 2 === 0) L = (L ^ F(r, R, hiBits)) & maskH; else R = (R ^ F(r, L, lo)) & maskL;
+      }
+      return (L << lo) | R;
+    }
+    return { enc };
+  }
+  function permFor(puzzle, sh) {
+    const count = chunkCount(puzzle);
+    const w = Math.max(2, (count - 1n).toString(2).length);
+    const f = feistel(hmac('shuffle', puzzle, sh.idx, sh.hash), w);
+    return {
+      fwd(x) { let y = f.enc(x); while (y >= count) y = f.enc(y); return y; },
+    };
+  }
+  function chunkCount(puzzle) { return 1n << BigInt(Math.max(0, puzzle - 1 - CHUNK_BITS)); }
+  function chunkSize(puzzle) { return puzzle - 1 > CHUNK_BITS ? 1n << BigInt(CHUNK_BITS) : 1n << BigInt(puzzle - 1); }
+
+  // ---------- Shuffles ----------
+  const permCache = new Map();
+  // the current Shuffle (the last), or undefined
+  function lastShuffle(puzzle) { return db.prepare('SELECT * FROM shuffles WHERE puzzle = ? ORDER BY idx DESC LIMIT 1').get(puzzle); }
+  function perm(puzzle, sh) {
+    const k = puzzle + ':' + sh.idx;
+    if (!permCache.has(k)) permCache.set(k, permFor(puzzle, sh));
+    return permCache.get(k);
+  }
+  // one at a time per puzzle: parallel leases at a Shuffle's boundary share one (it awaits the block's hash). The
+  // promise to wait for, or null when there is nothing to wait for (no tip yet, or the current Shuffle is in)
+  const shuffling = new Map();
+  function maybeShuffle(puzzle) {
+    if (!shuffling.has(puzzle)) {
+      const tip = o.tip();
+      if (!tip) return null;
+      const boundary = tip - (tip % SHUFFLE_BLOCKS);
+      const last = lastShuffle(puzzle);
+      if (last && last.height >= boundary) return null;
+      shuffling.set(puzzle, shuffleAt(puzzle, boundary, last).finally(() => shuffling.delete(puzzle)));
+    }
+    return shuffling.get(puzzle);
+  }
+  async function shuffleAt(puzzle, boundary, last) {
+    let hash;
+    try { hash = await o.blockHash(boundary); } catch (e) { console.error('shuffle: block hash', e.message); return; }
+    const idx = last ? last.idx + 1 : 1;
+    db.prepare('INSERT OR IGNORE INTO shuffles (puzzle, idx, height, hash, counter) VALUES (?, ?, ?, ?, 0)').run(puzzle, idx, boundary, hash);
+    console.log(`pool: Shuffle ${Math.floor((boundary % 210000) / SHUFFLE_BLOCKS)}/1000 (the pool's #${idx}) for #${puzzle} at block ${boundary}`);
+  }
+  // the next chunk: a random retry first (in table order, whoever gave pieces back could tell who got them next),
+  // never a found piece (nor one that holds a find's key, `keyed`); then the current Shuffle's next one
+  function nextChunk(puzzle) {
+    const pick = () => {
+      const m = db.prepare('SELECT MIN(rowid) AS a, MAX(rowid) AS b FROM retry').get();
+      if (m.a == null) return null;
+      const at = m.a + Number(randBelow(BigInt(m.b - m.a + 1)));
+      return db.prepare('SELECT chunk FROM retry WHERE rowid >= ? AND +puzzle = ? ORDER BY rowid LIMIT 1').get(at, puzzle) || db.prepare('SELECT chunk FROM retry WHERE rowid >= ? AND +puzzle = ? ORDER BY rowid LIMIT 1').get(m.a, puzzle);
+    };
+    for (let r; (r = pick());) {
+      db.prepare('DELETE FROM retry WHERE puzzle = ? AND chunk = ?').run(puzzle, r.chunk);
+      if (!db.prepare("SELECT 1 FROM leases WHERE puzzle = ? AND chunk = ? AND status = 'found'").get(puzzle, r.chunk) && !db.prepare('SELECT 1 FROM keyed WHERE puzzle = ? AND chunk = ?').get(puzzle, r.chunk)) return { chunk: BigInt(r.chunk), retry: true };
+    }
+    const cur = lastShuffle(puzzle);
+    if (!cur) return null;
+    const count = chunkCount(puzzle), P = perm(puzzle, cur);
+    let ctr = BigInt(cur.counter);
+    for (let guard = 0; guard < 100000 && ctr < count; guard++) {
+      const c = P.fwd(ctr); ctr++;
+      // written down in the lease's transaction: a chunk an earlier Shuffle gave out is passed over
+      if (db.prepare('INSERT OR IGNORE INTO issued (puzzle, chunk) VALUES (?, ?)').run(puzzle, c.toString()).changes) {
+        db.prepare('UPDATE shuffles SET counter = ? WHERE puzzle = ? AND idx = ?').run(Number(ctr), puzzle, cur.idx);
+        return { chunk: c, retry: false };
+      }
+    }
+    db.prepare('UPDATE shuffles SET counter = ? WHERE puzzle = ? AND idx = ?').run(Number(ctr), puzzle, cur.idx);
+    return null; // this Shuffle is used up (or the range is done)
+  }
+  // every chunk handed out from the permuted order, by any Shuffle. On a database from before it, built once from the
+  // Shuffles' counters (each position below a counter was handed out or skipped as handed out before) and the leases
+  db.exec('CREATE TABLE IF NOT EXISTS issued (puzzle INTEGER, chunk TEXT, PRIMARY KEY (puzzle, chunk)) WITHOUT ROWID');
+  // the pieces that hold a find's key found outside its lease's piece (closePiece): never handed out again
+  db.exec('CREATE TABLE IF NOT EXISTS keyed (puzzle INTEGER, chunk TEXT, PRIMARY KEY (puzzle, chunk)) WITHOUT ROWID');
+  if (metaGet('issued') === undefined) {
+    atomic(() => {
+      const add = db.prepare('INSERT OR IGNORE INTO issued (puzzle, chunk) VALUES (?, ?)');
+      for (const sh of db.prepare('SELECT * FROM shuffles ORDER BY puzzle, idx').all()) {
+        const P = permFor(sh.puzzle, sh);
+        for (let i = 0n; i < BigInt(sh.counter); i++) add.run(sh.puzzle, P.fwd(i).toString());
+      }
+      db.exec('INSERT OR IGNORE INTO issued (puzzle, chunk) SELECT DISTINCT puzzle, chunk FROM leases');
+      metaSet('issued', '1');
+    });
+  }
+
+  // ---------- leases ----------
+  function randBelow(n) { // uniform in [0, n): 8 extra bytes make the modulo bias negligible
+    const bytes = Math.ceil(n.toString(16).length / 2) + 8;
+    return BigInt('0x' + crypto.randomBytes(bytes).toString('hex')) % n;
+  }
+  // leases given per network in this minute and the one before: the last 60 s are `cur` and the share of `prev` still
+  // in them (a sliding window in two numbers, however fast a farm)
+  const leaseRate = new Map(); // client -> { m (minute), cur, prev }
+  function given(client, t) {
+    const e = leaseRate.get(client), m = Math.floor(t / 60000);
+    if (!e) return 0;
+    const cur = e.m === m ? e.cur : 0, prev = e.m === m ? e.prev : e.m === m - 1 ? e.cur : 0;
+    return cur + prev * (1 - (t % 60000) / 60000);
+  }
+  // a lease given: counted
+  function counted(client) {
+    const t = Date.now(), m = Math.floor(t / 60000), e = leaseRate.get(client);
+    const n = e && e.m === m ? e : { m, cur: 0, prev: e && e.m === m - 1 ? e.cur : 0 };
+    n.cur++;
+    touch(leaseRate, client, n);
+  }
+  // what a network proved lately, from its credited pieces (asked of the database only past the base limits, and
+  // kept 10 s)
+  const proven = new Map(); // client -> { t, done, browsers }
+  function provenOf(client) {
+    const t = now(), c = proven.get(client);
+    if (c && c.t > t - 10) return c;
+    const done = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ?").get(client, t - RATE_WINDOW).n;
+    const browsers = db.prepare("SELECT COUNT(DISTINCT who) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ?").get(client, t - OPEN_WINDOW).n;
+    const v = { t, done, browsers };
+    touch(proven, client, v);
+    return v;
+  }
+  // over the lease rate (a network at it is touched, so its counter is never the oldest while it asks)
+  function limited(client) {
+    const e = leaseRate.get(client);
+    if (!e) return false;
+    touch(leaseRate, client, e);
+    const n = given(client, Date.now());
+    return n >= LEASES_PER_MIN && n >= LEASES_PER_MIN + RATE_PER_DONE * provenOf(client).done * 60 / RATE_WINDOW;
+  }
+  // open pieces at its limit
+  const tooOpen = (client, open) => open >= MAX_OPEN && (open >= OPEN_CAP || open >= MAX_OPEN + OPEN_PER_BROWSER * provenOf(client).browsers);
+
+  // the radar's first target without a mined claim. Until the claim is mined the pool goes on with a found puzzle as
+  // if nothing happened: nothing about a find shows before its claim is in a block. Passed for good once it is (also
+  // once the find is claimed or taken, before the radar reads the spend)
+  function target() {
+    const done = new Set(finds.passed());
+    for (const n of (o.targets ? o.targets() : [o.target()]) || []) if (n && !done.has(n)) return n;
+    return null;
+  }
+
+  // which of the 160 puzzles' own addresses `a` is (0: none), compared as payout addresses are (normAddr). The one
+  // check for the lease, finds.js (a payout address, a vault file's address) and the vault's notices
+  function puzzleOf(a) {
+    const x = normAddr(a);
+    if (!x) return 0;
+    for (let n = 1; n <= 160; n++) { const p = o.address(n); if (p && normAddr(p) === x) return n; }
+    return 0;
+  }
+  const isPuzzle = (a) => puzzleOf(a) > 0;
+  // At a Shuffle's boundary a lease waits for the block's hash at most this long, then takes the Shuffle before (the
+  // new one comes in when the hash does): well under nginx's 30 s, so no lease is written after its 504
+  const SHUFFLE_WAIT_MS = envNum('POOL_SHUFFLE_WAIT_MS', 8000, 0, 25000, true);
+  async function lease(body, client) {
+    const puzzle = target();
+    if (!puzzle) return [503, { error: 'no open puzzle to search' }];
+    // required: the commitment and claim are made the moment a key is found
+    const addr = normAddr(body.addr) || null;
+    if (!addr) return [400, { error: 'a payout address is required to search: if your browser finds the key, your share goes to it' }];
+    if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
+    if (isPuzzle(addr)) return [400, { error: 'that is a puzzle address, not yours' }];
+    let ref = normAddr(body.ref) || null;
+    if (ref && (!TX.isAddress(ref) || ref === addr || isPuzzle(ref))) ref = null;
+    const slots = Math.min(TARGETS, Math.floor(Number(body.slots) || 0));
+    if (slots < TARGETS) return [426, { error: 'this page is out of date: reload it to go on searching' }];
+    if (limited(client)) { refused('rate', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
+    let open = openCount('client', client), openAddr = openCount('addr', addr);
+    const TOO_BACK = [429, { error: 'too many pieces given back unsearched in the last 24 hours: please search the pieces you take to the end' }];
+    const TOO_OPEN = [429, { error: 'too many pieces open at once. Finish or release one first' }];
+    // the refusal (logged) when open pieces or pieces given back are over their limits, else null
+    const overLimit = () => {
+      if (tooOpen(client, open)) { refused('open', client, addr, open, openAddr); return TOO_OPEN; }
+      if (tooBack(addr, client)) { refused('back', client, addr, open, openAddr); return TOO_BACK; }
+      return null;
+    };
+    const over = overLimit();
+    if (over) return over;
+    const shuffle = maybeShuffle(puzzle);
+    if (shuffle) {
+      let t;
+      await Promise.race([shuffle, new Promise((r) => { t = setTimeout(r, SHUFFLE_WAIT_MS); })]);
+      clearTimeout(t);
+    }
+    const who = /^[0-9a-f]{32}$/.test(String(body.who || '')) ? hmac('who', body.who).toString('hex').slice(0, 16) : null;
+    const id = crypto.randomBytes(16).toString('hex'), exp = now() + LEASE_MIN * 60, size = chunkSize(puzzle), tms = Date.now();
+    // chunk and lease in one transaction, or a crash loses the chunk (counter moved, no lease or retry holds it)
+    let nc = null, from = 0n, to = 0n, offsets = [], nChecks = 0, no = null;
+    atomic(() => {
+      // the limits again after a wait for the Shuffle: requests that passed them above at once (all waiting on it)
+      // must not all get one. With no wait nothing ran between the checks above and here
+      if (shuffle) {
+        open = openCount('client', client); openAddr = openCount('addr', addr);
+        no = overLimit();
+        if (no) return;
+      }
+      nc = nextChunk(puzzle);
+      if (!nc) return;
+      ({ from, to } = piece(puzzle, nc.chunk));
+      const most = Math.min(slots - 2, Number(size) - 1);
+      nChecks = Math.min(most, 1 + poisson(CHECKS_MEAN - 1, most));
+      // always slots - 1 places (timing); the first nChecks are the checks. 16 random bytes each: modulo bias negligible
+      const seen = new Set();
+      const rb = crypto.randomBytes((slots + 8) * 16);
+      for (let i = 0; offsets.length < Math.min(slots - 1, Number(size)); i++) {
+        const x = i < slots + 8 ? ((rb.readBigUInt64BE(i * 16) << 64n) | rb.readBigUInt64BE(i * 16 + 8)) % size : randBelow(size);
+        if (!seen.has(x)) { seen.add(x); offsets.push(x); }
+      }
+      db.prepare("INSERT INTO leases (id, puzzle, chunk, addr, client, issued, expires, checks, status, ref, open_client, open_addr, who, issued_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)")
+        .run(id, puzzle, nc.chunk.toString(), addr, client, Math.floor(tms / 1000), exp, JSON.stringify(offsets.slice(0, nChecks).map((x) => x.toString(16))), ref, open + 1, openAddr + 1, who, tms);
+    });
+    if (no) return no;
+    if (!nc) return [503, { error: 'no chunk available right now' }];
+    counted(client);
+    const checks = RINGERS.hashes(from, offsets).slice(0, nChecks);
+    // decoys: random 160-bit values
+    const dec = crypto.randomBytes(20 * (slots - 1 - checks.length)).toString('hex');
+    for (let i = 0; checks.length < slots - 1; i += 40) checks.push(dec.slice(i, i + 40));
+    // the puzzle's target first, then checks and decoys shuffled
+    const ob = crypto.randomBytes(6 * checks.length);
+    const order = checks.map((c, i) => [ob.readUIntLE(6 * i, 6), c]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    return [200, {
+      lease: id, puzzle, address: o.address(puzzle), from: '0x' + from.toString(16), to: '0x' + to.toString(16),
+      keys: Number(size), targets: [S.addressToHash160(o.address(puzzle))].concat(order), expires: exp,
+      // how long past its end and grace the pool may still hold the piece for an outage in front of it (s): the page
+      // keeps a report it cannot get through that much longer (web/pool.js reportDeadline)
+      hold: HOLD_MAX,
+      // the finder's page builds the commitment offline at the find, so it needs this now
+      pool_payout: PAYOUT || null,
+    }];
+  }
+
+  // inside atomic: mark the lease and put its chunk on the retry list
+  function giveBack(l, status, extra = {}) {
+    const cols = Object.keys(extra);
+    db.prepare(`UPDATE leases SET status = ?${cols.map((c) => ', ' + c + ' = ?').join('')} WHERE id = ?`).run(status, ...cols.map((c) => extra[c]), l.id);
+    db.prepare('INSERT OR IGNORE INTO retry (puzzle, chunk) VALUES (?, ?)').run(l.puzzle, l.chunk);
+  }
+  // inside atomic: credit (1) or take back (-1; the address is then fixed by recount())
+  function credit(l, sign) {
+    const size = Number(chunkSize(l.puzzle));
+    db.prepare('INSERT INTO totals (puzzle, chunks, keys) VALUES (?, ?, ?) ON CONFLICT(puzzle) DO UPDATE SET chunks = chunks + excluded.chunks, keys = keys + excluded.keys').run(l.puzzle, sign, sign * size);
+    if (!l.addr) return;
+    if (sign < 0) return;
+    // a searcher row only from the first credited piece; the invite with it
+    db.prepare('INSERT OR IGNORE INTO players (addr, first, last) VALUES (?, (SELECT MIN(issued) FROM leases WHERE addr = ?), ?)').run(l.addr, l.addr, now());
+    db.prepare('UPDATE players SET ref = ? WHERE addr = ? AND ref IS NULL AND chunks = 0 AND ? IS NOT NULL').run(l.ref || null, l.addr, l.ref || null);
+    db.prepare('UPDATE players SET joined = COALESCE(joined, ?), chunks = chunks + 1, keys = keys + ?, last = ? WHERE addr = ?').run(now(), size, now(), l.addr);
+  }
+
+  // rebuild a searcher row from its still-credited pieces after a redo (none left: row and invite go); the
+  // history caches are dropped as they counted the pieces taken back
+  function recount(addr) {
+    const rows = db.prepare("SELECT puzzle, COUNT(*) AS n, MIN(issued) AS first, MIN(done_at) AS joined, MAX(done_at) AS last FROM leases WHERE addr = ? AND status = 'done' GROUP BY puzzle").all(addr);
+    if (!rows.length) db.prepare('DELETE FROM players WHERE addr = ?').run(addr);
+    else {
+      const sum = (f) => rows.reduce((a, r) => a + f(r), 0);
+      db.prepare('UPDATE players SET chunks = ?, keys = ?, first = ?, last = ?, joined = ? WHERE addr = ?').run(sum((r) => r.n), sum((r) => r.n * Number(chunkSize(r.puzzle))),
+        Math.min(...rows.map((r) => r.first)), Math.max(...rows.map((r) => r.last)), Math.min(...rows.map((r) => r.joined)), addr);
+    }
+    histAcc.clear(); histCache.clear(); playersCache = null;
+  }
+
+  // A puzzle is over when the radar read its prize spent or a find's claim is in a block: a ping or report of its
+  // piece gets 410 (the page ends it). Only then: a puzzle merely no longer the target (the radar moved on for a
+  // while) keeps its pieces' work
+  const over = (n) => !!(o.solved && o.solved(n)) || finds.passed().includes(n);
+  const OVER = (n) => [410, { error: 'puzzle #' + n + ' is solved: the pool has moved on to the next one' }];
+  // a lease of a puzzle that is over: marked, so its end (run out, given back) is not counted against its searcher.
+  // Its beat goes too: the page pings no more, and a solved puzzle's pages going quiet at once must not look like an
+  // outage in front of the API (which would hold everyone's leases)
+  const overLease = (l) => { db.prepare('UPDATE leases SET over = 1 WHERE id = ?').run(l.id); beats.delete(l.id); return OVER(l.puzzle); };
+  function report(body, client, ua) {
+    const l = db.prepare('SELECT * FROM leases WHERE id = ?').get(String(body.lease || ''));
+    if (!l) return [404, { error: 'no such lease' }];
+    if (l.status !== 'open') return [409, { error: 'this lease is ' + l.status }];
+    if (over(l.puzzle)) return overLease(l);
+    if (lapsed(l, now())) return [410, { error: 'the lease expired' }];
+    const size = chunkSize(l.puzzle), { from } = piece(l);
+    const want = JSON.parse(l.checks);
+    const got = new Set();
+    try { for (const k of (body.keys || []).slice(0, 1024)) got.add((BigInt(String(k).startsWith('0x') ? k : '0x' + k) - from).toString(16)); } catch (_) { got.clear(); }
+    const ok = want.every((w) => got.has(w));
+    const rate = reportRate(l, body, Number(size), Date.now());
+    beats.delete(l.id);
+    if (!ok) {
+      let back = 0;
+      atomic(() => {
+        giveBack(l, 'failed', { done_at: now(), checks: null });
+        if (l.who && REDO_WINDOW > 0) {
+          const strikes = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE who = ? AND status = 'failed' AND done_at > ?").get(l.who, now() - STRIKE_DAYS * 86400).n;
+          const rows = db.prepare("SELECT id, puzzle, chunk, addr FROM leases WHERE who = ? AND status = 'done' AND done_at > ? ORDER BY done_at DESC LIMIT ?").all(l.who, now() - REDO_DAYS * 86400, strikes >= 2 ? 1e9 : REDO_WINDOW);
+          back = rows.length;
+          for (const d of rows) {
+            giveBack(d, 'redo');
+            credit(d, -1);
+          }
+          for (const a of new Set(rows.map((d) => d.addr).filter(Boolean))) recount(a);
+        }
+      });
+      return [422, { error: 'the check keys are not all there: the piece goes back to the pool, no credit' + (back ? ', and so ' + (back === 1 ? 'does the piece' : 'do the ' + back + ' pieces') + ' this browser was credited for lately (they are searched again)' : ''), back }];
+    }
+    let gpu = null;
+    try { gpu = cardOf(body, ua); } catch (e) { console.error('pool: card name:', e.message); }
+    atomic(() => {
+      db.prepare("UPDATE leases SET status = 'done', done_at = ?, done_ms = ?, rate = ?, checks = NULL, gpu = ? WHERE id = ?").run(now(), Date.now(), rate, gpu, l.id);
+      credit(l, 1);
+    });
+    try { countFaults(body, client, ua, gpu); } catch (e) { console.error('pool: fault counters:', e.message); }
+    try { flagSuspects(l, body, gpu); } catch (e) { console.error('pool: suspect pieces:', e.message); }
+    return [200, { ok: true, credited: Number(size) }];
+  }
+
+  // A report's speed (statistics only: the pool's speed, a ping's cap, the events): the page's own figure, at most
+  // twice the server's measure, so a page cannot claim much more than it could have searched and an honest one is
+  // never cut. The measure: the piece's keys over the time it can have been searched, in ms, from its lease or, if
+  // later, the report of the browser's (`who`) previous piece: a page asks for its next piece halfway through the
+  // current one, so the time from the lease holds ~1/3 waiting. At least a quarter of the time from its lease (two
+  // pieces of one `who` searched side by side and reported a moment apart measure at most 8 x what they ran). A piece
+  // kept over a Stop or a hidden tab measures its whole time held: lower, never higher (provenRate takes the highest)
+  const prevDoneSql = db.prepare("SELECT done_at, done_ms FROM leases WHERE who = ? AND status = 'done' ORDER BY done_at DESC, done_ms DESC LIMIT 1");
+  function reportRate(l, body, size, tms) {
+    const issued = l.issued_ms != null ? l.issued_ms : (l.issued || 0) * 1000;
+    let from = issued;
+    if (l.who) {
+      const p = prevDoneSql.get(l.who), pd = p ? (p.done_ms != null ? p.done_ms : p.done_at * 1000) : 0;
+      if (pd > from && pd <= tms) from = pd;
+    }
+    const ran = Math.max(1, tms - from, (tms - issued) / 4);
+    return Math.max(0, Math.min(RATE_MAX, Number(body.rate) || 0, 2 * size / (ran / 1000)));
+  }
+
+  function ping(body) {
+    const l = db.prepare("SELECT id, puzzle, issued, expires, held, held_to, client FROM leases WHERE id = ? AND status = 'open'").get(String(body.lease || ''));
+    if (!l) return [404, { error: 'no such open lease' }];
+    if (over(l.puzzle)) return overLease(l);
+    const t = now();
+    // run out (not swept yet): not kept alive again, as a report of it is refused
+    if (lapsed(l, t)) return [410, { error: 'the lease expired' }];
+    // a pinged speed is only shown, never credited; capped at twice the network's proven rate
+    const proven = provenRate(l.client);
+    const cap = proven ? Math.min(RATE_MAX, 2 * proven) : UNPROVEN_MAX;
+    const rate = Math.max(0, Math.min(cap, Number(body.rate) || 0));
+    // its first ping since the start, and its first with a speed: written down (back()); a restart writes them again
+    // once, no harm
+    const b0 = beats.get(l.id), sped = !body.idle && rate > 0;
+    if (!b0) db.prepare('UPDATE leases SET pinged = 1 WHERE id = ? AND pinged IS NULL').run(l.id);
+    if (sped && !(b0 && b0.sped)) db.prepare('UPDATE leases SET pinged = 2 WHERE id = ?').run(l.id);
+    // The quiet time let off a lease is counted from its last ping (else its issue: lapsed()); a ping without `idle`
+    // moves that to now and would wipe out what an outage held the lease for. A ping's extension covers it up to the
+    // lease's cap (LEASE_MAX); what an outage held it past the cap is written into the lease first, moving its cap and
+    // end on by as much (`held`, at most HOLD_MAX in all). Otherwise a lease at its cap held past its end by an outage
+    // would expire at the first ping after it: report 410, piece back to the pool, dropped by the page. Quiet time
+    // taken into account counts no more (`held_to`, heardFrom()): an idle ping (a hidden tab) forgets the last ping, as
+    // a restart does, and the next ping would count the same outage again from the lease's issue
+    let exp = l.expires, held = l.held || 0, ext = 0, heldTo = l.held_to;
+    if (!body.idle) {
+      const q = excused(heardFrom(l, b0), t, held);
+      if (q > 0) heldTo = t;
+      const add = exp + q - (l.issued + LEASE_MAX + held);
+      if (add > 0) { held += add; exp = l.issued + LEASE_MAX + held; }
+    }
+    // idle: stopped but keeping the piece for later (not swept as silent)
+    beats.set(l.id, body.idle ? { rate: 0, seen: 0, idle: true, sped: !!(b0 && b0.sped), client: l.client } : { rate, seen: t, sped: sped || !!(b0 && b0.sped), client: l.client });
+    const most = l.issued + LEASE_MAX + held;
+    if (!body.idle && exp < t + 600 && exp < most) { exp = Math.min(most, t + 600); ext = 1; }
+    if (exp !== l.expires || held !== (l.held || 0) || heldTo !== l.held_to) db.prepare('UPDATE leases SET expires = ?, held = ?, held_to = ?, ext = ext + ? WHERE id = ?').run(exp, held, heldTo, ext, l.id);
+    // its end now, and how much longer an outage may still hold it past that end and its grace: the page's deadline
+    // for its report is the server's (web/pool.js reportDeadline), at its cap too
+    return [200, { ok: true, expires: exp, hold: HOLD_MAX - held }];
+  }
+
+  function release(body) {
+    const l = db.prepare("SELECT * FROM leases WHERE id = ? AND status = 'open'").get(String(body.lease || ''));
+    if (!l) return [404, { error: 'no such open lease' }];
+    atomic(() => {
+      giveBack(l, 'released', Object.assign({ done_at: now() }, over(l.puzzle) ? { over: 1 } : {}));
+    });
+    beats.delete(l.id);
+    return [200, { ok: true }];
+  }
+
+  // a piece's first and last key: piece(lease row), or piece(puzzle, chunk)
+  function piece(l, chunk) {
+    const puzzle = chunk === undefined ? l.puzzle : l, size = chunkSize(puzzle);
+    const from = (1n << BigInt(puzzle - 1)) + BigInt(chunk === undefined ? l.chunk : chunk) * size;
+    return { from, to: from + size - 1n };
+  }
+  // the piece with the key is never handed out again (nextChunk skips pieces with a 'found' lease). Only the finder's
+  // lease is marked: another open lease of the piece is left as is, so its holder learns nothing before the claim is
+  // mined. A key outside the lease's piece (just past its end: the GPU engine walks whole steps): the piece holding it
+  // is never handed out either (`keyed`; out of `retry`, into `issued` so no Shuffle draws it). An open lease of it is
+  // left as is too: it ends as any (credited, or into `retry`, which nextChunk passes over), and its holder sending
+  // the key is a second find (finds.js also())
+  function closePiece(l, key) {
+    const size = chunkSize(l.puzzle), base = 1n << BigInt(l.puzzle - 1);
+    const kc = key != null && key >= base && key < base + chunkCount(l.puzzle) * size ? ((key - base) / size).toString() : null;
+    atomic(() => {
+      db.prepare("UPDATE leases SET status = 'found', done_at = COALESCE(done_at, ?) WHERE id = ?").run(now(), l.id);
+      db.prepare('DELETE FROM retry WHERE puzzle = ? AND chunk = ?').run(l.puzzle, l.chunk);
+      if (kc === null || kc === String(l.chunk)) return;
+      db.prepare('INSERT OR IGNORE INTO keyed (puzzle, chunk) VALUES (?, ?)').run(l.puzzle, kc);
+      db.prepare('INSERT OR IGNORE INTO issued (puzzle, chunk) VALUES (?, ?)').run(l.puzzle, kc);
+      db.prepare('DELETE FROM retry WHERE puzzle = ? AND chunk = ?').run(l.puzzle, kc);
+    });
+    beats.delete(l.id);
+  }
+  // a vault file read from its .prev (vault.js, once an address): the owner told at once (never the address in Telegram)
+  function vaultPrev(addr, why) {
+    const n = puzzleOf(addr);
+    if (o.notify) o.notify(`🔐 ${n ? 'Puzzle #' + n + ': its' : 'A'} vault file ${why === 'gone' ? 'is gone' : 'does not open (a disk fault?)'}: read from the copy of the write before it (.prev). A transaction signed after that is signed again; check the disk. Details on the server`, 'critical');
+  }
+  const finds = require('./finds.js').createFinds({
+    db, secp: S, tx: TX, kit: KIT, node: o.node, address: o.address, puzzleOf, payout: PAYOUT, piece, close: closePiece, now: o.now, receiptKey,
+    notify: o.notify, isAddress: TX.isAddress, transport, vault: require('./vault.js').createVault(path.join(o.dataDir, 'vault'), vaultKey, { keyId: process.env.POOL_VAULT_KEY_ID || '', onPrev: vaultPrev }),
+    leaseRow: (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id),
+    solved: o.solved, // /solo: the radar's solved puzzles are refused
+    unread: o.unread, // and those whose address is not read yet are asked again (503)
+  });
+
+  // ---------- an outage in front of the API: time in which it heard (almost) nobody is not counted ----------
+  // The finder is the one whose find the server writes down first (README), so a piece must not go to someone else
+  // while its holder could not reach us. When nginx, puzzle-web or Cloudflare is down and this process is not, no ping
+  // comes in from anyone: without this rule every lease would go silent after SILENT s, its piece to whoever asked
+  // next, and the pages would get 404 for their pieces.
+  // Each sweep (once a minute) looks at the window since the one before: the leases that pinged with no `idle` and are
+  // still open (`beats`) are the pages expected to ping; if at most OUTAGE_SHARE of them pinged in it, the window is
+  // quiet (the API's own observation, of everyone at once). A lease's silence, and its time past expiry, leave out the
+  // quiet time since its last ping (its issue), up to HOLD_MAX: an outage, real or faked, holds any lease at most
+  // HOLD_MAX longer. The window that hears the pages again is not quiet; silence counts on from there, so the pages
+  // have SILENT s to ping again (they back off up to a minute while failing), not one sweep.
+  // Abuse: a quiet window needs (almost) no ping from any searching page, so nobody makes one by pinging; keeping
+  // everyone's pings away is a real outage of the front. Pinging keeps alive only one's own leases (up to LEASE_MAX).
+  // Inflating the expected count (many leases pinged once, then silent, from many networks: MAX_OPEN each) until the
+  // honest pings are under OUTAGE_SHARE of it holds the silent leases, the abuser's too, at most HOLD_MAX longer; his
+  // own then count as given back (MAX_BACK_*). The pool never stalls on it: new pieces come from the Shuffle whenever
+  // `retry` is empty; only a piece given back by silence waits, at most HOLD_MAX.
+  // A window counts only with at least OUTAGE_PAGES pages expected from at least OUTAGE_NETS networks: a few
+  // searchers, or one farm or office going quiet (a laptop closed, a line down), is no outage, and their leases go
+  // after SILENT as any (with too few pages, one page alone could make a quiet window and hold its own lease). A pool
+  // smaller than that has no outage rule
+  const OUTAGE_SHARE = 0.02, HOLD_MAX = 6 * SILENT, OUTAGE_PAGES = 10, OUTAGE_NETS = 3;
+  // the sweep's period, s: a minute; POOL_SWEEP_MS is for tests (a stack whose clock is moved: tests/clock.js), at
+  // least a second (a sweep looks at the window since the one before: hearing()), at most an hour
+  const SWEEP_S = envNum('POOL_SWEEP_MS', 60000, 1000, 3600000, true) / 1000;
+  const quiet = []; // [from, to] (s), merged; dropped once older than any open lease could need
+  let lastSweep = now();
+  // Kept over a restart (meta 'hearing', written at each sweep): the quiet windows, the last sweep and the pages it
+  // expected; beats are memory only, so otherwise the first sweep after a restart during an outage would give away
+  // every lease it held. At a start the quiet windows come back; the time the API itself was down (since its last
+  // sweep) is quiet too if it expected enough pages then (none could reach it); and until those pages ping again it
+  // expects them as before (`expect`, at most HOLD_MAX): an outage that goes on after the restart is still one. A
+  // lease is held by all of it at most HOLD_MAX
+  let expect = null;
+  {
+    let h = null;
+    try { const v = metaGet('hearing'); h = v !== undefined ? JSON.parse(v) : null; } catch (_) { h = null; }
+    const t0 = lastSweep;
+    if (h && Array.isArray(h.quiet)) for (const w of h.quiet) if (Array.isArray(w) && Number.isFinite(w[0]) && Number.isFinite(w[1]) && w[0] < w[1] && w[1] <= t0) quiet.push([w[0], w[1]]);
+    if (h && Number.isFinite(h.t) && h.t <= t0 && h.alive >= OUTAGE_PAGES && h.nets >= OUTAGE_NETS) {
+      const last = quiet[quiet.length - 1];
+      if (last && last[1] >= h.t) last[1] = t0; else quiet.push([h.t, t0]);
+      expect = { alive: h.alive, nets: h.nets, until: t0 + HOLD_MAX };
+    }
+  }
+  function quietIn(a, b) {
+    let n = 0;
+    for (const [x, y] of quiet) { const lo = Math.max(a, x), hi = Math.min(b, y); if (hi > lo) n += hi - lo; }
+    return n;
+  }
+  // the quiet time a lease heard from last at `from` is let off, at `t`; held: what its pings wrote into it already
+  // (ping()), so no lease is held more than HOLD_MAX in all
+  const excused = (from, t, held) => (quiet.length ? Math.max(0, Math.min(HOLD_MAX - (held || 0), quietIn(from, t))) : 0);
+  // from when a lease's quiet time counts: its last ping (else its issue), and never before the time a ping already
+  // took it into account up to (held_to: ping())
+  const heardFrom = (l, b) => Math.max((b && b.seen) || l.issued, l.held_to || 0);
+  // ran out past its GRACE (ping, report, sweep), the quiet time let off
+  function lapsed(l, t) {
+    if (l.expires + GRACE >= t) return false;
+    return l.expires + GRACE < t - excused(heardFrom(l, beats.get(l.id)), t, l.held);
+  }
+  function hearing(t) {
+    if (t <= lastSweep) { lastSweep = t; return; } // a clock set back
+    let alive = 0, heard = 0;
+    const nets = new Set();
+    for (const b of beats.values()) if (!b.idle && b.seen) { alive++; nets.add(b.client); if (b.seen >= lastSweep) heard++; }
+    let n = nets.size;
+    // after a start, the pages expected before it until they are heard again (or HOLD_MAX)
+    if (expect && (t >= expect.until || alive >= expect.alive || heard > OUTAGE_SHARE * expect.alive)) expect = null;
+    if (expect) { alive = expect.alive; n = expect.nets; }
+    const enough = alive >= OUTAGE_PAGES && n >= OUTAGE_NETS, outage = enough && heard <= OUTAGE_SHARE * alive;
+    // The API itself stood still: a sweep much later than its period (a process, container or VM paused, a host
+    // asleep, the event loop held up) or a clock that jumped on (a gap no ping could fill). Nobody reached it then, as
+    // in an outage in front of it, whatever pings came before: quiet too, with the same pages expected
+    const stood = enough && t - lastSweep > 2 * SWEEP_S;
+    if (outage || stood) {
+      const last = quiet[quiet.length - 1];
+      if (last && last[1] === lastSweep) last[1] = t;
+      else {
+        quiet.push([lastSweep, t]);
+        if (outage) console.log(`pool: no ping from ${alive} searching pages since ${new Date(lastSweep * 1000).toISOString()}: their silence is not counted (an outage in front of the API?), at most ${HOLD_MAX / 60} min`);
+        else console.log(`pool: no sweep for ${t - lastSweep} s (this process stood still, or the clock jumped on): the silence of ${alive} searching pages in that time is not counted, at most ${HOLD_MAX / 60} min`);
+      }
+    }
+    while (quiet.length && quiet[0][1] < t - (LEASE_MAX + GRACE + HOLD_MAX)) quiet.shift();
+    lastSweep = t;
+    metaSet('hearing', JSON.stringify({ t, alive, nets: n, quiet }));
+  }
+  // give back leases expired past GRACE and those silent for SILENT s, the quiet time let off (beats are memory only:
+  // after a restart a lease waits out its expiry, the quiet time kept over it let off)
+  function sweep() {
+    const t = now();
+    hearing(t);
+    const rows = db.prepare("SELECT id, puzzle, chunk, issued, expires, held, held_to FROM leases WHERE status = 'open' AND expires < ?").all(t - GRACE).filter((l) => lapsed(l, t));
+    const ids = new Set(rows.map((l) => l.id));
+    for (const [id, b] of beats) {
+      if (b.idle || !b.seen || t - b.seen - excused(b.seen, t) <= SILENT) continue;
+      const l = ids.has(id) ? null : db.prepare("SELECT id, puzzle, chunk FROM leases WHERE id = ? AND status = 'open'").get(id);
+      if (l) rows.push(Object.assign(l, { silent: 1 }));
+      beats.delete(id);
+    }
+    for (const id of ids) beats.delete(id);
+    if (!rows.length) return;
+    const ov = new Map(), isOver = (n) => { if (!ov.has(n)) ov.set(n, over(n)); return ov.get(n); };
+    atomic(() => {
+      for (const l of rows) giveBack(l, 'expired', Object.assign({ silent: l.silent || 0 }, isOver(l.puzzle) ? { over: 1 } : {}));
+    });
+    console.log(`pool: ${rows.length} leases expired or went silent, their chunks go back`);
+  }
+
+  // ---------- stats ----------
+  // at most once a second
+  function stats() {
+    const tc = Date.now();
+    if (statsCache && tc - statsCache.t < 1000) return statsCache.v;
+    statsCache = { t: tc, v: statsNow() };
+    return statsCache.v;
+  }
+  let playersCache = null;
+  function statsNow() {
+    const puzzle = target();
+    const t = (puzzle && db.prepare('SELECT * FROM totals WHERE puzzle = ?').get(puzzle)) || { chunks: 0, keys: 0 };
+    // active: open leases pinged (or issued) within ALIVE s; speed: their pinged rates, else the proven rate.
+    // A browser's (`who`) leases are its tabs: each searches one piece and holds the next, asked for ahead (not pinged
+    // until searched; a fast card finishes a piece before its first ping, 5 s), so they count as max(pinged, half of
+    // all) tabs, each at its pinged speed or else the browser's proven one
+    const tn = now();
+    let speed = 0, active = 0;
+    const byClient = new Map(), byWho = new Map();
+    // at most 3 cards' worth per network
+    const addTo = (client, v) => byClient.set(client, Math.min(3 * RATE_MAX, (byClient.get(client) || 0) + v));
+    // a network's or browser's proven rate, read once a call
+    const provens = new Map();
+    const proven = (client, who) => {
+      const k = client + '/' + (who || '');
+      if (!provens.has(k)) provens.set(k, provenRate(client, who));
+      return provens.get(k);
+    };
+    for (const r of db.prepare("SELECT id, client, issued, who FROM leases WHERE puzzle = ? AND status = 'open' AND expires > ?").all(puzzle, tn)) {
+      const b = beats.get(r.id);
+      if (b ? b.idle || b.seen <= tn - ALIVE : r.issued <= tn - ALIVE) continue;
+      const v = (b && b.rate) || 0;
+      if (!r.who) { active++; addTo(r.client, v || proven(r.client)); continue; }
+      const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0 };
+      g.n++; if (v) g.rates.push(v);
+      byWho.set(k, g);
+    }
+    for (const g of byWho.values()) {
+      const tabs = Math.max(g.rates.length, Math.ceil(g.n / 2));
+      active += tabs;
+      addTo(g.client, g.rates.reduce((a, x) => a + x, 0) + (tabs - g.rates.length) * (tabs > g.rates.length ? proven(g.client, g.who) : 0));
+    }
+    for (const v of byClient.values()) speed += v;
+    // searcher counts walk the whole table: once a minute
+    if (!playersCache || playersCache.t <= tn - 60) {
+      playersCache = { t: tn, players: db.prepare('SELECT COUNT(*) AS n FROM players WHERE chunks > 0').get().n,
+        week: db.prepare('SELECT COUNT(*) AS n FROM players WHERE chunks > 0 AND last > ?').get(tn - 7 * 86400).n };
+    }
+    const { players, week } = playersCache;
+    const cur = puzzle ? lastShuffle(puzzle) : null;
+    const range = puzzle ? Math.pow(2, puzzle - 1) : 0;
+    return {
+      puzzle, address: puzzle ? o.address(puzzle) : null,
+      chunk_keys: puzzle ? Number(chunkSize(puzzle)) : null, chunks_total: puzzle ? Number(chunkCount(puzzle)) : null,
+      chunks_done: t.chunks, keys_done: t.keys, share_done: range ? t.keys / range : 0,
+      speed, active, players, players_week: week,
+      // a find with its claim mined and the key not yet published
+      found: (() => { const f = finds.announced()[0]; return f ? { puzzle: f.puzzle, since: f.mined } : null; })(),
+      // 1000 Shuffles per halving, numbered from its first block
+      shuffle: cur ? shuffleInfo(cur) : null,
+      prize_btc: puzzle ? prizeBtc(puzzle) : null, finder_btc: puzzle ? finderBtc(puzzle) : null, lucky_hours: finds.luckyHours, payout_address: PAYOUT || null, checks_mean: CHECKS_MEAN, lease_minutes: LEASE_MIN,
+    };
+  }
+  function shuffleInfo(sh) {
+    return {
+      number: Math.floor((sh.height % 210000) / SHUFFLE_BLOCKS), of: 210000 / SHUFFLE_BLOCKS, halving: Math.floor(sh.height / 210000),
+      height: sh.height, next: sh.height + SHUFFLE_BLOCKS, here: sh.idx,
+    };
+  }
+  function short(a) { return a.length > 16 ? a.slice(0, 8) + '…' + a.slice(-6) : a; }
+  // whole addresses: each links to that searcher's public page
+  function top() {
+    const rows = db.prepare('SELECT p.addr, p.chunks, p.keys, p.last, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p WHERE p.chunks > 0 ORDER BY p.keys DESC LIMIT 50').all();
+    return { players: rows.map((r) => ({ addr: r.addr, chunks: r.chunks, keys: r.keys, refs: r.refs, last: r.last })) };
+  }
+
+  // ---------- the pool's speed over time, from the finished pieces themselves ----------
+  // a finished piece's keys spread evenly from issue to report; the last point is the live speed
+  const RANGES = { '24h': [86400, 300], '7d': [7 * 86400, 1800], '30d': [30 * 86400, 7200] };
+  // incremental per range: buckets kept with the last second added (`upto`); only newer pieces are added and the
+  // window shifts. Same numbers as a full recount, which is too slow
+  const histCache = new Map(), histAcc = new Map();
+  function history(range) {
+    const key = Object.hasOwn(RANGES, range) ? range : '24h', r = RANGES[key];
+    const c = histCache.get(key), tn = now();
+    if (c && c.t > tn - 60) return Object.assign({}, c.v, { now: [tn, stats().speed] });
+    const [span, step] = r, t0 = Math.floor((tn - span) / step) * step, n = Math.ceil((tn - t0) / step);
+    // up to tn - 1, so a piece finished later this second isn't missed next time
+    let acc = histAcc.get(key), since = t0;
+    const keys = new Float64Array(n);
+    if (acc && acc.t0 <= t0 && acc.upto > t0) {
+      const drop = (t0 - acc.t0) / step;
+      keys.set(acc.keys.subarray(drop, Math.min(acc.keys.length, drop + n)));
+      since = acc.upto;
+    }
+    for (const l of db.prepare("SELECT puzzle, issued, done_at FROM leases WHERE status = 'done' AND done_at > ? AND done_at <= ?").all(since, tn - 1)) {
+      const size = Number(chunkSize(l.puzzle)), a = l.issued, b = Math.max(l.done_at, l.issued + 1), per = size / (b - a);
+      for (let i = Math.max(0, Math.floor((a - t0) / step)); i < n && t0 + i * step < b; i++) {
+        const lo = Math.max(a, t0 + i * step), hi = Math.min(b, t0 + (i + 1) * step);
+        if (hi > lo) keys[i] += per * (hi - lo);
+      }
+    }
+    histAcc.set(key, { t0, keys, upto: tn - 1 });
+    const points = [];
+    for (let i = 0; i < n; i++) points.push([t0 + i * step + step / 2, keys[i] / step]);
+    const v = { range: key, step, points };
+    histCache.set(key, { t: tn, v });
+    return Object.assign({}, v, { now: [tn, stats().speed] });
+  }
+
+  // ---------- what happened lately: pieces finished, pieces that failed their checks, new searchers ----------
+  function recent() {
+    const ev = [];
+    // one query per status, so each uses the (status, done_at) index
+    const latest = ['done', 'failed'].flatMap((st) => db.prepare('SELECT puzzle, addr, done_at, rate, status FROM leases WHERE status = ? AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 60').all(st));
+    for (const l of latest.sort((a, b) => b.done_at - a.done_at).slice(0, 60)) {
+      ev.push({ t: l.done_at, kind: l.status === 'done' ? 'piece' : 'failed', addr: l.addr || null, puzzle: l.puzzle, keys: Number(chunkSize(l.puzzle)), rate: l.rate || 0 });
+    }
+    for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 20').all()) {
+      if (p.t) ev.push({ t: p.t, kind: 'joined', addr: p.addr, ref: p.ref ? short(p.ref) : null });
+    }
+    ev.sort((a, b) => b.t - a.t || (a.kind === 'joined' ? -1 : 1));
+    return { events: ev.slice(0, 60) };
+  }
+  function me(addr) {
+    addr = normAddr(addr);
+    if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
+    const p = db.prepare('SELECT * FROM players WHERE addr = ?').get(addr);
+    const refs = db.prepare('SELECT COUNT(*) AS n FROM players WHERE ref = ?').get(addr).n;
+    const refKeys = db.prepare('SELECT COALESCE(SUM(keys), 0) AS k FROM players WHERE ref = ?').get(addr).k;
+    const referrals = db.prepare('SELECT addr, chunks, keys, first, last FROM players WHERE ref = ? ORDER BY keys DESC, first DESC LIMIT 200').all(addr);
+    if (!p) return [200, { addr, chunks: 0, keys: 0, refs, ref_keys: refKeys, rank: null, referrals }];
+    const rank = db.prepare('SELECT COUNT(*) AS n FROM players WHERE keys > ?').get(p.keys).n + 1;
+    return [200, { addr, chunks: p.chunks, keys: p.keys, refs, ref_keys: refKeys, rank, first: p.first, last: p.last, ref: p.ref ? short(p.ref) : null, referrals }];
+  }
+
+  // ---------- housekeeping: once at start and once a day ----------
+  // drop given-back pieces, limit log and never-credited searchers after KEEP_DAYS. Never drop done or found
+  // pieces: credit, history and finds rest on them
+  const KEEP_DAYS = envNum('POOL_KEEP_DAYS', 30, 1, 3650);
+  function prune() {
+    const before = now() - KEEP_DAYS * 86400;
+    // the counts' window moved on first (back() reads one day of it), and their minutes before it dropped: the pieces
+    // dropped below are older than it, so the triggers pass over them (one delete each)
+    const bf = now() - BACK_DAYS * 86400;
+    if (bf > backFrom) {
+      atomic(() => {
+        metaSet('back_from', String(bf));
+        db.prepare('DELETE FROM back_counts WHERE m < ?').run(Math.floor(bf / 60));
+      });
+      backFrom = bf;
+    }
+    const a = db.prepare("DELETE FROM leases WHERE status IN ('released', 'expired', 'failed', 'redo') AND issued < ?").run(before).changes;
+    const b = db.prepare('DELETE FROM limit_log WHERE t < ?').run(before).changes;
+    const c = db.prepare('DELETE FROM players WHERE chunks = 0 AND last < ? AND NOT EXISTS (SELECT 1 FROM players r WHERE r.ref = players.addr)').run(before).changes;
+    const d = db.prepare('DELETE FROM fault_stats WHERE day < ?').run(new Date(before * 1000).toISOString().slice(0, 10)).changes;
+    if (a + b + c + d) console.log(`pool: older than ${KEEP_DAYS} days dropped: ${a} pieces given back, run out or failed; ${b} limit log rows; ${c} searchers with no finished piece; ${d} fault counter rows`);
+    return { leases: a, limitLog: b, players: c, faultStats: d };
+  }
+  prune();
+  every(86400 * 1000, prune);
+
+  // ---------- live: the pool's numbers pushed to every open page (Server-Sent Events) ----------
+  // changes batched (changed()); a 5 s check catches silent browsers; a comment every 25 s keeps idle connections
+  // open through Cloudflare and nginx
+  const LIVE_MAX = 5000, live = new Set();
+  let lastLive = '', liveTimer = null;
+  function push(force) {
+    if (!live.size || stopped) return;
+    const s = JSON.stringify(stats());
+    if (s === lastLive && !force) return;
+    lastLive = s;
+    for (const res of live) liveWrite(res, 'data: ' + s + '\n\n');
+  }
+  // a client that doesn't read would make Node buffer without limit: close it (a slow page reconnects by `retry`)
+  const LIVE_BUFFER = 256 * 1024;
+  function liveWrite(res, chunk) {
+    if (res.writableLength > LIVE_BUFFER) { res.destroy(); return; }
+    res.write(chunk);
+  }
+  // at most once a second, at least 250 ms after a change
+  let lastPush = 0;
+  function changed() {
+    if (liveTimer) return;
+    liveTimer = setTimeout(() => { liveTimer = null; lastPush = Date.now(); push(); }, Math.max(250, 1000 - (Date.now() - lastPush)));
+  }
+  // a page turned away polls /api/pool instead
+  const LIVE_PER_CLIENT = 16, liveBy = new Map();
+  function liveOpen(req, res, client) {
+    const mine = liveBy.get(client) || 0;
+    if (live.size >= LIVE_MAX || mine >= LIVE_PER_CLIENT) { refused(mine >= LIVE_PER_CLIENT ? 'live' : 'live_all', client, null); res.writeHead(503, { 'content-type': 'text/plain' }); res.end('too many live pages; poll /api/pool'); return; }
+    liveBy.set(client, mine + 1);
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', 'access-control-allow-origin': '*' });
+    res.write('retry: 5000\n\ndata: ' + JSON.stringify(stats()) + '\n\n');
+    live.add(res);
+    let gone = false;
+    const bye = () => {
+      if (gone) return;
+      gone = true; live.delete(res);
+      const n = (liveBy.get(client) || 1) - 1;
+      if (n > 0) liveBy.set(client, n); else liveBy.delete(client);
+    };
+    req.on('close', bye); res.on('close', bye); res.on('error', bye);
+  }
+  every(5000, () => push(false));
+  // idle beats are dropped once their lease is no longer open
+  function dropIdle() { const open = db.prepare("SELECT 1 FROM leases WHERE id = ? AND status = 'open'"); for (const [id, b] of beats) if (b.idle && !open.get(id)) beats.delete(id); }
+  every(300000, dropIdle);
+  every(25000, () => { for (const res of live) liveWrite(res, ': keep\n\n'); });
+
+  // ---------- HTTP ----------
+  // JSON content type only: another site can't send it without a CORS preflight (so it can't spend its visitors' IPs)
+  function readJson(req, max) {
+    if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) { req.resume(); return Promise.resolve(null); }
+    return new Promise((resolve) => {
+      let b = '';
+      req.on('data', (c) => { b += c; if (b.length > (max || 8192)) { resolve(null); req.destroy(); } });
+      req.on('end', () => { try { resolve(JSON.parse(b || '{}')); } catch (_) { resolve(null); } });
+      req.on('error', () => resolve(null));
+    });
+  }
+  // limits count an IPv4 address as is and IPv6 by its /48 (one home or phone gets a whole prefix)
+  function clientNet(ip) {
+    // an IPv4-mapped address (::ffff:1.2.3.4, as Node and nginx write it) is its IPv4 address; any other ::ffff:… is
+    // IPv6, left whole
+    ip = ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+    if (ip.indexOf(':') < 0) return ip;
+    const [head, tail] = ip.split('::'), h = head ? head.split(':') : [], t = tail !== undefined && tail ? tail.split(':') : [];
+    const full = h.concat(Array(Math.max(0, 8 - h.length - t.length)).fill('0'), t);
+    return full.slice(0, 3).map((x) => parseInt(x || '0', 16).toString(16)).join(':') + '::/48';
+  }
+  // Cloudflare's header, else nginx's, else the socket (also used by server.js)
+  function clientIp(req) { return String(req.headers['cf-connecting-ip'] || req.headers['x-real-ip'] || req.socket.remoteAddress || ''); }
+  // true when it answered
+  async function handle(req, res, url, send) {
+    if (!url.pathname.startsWith('/api/pool')) return false;
+    // a keyed hash of the network: no IP is kept
+    const client = hmac('client', clientNet(clientIp(req))).toString('hex').slice(0, 16);
+    const p = url.pathname;
+    try {
+      if (await finds.handle(req, res, url, send, readJson, client)) return true;
+      if (req.method === 'GET' && p === '/api/pool') { send(res, 200, stats(), 5); return true; }
+      if (req.method === 'GET' && p === '/api/pool/live') { liveOpen(req, res, client); return true; }
+      if (req.method === 'GET' && p === '/api/pool/top') { send(res, 200, top(), 30); return true; }
+      if (req.method === 'GET' && p === '/api/pool/history') { send(res, 200, history(url.searchParams.get('range') || '24h'), 60); return true; }
+      if (req.method === 'GET' && p === '/api/pool/recent') { send(res, 200, recent(), 10); return true; }
+      if (req.method === 'GET' && p === '/api/pool/me') { const r = me(url.searchParams.get('addr') || ''); send(res, r[0], r[1]); return true; }
+      if (req.method === 'POST' && ['/api/pool/lease', '/api/pool/report', '/api/pool/release', '/api/pool/ping'].includes(p)) {
+        // a report carries up to 254 check keys: 32 KB holds them for #160 (8 KB is too little past ~#105)
+        const body = await readJson(req, p === '/api/pool/report' ? 32768 : 8192);
+        if (!body) { send(res, 400, { error: 'JSON body' }); return true; }
+        const r = p === '/api/pool/lease' ? await lease(body, client) : p === '/api/pool/report' ? report(body, client, req.headers['user-agent']) : p === '/api/pool/ping' ? ping(body) : release(body);
+        send(res, r[0], r[1]);
+        if (r[0] === 200) changed();
+        return true;
+      }
+      send(res, 404, { error: 'not found', endpoints: ['GET /api/pool', 'GET /api/pool/live (event stream)', 'GET /api/pool/top', 'GET /api/pool/history?range=24h|7d|30d', 'GET /api/pool/recent', 'GET /api/pool/me?addr=', 'POST /api/pool/lease', 'POST /api/pool/report', 'POST /api/pool/release', 'POST /api/pool/ping', 'POST /api/pool/found (sealed)', 'POST /api/pool/solo (sealed)', 'POST /api/pool/found/address (sealed)', 'POST /api/pool/found/check', 'GET /api/pool/finds', 'GET /api/pool/finds/{commitment}.ots'] });
+    } catch (e) {
+      console.error('pool:', e);
+      send(res, 500, { error: 'internal error' });
+    }
+    return true;
+  }
+
+  every(SWEEP_S * 1000, sweep);
+  // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
+  // `stopped`, as handlers call it (changed()) while the finds drain
+  function stop() { stopped = true; timers.forEach(clearInterval); }
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target,
+    // for the tests only: no request reaches these
+    _test: { limited, counted, back, dropIdle, beats: () => beats.size } };
+}
+
+module.exports = { createPool };

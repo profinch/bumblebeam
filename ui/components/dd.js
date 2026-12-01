@@ -19,6 +19,11 @@
    A classic script; works in Chromium 83 and the MV3 extension like the rest of ui/. */
 (function () {
   'use strict';
+  // the open ones: one click listener on the page for them all (one per dropdown before, kept by those drawn again)
+  var openOnes = [];
+  document.addEventListener('click', function (e) {
+    openOnes.slice().forEach(function (o) { if (!o.root.isConnected || !o.root.contains(e.target)) o.close(false); });
+  });
   function dropdown(root, onPick) {
     var btn = root.querySelector('.dd-btn'), list = root.querySelector('.dd-list');
     var active = -1;
@@ -39,7 +44,9 @@
       if (li && li.hasAttribute('data-btn')) btn.innerHTML = li.getAttribute('data-btn');
       else btn.textContent = li ? (li.getAttribute('data-label') || li.textContent) : '';
     }
+    var me = { root: root, close: function (f) { close(f); } };
     function open() {
+      if (openOnes.indexOf(me) < 0) openOnes.push(me);
       list.hidden = false;
       root.classList.add('open');
       btn.setAttribute('aria-expanded', 'true');
@@ -47,6 +54,7 @@
       mark(Math.max(0, its.findIndex(function (x) { return x.getAttribute('aria-selected') === 'true'; })));
     }
     function close(focus) {
+      var k = openOnes.indexOf(me); if (k >= 0) openOnes.splice(k, 1);
       list.hidden = true;
       root.classList.remove('open');
       btn.setAttribute('aria-expanded', 'false');
@@ -77,7 +85,7 @@
       else if (k === 'Escape') { e.preventDefault(); close(); }
       else if (k === 'Tab') close(false);
     });
-    document.addEventListener('click', function (e) { if (isOpen() && !root.contains(e.target)) close(false); });
+    // a click elsewhere closes it (the page's one listener above)
     // rebuild the options: [{ v, label, html?, btn? }] or { group: 'Name' } for a heading
     function options(opts, value) {
       list.innerHTML = '';

@@ -9,10 +9,15 @@
      underlined. A site not in the list (or here="") underlines nothing. The list is SITES below:
      add a site there once and every page gets it on its next build.
 
-   <bb-socials></bb-socials>
+   <bb-socials></bb-socials>  <bb-socials only="x telegram"></bb-socials>
      The project's social accounts as a row of icons (components.css .socials): grey, the network's own colour on
      hover, a tip on each. The list is SOCIALS below (paths from Simple Icons, CC0; Bitcointalk wears the Bitcoin
-     mark); add an account there once and every footer gets it on its next build.
+     mark); add an account there once and every footer gets it on its next build. only: the ones wanted, in that
+     order.
+
+   <button class="cp" data-copy="value">…icon…</button>
+     Opt-in: any copy button (ui's .cp) with data-copy copies that value on a click, wherever it is on the page and
+     whenever it was drawn; its icon turns into a tick (.done) for 2 s. Its title is the page's to set (the value).
 
    BB.decode(el, text, ms)
      Opt-in: el's text runs as random hex and settles, left to right, on text (an address changing to another);
@@ -23,8 +28,9 @@
      Opt-in: an amount field takes only digits and one decimal point (a point or a comma, as typed); anything else
      typed or pasted is dropped where it lands, so the field never holds a wrong amount to complain about (with
      both a point and a comma, as in a pasted "1,234.5", the last one is the decimal point). With
-     decimals, at most that many digits after the point; with whole, at most that many before it (8: up to
-     99 999 999). The caret stays where it was. */
+     decimals, at most that many digits after the point (a function: asked at each keystroke, for a number of
+     decimals a setting can change); with whole, at most that many before it (8: up to 99 999 999). The caret
+     stays where it was. */
 (function () {
   'use strict';
 
@@ -106,7 +112,9 @@
   });
 
   define('bb-socials', function (el) {
-    el.innerHTML = '<nav class="socials" aria-label="BumbleBeam elsewhere">' + SOCIALS.map(function (s) {
+    var only = (el.getAttribute('only') || '').split(/[\s,]+/).filter(Boolean);
+    var list = only.length ? only.map(function (id) { return SOCIALS.filter(function (s) { return s.id === id; })[0]; }).filter(Boolean) : SOCIALS;
+    el.innerHTML = '<nav class="socials" aria-label="BumbleBeam elsewhere">' + list.map(function (s) {
       return '<a href="' + s.href + '" target="_blank" rel="noopener" style="--c:' + s.colour + '" title="' + s.tip + '" aria-label="' + s.name + '">' +
         '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + s.d + '"/></svg></a>';
     }).join('') + '</nav>';
@@ -131,14 +139,14 @@
   function amountField(input, decimals, whole) {
     function clean(e) {
       var v = input.value, at = input.selectionStart == null ? v.length : input.selectionStart;
-      var out = '', caret = 0, point = -1;
+      var out = '', caret = 0, point = -1, most = typeof decimals === 'function' ? decimals() : decimals;
       // pasted with both a point and a comma ("1,234.5"): the last of them is the decimal point, the others group
       // thousands; typed, a second separator is simply dropped
       var pasted = !e || /^insertFrom(Paste|Drop)$/.test(e.inputType || '');
       var dec = pasted && v.indexOf('.') >= 0 && v.indexOf(',') >= 0 ? Math.max(v.lastIndexOf('.'), v.lastIndexOf(',')) : -1;
       for (var k = 0; k < v.length; k++) {
         var c = v[k], keep = false;
-        if (c >= '0' && c <= '9') keep = point < 0 ? whole == null || out.length < whole : decimals == null || out.length - point - 1 < decimals;
+        if (c >= '0' && c <= '9') keep = point < 0 ? whole == null || out.length < whole : most == null || out.length - point - 1 < most;
         else if ((c === '.' || c === ',') && point < 0 && (dec < 0 || k === dec)) { keep = true; point = out.length; }
         if (keep) { out += c; if (k < at) caret++; }
       }
@@ -148,7 +156,26 @@
     clean();
   }
 
+  // text made safe to put into HTML (element content and quoted attribute values); null and undefined become ''
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  // a long address or id as its first 8 and last 6 characters
+  function short(a) { return a && a.length > 16 ? a.slice(0, 8) + '\u2026' + a.slice(-6) : a; }
+
+  // copy buttons: one listener for the whole page (buttons drawn later count too); none where there is no real
+  // document (a build that loads this file in Node with a stand-in, e.g. 3BMiner's)
+  var TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  if (typeof document.addEventListener === 'function') document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest && e.target.closest('button.cp[data-copy]');
+    if (!b || !navigator.clipboard || b.classList.contains('done')) return;
+    navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function () {
+      var icon = b.innerHTML; b.innerHTML = TICK; b.classList.add('done');
+      setTimeout(function () { b.innerHTML = icon; b.classList.remove('done'); }, 2000);
+    }).catch(function () { /* not allowed here */ });
+  });
+
   window.BB = window.BB || {};
+  window.BB.esc = esc;
+  window.BB.short = short;
   window.BB.decode = decode;
   window.BB.amountField = amountField;
   window.BB.sites = SITES;

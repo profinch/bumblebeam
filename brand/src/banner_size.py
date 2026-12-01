@@ -17,9 +17,10 @@ SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
 MONO = "ui-monospace, 'SF Mono', Menlo, monospace"
 
 
-def banner(t, T, W, H, k=1.0, text=True, flat=False, pool=False):
-    sub, url = ("Beam mining pool · PPLNS &amp; SOLO", "https://pool.bumblebeam.org") if pool else \
+def banner(t, T, W, H, k=1.0, text=True, flat=False, pool=False, tag=None, url=None):
+    sub, link = ("Beam mining pool · PPLNS &amp; SOLO", "https://pool.bumblebeam.org") if pool else \
         ("BEAM Community Ecosystem", "https://bumblebeam.org")
+    sub, url = tag or sub, url or link
     R = 30.0 * k
     hw, vs = math.sqrt(3) * R, 1.5 * R
     s = 5.6 * k                              # the logo: 32 units -> ~180 px at k=1
