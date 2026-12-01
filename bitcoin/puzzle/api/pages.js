@@ -64,7 +64,9 @@ function createPages(o) {
     res.end(code === 200 && req.method !== 'HEAD' ? html : code === 200 ? undefined : String(code));
     return true;
   }
-  return { handle, page, fill };
+  // a knock note approved or hidden (server.js decideKnock): every page filled in again at its next request
+  function forget() { pages.clear(); }
+  return { handle, page, fill, forget };
 }
 
 module.exports = { createPages };

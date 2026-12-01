@@ -82,7 +82,6 @@ cargo test                        # unit tests, and the DB tests in src/db_tests
 tools/e2e.sh                      # end to end with `run all`: fake node and miner (tools/e2e.py), admin commands
 tools/e2e_split.sh                # the same with `run stratum` + `run app` and 16 checks: control auth, caching,
                                   # login deadline, TLS swap, stratum gone
-node ../web/test/walletkey.test.mjs   # the admin page's wallet-id extraction (no dependencies)
 ```
 
 Node side: `beam-node --stratum_port=8101 --stratum_secrets_path=<dir with stratum.crt,
@@ -114,7 +113,7 @@ block credits, found blocks, unpaid balance) to the right one, which must alread
 already paid keeps its payout history. It is refused while a payment of the old address is in
 flight and for coinbase accounts.
 
-The same actions are in the operator's dashboard at `/admin`, on when `[admin] token` (24+
+The same actions are in the operator's dashboard (not in this repository), through `/api/admin/*`, on when `[admin] token` (24+
 characters, `openssl rand -hex 24`) is set: the decisions above, live stratum connections with
 their agent, port, difficulty and shares (and a button to end one), the connections that ended
 before a login with what they sent first and why they ended (a rental service's checker, TLS on a

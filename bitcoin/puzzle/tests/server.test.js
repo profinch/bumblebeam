@@ -7,14 +7,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { PZ, ok, eq, done } = require('./engine.js');
+const { PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
 const { sealedPost, freePort, seedState, startApi, VAULT_KEY } = require('./stack.js');
 
 const { sleep } = require('./browser.js');
 // a port in 22000-22499 nothing listens on
 const port = () => freePort(22000, 22500);
 
-// the node: every address empty; the tip as `mode` says: 'ok', 'stall' (headers, then a body that never ends), 'down';
+// the node: every address empty, any block's hash one made up; the tip as `mode` says: 'ok', 'stall' (headers, then a body that never ends), 'down';
 // `badAddr`: one address whose reads always fail; the price only with `prices`
 const node = { mode: 'ok', asks: 0, badAddr: null, prices: true, feeAsks: 0 };
 const stalled = new Set();
@@ -28,6 +28,8 @@ const nodeSrv = http.createServer((req, res) => {
   }
   if (node.badAddr && p === '/node/address/' + node.badAddr) { res.writeHead(500); return res.end('history too long'); }
   if (/^\/node\/address\/[^/]+$/.test(p)) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } })); }
+  // a Shuffle's block hash (the pool's first lease)
+  if (/^\/node\/block-height\/\d+$/.test(p)) { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ab'.repeat(32)); }
   if (p === '/node/v1/fees/recommended') { node.feeAsks++; res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"fastestFee":7}'); }
   if (p === '/node/v1/prices' && node.prices) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"USD":90000}'); }
   res.writeHead(404); res.end();
@@ -286,12 +288,17 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     fs.rmSync(dir3, { recursive: true, force: true });
   }
 
-  console.log('the radar: knock notes shown only when approved (knock-notes.json); its Telegram posts capped at 30 an hour');
+  console.log('the radar: knock notes shown only when approved (knock-notes.json), the others in the dash stats; its Telegram posts capped at 30 an hour');
   {
     // #1-#70 solved, #71-#160 open; a knock (0.0005 BTC) on #71 whose txid knock-notes.json approves, one on #72 it
-    // does not, each with an OP_RETURN text; `top`: puzzles given 0.02 BTC more (a radar post each)
+    // does not, each with an OP_RETURN text; one on #76, not approved, 10 blocks later, its note already in state.json
+    // (a hostile one: markup, quotes, newlines, 400+ characters); `top`: puzzles given 0.02 BTC more (a radar post each)
     const APPROVED = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'api', 'knock-notes.json'), 'utf8')).approved;
-    const KNOCK = { 71: APPROVED[0], 72: 'cd'.repeat(32) }, top = new Set();
+    // #77: a knock without a note (its tx has no OP_RETURN); #78, #79: notes with a bidi override (U+202E) and a
+    // zero-width space (U+200B), dropped as read (never stored, so never waiting nor shown)
+    const KNOCK = { 71: APPROVED[0], 72: 'cd'.repeat(32), 76: 'ef'.repeat(32), 77: '12'.repeat(32), 78: '34'.repeat(32), 79: '56'.repeat(32) }, top = new Set();
+    const NOTE = { 78: 'pay \u202eredli\u202c here', 79: 'hello\u200bfrom 79' }, txAsked = new Set();
+    const HOSTILE = '<script>alert("x")</script> it\'s "quoted" & </td>\nline two\r\n' + 'A'.repeat(400);
     const addrs = []; for (let n = 1; n <= 160; n++) addrs.push(PZ.address(n));
     const js = (res, code, v) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
     const hex = (t) => Buffer.from(t, 'utf8').toString('hex');
@@ -299,7 +306,11 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
       const p = new URL(req.url, 'http://x').pathname;
       if (p.startsWith('/node/tx/08389f34')) return js(res, 200, { status: { block_time: 1421100000 }, vout: addrs.map((a) => ({ scriptpubkey_address: a })) });
       const kt = /^\/node\/tx\/([0-9a-f]{64})$/.exec(p);
-      if (kt) { const n = Object.keys(KNOCK).find((k) => KNOCK[k] === kt[1]); return n ? js(res, 200, { txid: kt[1], vout: [{ scriptpubkey_type: 'op_return', scriptpubkey_asm: 'OP_RETURN OP_PUSHBYTES_13 ' + hex('hello from ' + n) }] }) : js(res, 404, {}); }
+      if (kt) {
+        const n = Object.keys(KNOCK).find((k) => KNOCK[k] === kt[1] && k !== '76');
+        if (n) txAsked.add(n);
+        return n === '77' ? js(res, 200, { txid: kt[1], vout: [] }) : n ? js(res, 200, { txid: kt[1], vout: [{ scriptpubkey_type: 'op_return', scriptpubkey_asm: 'OP_RETURN OP_PUSHBYTES_13 ' + hex(NOTE[n] || 'hello from ' + n) }] }) : js(res, 404, {});
+      }
       if (p === '/node/blocks/tip/height') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('900000'); }
       if (p.startsWith('/node/block-height/')) { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('00'.repeat(32)); }
       if (p === '/node/v1/prices') return js(res, 200, { USD: 90000 });
@@ -308,7 +319,7 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
       const n = addrs.indexOf(m[1]) + 1, open = n >= 71;
       if (m[3]) return js(res, 200, []);
       const tx = (id, height, value) => ({ txid: id, status: { confirmed: true, block_time: 1700000000 + height, block_height: height }, vin: [], vout: [{ scriptpubkey_address: m[1], value }] });
-      const more = (top.has(n) ? [tx('ee'.repeat(31) + n.toString(16).padStart(2, '0'), 899990, 2e6)] : []).concat(KNOCK[n] ? [tx(KNOCK[n], 800000, 50000)] : []);
+      const more = (top.has(n) ? [tx('ee'.repeat(31) + n.toString(16).padStart(2, '0'), 899990, 2e6)] : []).concat(KNOCK[n] ? [tx(KNOCK[n], n === 76 ? 800010 : 800000, 50000)] : []);
       const fund = { txid: 'aa'.repeat(31) + n.toString(16).padStart(2, '0'), status: { confirmed: true, block_time: 1421100000, block_height: 339085 }, vin: [], vout: [{ scriptpubkey_address: m[1], value: n * 1e7 }] };
       const solve = open ? [] : [{ txid: 'ab'.repeat(31) + n.toString(16).padStart(2, '0'), status: { confirmed: true, block_time: 1600000000, block_height: 650000 }, vin: [{ prevout: { scriptpubkey_address: m[1], value: n * 1e7 } }], vout: [] }];
       if (m[2]) return js(res, 200, more.concat(solve, [fund]));
@@ -316,10 +327,15 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     });
     await new Promise((r) => radar.listen(0, '127.0.0.1', r));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-server-'));
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ notes: { [KNOCK[76]]: HOSTILE } }));
+    // the site's templates, for the home page as the API fills it in
+    const web = await require('./serve.js').serve(0, 1);
+    const TOKEN = 'dash-test-token-' + 'y'.repeat(24), dashPort = await port();
     // 29 radar posts in the last hour already (kept across restarts)
     fs.writeFileSync(path.join(dir, 'telegram.json'), JSON.stringify({ sent: { radar: Array(29).fill(Date.now() - 60000), info: [], critical: [] }, dropped: 0, once: {} }));
     tg.posts.length = 0;
-    const s = await start(dir, Object.assign(TG_ENV(), { TG_CHAT_ID: '777', NODE_API: 'http://127.0.0.1:' + radar.address().port + '/node', POOL_TEST_PUZZLE: '', POOL_ALLOW_TEST_KEYS: '1', POLL_SECONDS: '1' }));
+    const s = await start(dir, Object.assign(TG_ENV(), { TG_CHAT_ID: '777', NODE_API: 'http://127.0.0.1:' + radar.address().port + '/node', POOL_TEST_PUZZLE: '', POOL_ALLOW_TEST_KEYS: '1', POLL_SECONDS: '1',
+      PUZZLE_WEB_URL: 'http://127.0.0.1:' + web.address().port, DASH_PORT: String(dashPort), DASH_TOKEN: TOKEN }));
     ok(await until(async () => { const x = await s.get('/api/puzzles'); return x[0] === 200 && x[1].target === 71; }, 10000), 'the first round over: #71 the target');
     const kn = async () => { const x = (await s.get('/api/knocks'))[1].knocks; return { a: x.find((k) => k.n === 71), b: x.find((k) => k.n === 72) }; };
     ok(await until(async () => { const k = await kn(); return k.a && k.a.note === 'hello from 71'; }, 8000), 'the knock on #71, its txid approved: its OP_RETURN text shown ("hello from 71")', await kn());
@@ -328,6 +344,81 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     ok(/knock note waiting for approval: (cd){32} "hello from 72"/.test(s.text()), '... the text in the log for the owner to approve');
     const h71 = (await s.get('/api/puzzles/71'))[1].history || [];
     ok(h71.some((t) => t.txid === KNOCK[71] && t.note === 'hello from 71') && !((await s.get('/api/puzzles/72'))[1].history || []).some((t) => t.note), '... the same on the puzzles\' own pages');
+    // the bidi and zero-width notes read (and dropped) before the dash stats are asked
+    ok(await until(() => txAsked.has('78') && txAsked.has('79'), 8000), 'the knocks on #78 and #79 read from the node');
+    await sleep(300);
+    // the dash stats: the notes not approved, for the owner to read; the approved one counted only
+    const dr = await fetch('http://127.0.0.1:' + dashPort + '/dash/stats', { headers: { authorization: 'Bearer ' + TOKEN } }), dtext = await dr.text();
+    const dk = dr.status === 200 ? JSON.parse(dtext).knocks : null;
+    console.log('  (knocks in the dash stats: ' + JSON.stringify(dk) + ')');
+    const w72 = dk && dk.waiting.find((k) => k.puzzle === 72), w76 = dk && dk.waiting.find((k) => k.puzzle === 76);
+    ok(dk && dk.approved === 1 && dk.total_with_text === 3 && dk.waiting.length === 2 && !dk.waiting.some((k) => k.txid === KNOCK[71]),
+      'dash stats knocks: the two notes not approved waiting, the approved one (#71) not among them, approved 1, total_with_text 3', dk);
+    ok(w72 && JSON.stringify(w72) === JSON.stringify({ txid: KNOCK[72], puzzle: 72, time: 1700800000, sats: 50000, text: 'hello from 72' }),
+      '... #72\'s: txid, puzzle, time, sats and its text, nothing else (no payer address)', w72);
+    ok(w76 && dk.waiting[0] === w76 && typeof w76.text === 'string' && w76.text === HOSTILE.slice(0, 300) && w76.text.length === 300,
+      '... #76\'s hostile note: newest first, a plain JSON string as it was (markup, quotes, newlines), cut at 300 characters', w76 && w76.text.length);
+    ok(!/<script>|\n/.test(dtext.replace(/"text":"(\\.|[^"\\])*"/g, '')) && dtext.includes('\\"x\\"') && dtext.includes('\\n'), '... escaped in the JSON text (quotes and newlines as \\" and \\n)');
+    const pubK = JSON.stringify((await s.get('/api/knocks'))[1]);
+    ok(!pubK.includes('hello from 72') && !pubK.includes('alert') && pubK.includes('hello from 71'), '/api/knocks: still no text of a note not approved', pubK.slice(0, 300));
+    const home = await (await fetch(s.base + '/api/page/index')).text();
+    ok(home.includes('hello from 71') && !home.includes('hello from 72') && !home.includes('alert') && !home.includes('AAAAAAAAAA'), 'the home page (filled in by the API): the approved note only', home.length);
+
+    // the owner's decision from the dashboard: POST /dash/knocks/approve on the dash listener only
+    const D = 'http://127.0.0.1:' + dashPort + '/dash/knocks/approve', JH = { 'content-type': 'application/json', authorization: 'Bearer ' + TOKEN };
+    const decide = async (body, headers, method) => { const r = await fetch(D, { method: method || 'POST', headers: headers || JH, body: method === 'GET' ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)) }); return { status: r.status, text: await r.text() }; };
+    const pubText = async () => JSON.stringify((await s.get('/api/knocks'))[1]);
+    const homeText = async () => (await fetch(s.base + '/api/page/index')).text();
+    let dd = await decide({ txid: KNOCK[72], approve: true });
+    let db = dd.status === 200 ? JSON.parse(dd.text) : {};
+    ok(dd.status === 200 && db.approved === 2 && !db.waiting.some((k) => k.txid === KNOCK[72]) && db.approved_recent.some((k) => k.txid === KNOCK[72] && k.text === 'hello from 72'),
+      'approve #72 from the dash: 200, the knocks block: approved 2, #72 in approved_recent, not waiting', dd);
+    ok((await pubText()).includes('hello from 72') && (await homeText()).includes('hello from 72'), '... /api/knocks and the home page show its text at once');
+    ok(/knock note approved by the owner \(dash\): (cd){32}/.test(s.text()) && !/approved by the owner[^\n]*hello/.test(s.text()), '... logged with the txid, without the text');
+    dd = await decide({ txid: KNOCK[71], approve: false });
+    db = dd.status === 200 ? JSON.parse(dd.text) : {};
+    ok(dd.status === 200 && db.waiting.some((k) => k.txid === KNOCK[71] && k.hidden === true) && db.approved === 1, 'hide #71 (approved in knock-notes.json): 200, back among waiting, marked hidden', dd);
+    ok(!(await pubText()).includes('hello from 71') && !(await homeText()).includes('hello from 71') && !((await s.get('/api/puzzles/71'))[1].history || []).some((t) => t.note), '... gone from /api/knocks, the home page and #71\'s history');
+    dd = await decide({ txid: KNOCK[76], approve: true });
+    const home76 = await homeText(), pub76 = (await s.get('/api/knocks'))[1].knocks.find((k) => k.n === 76);
+    ok(dd.status === 200 && pub76 && pub76.note === HOSTILE && home76.includes('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;') && !home76.includes('<script>alert') && !home76.includes('</td>\nline'),
+      'the hostile note approved: a plain string on /api/knocks (as stored), escaped on the home page (no markup of its own)', pub76 && pub76.note.length);
+    const file = path.join(dir, 'knock-approvals.json');
+    ok(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8'))) === JSON.stringify({ approved: [KNOCK[72], KNOCK[76]].sort(), hidden: [KNOCK[71]] }) && (fs.statSync(file).mode & 0o777) === 0o600,
+      'knock-approvals.json: {approved, hidden}, 0600', fs.readFileSync(file, 'utf8'));
+    // bad requests
+    for (const [why, body, headers] of [
+      ['not JSON', '{txid:', JH], ['a third key', { txid: KNOCK[72], approve: true, x: 1 }, JH], ['approve a string', { txid: KNOCK[72], approve: 'true' }, JH],
+      ['txid upper case', { txid: KNOCK[72].toUpperCase(), approve: true }, JH], ['txid short', { txid: 'cd'.repeat(31), approve: true }, JH], ['no approve', { txid: KNOCK[72] }, JH],
+      ['an array', [KNOCK[72], true], JH], ['over 1 KiB', JSON.stringify({ txid: KNOCK[72], approve: true }) + ' '.repeat(1100), JH],
+      ['text/plain', { txid: KNOCK[72], approve: true }, { 'content-type': 'text/plain', authorization: JH.authorization }]])
+      eq((await decide(body, headers)).status, 400, 'POST /dash/knocks/approve, ' + why + ': 400');
+    eq((await decide({ txid: 'ab'.repeat(32), approve: true })).status, 404, '... a txid that is no knock: 404');
+    eq((await decide({ txid: KNOCK[77], approve: true })).status, 404, '... a knock without a note (#77): 404');
+    for (const n of [78, 79]) eq((await decide({ txid: KNOCK[n], approve: true })).status, 404, `... #${n}, its note with a bidi or invisible character (dropped as read): 404, nothing to approve`);
+    ok(!/redli|hello.from 79/.test(await pubText()) && !s.text().includes('redli'), '... neither text anywhere: not on /api/knocks, not in the log');
+    eq((await decide({ txid: KNOCK[72], approve: false }, { 'content-type': 'application/json' })).status, 401, '... no token: 401');
+    eq((await decide(null, JH, 'GET')).status, 405, '... GET: 405 (POST only)');
+    eq((await fetch('http://127.0.0.1:' + dashPort + '/dash/stats', { method: 'POST', headers: JH, body: '{}' })).status, 405, 'POST /dash/stats: still 405 (GET only)');
+    const pubG = (await fetch(s.base + '/dash/knocks/approve', { headers: JH })).status;
+    const pubP = (await fetch(s.base + '/dash/knocks/approve', { method: 'POST', headers: JH, body: JSON.stringify({ txid: KNOCK[72], approve: false }) })).status;
+    ok(pubG === 404 && pubP === 405 && (await pubText()).includes('hello from 72'), 'the site\'s listener: no such route (GET 404, POST 405 as any path there), nothing decided', [pubG, pubP]);
+    // a decision that cannot be written (the data directory read-only, its temp file a directory: root too): 500, and
+    // nothing changed, not on the site, not in the dash stats, not in the file (the restart below shows #72 still)
+    const fileBefore = fs.readFileSync(file, 'utf8'), statsBefore = JSON.stringify(JSON.parse(await (await fetch('http://127.0.0.1:' + dashPort + '/dash/stats', { headers: { authorization: 'Bearer ' + TOKEN } })).text()).knocks);
+    const pubBefore = await pubText(), homeBefore = await homeText();
+    fs.mkdirSync(file + '.tmp'); fs.chmodSync(dir, 0o500);
+    try {
+      dd = await decide({ txid: KNOCK[72], approve: false });
+      eq(dd.status, 500, 'hide #72 with knock-approvals.json not writable: 500');
+      ok(await pubText() === pubBefore && await homeText() === homeBefore && (await pubText()).includes('hello from 72'), '... the site unchanged: #72 still shown on /api/knocks and the home page');
+      const statsNow = JSON.stringify(JSON.parse(await (await fetch('http://127.0.0.1:' + dashPort + '/dash/stats', { headers: { authorization: 'Bearer ' + TOKEN } })).text()).knocks);
+      ok(statsNow === statsBefore, '... the dash stats\' knocks unchanged', statsNow);
+      ok(fs.readFileSync(file, 'utf8') === fileBefore, '... knock-approvals.json unchanged');
+    } finally { fs.chmodSync(dir, 0o700); fs.rmdirSync(file + '.tmp'); }
+    // the dash stats' body follows at once (its 15 s cache dropped)
+    const dk2 = JSON.parse(await (await fetch('http://127.0.0.1:' + dashPort + '/dash/stats', { headers: { authorization: 'Bearer ' + TOKEN } })).text()).knocks;
+    ok(dk2.approved === 2 && dk2.approved_recent.map((k) => k.puzzle).join() === '76,72' && dk2.waiting.map((k) => k.puzzle).join() === '71', 'GET /dash/stats after: approved_recent #76, #72 (newest first), waiting #71', dk2);
     // the baseline: an error-free round before any radar post (waited for, not slept: a round under load takes longer)
     ok(await until(() => /baseline taken: radar posts on from now/.test(s.text()), 20000), 'the baseline taken (an error-free round)');
     for (const n of [73, 74, 75]) top.add(n);
@@ -337,7 +428,35 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     ok(radarPosts().length === 1 && /➕ Puzzle #7[345]/.test(radarPosts()[0].text) && notSent() === 2, '... one sent (the 30th this hour), the other two not (said in the log)', radarPosts().map((x) => x.text));
     ok(JSON.parse(fs.readFileSync(path.join(dir, 'telegram.json'), 'utf8')).dropped === 0, '... not counted as owner notices dropped');
     s.proc.kill('SIGTERM'); await s.exited;
-    radar.close();
+    // a restart keeps the owner's decisions
+    const s2 = await start(dir, { NODE_API: 'http://127.0.0.1:' + radar.address().port + '/node', POOL_TEST_PUZZLE: '', POOL_ALLOW_TEST_KEYS: '1', POLL_SECONDS: '1', PUZZLE_WEB_URL: 'http://127.0.0.1:' + web.address().port });
+    const kn2 = async () => { const x = await s2.get('/api/knocks'); return x[0] === 200 ? JSON.stringify(x[1]) : ''; };
+    ok(await until(async () => (await kn2()).includes('hello from 72'), 10000), 'restarted: #72 approved from the dash still shown');
+    const k2t = await kn2();
+    ok(!k2t.includes('hello from 71') && k2t.includes('&') && !(await (await fetch(s2.base + '/api/page/index')).text()).includes('hello from 71'), '... #71 still hidden (on /api/knocks and the home page)');
+    s2.proc.kill('SIGTERM'); await s2.exited;
+    // knock-approvals.json broken: kept aside, every note off the site (#71, approved in knock-notes.json, too), the
+    // owner told once (critical), the dash stats say so, no decision taken
+    fs.writeFileSync(file, '{"approved": ["' + KNOCK[72] + '"');
+    tg.posts.length = 0;
+    const dash3 = await port();
+    const s3 = await start(dir, Object.assign(TG_ENV(), { NODE_API: 'http://127.0.0.1:' + radar.address().port + '/node', POOL_TEST_PUZZLE: '', POOL_ALLOW_TEST_KEYS: '1', POLL_SECONDS: '1',
+      PUZZLE_WEB_URL: 'http://127.0.0.1:' + web.address().port, DASH_PORT: String(dash3), DASH_TOKEN: TOKEN }));
+    const kn3 = async () => { const x = await s3.get('/api/knocks'); return x[0] === 200 ? x[1].knocks : []; };
+    ok(await until(async () => (await kn3()).some((k) => k.n === 72), 10000), 'knock-approvals.json broken: the knocks listed');
+    const k3 = await kn3(), home3 = await (await fetch(s3.base + '/api/page/index')).text();
+    ok(!k3.some((k) => 'note' in k) && !/hello from/.test(home3) && !((await s3.get('/api/puzzles/71'))[1].history || []).some((t) => t.note),
+      '... no note shown at all (fail closed): not #72 (approved there), not #71 (knock-notes.json)', k3);
+    ok(fs.readdirSync(dir).some((f) => f.startsWith('knock-approvals.json.bad-')) && /knock-approvals\.json: !!! it does not parse/.test(s3.text()), '... the file kept aside as .bad-<time>, said in the log');
+    ok(await until(() => told(/knock-approvals\.json is broken/).length === 1, 5000) && told(/knock-approvals\.json is broken/)[0].chat_id === '4242', '... the owner told (Telegram, owner chat)', tg.posts.map((x) => x.text));
+    const d3 = JSON.parse(await (await fetch('http://127.0.0.1:' + dash3 + '/dash/stats', { headers: { authorization: 'Bearer ' + TOKEN } })).text()).knocks;
+    ok(d3.decisions_broken === true && d3.approved === 0 && d3.total_with_text === 3, 'dash stats knocks: decisions_broken true, none approved', d3);
+    const r3 = await fetch('http://127.0.0.1:' + dash3 + '/dash/knocks/approve', { method: 'POST', headers: JH, body: JSON.stringify({ txid: KNOCK[72], approve: true }) });
+    ok(r3.status === 409 && !(await kn3()).some((k) => 'note' in k) && fs.readFileSync(file, 'utf8') === '{"approved": ["' + KNOCK[72] + '"', '... a decision refused (409), the file left for the owner to fix', r3.status);
+    await sleep(500);
+    eq(told(/knock-approvals\.json is broken/).length, 1, '... told once');
+    s3.proc.kill('SIGTERM'); await s3.exited;
+    radar.close(); web.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
@@ -488,6 +607,94 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     ok(/POOL_VAULT_KEY is not set/.test(s.text()) && /refusing to start/.test(s.text()), '... saying why', s.text().slice(-300));
     ok(/settings: !!! TG_BOT_TOKEN \(PUZZLE_TG_BOT_TOKEN in \.env\) and TG_OWNER_CHAT_ID \(PUZZLE_TG_OWNER_CHAT_ID in \.env\) not set: the owner's notices .* reach nobody/.test(s.text()), 'outside testing, no Telegram for the owner: a loud warning naming both settings', s.text().slice(0, 400));
     ok(!fs.existsSync(path.join(dir, 'vault-key')) && !fs.existsSync(path.join(dir, 'vault')), '... no vault-key file and no vault (its check file under that key would refuse the real key at the next start)', fs.readdirSync(dir));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  console.log('the dash stats (DASH_PORT, DASH_TOKEN): off unless both set, a bearer token, counts only');
+  {
+    const TOKEN = 'dash-test-token-' + 'x'.repeat(24), auth = { authorization: 'Bearer ' + TOKEN };
+    // off by default; DASH_PORT alone is off too, said in the log
+    let dir = dataDir(), ap = await port();
+    let s = await start(dir, { DASH_PORT: String(ap) });
+    ok(await until(async () => (await s.get('/api/puzzles'))[0] === 200, 5000), 'the API up with DASH_PORT and no DASH_TOKEN');
+    const refusedConn = async (p) => { try { await fetch('http://127.0.0.1:' + p + '/dash/stats', { headers: auth }); return false; } catch (_) { return true; } };
+    ok(await refusedConn(ap) && /DASH_PORT is set without DASH_TOKEN: the dash stats are off/.test(s.text()) && !/dash stats on/.test(s.text()), '... no dash listener on DASH_PORT, the log says why', s.text().slice(-300));
+    s.proc.kill('SIGTERM'); await s.exited; fs.rmSync(dir, { recursive: true, force: true });
+
+    // DASH_PORT already taken (another service on it): the dash stats off, said naming the port; the site goes on
+    dir = dataDir(); ap = await port();
+    const taken = require('net').createServer();
+    await new Promise((r) => taken.listen(ap, r));
+    s = await start(dir, { DASH_PORT: String(ap), DASH_TOKEN: TOKEN });
+    ok(await until(async () => (await s.get('/api/puzzles'))[0] === 200, 5000), 'DASH_PORT already taken: the API still answers /api/puzzles');
+    ok(new RegExp('dash stats: cannot listen on DASH_PORT ' + ap + ' \\(EADDRINUSE\\): the dash stats are off').test(s.text()) && !/uncaught exception/.test(s.text()) && !/dash stats on/.test(s.text()), '... the log names the dash port (EADDRINUSE), no uncaught exception, no dash listener', s.text().slice(-300));
+    await sleep(500);
+    ok((await s.get('/api/puzzles'))[0] === 200 && s.proc.exitCode === null, '... and keeps answering, still running');
+    s.proc.kill('SIGTERM');
+    eq(await s.exited, 0, '... a stop: exit 0 (the dash listener never opened)');
+    await new Promise((r) => taken.close(r)); fs.rmSync(dir, { recursive: true, force: true });
+
+    // a short token: refused, naming the variable, never the token
+    dir = dataDir();
+    s = await start(dir, { DASH_PORT: String(await port()), DASH_TOKEN: 'short-token-of-31-characters-xx' });
+    const code = await Promise.race([s.exited, sleep(10000).then(() => 'still running')]);
+    if (code === 'still running') s.proc.kill('SIGKILL');
+    ok(code === 1 && /settings: DASH_TOKEN \(PUZZLE_DASH_TOKEN in \.env\) must be 32 characters or more, without spaces \(it has 31\)/.test(s.text()) && /refusing to start/.test(s.text()) && !/short-token-of/.test(s.text()), 'DASH_TOKEN of 31 characters: exit 1, naming DASH_TOKEN (the token itself not in the log)', s.text().slice(-300));
+    fs.rmSync(dir, { recursive: true, force: true });
+
+    dir = dataDir(); ap = await port();
+    // pieces of 2^16 keys: #20 has 8
+    s = await start(dir, { DASH_PORT: String(ap), DASH_TOKEN: TOKEN, POOL_CHUNK_BITS: '16' });
+    ok(await until(async () => (await s.get('/api/puzzles'))[0] === 200, 5000) && /dash stats on :\d+/.test(s.text()), 'DASH_PORT and DASH_TOKEN set: the dash listener up');
+    // the stack's data: two pieces of #20 leased, one credited, one open
+    const post = async (p, body) => { const r = await fetch(s.base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return [r.status, await r.json()]; };
+    const L1 = await post('/api/pool/lease', { addr: FINDER, slots: 256 }), L2 = await post('/api/pool/lease', { addr: FINDER, slots: 256 });
+    const { DatabaseSync } = require('node:sqlite'), ro = new DatabaseSync(path.join(dir, 'pool.db'), { readOnly: true });
+    const checks = JSON.parse(ro.prepare('SELECT checks FROM leases WHERE id = ?').get(L1[1].lease).checks).map((x) => '0x' + (BigInt(L1[1].from) + BigInt('0x' + x)).toString(16));
+    const rep = await post('/api/pool/report', { lease: L1[1].lease, keys: checks, rate: 1e6 });
+    ok(L1[0] === 200 && L2[0] === 200 && rep[0] === 200, '(two leases of #20, one reported and credited)', [L1[0], L2[0], rep]);
+    const A = 'http://127.0.0.1:' + ap;
+    const ask = async (p, headers, method) => { const r = await fetch(A + p, { method: method || 'GET', headers: headers || {} }); return { status: r.status, cc: r.headers.get('cache-control'), ct: r.headers.get('content-type'), text: await r.text() }; };
+    let r = await ask('/dash/stats');
+    ok(r.status === 401 && r.text === '{"error":"unauthorized"}' && r.cc === 'no-store', 'no token: 401 {"error":"unauthorized"}, no-store', r);
+    for (const h of ['Bearer ' + TOKEN + 'x', 'Bearer ' + TOKEN.slice(0, -1), 'Basic ' + Buffer.from('a:' + TOKEN).toString('base64'), TOKEN, 'Bearer '])
+      eq((await ask('/dash/stats', { authorization: h })).status, 401, 'a wrong token (' + h.slice(0, 12) + '…): 401');
+    eq((await ask('/nothing')).status, 401, 'another path without the token: 401 too (nothing shows before the token)');
+    r = await ask('/dash/stats', auth);
+    ok(r.status === 200 && r.cc === 'no-store' && /^application\/json/.test(r.ct), 'the token: 200, application/json, cache-control no-store', r.status);
+    const b = JSON.parse(r.text);
+    console.log('  (the body: ' + r.text + ')');
+    const keys = (o) => Object.keys(o || {}).sort().join();
+    ok(b.v === 1 && Math.abs(b.at - Date.now() / 1000) < 5, 'v 1, at: the server\'s time', [b.v, b.at]);
+    for (const k of ['v', 'at', 'pool', 'faults', 'suspects', 'limits', 'finds', 'vault', 'health', 'knocks']) ok(k in b, 'top-level key ' + k);
+    ok(b.knocks && Array.isArray(b.knocks.waiting) && !b.knocks.waiting.length && b.knocks.approved === 0 && b.knocks.total_with_text === 0, 'knocks (v1\'s extra field): no note waiting, none approved (no knock here)', b.knocks);
+    for (const k of ['puzzle', 'shuffle', 'speed', 'active', 'searchers', 'pieces', 'keys_done', 'history']) ok(k in b.pool, 'pool.' + k);
+    ok(['issued', 'done', 'open', 'back_24h', 'failed_24h', 'redo_24h'].every((k) => Number.isInteger(b.pool.pieces[k])), 'pool.pieces: issued, done, open, back_24h, failed_24h, redo_24h, whole numbers', b.pool.pieces);
+    ok(['pieces_24h', 'events_24h', 'by_gpu'].every((k) => k in b.suspects) && ['open', 'minute', 'back', 'keys', 'busy'].every((k) => k in b.limits.refused) && 'networks_at_cap' in b.limits, 'suspects and limits: the contract\'s keys', [b.suspects, b.limits]);
+    ok(['rows', 'awaiting_owner', 'kinds'].every((k) => k in b.vault) && ['find', 'refused', 'failed', 'pruned', 'held'].every((k) => k in b.vault.kinds), 'vault: rows, awaiting_owner, kinds', b.vault);
+    ok(keys(b.health) === 'node,quiet,slipstream,started_at,telegram,version' && keys(b.health.node) === 'last_ok_s,unread' && keys(b.health.slipstream) === 'last_error,last_ok_s'
+      && keys(b.health.telegram) === 'dropped_1h,last_error,owner_set,sent_1h' && keys(b.health.telegram.sent_1h) === 'critical,info,radar' && keys(b.health.quiet) === 'seconds_24h,windows_24h', 'health: node, slipstream, telegram, quiet, started_at, version, each with the contract\'s keys', b.health);
+    const done1 = ro.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done'").get().n;
+    ok(done1 === 1 && b.pool.pieces.done === done1 && b.pool.pieces.open === 1 && b.pool.pieces.issued === 2 && b.pool.keys_done === String(2 ** 16), 'pieces.done equals the credited leases (1), open 1, issued 2, keys_done "65536" (one piece of 2^16 keys)', b.pool);
+    ok(b.pool.puzzle === 20 && b.pool.searchers === 1 && b.pool.shuffle && b.pool.shuffle.of === 1000 && typeof b.pool.speed === 'number', 'puzzle 20, one searcher, the Shuffle, the speed', b.pool);
+    const hist = b.pool.history;
+    ok(Array.isArray(hist) && hist.length >= 168 && hist.length <= 170 && hist.every((x) => x.length === 3 && x[0] % 3600 === 0) && hist.reduce((a, x) => a + x[2], 0) === 1, 'history: per hour of 7 days, [t, speed, pieces], the one piece in it', hist.slice(-2));
+    ok(Array.isArray(b.faults) && b.faults.reduce((a, x) => a + x.pieces, 0) === 1 && Array.isArray(b.finds) && !b.finds.length && b.vault.rows === 0, 'faults: the credited piece\'s row; no find, no vault row', [b.faults, b.finds, b.vault]);
+    ok(b.health.node.unread === 0 && b.health.node.last_ok_s >= 0 && b.health.node.last_ok_s < 10 && b.health.telegram.owner_set === false && /^[0-9a-f]{8}$/.test(b.health.version) && b.health.started_at <= b.at, 'health: the node read, no puzzle unread; no owner chat in this test; the code\'s id', b.health);
+    // never a key, salt, commitment, lease id, network hash, txid (64 hex), a Bitcoin address, the payout addresses
+    const leaks = (t) => [/[0-9a-f]{64}/i, /\b(bc1|tb1)[02-9ac-hj-np-z]{8,87}\b/i, /\b[13mn2][1-9A-HJ-NP-Za-km-z]{25,34}\b/, /\b(?=[0-9]*[a-f])[0-9a-f]{16,}\b/i].filter((re) => re.test(t)).map(String)
+      .concat([POOL, FINDER, L1[1].lease, L2[1].lease, PZ.address(20)].filter((x) => t.includes(x)));
+    eq(leaks(r.text).join(' '), '', 'the body: no 64-hex (key, salt, commitment, txid), no 16-hex (lease, network hash), no Bitcoin address, not the payout addresses (the pool\'s, the searcher\'s), no lease id');
+    const r2 = await ask('/dash/stats?x=1', auth);
+    eq(JSON.parse(r2.text).at, b.at, 'asked again at once: the cached body (at most 15 s old)');
+    r = await ask('/dash/stats', auth, 'POST');
+    ok(r.status === 405 && r.cc === 'no-store', 'POST with the token: 405', r);
+    for (const p of ['/dash/stats/', '/admin', '/', '/api/pool', '/dash/statsx']) eq((await ask(p, auth)).status, 404, p + ' with the token: 404');
+    const m = await fetch(s.base + '/dash/stats', { headers: auth });
+    ok(m.status === 404 && (await s.get('/api/pool'))[0] === 200, 'the site\'s listener: /dash/stats 404 as any unknown path, /api/pool as before');
+    ro.close();
+    s.proc.kill('SIGTERM');
+    eq(await s.exited, 0, 'a stop with the dash listener open: exit 0');
     fs.rmSync(dir, { recursive: true, force: true });
   }
 

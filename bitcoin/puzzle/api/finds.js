@@ -1252,6 +1252,39 @@ function createFinds(o) {
     };
   }
 
+  // ---------- the dash stats (dash.js): every find, the vault's rows and Slipstream, without a key, salt,
+  // commitment, payout, lease or transaction ----------
+  // status: the find's own, 'mined' while pending with its claim in a block (or shown), 'already_found' for the same
+  // key later; published_at: its spend's block time (the key published). The vault's kinds: a find's row (find,
+  // published), the keys taken as no find (refused, failed, pruned), else held (any other source) or its status
+  // (spent); awaiting_owner: the rows held. Slipstream: the last send it took, and the last one it did not when that
+  // is the newer (unreachable or refused, and the HTTP status: never its words)
+  function dashStats() {
+    const list = db.prepare('SELECT puzzle, source, status, created, mined, shown, spend_time, watch FROM finds ORDER BY created').all().map((f) => {
+      const w = J(f.watch, null) || {}, pending = f.status === 'pending';
+      return { puzzle: f.puzzle, source: f.source || 'pool', status: pending && (f.mined || f.shown) ? 'mined' : f.status, found_at: f.created,
+        mined_at: f.mined || f.shown || null, published_at: pending ? null : f.spend_time || null, held_by_unconfirmed: pending && !!w.unconfHeld && !w.unconfPast };
+    }).concat(db.prepare('SELECT puzzle, created FROM also_found ORDER BY created').all().map((a) => ({ puzzle: a.puzzle, source: 'pool',
+      status: 'already_found', found_at: a.created, mined_at: null, published_at: null, held_by_unconfirmed: false })));
+    const vault = { rows: 0, awaiting_owner: 0, kinds: { find: 0, refused: 0, failed: 0, pruned: 0, held: 0 } };
+    for (const r of db.prepare('SELECT source, status, COUNT(*) AS n FROM vault GROUP BY source, status').all()) {
+      const kind = r.status === 'find' || r.status === 'published' ? 'find' : ['refused', 'failed', 'pruned'].includes(r.source) ? r.source : r.status === 'held' ? 'held' : String(r.status);
+      vault.rows += r.n; vault.kinds[kind] = (vault.kinds[kind] || 0) + r.n;
+      if (r.status === 'held') vault.awaiting_owner += r.n;
+    }
+    let good = null, bad = null;
+    for (const f of db.prepare('SELECT relays FROM finds WHERE relays IS NOT NULL').all()) {
+      const rs = J(f.relays, null) || {};
+      for (const x of [rs.slipstream, rs.rest]) {
+        if (!x || !Number.isFinite(x.t)) continue;
+        if (x.ok) { if (!good || x.t > good.t) good = x; } else if (!bad || x.t > bad.t) bad = x;
+      }
+    }
+    const t = now(), last = bad && (!good || bad.t > good.t) ? bad : null;
+    return { finds: list, vault, slipstream: { last_ok_s: good ? Math.max(0, t - good.t) : null,
+      last_error: last ? `${unreachable(last) ? 'unreachable' : 'refused'} (${last.status || 'no answer'})` : null } };
+  }
+
   // ---------- HTTP ----------
   // Finds come sealed (seal.js), so no key is readable at Cloudflare or in a log. Plain bodies are refused; answers
   // are sealed, refusals plain. Anyone may repost a sealed body (/send, support); old transport keys still open it
@@ -1315,7 +1348,7 @@ function createFinds(o) {
   if (V.checkRemade) notify(`⚠️ The vault's check file was damaged (the key opens the key files): made again. Details on the server`);
   if (V.checkMade) notify(`🔐 The vault's check file was made under the key with fingerprint ${V.keyId}: compare it with the copy kept off the server (and set POOL_VAULT_KEY_ID=${V.keyId})`);
 
-  return { handle, found, solo, giveAddress, check, list, tick, drain, reconcile, announced, passed, luckyHours: LUCKY_S / 3600, _vault: V };
+  return { handle, found, solo, giveAddress, check, list, dashStats, tick, drain, reconcile, announced, passed, luckyHours: LUCKY_S / 3600, _vault: V };
 }
 
 // migration: add a column if missing, then run the backfill SQL. True when it was added

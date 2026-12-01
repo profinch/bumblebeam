@@ -25,7 +25,7 @@ for (const l of L) {
   x.n++; x.c.add(l.client); x.a.add(l.addr); if (x[l.status] !== undefined) x[l.status]++; if (l.silent) x.silent++; if (l.ext) x.ext++;
   byDay.set(d, x);
 }
-const R = q('SELECT t, kind, client, addr, open_client, open_addr FROM limit_log WHERE t > ?', since);
+const R = report.limitLog(db, since);
 const refusedOn = (d, k) => R.filter((r) => r.kind === k && new Date(r.t * 1000).toISOString().slice(0, 10) === d).length;
 table(['day', 'leases', 'IPs', 'addresses', 'done', 'failed', 'released', 'expired', 'of them silent', 'stretched', 'refused: open', 'refused: rate', 'refused: live'],
   [...byDay.keys()].sort().map((d) => { const x = byDay.get(d); return [d, x.n, x.c.size, x.a.size, x.done, x.failed, x.released, x.expired, x.silent, x.ext, refusedOn(d, 'open'), refusedOn(d, 'rate'), refusedOn(d, 'live') + refusedOn(d, 'live_all')]; }));

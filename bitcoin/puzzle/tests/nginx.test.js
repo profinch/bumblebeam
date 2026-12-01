@@ -201,4 +201,41 @@ console.log('deploy: the pool\'s per-network limits can be set in the server\'s 
     ok(new RegExp('\\n {6}' + v + ': \\$\\{PUZZLE_' + v + ':-\\}\\n').test(compose) && new RegExp('\\nPUZZLE_' + v + '=\\n').test(env), v + ': passed to puzzle-api from PUZZLE_' + v + ' (empty: the API\'s default), listed in .env.example');
   }
 }
+
+console.log('the dash stats (puzzle-api DASH_PORT) are never reached through puzzle-web');
+{
+  // each location: its modifier, its path or regex (quotes off), its text up to the next one (blocks() stops at a
+  // regex's own braces)
+  const heads = [...WEB.matchAll(/\n {4}location (?:(=|\^~|~\*|~) +)?("[^"]*"|[^\s{]+)\s*\{/g)];
+  const locs = heads.map((m, i) => ({ mod: m[1] || '', path: m[2].replace(/^"|"$/g, ''), body: WEB.slice(m.index + m[0].length, i + 1 < heads.length ? heads[i + 1].index : WEB.length) }));
+  // nginx's choice: an exact match, else the longest prefix if it is ^~, else the first regex that matches, else the
+  // longest prefix
+  const pick = (u) => {
+    const exact = locs.find((l) => l.mod === '=' && l.path === u);
+    if (exact) return exact;
+    const pre = locs.filter((l) => (l.mod === '' || l.mod === '^~') && u.startsWith(l.path)).sort((a, b) => b.path.length - a.path.length)[0];
+    if (pre && pre.mod === '^~') return pre;
+    return locs.find((l) => l.mod[0] === '~' && new RegExp(l.path, l.mod === '~*' ? 'i' : '').test(u)) || pre;
+  };
+  for (const u of ['/dash/stats', '/dash/', '/dash', '/Dash/stats', '/admin/stats']) {
+    const l = pick(u);
+    ok(l && !/proxy_pass|puzzle-api\.inc/.test(l.body), u + ': location ' + (l && (l.mod + ' ' + l.path).trim()) + ' (a file or a redirect), no proxy to the API');
+  }
+  ok(/proxy_pass/.test(pick('/api/puzzles').body) && /proxy_pass/.test(pick('/puzzle/71').body), '(the choice above is nginx\'s: /api/puzzles and /puzzle/71 do reach the API)');
+  ok(!/8095|dash|admin/i.test(WEB), 'puzzle-web\'s config names no dash port or path (nor the old admin one)');
+  const hostAll = fs.readdirSync(path.join(ROOT, 'nginx', 'conf')).map((f) => fs.readFileSync(path.join(ROOT, 'nginx', 'conf', f), 'utf8')).join('\n');
+  ok(!/8095|\/(dash|admin)\/stats/i.test(hostAll), 'the public host\'s nginx configs name no dash port or stats path either (the dashboard reaches it on PUZZLE_DASH_BIND only)');
+  const puzzleHost = hostAll.split(/\nserver \{/).filter((b) => /server_name puzzle\.bumblebeam\.org;/.test(b));
+  ok(puzzleHost.length >= 2 && puzzleHost.every((b) => !/\/dash|\/admin/i.test(b)), '... and its puzzle.bumblebeam.org blocks no /dash or /admin path at all', puzzleHost.length);
+  const targets = [...WEB.matchAll(/set \$api ([^;]+);/g)].map((m) => m[1]);
+  ok(targets.length > 0 && targets.every((x) => x === 'puzzle-api:8080'), 'every proxy of puzzle-web goes to puzzle-api:8080 (the site\'s listener), never the dash one', targets);
+  const D = path.join(__dirname, '..', '..', '..', 'deploy', 'docker');
+  const compose = fs.readFileSync(path.join(D, 'compose-bumblebeam.yaml'), 'utf8'), env = fs.readFileSync(path.join(D, '.env.example'), 'utf8');
+  const api = compose.slice(compose.indexOf('\n  puzzle-api:'), compose.indexOf('\n  puzzle-web:'));
+  ok(/\n {6}DASH_PORT: 8095\n/.test(api) && /\n {6}DASH_TOKEN: \$\{PUZZLE_DASH_TOKEN:-\}\n/.test(api), 'compose: puzzle-api gets DASH_PORT 8095 and DASH_TOKEN from PUZZLE_DASH_TOKEN (empty: off)');
+  const ports = [...api.matchAll(/\n {6}- "([^"]+)"/g)].map((m) => m[1]);
+  ok(ports.length === 1 && ports[0] === '${PUZZLE_DASH_BIND:-127.0.0.1}:8098:8095', 'compose: only the dash port published, the container\'s 8095 as host port 8098 (8095 may be taken on the VM), on PUZZLE_DASH_BIND (127.0.0.1 unless set)', ports);
+  ok(/\nPUZZLE_DASH_TOKEN=\n/.test(env) && /\nPUZZLE_DASH_BIND=\n/.test(env), '.env.example lists PUZZLE_DASH_TOKEN and PUZZLE_DASH_BIND');
+  ok(/dash stats \(8095 in the container, published on host port 8098/.test(env) && !/dash stats \(port 8095\)/.test(env), '.env.example names the host port 8098 for the dash stats');
+}
 done();

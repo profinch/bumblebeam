@@ -822,6 +822,8 @@ function createPool(o) {
   // least a second (a sweep looks at the window since the one before: hearing()), at most an hour
   const SWEEP_S = envNum('POOL_SWEEP_MS', 60000, 1000, 3600000, true) / 1000;
   const quiet = []; // [from, to] (s), merged; dropped once older than any open lease could need
+  // the same windows kept for a day, for the dash stats only (memory, and what came back from meta at a start)
+  const quietDay = [], addQuiet = (w) => { quiet.push(w); quietDay.push(w); };
   let lastSweep = now();
   // Kept over a restart (meta 'hearing', written at each sweep): the quiet windows, the last sweep and the pages it
   // expected; beats are memory only, so otherwise the first sweep after a restart during an outage would give away
@@ -834,10 +836,10 @@ function createPool(o) {
     let h = null;
     try { const v = metaGet('hearing'); h = v !== undefined ? JSON.parse(v) : null; } catch (_) { h = null; }
     const t0 = lastSweep;
-    if (h && Array.isArray(h.quiet)) for (const w of h.quiet) if (Array.isArray(w) && Number.isFinite(w[0]) && Number.isFinite(w[1]) && w[0] < w[1] && w[1] <= t0) quiet.push([w[0], w[1]]);
+    if (h && Array.isArray(h.quiet)) for (const w of h.quiet) if (Array.isArray(w) && Number.isFinite(w[0]) && Number.isFinite(w[1]) && w[0] < w[1] && w[1] <= t0) addQuiet([w[0], w[1]]);
     if (h && Number.isFinite(h.t) && h.t <= t0 && h.alive >= OUTAGE_PAGES && h.nets >= OUTAGE_NETS) {
       const last = quiet[quiet.length - 1];
-      if (last && last[1] >= h.t) last[1] = t0; else quiet.push([h.t, t0]);
+      if (last && last[1] >= h.t) last[1] = t0; else addQuiet([h.t, t0]);
       expect = { alive: h.alive, nets: h.nets, until: t0 + HOLD_MAX };
     }
   }
@@ -875,12 +877,13 @@ function createPool(o) {
       const last = quiet[quiet.length - 1];
       if (last && last[1] === lastSweep) last[1] = t;
       else {
-        quiet.push([lastSweep, t]);
+        addQuiet([lastSweep, t]);
         if (outage) console.log(`pool: no ping from ${alive} searching pages since ${new Date(lastSweep * 1000).toISOString()}: their silence is not counted (an outage in front of the API?), at most ${HOLD_MAX / 60} min`);
         else console.log(`pool: no sweep for ${t - lastSweep} s (this process stood still, or the clock jumped on): the silence of ${alive} searching pages in that time is not counted, at most ${HOLD_MAX / 60} min`);
       }
     }
     while (quiet.length && quiet[0][1] < t - (LEASE_MAX + GRACE + HOLD_MAX)) quiet.shift();
+    while (quietDay.length && quietDay[0][1] < t - 86400) quietDay.shift();
     lastSweep = t;
     metaSet('hearing', JSON.stringify({ t, alive, nets: n, quiet }));
   }
@@ -1042,6 +1045,30 @@ function createPool(o) {
     return [200, { addr, chunks: p.chunks, keys: p.keys, refs, ref_keys: refKeys, rank, first: p.first, last: p.last, ref: p.ref ? short(p.ref) : null, referrals }];
   }
 
+  // ---------- the dash stats (dash.js): counts only, never a lease, address or network ----------
+  // pieces: issued (distinct pieces handed out by the Shuffles), done (credited now: totals), open; of the last day:
+  // given back (released then, or run out: its end then), failed reports, credited then and sent back since by a redo.
+  // keys_done exact (a string: past 2^53). history: per hour of the last 7 days, [start, keys/s, pieces credited],
+  // from history('7d') (half-hours, averaged). quiet: the windows of the last day the outage rule held leases over
+  function dashStats() {
+    const t = now(), day = t - 86400, n = (sql, ...v) => db.prepare(sql).get(...v).n;
+    let done = 0, keys = 0n;
+    for (const r of db.prepare('SELECT puzzle, chunks FROM totals').all()) { done += r.chunks; keys += BigInt(r.chunks) * chunkSize(r.puzzle); }
+    const pieces = {
+      issued: n('SELECT COUNT(*) AS n FROM issued'), done, open: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'open'"),
+      back_24h: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'released' AND done_at > ?", day) + n("SELECT COUNT(*) AS n FROM leases WHERE status = 'expired' AND expires > ?", day),
+      failed_24h: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'failed' AND done_at > ?", day),
+      redo_24h: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'redo' AND done_at > ?", day),
+    };
+    const hours = new Map();
+    for (const [mid, rate] of history('7d').points) { const h = Math.floor(mid / 3600) * 3600, x = hours.get(h) || [0, 0]; x[0] += rate; x[1]++; hours.set(h, x); }
+    const doneIn = new Map(db.prepare("SELECT done_at / 3600 * 3600 AS h, COUNT(*) AS n FROM leases WHERE status = 'done' AND done_at > ? GROUP BY 1").all(t - 7 * 86400).map((r) => [r.h, r.n]));
+    const hist = [...hours.entries()].map(([h, x]) => [h, Math.round(x[0] / x[1]), doneIn.get(h) || 0]);
+    let secs = 0;
+    for (const [a, b] of quietDay) secs += Math.max(0, Math.min(b, t) - Math.max(a, day));
+    return { pieces, keys_done: keys.toString(), history: hist, quiet: { windows_24h: quietDay.filter((w) => w[1] > day).length, seconds_24h: secs } };
+  }
+
   // ---------- housekeeping: once at start and once a day ----------
   // drop given-back pieces, limit log and never-credited searchers after KEEP_DAYS. Never drop done or found
   // pieces: credit, history and finds rest on them
@@ -1174,7 +1201,7 @@ function createPool(o) {
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
   function stop() { stopped = true; timers.forEach(clearInterval); }
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target,
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target, dashStats,
     // for the tests only: no request reaches these
     _test: { limited, counted, back, dropIdle, beats: () => beats.size } };
 }

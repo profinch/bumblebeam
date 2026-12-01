@@ -1312,6 +1312,65 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     Date.now = realNow;
   }
 
+  console.log('the dash stats (api/dash.js): the pool\'s numbers as its tables hold them, never a key, salt, commitment, address, lease or network');
+  {
+    Date.now = () => clock * 1000;
+    const d6 = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-pool-'));
+    const p6 = require('../api/pool.js').createPool({
+      dataDir: d6, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node'); },
+      target: () => 30, targets: () => [30], address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
+      gpuName: (raw) => (/RTX 3090/.test(raw) ? { name: 'NVIDIA RTX 3090', sure: true } : null),
+    });
+    const ck = (L) => JSON.parse(p6.db.prepare('SELECT checks FROM leases WHERE id = ?').get(L.lease).checks).map((x) => '0x' + (BigInt(L.from) + BigInt('0x' + x)).toString(16));
+    const leases = [], take = async (client, addr) => { clock += 3; const L = (await p6.lease({ addr: addr || FINDER, slots: 256, who: 'ab'.repeat(16) }, client))[1]; leases.push(L.lease); return L; };
+    // 3 credited (one with a hard fault: its pieces listed as suspect), 1 failed (the 3 sent back by a redo), then 2
+    // credited, 1 released, 1 open; refusals by hand in the limit log
+    for (let i = 0; i < 3; i++) { const L = await take('n1'); p6.report({ lease: L.lease, keys: ck(L), rate: 1e8, gpu: 'NVIDIA GeForce RTX 3090', stats: i === 2 ? { faults: 1 } : {} }, 'n1', 'Chrome/150'); }
+    const Lf = await take('n1');
+    eq(p6.report({ lease: Lf.lease, keys: [], rate: 1e8 }, 'n1', 'Chrome/150')[0], 422, '(a failed report: its browser\'s 3 pieces sent back)');
+    for (let i = 0; i < 2; i++) { const L = await take('n2', A(7)); p6.report({ lease: L.lease, keys: ck(L), rate: 1e8, gpu: 'NVIDIA GeForce RTX 3090' }, 'n2', 'Firefox/150'); }
+    p6.release({ lease: (await take('n2', A(7))).lease });
+    await take('n3', A(8));
+    const lg = p6.db.prepare('INSERT INTO limit_log (t, kind, client, addr, open_client, open_addr) VALUES (?, ?, ?, ?, 1, 1)');
+    for (const [kind, client] of [['open', 'n4'], ['open', 'n4'], ['open', 'n5'], ['rate', 'n4'], ['back', 'n5'], ['live', 'n6'], ['live_all', 'n6']]) lg.run(clock, kind, client, FINDER);
+    lg.run(clock - 2 * 86400, 'open', 'n7', FINDER); // two days old: not counted
+    // secrets where the stats read (on #31: a find of #30 would move the pool on): a pending find with its claim
+    // mined, a claimed one, the same key again, vault rows
+    const H = (c) => c.repeat(64), relays = JSON.stringify({ slipstream: { txid: H('c'), ok: true, status: 200, said: H('c'), t: clock - 40 }, rest: { ok: false, status: 503, said: 'down ' + H('d'), t: clock - 20 } });
+    const fi = p6.db.prepare('INSERT INTO finds (commitment, lease, puzzle, payout, created, status, key, salt, relays, txids, mined, spend_time, source, watch, claim_hex) VALUES (?, ?, 31, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    fi.run(H('1'), leases[0], FINDER, clock - 300, 'pending', null, null, relays, JSON.stringify([H('c')]), clock - 100, null, 'pool', JSON.stringify({ unconfHeld: clock - 50 }), 'ff'.repeat(100));
+    fi.run(H('2'), null, POOL, clock - 9000, 'claimed', '0x' + H('3'), H('4'), null, JSON.stringify([H('5')]), clock - 8000, clock - 7000, 'lucky', null, null);
+    p6.db.prepare('INSERT INTO also_found (commitment, lease, puzzle, payout, created, receipt) VALUES (?, ?, 31, ?, ?, ?)').run(H('6'), leases[1], A(7), clock - 200, H('7'));
+    const va = p6.db.prepare('INSERT INTO vault (address, puzzle, key, source, payout, lease, commitment, created, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    va.run(PZ.address(30), 30, '0x' + H('8'), 'pool', FINDER, leases[0], H('1'), clock - 300, 'find');
+    va.run(PZ.address(31), 31, '0x' + H('9'), 'refused', A(7), leases[5], null, clock - 100, 'held');
+    va.run(PZ.address(32), 32, '0x' + H('a'), 'play', null, null, H('b'), clock - 100, 'held');
+    va.run(PZ.address(33), 33, '0x' + H('e'), 'lucky', null, null, null, clock - 100, 'spent');
+    const health = { node: { last_ok_s: 5, unread: 0 }, telegram: { owner_set: true, sent_1h: { critical: 0, info: 1, radar: 0 }, dropped_1h: 0, last_error: null }, started_at: clock - 1000, version: 'abcd1234' };
+    clock += 61; // the searchers are counted once a minute
+    const dash = require('../api/dash.js').createDash({ token: 'x'.repeat(40), pool: p6, health: () => health });
+    const b = dash.build(), text = JSON.stringify(b);
+    const n = (sql) => p6.db.prepare(sql).get().n;
+    ok(b.v === 1 && b.at === clock && b.pool.puzzle === 30 && b.pool.searchers === 1, 'v 1, the server\'s time, the target, 1 searcher credited (the other\'s pieces all taken back by the redo)', [b.v, b.at, b.pool.puzzle, b.pool.searchers]);
+    ok(b.pool.pieces.done === n("SELECT COUNT(*) AS n FROM leases WHERE status = 'done'") && b.pool.pieces.done === 2 && b.pool.keys_done === String(2 * 65536), 'pieces.done: the credited leases (2: the first 3 sent back by the redo), keys_done "131072" exact, as a string', b.pool);
+    ok(b.pool.pieces.issued === 4 && b.pool.pieces.open === 1 && b.pool.pieces.failed_24h === 1 && b.pool.pieces.redo_24h === 3 && b.pool.pieces.back_24h === 1, 'pieces: issued 4 (the pieces sent back handed out again), open 1, failed 1, sent back by the redo 3, given back 1 (the last day)', b.pool.pieces);
+    ok(b.pool.history.length >= 168 && b.pool.history.reduce((a, x) => a + x[2], 0) === 2, 'history: 7 days by the hour, the 2 credited pieces in it', b.pool.history.slice(-1));
+    const f3090 = b.faults.filter((r) => r.gpu === 'NVIDIA RTX 3090');
+    ok(f3090.reduce((a, r) => a + r.pieces, 0) === 5 && f3090.reduce((a, r) => a + r.faults, 0) === 1 && f3090.every((r) => ['browser', 'checks', 'repairs', 'relapses', 'networks'].every((k) => k in r)), 'faults: faults.js\'s rows of the week (5 pieces credited on the 3090, 1 hard fault)', b.faults);
+    ok(b.suspects.pieces_24h === 3 && b.suspects.events_24h === 1 && b.suspects.by_gpu.length === 1 && b.suspects.by_gpu[0].gpu === 'NVIDIA RTX 3090' && b.suspects.by_gpu[0].pieces === 3, 'suspects of the day: 3 pieces, 1 report, by card', b.suspects);
+    ok(JSON.stringify(b.limits) === JSON.stringify({ refused: { open: 3, minute: 1, back: 1, keys: null, busy: 2 }, networks_at_cap: 2 }), 'limits of the day: open 3, a minute 1, given back 1, live pages 2; 2 networks at their open cap (the one of two days ago not counted)', b.limits);
+    ok(b.finds.length === 3 && b.finds[0].status === 'claimed' && b.finds[0].source === 'lucky' && b.finds[0].published_at === clock - 61 - 7000 && b.finds[1].status === 'mined' && b.finds[1].mined_at === clock - 61 - 100 && b.finds[1].held_by_unconfirmed === true && b.finds[2].status === 'already_found'
+      && b.finds.every((f) => JSON.stringify(Object.keys(f)) === JSON.stringify(['puzzle', 'source', 'status', 'found_at', 'mined_at', 'published_at', 'held_by_unconfirmed'])), 'finds: each with its status (claimed, mined and held by an unconfirmed coin, already found), times, nothing else', b.finds);
+    ok(JSON.stringify(b.vault) === JSON.stringify({ rows: 4, awaiting_owner: 2, kinds: { find: 1, refused: 1, failed: 0, pruned: 0, held: 1, spent: 1 } }), 'vault: 4 rows, 2 held for the owner, by kind', b.vault);
+    ok(b.health.slipstream.last_ok_s === 101 && b.health.slipstream.last_error === 'unreachable (503)' && b.health.node === health.node && b.health.version === 'abcd1234', 'health: Slipstream took the claim 101 s ago, the later send failed (503: no words of its answer); server.js\'s part as given', b.health);
+    const leaks = [/[0-9a-f]{64}/i, /\b(bc1|tb1)[02-9ac-hj-np-z]{8,87}\b/i, /\b[13mn2][1-9A-HJ-NP-Za-km-z]{25,34}\b/, /\b(?=[0-9]*[a-f])[0-9a-f]{16,}\b/i].filter((re) => re.test(text)).map(String)
+      .concat([POOL, FINDER, A(7), A(8), PZ.address(30), 'n1', 'n2', 'ab'.repeat(16)].concat(leases).filter((x) => text.includes(x)));
+    eq(leaks.join(' '), '', 'the body: no 64-hex (keys, salts, commitments, txids, receipts were all in the tables), no Bitcoin address (the payouts, the puzzles\'), no lease id, network or browser token');
+    p6.stop(); p6.db.close();
+    fs.rmSync(d6, { recursive: true, force: true });
+    Date.now = realNow;
+  }
+
   console.log('the limit on pieces given back costs little at any history: a farm\'s 400,000 pieces of a day');
   {
     // 8 x RTX 5090 behind one IP: ~290 pieces a minute, ~420k a day, counted on every lease asked for (refused ones

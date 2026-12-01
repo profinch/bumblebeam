@@ -511,8 +511,8 @@ same nonces. A connection that has not logged in after 30 s is closed, and a log
 
 ## Operator's API
 
-`/api/admin/*` backs the operator's dashboard at `/admin` (a page of `pool-web`). Without
-`[admin] token` in pool.toml (24+ characters) every route is a 404. It takes
+`/api/admin/*` backs the operator's dashboard (not in this repository), which calls it over a private
+network on the API's own port; the public host answers 404 to `/api/admin/`. Without `[admin] token` in pool.toml (24+ characters) every route is a 404. It takes
 `Authorization: Bearer <token>` (a wrong one is 401 and logged with the client's address), answers
 with `Cache-Control: no-store` and has no CORS headers. Every action is logged. An action answers
 200 `{ "ok": true, "message": "…" }` or 409 `{ "ok": false, "error": "…" }` with why it was refused.

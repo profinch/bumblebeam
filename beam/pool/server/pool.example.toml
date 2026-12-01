@@ -73,8 +73,8 @@ nicehash_min = 2048.0                     # NiceHash's proxy refuses a BeamV3 po
 bind = "0.0.0.0:8080"
 
 [admin]
-token = ""                                # 24+ random chars (openssl rand -hex 24): the operator's dashboard at /admin and the
-                                          # control interface below; empty turns the dashboard off, but `run stratum` and
+token = ""                                # 24+ random chars (openssl rand -hex 24): /api/admin/* (the operator's API) and the
+                                          # control interface below; empty turns /api/admin/* off, but `run stratum` and
                                           # `run app` refuse to start without it (only `run all` runs without a token)
 
 [control]

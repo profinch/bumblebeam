@@ -132,6 +132,17 @@ services:
       POOL_MAX_BACK_NET: ${PUZZLE_POOL_MAX_BACK_NET:-}
       POOL_SHUFFLE_WAIT_MS: ${PUZZLE_POOL_SHUFFLE_WAIT_MS:-}
       POOL_KEEP_DAYS: ${PUZZLE_POOL_KEEP_DAYS:-}
+      # the dash stats (GET /dash/stats; POST /dash/knocks/approve: the owner's decision on a knock note; bearer token)
+      # on a listener of their own; an empty token = off
+      DASH_PORT: 8095
+      DASH_TOKEN: ${PUZZLE_DASH_TOKEN:-}
+    # Only the dash listener is published, as host port 8098 (8095 may be taken by another service of the VM), on
+    # PUZZLE_DASH_BIND (127.0.0.1 unless set: compose cannot publish only when wanted, so never public by default).
+    # The `puzzle` network is internal (no port can be published through it); docker publishes through puzzle-out, the
+    # service's network with a way out, so the port reaches the container there. 8080 stays unpublished: the site goes
+    # through puzzle-web
+    ports:
+      - "${PUZZLE_DASH_BIND:-127.0.0.1}:8098:8095"
     volumes:
       - /data/bumblebeam/puzzle:/data       # state.json; owned by uid 1000 (node)
     # on SIGTERM it lets a find under way finish (up to 30 s: the node's answer), then writes its state down

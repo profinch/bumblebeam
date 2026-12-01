@@ -28,6 +28,7 @@ Contents: [1 Actors and data](#1-actors-and-data) · [2 State machines](#2-state
 | Finds | `api/finds.js` (`createFinds`) | `/found`, `/solo`, `/found/address`, `/found/check`, `/finds`; the claim watch |
 | Vault | `api/vault.js` | One AES-256-GCM file per puzzle address with the key, salt and signed txs |
 | SSR | `api/pages.js` | `/api/page/<name>`: the page's HTML with its numbers filled in |
+| Dash stats | `api/dash.js` | `GET /dash/stats` and `POST /dash/knocks/approve` on its own listener (`DASH_PORT`), bearer token: counts for the owner's dashboard on the private network, and its decisions on knock notes (§5.4) |
 | Bitcoin node (REST, esplora-style: `NODE_API`, mempool.bumblebeam.org; mempool.space as a stand-in) | `server.js node()` | Addresses, txs, utxos, tip, fees, raw txs, block hashes, coinbases; `EXPLORER_URL` (mempool.bumblebeam.org) for the site's links |
 | MARA Slipstream | `finds.js relayPost/send1/slipMin` | The only relay a claim goes to (`/api/transactions`, `/api/rates`) |
 | Telegram | `server.js tgSend` | Radar posts (public chat) and owner notices (owner chat) |
@@ -62,7 +63,8 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 | Store | What |
 |---|---|
 | `state.json` | radar: `addr[160]` (`address`, `txs`, `checked`), `events`, `notes`, `bench`, `baseline`, `puzzleTime`; written atomically (`server.js:136-148`), a bad one kept as `state.json.bad-<t>` |
-| `telegram.json` | the hourly post book and `once` times (`server.js:300-326`) |
+| `telegram.json` | the hourly post book and `once` times (`server.js:372-400`) |
+| `knock-approvals.json` | the owner's decisions on knock notes from the dashboard, `{approved, hidden}` (`server.js:230-256`; written by `decideKnock` 330-346 with `writeAtomic`) |
 | `pool-secret`, `receipt-key`, `transport-key`, (`vault-key` only in testing) | made on first start when not in env (`pool.js:81-124`) |
 | `vault/<address>.key` (+ `.prev`, `.check`) | sealed key files (`vault.js`) |
 | `pool.db` (SQLite, WAL, `synchronous=NORMAL`) | the tables below |
@@ -95,13 +97,13 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 | `open` | `failed` | report missing a check key; chunk → `retry` | `report` 664-680 | pool.test "a failed report…", poolfault "a piece searched again after gpu-wrong is credited only with the check keys that run found itself" |
 | `done` | `redo` | another report of the same `who` failed; the last 64 (or all of 30 days at a 2nd failure within 7) go back, credit −1, `recount` | `report` 668-677 | pool.test "the 64 marked redo", "a second failure within a week…" |
 | `open` | `released` | `POST /release` (`over=1` if the puzzle is over) | `release` 751-759 | pool.test "released without a piece: the invite does not count" |
-| `open` | `expired` | sweep: past `expires + GRACE` (quiet time let off, ≤ HOLD_MAX less `held`), or a non-idle beat silent > SILENT (`silent=1`) | `sweep` 889-907, `lapsed` 856 | pool.test "past the grace: swept", "pinged, then silent for 6 minutes: back to the pool", "the API stood still 7 minutes, then its overdue sweep: all 12 pinging leases still open" |
+| `open` | `expired` | sweep: past `expires + GRACE` (quiet time let off, ≤ HOLD_MAX less `held`), or a non-idle beat silent > SILENT (`silent=1`) | `sweep` 892-907, `lapsed` 858 | pool.test "past the grace: swept", "pinged, then silent for 6 minutes: back to the pool", "the API stood still 7 minutes, then its overdue sweep: all 12 pinging leases still open" |
 | `open`/`expired`/`redo`/`done` | `found` | a genuine find recorded for the lease | `closePiece` 773-785 via `finds.record` | finds.test "the piece is closed"; expired: "B holds the piece A held" (573, 602); redo: "a find from a lease in \"redo\": taken" |
 | `open` | `open` (`over=1`) | ping/report while the puzzle is over → 410, beat dropped | `overLease` 650 | pool.test "a find of #24 with its claim in a block: a ping 410" |
 | `open` | `open` (expires moved) | non-idle ping when `expires < now+600`, up to `issued + 4×LEASE_MIN + held`; first, the quiet time an outage held it for past that cap is written in (`held` += it, the end set to the new cap), as the ping moves its last ping to now and would wipe it out | `ping` 711-749 | pool.test "pings extend a lease to at most four times its length", "page 1 pings first: 200, its end and cap moved on by the time the outage held it past the cap", "... its report 30 s later: credited" |
 
 Not a status: `pinged` (1 on any first ping, 2 on the first with a speed), `over`, `silent`, `ext`, `held` (s an outage
-held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1061); `done` and `found` are never dropped. T: pool.test
+held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1088); `done` and `found` are never dropped. T: pool.test
 "none of them older than 30 days: none dropped … dropped".
 
 ### 2.2 Piece (chunk)
@@ -135,16 +137,16 @@ back: handed out again from the retry list".
 | open | read, `status: 'open'`: no qualifying spend and balance > 0 | `analyse` 162-193 |
 | solved | first spend that took ≥ half the balance (net of change), or balance ≤ 0 | `analyse` 167-183 |
 | exposed (flag) | an earlier spend, unless within a day before the solve | 168-174 |
-| claiming (flag) | a spend of the address in the mempool | `refreshAddress` 465-470 |
+| claiming (flag) | a spend of the address in the mempool | `refreshAddress` 517-522 |
 | target | first open, not exposed, before the first unread address (`targets`) | `snapshot` 199-207 |
 | passed (pool) | a find of it shown (claim in a block), claimed or taken: `finds.passed()` | `pool.js target()` 515, `finds.js:1231` |
 | over (pool) | radar `solved` or passed → ping/report 410 | `pool.js over` 645 |
 
-The pool and `/solo` read `prev` (the last finished round's view, made only once the target is known: `known` 383,
-`compare` 386). A restart takes `prev` from `state.json` if it knows the target (379). T: server.test "#71's address
+The pool and `/solo` read `prev` (the last finished round's view, made only once the target is known: `known` 439,
+`compare` 442). A restart takes `prev` from `state.json` if it knows the target (435). T: server.test "#71's address
 not read: unread, and no target", "tx_count 0: unread", "a lease: 503 … never a piece of #72", "read at a
 later round: the target is #71", "a lease at once: a piece of #71 (it was 503…)", "/solo for #75 meanwhile … 422";
-pages.js "a puzzle whose address is not read yet (unread)…". Solved puzzles are re-read every 30 min (`poll` 508).
+pages.js "a puzzle whose address is not read yet (unread)…". Solved puzzles are re-read every 30 min (`poll` 560).
 
 ### 2.4 Find on the server (`finds.status`, `mined`, `shown`)
 
@@ -406,14 +408,14 @@ T: poolfault "a piece searched again after gpu-wrong…", "gpu-wrong after a Sto
 card now…"; checks.test.js "a fault the self-test's one-step replay cannot show is a relapse to the page"; poolfault
 "the card lost mid-piece on the pool page: a fault counted, started again in 5 s, the piece continued from its place".
 
-### 3.10 Give back, expiry, silence and the outage rule (`pool.js:799-907`)
+### 3.10 Give back, expiry, silence and the outage rule (`pool.js:799-910`)
 
 - Sweep every 60 s (`SWEEP_S`; `POOL_SWEEP_MS` for tests, 1 s to 1 h): leases past `expires + GRACE (600 s)` and
   non-idle beats silent > `SILENT (300 s)` → `expired`, chunk to `retry`; `over=1` if the puzzle is over.
 - Outage: each sweep looks at the window since the last; if ≥ `OUTAGE_PAGES` (10) non-idle beats from ≥ `OUTAGE_NETS`
   (3) networks were expected and ≤ 2 % pinged, the window is quiet. So is a window longer than two sweep periods with
   as many pages expected, whatever pinged in it: the API itself did not run (a process, container or VM paused, a host
-  asleep, the event loop held up) or the clock jumped on, and nobody could reach it (`hearing` 860, "no sweep for N s"
+  asleep, the event loop held up) or the clock jumped on, and nobody could reach it (`hearing` 862, "no sweep for N s"
   in the log). Silence and time past expiry leave out the quiet time since a lease's last ping, up to `HOLD_MAX` =
   1800 s less what the lease's pings already wrote into it (`held`). Kept in `meta.hearing`; at start the API's own
   downtime is quiet too when it expected enough pages, and it keeps expecting them (`expect`) until heard or `HOLD_MAX`.
@@ -424,7 +426,7 @@ card now…"; checks.test.js "a fault the self-test's one-step replay cannot sho
   held`), the page's deadline for its report (3.6).
 - The quiet time a non-idle ping took into account (into `held`, or covered by its extension) is not counted again:
   the ping writes its time into `held_to`, and a lease's quiet time counts from the later of its last ping (else its
-  issue) and `held_to` (`heardFrom` 854). Without it the last ping was lost to an `idle` ping (a hidden tab: its beat has
+  issue) and `held_to` (`heardFrom` 856). Without it the last ping was lost to an `idle` ping (a hidden tab: its beat has
   no `seen`) or a restart (beats are memory only), and the next ping counted the same outage from the lease's issue
   again, into `held` a second time (bounded by HOLD_MAX all the same).
 - A lease held so counts as open for its network (`openCount` uses `expires > now − GRACE − HOLD_MAX`).
@@ -432,7 +434,7 @@ card now…"; checks.test.js "a fault the self-test's one-step replay cannot sho
   for a solved puzzle drops its beat at once (`overLease`), so a solved puzzle's pages going quiet is no outage; one
   answered 410 "the lease expired" stays expected until the next sweep gives its piece back (at most a minute); a
   report taken (credited, or failed: 422), a release or a find drop it too; an `idle` ping makes it not expected (its beat dropped every
-  5 minutes once the lease is not open: `dropIdle` 1115).
+  5 minutes once the lease is not open: `dropIdle` 1142).
 T: pool.test 818-963 ("40 searchers…", "no ping from anyone for 35 minutes: still open", "36 minutes: back to the pool
 all the same", "the only searcher (2 pages) closes the laptop…", "a farm (8 pages) and an office (4)…", "solved: its
 40 pages are answered 410…", "the API restarted (down 0 s), the outage goes on…", "51 minutes: back to the pool", "12
@@ -582,19 +584,26 @@ to the finder…", "signed again 30 → 2000 sat/vB: the finder's output stays 6
 
 ## 5. Radar and server life
 
-### 5.1 Radar reads (`server.js poll` 505, every `POLL_SECONDS`)
+### 5.1 Radar reads (`server.js poll` 561, every `POLL_SECONDS`)
 
-First start (`init` 492): reads the 2015 puzzle tx and refuses it unless its 160 outputs equal `puzzles.js`. Each round
-reads every unsolved address and solved ones every 30 min (4 at a time); `refreshAddress` 439: a lower tx count, or the
+First start (`init` 548): reads the 2015 puzzle tx and refuses it unless its 160 outputs equal `puzzles.js`. Each round
+reads every unsolved address and solved ones every 30 min (4 at a time); `refreshAddress` 495: a lower tx count, or the
 same count with a new confirmed txid on the newest page while the newest held tx is within 100 blocks → full re-read;
 a re-read missing a tx deeper than 100 blocks (or any while the tip is unknown) is an error, the address kept; a first
 read with no tx is an error (stays unread). Then the tip, the price (every 10 min), `compare` (events: solved,
-claiming, exposed, top-up ≥ 0.01 BTC, target move; none for an address read late), knock notes (40 node reads a round,
-shown only if approved in `knock-notes.json`). The first error-free round sets `baseline`; radar posts only after it.
-Health: 200 while the last good round (tip read, ≤ ¼ addresses failing) is < 5 rounds old. T: server.test 83-108,
-194-282; owner alerts 128-141 ("the node down for longer than NODE_ALERT_MINUTES: the owner told"); knock notes
+claiming, exposed, top-up ≥ 0.01 BTC, target move; none for an address read late), knock notes (`refreshNotes`
+269-285: 40 node reads a round, kept in `state.notes`; a text over 80 characters or with a control, U+FFFD, bidi or
+invisible character (U+200B–U+200F, U+202A–U+202E, U+2066–U+2069, U+FEFF, U+061C) is stored as no note; shown on the site, `/api/knocks` (`knocks` 293-306), a puzzle's
+history (`history` 286-291) and the home page, only if approved (`noteShown` 225-256): in `knock-notes.json` or by
+the owner from the dashboard, and not hidden by the owner (`DATA_DIR/knock-approvals.json`). A note not approved is
+logged and listed for the owner in the dash stats' `knocks` (`dashKnocks` 307-329, §5.4), never on the site; the
+owner's decision (`POST /dash/knocks/approve`, `decideKnock` 330-346) shows it or hides it on the site at once). The first error-free round sets `baseline`; radar posts only after it.
+Health: 200 while the last good round (tip read, ≤ ¼ addresses failing) is < 5 rounds old. T: server.test 85-110,
+196-284; owner alerts 130-143 ("the node down for longer than NODE_ALERT_MINUTES: the owner told"); knock notes
 and the radar post cap: server.test "the knock on #71, its txid approved: its OP_RETURN text shown", "the knock on #72,
-not approved: listed, its text not shown", "... one sent (the 30th this hour), the other two not"; `/api/price`:
+not approved: listed, its text not shown", "dash stats knocks: the two notes not approved waiting…", "/api/knocks:
+still no text of a note not approved", "the home page (filled in by the API): the approved note only", "approve #72
+from the dash…", "hide #71 (approved in knock-notes.json)…", "restarted: #72 approved from the dash still shown", "... one sent (the 30th this hour), the other two not"; `/api/price`:
 server.test "/api/price: the node's USD price and when it was read".
 
 ### 5.2 Start, stop, crash, reconcile
@@ -611,10 +620,10 @@ server.test "/api/price: the node's USD price and when it was read".
   file without row → row (`find` in it → resumed; else `unknown`, told);
   a held row whose file has an unwritten find → `createFind` (closes its open lease); not resumable (another find
   stands, salt missing, file does not check) → told once (`told`).
-- Stop (SIGTERM/SIGINT) or uncaught exception (`shutdown` 772): no new connections; `finds.drain` (30 s, 10 s on a
+- Stop (SIGTERM/SIGINT) or uncaught exception (`shutdown` 783): no new connections; `finds.drain` (30 s, 10 s on a
   crash; new finds 503 "restarting"); idle connections closed; `state.json` written; pool timers stopped; DB closed;
   pending Telegram posts ≤ 2.5 s; hard exit after drain + 5 s. Compose gives 40 s.
-T: server.test 116-119, 348-496 ("a POOL_VAULT_KEY that does not open the vault's check file: exit 1", "crashed again: …
+T: server.test 118-121, 350-494, 570-572 ("a POOL_VAULT_KEY that does not open the vault's check file: exit 1", "crashed again: …
 not told again within 10 min", "outside testing, no Telegram for the owner: a loud warning naming both settings");
 finds.test 1318-1353, 1358-1455, 1467-1499, 1562-1565, 1726-1728, 2172-2188; pool.test "another secret on the same
 database: the pool will not start".
@@ -634,6 +643,51 @@ told of the crash once, though the info notices are used up this hour"; the rada
 given 0.02 BTC: three radar posts", "... one sent (the 30th this hour), the other two not (said in the log)", "... not
 counted as owner notices dropped".
 
+### 5.4 Dash stats (`dash.js`, `server.js:225-256, 307-346, 836-842, 910-929`)
+
+Off unless `DASH_PORT` and `DASH_TOKEN` are both set (one alone: off, said in the log); a token under 32 characters
+or with a space refuses the start naming `DASH_TOKEN`, in tests too. A second `http` server on `DASH_PORT` serves
+`GET /dash/stats` and `POST /dash/knocks/approve` only: the bearer token first (both sides hashed, `timingSafeEqual`),
+else 401 on any path; then the path (404), then the method (405: GET only for the stats, POST only for the approval). The body is built at most once in 15 s from what the process holds: `stats()`,
+`pool.js dashStats` (1053: totals, `issued`, the leases' statuses by index, `history('7d')` by the hour, the quiet
+windows of the day), `finds.js dashStats` (1262: finds and `also_found` by status and time, vault rows by kind,
+Slipstream's last sends), `report.js` (the `faults.js` rows of 7 days, suspects and `limit_log` of the day) and
+`dashHealth` (node, Telegram, start, code). Counts and statuses only, but for `knocks` (v1's extra field,
+`dashKnocks` `server.js:307-329`, `dash.js:62`): the knock notes not shown on the site, read from `state.notes` (no
+node read), so the owner can read them and approve or not: `waiting` (`txid`, `puzzle`, `time`, `sats`, `text`, and
+`hidden: true` on one the owner hid: newest first, at most 200, the text a plain string as stored, at most 80
+characters with no control or bidi character (`opReturnText`; cut at 300 in the stats for an older stored one),
+escaped by the dashboard; no payer address), `approved` and `total_with_text` (counts), `approved_recent` (the last
+50 shown, the same fields, to hide one again).
+`POST /dash/knocks/approve` (`dash.js:72-95`, `decideKnock` `server.js:330-346`): `application/json`, at most 1 KiB,
+exactly `{"txid": "<64 lower-case hex>", "approve": true|false}`, else 400; a txid that is no knock with a note: 404.
+Shown = (`knock-notes.json` ∪ approved here) − hidden here (a hide holds for a `knock-notes.json` one too). Kept in
+`DATA_DIR/knock-approvals.json` `{approved, hidden}` (written whole: temp file, fsync, rename; 0600). `decideKnock`
+builds the new sets, writes them, and only once that succeeded puts them in force; a write that fails throws, 500,
+memory and the site unchanged. One that cannot be read or parse (kept aside as `.bad-<t>`) sets `DECIDED.broken`:
+`noteShown` false for every note (fail closed: a hidden note must not come back), the owner told once at the start
+(Telegram, critical), `"decisions_broken": true` in the stats' `knocks`, every decision 409 until the owner fixes or
+removes the file and restarts. Logged with the txid, never the text; the pages' cache
+(`pages.js forget`) and the stats' cache dropped, so the site and the stats show it at once (`/api/knocks` is
+cached 30 s by browsers). Answers the `knocks` block as it is now. The site's listener is unchanged (404 there);
+puzzle-web and the host proxy nothing to it; compose publishes it (8095 in the container) as host port 8098 (8095
+may be taken by another service of the VM) only on `PUZZLE_DASH_BIND` (through `puzzle-out`: the `puzzle` network is
+internal). A failure to listen on `DASH_PORT` (`EADDRINUSE`, …) is an `error` event of that listener: logged naming
+`DASH_PORT`, the dash stats off, the site going on (not an uncaught exception, which would stop the process). A stop
+closes it with the site's listener.
+T: server.test "the dash stats (DASH_PORT, DASH_TOKEN)…" (off, a short token, 401/404/405, the keys, pieces.done
+equals the credited leases, no secret in the body, `DASH_PORT` already taken: the site still up, the log naming the
+port), "dash stats knocks: the two notes not approved waiting…" (the approved one counted only; a hostile note, markup,
+quotes, newlines, 400+ characters, a JSON string cut at 300; `/api/knocks` and the home page without them); "approve #72
+from the dash…" (shown at once, logged without the text), "hide #71 (approved in knock-notes.json)…", "the hostile note
+approved…" (escaped on the home page), "knock-approvals.json: {approved, hidden}, 0600", "POST /dash/knocks/approve, …:
+400", "... a knock without a note (#77): 404", "... #78, its note with a bidi or invisible character…: 404", "hide #72
+with knock-approvals.json not writable: 500" (the site, the stats and the file unchanged; the restart shows #72 still),
+"... no token: 401", "the site's listener: no such route", "restarted: #72 approved from the dash still shown",
+"knock-approvals.json broken: …" (no note shown at all, kept aside, the owner told once, `decisions_broken`, 409); pool.test "the dash stats (api/dash.js)…" (each number against
+the tables; keys, salts, commitments, addresses, lease ids planted in them never in the body); nginx.test "the dash
+stats … are never reached through puzzle-web".
+
 ---
 
 ## 6. Limits
@@ -647,14 +701,14 @@ counted as owner notices dropped".
 | nginx `puzzle_lease` | /lease, /release (burst 60) | 20 r/s | nginx.test |
 | nginx `puzzle_report` | /report (burst 60) | 20 r/s | nginx.test |
 | body caps (nginx / API) | lease, release, ping 8k/8 KB; report 32k/32 KB; found 2m/96 KB; solo 128k/96 KB; found/address 16k/16 KB; found/check 48k/48 KB; bench 4k/4 KB | | nginx.test "/api/pool/report: 32k, as the API"; finds.test "a body over 96 KB … refused"; pool.test "a ping over 8 KB: refused" |
-| Methods | `/api/` GET/HEAD only, POSTs by exact path (403 otherwise); `/api/page/` 404 from outside; bad path 400 | | nginx.test, server.test 505 |
+| Methods | `/api/` GET/HEAD only, POSTs by exact path (403 otherwise); `/api/page/` 404 from outside; bad path 400 | | nginx.test, server.test 581 |
 | Leases a minute | `limited` 502 | `POOL_LEASES_PER_MINUTE` 300 + 2 × credited/min over 5 min; only given leases count | pool.test 771-787 |
 | Open per network | `tooOpen` 510 | `POOL_MAX_OPEN` 256 + 3 × browsers credited in 2 h, ≤ `POOL_MAX_OPEN_CAP` (4×) | pool.test 38-45, 762 |
 | Given back per day | `tooBack` 268, `back` 271 | 21 per address, 210 per network, beyond pieces finished; not counted: over, unpinged (one per open pinged-with-speed piece) | pool.test 364-452 |
 | Counters | `touch` 228 | oldest of 20000 networks dropped one at a time | pool.test "asks from 20500 other networks … still refused" |
 | Keys checked | `allowKey` 236, `opens` 220 | `FOUND_KEYS_PER_MINUTE` 10 per network; queue 256, 192 for keys with no lease (a lease's beyond its 2 waiting count as such) | finds.test "ten keys checked in a minute…", "300 keys at once from 150 leases: 256 checked in turn …, the other 44 answered 503", "192 lease-less keys waiting: the next /solo key and the next key of no lease answered 503", "192 lease-less keys waiting, 10 wrong keys under one lease: 2 checked (422), the 3rd on answered 503", "192 lease-less keys waiting: a key of a lease given back and one of a failed lease answered 503" |
-| Live streams | `liveOpen` 1097 | 16 per network, 5000 in all; >256 KB unread → closed | pool.test "the 17th is turned away", "a page that stopped reading (300 KB waiting)…", "the 5001st, from a network with none: turned away" |
-| /api/address | `addrLookupOk` 533 | 20/min per network, 5/s in all, cached 5 min | server.test "21 lookups … the 21st refused (429)" |
+| Live streams | `liveOpen` 1124 | 16 per network, 5000 in all; >256 KB unread → closed | pool.test "the 17th is turned away", "a page that stopped reading (300 KB waiting)…", "the 5001st, from a network with none: turned away" |
+| /api/address | `addrLookupOk` 569 | 20/min per network, 5/s in all, cached 5 min | server.test "21 lookups … the 21st refused (429)" |
 | /api/fees | 30 s cache | | server.test "five at once: the node asked once" |
 | Bench | challenge 6/min, a result a minute, 10 a day per network | | bench.test.js |
 | Telegram | 30/20/100 an hour | | server.test (owner) |
@@ -693,6 +747,8 @@ counted as owner notices dropped".
 | `GET /api/bench`, `POST /api/bench/challenge`, `/check`, `/api/bench` | – | 200; 400; 404; 409; 422; 429 | /bench |
 | `GET /api/page/{index\|pool\|bench\|proof\|puzzle/n}` | nginx only | 200 html / 404 / 503 | nginx falls back to the file |
 | any non-GET elsewhere | – | 405 | – |
+| `GET /dash/stats` (dash listener, `DASH_PORT`) | `Authorization: Bearer <DASH_TOKEN>` | 200 v1 counts (`no-store`, 15 s cache); 401 `{"error":"unauthorized"}` without the token, on any path; 404 another path; 405 another method | the owner's dashboard, not the site |
+| `POST /dash/knocks/approve` (dash listener) | the token; `{"txid", "approve"}` JSON ≤ 1 KiB | 200 the `knocks` block; 400 a bad body; 404 no knock note under that txid; 409 `knock-approvals.json` broken; 500 the file not written (nothing changed); 401 / 405 as above | the owner's dashboard: a knock note shown or hidden on the site (§5.4) |
 
 ---
 
@@ -707,11 +763,12 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 |---|---|---|---|
 | Poll | 60 s; solved every 30 min | `POLL_SECONDS` | server.js:17,20 |
 | Node timeout | 30 s (history pages 2×) | `NODE_TIMEOUT_SECONDS` | server.js:19 |
-| Reorg depth | 100 blocks | – | server.js:438 |
-| Health | good round < 5 polls old | – | server.js:847 |
-| Node / address alert | 15 / 60 min | `NODE_ALERT_MINUTES`, `ADDRESS_ALERT_MINUTES` | server.js:409 |
-| Drain | 30 s stop / 10 s crash (+5 s hard exit) | – | server.js:770 |
-| Telegram | 30 / 20 / 100 an hour; 3 tries × 10 s | `TG_*` | server.js:300 |
+| Reorg depth | 100 blocks | – | server.js:494 |
+| Health | good round < 5 polls old | – | server.js:931 |
+| Node / address alert | 15 / 60 min | `NODE_ALERT_MINUTES`, `ADDRESS_ALERT_MINUTES` | server.js:465 |
+| Drain | 30 s stop / 10 s crash (+5 s hard exit) | – | server.js:833 |
+| Telegram | 30 / 20 / 100 an hour; 3 tries × 10 s | `TG_*` | server.js:372 |
+| Dash stats | off; token ≥ 32 characters; body cached 15 s; history 7 days by the hour, the rest of the last day (faults 7 days) | `DASH_PORT`, `DASH_TOKEN` | dash.js:10-11, server.js:818 |
 | Chunk | 2^33 keys | `POOL_CHUNK_BITS` | pool.js:21 |
 | Targets | 256 | `POOL_TARGETS` | pool.js:31 |
 | Check keys | 1 + Poisson(191), mean 192 | `POOL_CHECKS_MEAN` | pool.js:30 |
@@ -725,10 +782,10 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 | Leases/min | 300 + 2 per credited/min (5 min) | `POOL_LEASES_PER_MINUTE` | pool.js:68 |
 | Given back | 21 / address, 210 / network a day | `POOL_MAX_BACK_ADDR`, `POOL_MAX_BACK_NET` | pool.js:70-71 |
 | Shuffle | 210 blocks; wait 8 s | `POOL_SHUFFLE_WAIT_MS` | pool.js:77, 532 |
-| Outage | 2 %, HOLD_MAX 1800 s (less `held`), ≥ 10 pages, ≥ 3 networks; a sweep > 2 periods late is quiet | – | pool.js:820, 860 |
-| Keep | 30 days | `POOL_KEEP_DAYS` | pool.js:1048 |
-| Sweep | 60 s | `POOL_SWEEP_MS` (tests, 1000-3600000) | pool.js:823, 1173 |
-| Live | 5000; 16 per network; 256 KB buffer; keep-alive 25 s; push ≤ 1/s | – | pool.js:1074-1117 |
+| Outage | 2 %, HOLD_MAX 1800 s (less `held`), ≥ 10 pages, ≥ 3 networks; a sweep > 2 periods late is quiet | – | pool.js:820, 862 |
+| Keep | 30 days | `POOL_KEEP_DAYS` | pool.js:1075 |
+| Sweep | 60 s | `POOL_SWEEP_MS` (tests, 1000-3600000) | pool.js:823, 1200 |
+| Live | 5000; 16 per network; 256 KB buffer; keep-alive 25 s; push ≤ 1/s | – | pool.js:1101-1144 |
 | Suspects | 24 h, 20000 | – | pool.js:320 |
 | Found check / resend | 60 s / 600 s | `FOUND_CHECK_SECONDS`, `FOUND_RESEND_SECONDS` | finds.js:17-18 |
 | Confirmations | 6 | `FOUND_CONFIRMATIONS` | finds.js:19 |

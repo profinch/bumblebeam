@@ -12,7 +12,6 @@ than in look. One look (colours from `../tokens.css`, styles in `../components.c
 | Time series, many lines: legend, an optional min–max band | thermo (temperatures, fans) | `BBCharts.line([{name, points, band}], {now: false, zero: false})` |
 | Shares: donut with legend rows | pool and explorer (blocks per pool) | `BBCharts.donut(items, {total, sub})` |
 | Bars over time (block times) | pool | not yet: next |
-| Price steps (order book prices, hashrate carried) | NiceHash dashboard | not yet |
 | Candles + volume + MA/EMA/RSI, pan and zoom on canvas | DEX terminal: BeeChart, TypeScript, private repo `beam/dex/web/src/chart` | stays BeeChart; it takes its colours from `BBCharts.theme()`. It moves here when the DEX goes public |
 
 `charts.js` is a classic script setting `window.BBCharts`; each function returns an SVG/HTML

@@ -63,7 +63,7 @@ No build tool of its own: each site takes `ui/` the way it already ships.
 | Site ships as | How it takes `ui/` | Sites |
 |---|---|---|
 | a Docker image built by CI from the repo root | `COPY ui/ /usr/share/nginx/html/ui/` in its Dockerfile; links carry `?v=dev`, which the Dockerfile's existing `sed` turns into the release version. Also `!ui` in the root `.dockerignore` (a whitelist) and `ui/**` in `.github/workflows/images.yml` paths, so a ui change rebuilds the images | pool, explorer, puzzle |
-| files copied to a box | its install script copies `ui/` next to the page | thermo, NiceHash dashboard |
+| files copied to a box | its install script copies `ui/` next to the page | thermo |
 | one gzipped page in firmware | its own `web/build.py` reads the `ui/` files into the page, as it already does with `{{LOGO}}` | 3BMiner |
 | an extension or desktop bundle | the `ui/` files copied into the bundle at packaging | wallet, desktop miner |
 | SwiftUI | the colours copied into its `Theme.swift` from `tokens.css` (a generator when it migrates) | Mac miner |
@@ -115,7 +115,6 @@ Each acts only through its own class, so pages that do not use it do not change.
 | explorer (`beam/explorer/web`) | yes: ui/ plus its own `explorer.css`; no longer copies the pool's stylesheet or tooltips |
 | puzzle (`bitcoin/puzzle/web`) | yes, from day one: `data-chain="bitcoin"`, tokens, base, components, `bb.js`, `tips.js`, `dd.js`, the pool's header (search, Start, My stats) and footer, log, checks, the `.checks` list (a find's steps, /proof's Verify); its own `puzzle.css` keeps only the puzzle's pieces (target card, calculator, radar, the 160 table, the learning race, invite and claim) |
 | thermo (`rig/thermo/web`) | yes: tokens, base, components, `bb.js` (ecosystem bar), `tips.js`; its install script copies them; the group charts stay thermo's own (threshold lines, series toggles, a tooltip with every series) in the `--chart-*` colours |
-| NiceHash dashboard (private repo) | yes: links `/ui/` from the pool site, then the pool's `/styles.css`, and `/ui/components/tips.js` |
 | 3BMiner (`bitcoin/3bminer/web`) | tokens: yes, `data-chain="bitcoin"`; its `web/build.py` inlines only the tokens the page uses (fails on a missing one). Components: not yet (`components.css` is too big for the firmware page as is) |
 | wallet (`beam/wallet/extension`) | yes (0.2): tokens, base, components, `bb.js`, `dd.js`, `tips.js`, copied into the extension by `beam/wallet/sync-ui.sh`; its own `wallet.css` (popup frame, asset rows, lists, the bridge's route and fee choices, the dialog) |
 | desktop miner | not yet |

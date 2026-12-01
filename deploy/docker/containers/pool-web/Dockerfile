@@ -7,5 +7,5 @@ COPY beam/pool/web/ /usr/share/nginx/html/
 # the shared look (tokens, components, tooltips): ui/ in the repo root, served at /ui/
 COPY ui/ /usr/share/nginx/html/ui/
 # version the asset URLs, so a release never mixes cached and new files
-RUN sed -i "s/?v=dev/?v=${VERSION}/g" /usr/share/nginx/html/index.html /usr/share/nginx/html/dash.html
+RUN sed -i "s/?v=dev/?v=${VERSION}/g" /usr/share/nginx/html/index.html
 COPY deploy/docker/containers/pool-web/default.conf /etc/nginx/conf.d/default.conf

@@ -222,15 +222,47 @@ function snapshot() {
 // ---------- knocks ----------
 // knocks: payments under 0.01 BTC into an open puzzle address with nothing going out; larger ones are radar top-ups
 const KNOCK_MAX = 0.01 * SAT;
-// OP_RETURN notes are shown only for txids approved in knock-notes.json (a reviewed commit is the approval)
+// OP_RETURN notes are shown only for txids approved: in knock-notes.json (a reviewed commit) or by the owner from the
+// dashboard (POST /dash/knocks/approve, kept in DATA_DIR/knock-approvals.json), less those the owner hid there (a
+// knock-notes.json one too)
 let APPROVED = new Set();
 try { APPROVED = new Set(JSON.parse(fs.readFileSync(path.join(__dirname, 'knock-notes.json'), 'utf8')).approved || []); } catch (e) { console.error('knock-notes.json:', e.message); }
+const DECIDED_FILE = path.join(DATA_DIR, 'knock-approvals.json');
+// `broken`: knock-approvals.json is there but cannot be read or parsed. Then no note at all is shown (fail closed: a
+// note the owner hid must not come back), the owner told once (Telegram, critical, at the start), the dash stats say
+// `decisions_broken`, and no decision is taken (409) until the owner fixes or removes the file and restarts
+const DECIDED = { approved: new Set(), hidden: new Set(), broken: null };
+(function loadDecided() {
+  let text;
+  try { text = fs.readFileSync(DECIDED_FILE, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return;
+    DECIDED.broken = `it cannot be read (${e.code || e.message})`;
+    console.error(`knock-approvals.json: !!! ${DECIDED.broken}: every knock note is off the site until it is fixed`);
+    return;
+  }
+  try {
+    const j = JSON.parse(text), hex = (x) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
+    for (const k of ['approved', 'hidden']) for (const x of Array.isArray(j[k]) ? j[k] : []) if (hex(x)) DECIDED[k].add(x);
+  } catch (e) {
+    // kept aside, not written over by the next decision without a trace
+    const bad = DECIDED_FILE + '.bad-' + Date.now();
+    try { fs.copyFileSync(DECIDED_FILE, bad); } catch (_) { /* said below */ }
+    DECIDED.approved.clear(); DECIDED.hidden.clear();
+    DECIDED.broken = `it does not parse (${e.message}); a copy kept as ${path.basename(bad)}`;
+    console.error(`knock-approvals.json: !!! ${DECIDED.broken}: every knock note is off the site until it is fixed`);
+  }
+})();
+const noteShown = (txid) => !DECIDED.broken && (APPROVED.has(txid) || DECIDED.approved.has(txid)) && !DECIDED.hidden.has(txid);
+// U+200B-U+200F, U+202A-U+202E, U+2066-U+2069, U+FEFF, U+061C: invisible and bidi controls (a note that reads one way
+// and shows another); with C0, DEL and U+FFFD (not UTF-8) such a note is dropped, not cleaned
+const NOTE_BAD = /[\u0000-\u001f\u007f\ufffd\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u061c]/;
 function opReturnText(tx) {
   for (const o of tx.vout || []) {
     if (o.scriptpubkey_type !== 'op_return') continue;
     const hex = String(o.scriptpubkey_asm || '').split(' ').filter((p) => !p.startsWith('OP_') && /^[0-9a-f]+$/.test(p)).join('');
     const text = Buffer.from(hex, 'hex').toString('utf8');
-    if (text && text.length <= 80 && !/[\u0000-\u001f\u007f\ufffd]/.test(text)) return text.trim();
+    if (text && text.length <= 80 && !NOTE_BAD.test(text)) return text.trim();
   }
   return '';
 }
@@ -247,13 +279,13 @@ async function refreshNotes() {
     try {
       const text = opReturnText(await node(`/tx/${txid}`));
       state.notes[txid] = text;
-      if (text && !APPROVED.has(txid)) console.log('knock note waiting for approval:', txid, JSON.stringify(text));
+      if (text && !noteShown(txid)) console.log('knock note waiting for approval:', txid, JSON.stringify(text));
     } catch (e) { break; }
   }
 }
 function history(n) {
   return state.addr[n - 1].txs.filter((t) => t.time >= state.puzzleTime).map((t) => {
-    const note = APPROVED.has(t.txid) && state.notes && state.notes[t.txid];
+    const note = noteShown(t.txid) && state.notes && state.notes[t.txid];
     return Object.assign({ txid: t.txid, time: t.time, height: t.height, in: t.in / SAT, out: t.out / SAT }, note ? { note } : {});
   });
 }
@@ -264,13 +296,54 @@ function knocks(offset, limit) {
     if (p.status !== 'open') continue;
     for (const t of state.addr[p.n - 1].txs) {
       if (t.time >= state.puzzleTime && t.out === 0 && t.in > 0 && t.in < KNOCK_MAX) {
-        const note = APPROVED.has(t.txid) && state.notes && state.notes[t.txid];
+        const note = noteShown(t.txid) && state.notes && state.notes[t.txid];
         out.push(Object.assign({ n: p.n, time: t.time, sats: t.in, txid: t.txid }, note ? { note } : {}));
       }
     }
   }
   out.sort((x, y) => y.time - x.time || x.n - y.n);
   return { total: out.length, offset, knocks: out.slice(offset, offset + limit) };
+}
+// for the dash stats (dash.js): the knock notes the site does not show, for the owner to read and approve or not
+// (`hidden`: one the owner hid), and the last ones shown (to hide again). From state.notes only (no node read): every
+// small payment into a puzzle address with a note, as refreshNotes finds them; newest first, at most 200 and 50, each
+// text at most 300 characters (a plain string: the dashboard escapes it). No payer address: the txid and the puzzle
+// are what the public knocks list shows already
+const DASH_KNOCKS = 200, DASH_SHOWN = 50, DASH_NOTE_MAX = 300;
+function noteKnocks() {
+  const notes = state.notes || {}, out = [];
+  state.addr.forEach((a, i) => {
+    for (const t of a.txs) {
+      if (!(t.time >= state.puzzleTime && t.out === 0 && t.in > 0 && t.in < KNOCK_MAX)) continue;
+      const text = notes[t.txid];
+      if (text) out.push({ txid: t.txid, puzzle: i + 1, time: t.time, sats: t.in, text: String(text).slice(0, DASH_NOTE_MAX) });
+    }
+  });
+  return out.sort((x, y) => y.time - x.time || x.puzzle - y.puzzle);
+}
+function dashKnocks() {
+  const all = noteKnocks(), shown = all.filter((k) => noteShown(k.txid));
+  const waiting = all.filter((k) => !noteShown(k.txid)).map((k) => (DECIDED.hidden.has(k.txid) ? Object.assign(k, { hidden: true }) : k));
+  return Object.assign({ waiting: waiting.slice(0, DASH_KNOCKS), approved: shown.length, total_with_text: all.length, approved_recent: shown.slice(0, DASH_SHOWN) },
+    DECIDED.broken ? { decisions_broken: true } : {});
+}
+// the owner's decision from the dashboard (POST /dash/knocks/approve): approve shows the note on the site, a hide keeps
+// it off (a knock-notes.json one too). Kept in knock-approvals.json (written whole); the pages filled in again at
+// once (dash.js drops the stats' cache). null: no knock with a note under that txid (404); throws on a write that
+// fails (500) or with the file broken (409), nothing changed
+function decideKnock(txid, approve) {
+  if (DECIDED.broken) throw Object.assign(new Error('knock-approvals.json cannot be read: fix or remove it and restart'), { status: 409 });
+  if (!noteKnocks().some((k) => k.txid === txid)) return null;
+  // the new sets written first; memory (and so the site) changes only once they are on the disk. A write that fails
+  // throws: dash.js answers 500, nothing changed
+  const next = { approved: new Set(DECIDED.approved), hidden: new Set(DECIDED.hidden) };
+  next[approve ? 'approved' : 'hidden'].add(txid);
+  next[approve ? 'hidden' : 'approved'].delete(txid);
+  writeAtomic(DECIDED_FILE, JSON.stringify({ approved: [...next.approved].sort(), hidden: [...next.hidden].sort() }));
+  DECIDED.approved = next.approved; DECIDED.hidden = next.hidden;
+  console.log(`knock note ${approve ? 'approved' : 'hidden'} by the owner (dash): ${txid}`);
+  pages.forget();
+  return dashKnocks();
 }
 
 // ---------- radar ----------
@@ -299,6 +372,8 @@ function telegram(text, chat, level) {
 // restart doesn't reset it; `once` holds when the crash and refused-start notices last went (at most one per 10 min)
 const TG_LIMIT = { radar: 30, info: 20, critical: 100 }, TG_FILE = path.join(DATA_DIR, 'telegram.json');
 let tgBook = { sent: { radar: [], info: [], critical: [] }, dropped: 0, once: {} };
+// for the dash stats (memory only): posts dropped at a limit (times), and the last post that failed, until one goes
+let tgDrops = [], tgLastError = null;
 // read with care: a damaged book only loses the counts, never stops the server (or its refusal notice)
 try {
   const b = JSON.parse(fs.readFileSync(TG_FILE, 'utf8')) || {}, nums = (a) => (Array.isArray(a) ? a.filter((x) => Number.isFinite(x)) : []);
@@ -332,6 +407,7 @@ async function tgSend(text, chat, level) {
   const which = owner ? (level === 'info' ? 'info' : 'critical') : 'radar';
   if (!tgAllow(which)) {
     if (owner) tgBook.dropped++;
+    tgDrops = tgDrops.filter((x) => Date.now() - x < 3600000).concat(Date.now());
     tgKeep();
     console.error(`telegram: ${TG_LIMIT[which]} ${which} posts this hour already: not sent${owner ? ` (${tgBook.dropped} owner notices dropped)` : ''}: ${text.slice(0, 80)}`);
     return;
@@ -349,7 +425,8 @@ async function tgSend(text, chat, level) {
         body: JSON.stringify({ chat_id: to, text: owner ? text : `${text}\n${PUBLIC}`, disable_web_page_preview: true }),
         signal: AbortSignal.timeout(10000),
       });
-      if (r.ok) return;
+      if (r.ok) { tgLastError = null; return; }
+      tgLastError = `${r.status < 500 && r.status !== 429 ? 'refused' : 'failed'} (${r.status})`;
       console.error('telegram:', r.status, (await r.text()).slice(0, 300));
       // a refusal is a setting: 401/404 the token, anything else the chat (not found, the bot blocked); a 400 may
       // also be the message itself (too long, bad text)
@@ -361,7 +438,7 @@ async function tgSend(text, chat, level) {
           + bad);
         return;
       }
-    } catch (e) { console.error('telegram:', e.message); }
+    } catch (e) { tgLastError = 'no answer'; console.error('telegram:', e.message); }
   }
 }
 
@@ -757,6 +834,13 @@ const pages = require('./pages.js').createPages({
   if (bad.length && !testing) return refuseStart(bad);
   if (bad.length) bad.forEach((m) => console.warn('settings (testing, so going on): ' + m));
 })();
+// the dash stats' listener (dash.js): off unless DASH_PORT and DASH_TOKEN are both set; a bad one refuses the
+// start, in tests too
+const DASH = (() => {
+  const set = ['DASH_PORT', 'DASH_TOKEN'].filter((k) => String(process.env[k] || '').trim());
+  if (set.length === 1) console.log(`settings: ${set[0]} is set without ${set[0] === 'DASH_PORT' ? 'DASH_TOKEN' : 'DASH_PORT'}: the dash stats are off`);
+  try { return require('./dash.js').dashSettings(process.env); } catch (e) { return refuseStart([e.message]); }
+})();
 
 // a closed stdout (test runner killed): reporting it to the same log would loop at full CPU
 for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
@@ -779,6 +863,7 @@ async function shutdown(code, why) {
   if (code && tgOnce('crash', 600)) telegram(`⚠️ puzzle-api stopped on an uncaught exception (${why}); compose starts it again. Details in the server's log`, 'owner', 'critical');
   let closed = Promise.resolve();
   try { closed = new Promise((r) => server.close(() => r())); } catch (_) { /* not listening */ }
+  try { if (dashServer) { dashServer.close(); dashServer.closeIdleConnections(); } } catch (_) { /* not listening */ }
   try { if (!(await coordinator.finds.drain(drainMs))) console.error('stop: a find was still under way: resumed on start (finds.js reconcile)'); } catch (e) { console.error('stop:', e.message); }
   // the answers just written (a find's sealed receipt) leave before the process does: idle connections closed, the
   // rest given up to 2 s
@@ -820,7 +905,29 @@ const server = http.createServer(async (req, res) => {
     try { target = coordinator.target(); } catch (_) { /* not known yet */ }
     telegram(startedText(CODE_ID, target), 'owner', 'info');
   }
+  // an unreadable knock-approvals.json: told once (this start), every note off the site meanwhile
+  if (DECIDED.broken && TG_TOKEN && TG_OWNER) telegram(`⚠️ puzzle-api: knock-approvals.json is broken (${DECIDED.broken}): every knock note is off the site and no decision is taken until it is fixed or removed and puzzle-api restarted`, 'owner', 'critical');
 });
+// GET /dash/stats and POST /dash/knocks/approve on DASH_PORT (dash.js), apart from the site's listener: puzzle-web
+// never reaches it. A failure to listen there (the port taken, EADDRINUSE; not allowed) only turns the dash stats off,
+// said in the log: without this handler it would be an uncaught exception, and the site would stop with it
+const dashServer = DASH && http.createServer(require('./dash.js').createDash({ token: DASH.token, pool: coordinator, health: dashHealth, knocks: dashKnocks, decide: decideKnock }).handle);
+if (dashServer) {
+  dashServer.on('error', (e) => console.error(`dash stats: cannot listen on DASH_PORT ${DASH.port} (${(e && e.code) || (e && e.message) || e}): the dash stats are off, the site goes on`));
+  dashServer.listen(DASH.port, () => console.log(`dash stats on :${dashServer.address().port}`));
+}
+// server.js's part of the dash stats: the node, Telegram (memory and telegram.json), when and what started
+function dashHealth() {
+  const t = Date.now(), hour = (k) => (tgBook.sent[k] || []).filter((x) => t - x < 3600000 && x - t < 3600000).length;
+  let unreadN = 0;
+  for (let n = 1; n <= PUZZLES; n++) if (unread(n)) unreadN++;
+  return {
+    node: { last_ok_s: live.lastOk ? Math.max(0, Math.floor((t - live.lastOk) / 1000)) : null, unread: unreadN },
+    telegram: { owner_set: !!(TG_TOKEN && TG_OWNER), sent_1h: { critical: hour('critical'), info: hour('info'), radar: hour('radar') },
+      dropped_1h: tgDrops.filter((x) => t - x < 3600000).length, last_error: tgLastError },
+    started_at: Math.floor(started / 1000), version: CODE_ID,
+  };
+}
 // the owner's "started" notice; target: the pool's puzzle, null before the first read of the node
 function startedText(code, target) {
   return `▶️ puzzle-api started (code ${code}): the pool's target is `
