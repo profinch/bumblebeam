@@ -1,31 +1,17 @@
-// What the pool's limits did, to decide them (32 open pieces per IP, none per address, a silent piece back after
-// 5 minutes): read from the pool's own database, nothing else. Usage: node limits.js [DATA_DIR] [days, 30]
-//
-// It answers:
-// - how many pieces an IP and an address really hold at once (the counts saved with every lease), and how many
-//   leases a limit of N would have refused: per IP and, for a limit per address, per address;
-// - who hits the limits (the refusals kept in limit_log), and whether they look like offices behind one IP (many
-//   addresses, pieces done) or like someone grabbing pieces (pieces taken back unsearched);
-// - how many pieces go back because their browser fell silent, run out, or are given up, and how often pings
-//   stretched a lease past its 90 minutes.
-// A client is the keyed hash of an IP the pool keeps for its limits, never the IP.
+// What the pool's limits did, from pool.db alone: pieces held at once per network and address, what a limit of N
+// would have refused, refusals in limit_log, silences, run-outs, ping extensions. Clients are keyed network hashes,
+// never IPs. Usage: node limits.js [DATA_DIR] [days, 30]
 'use strict';
-const path = require('path');
-const { DatabaseSync } = require('node:sqlite');
+const report = require('./report.js');
 
-const dir = process.argv[2] || process.env.DATA_DIR || path.join(__dirname, 'data');
-const days = Number(process.argv[3] || 30);
-const db = new DatabaseSync(path.join(dir, 'pool.db'), { readOnly: true });
+const { db, days } = report.open();
 const since = Math.floor(Date.now() / 1000) - days * 86400;
 const q = (sql, ...v) => db.prepare(sql).all(...v);
 const pct = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : 0);
 const short = (s) => (s && s.length > 16 ? s.slice(0, 8) + '…' + s.slice(-6) : s || '');
 const share = (a, b) => (b ? (100 * a / b).toFixed(1) + '%' : '-');
-function table(head, rows) {
-  const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => String(r[i]).length)));
-  const line = (r) => r.map((c, i) => (typeof c === 'number' ? String(c).padStart(w[i]) : String(c).padEnd(w[i]))).join('  ');
-  console.log(line(head)); rows.forEach((r) => console.log(line(r))); console.log('');
-}
+// each table followed by a blank line
+function table(head, rows) { report.table(head, rows); console.log(''); }
 
 const L = q('SELECT id, client, addr, issued, done_at, status, open_client, open_addr, ext, silent FROM leases WHERE issued > ?', since);
 console.log(`The pool's limits over the last ${days} days: ${L.length} leases, ${new Set(L.map((l) => l.client)).size} clients (IPs), ${new Set(L.map((l) => l.addr)).size} payout addresses\n`);
@@ -49,7 +35,7 @@ const oc = L.map((l) => l.open_client).filter((x) => x != null).sort((a, b) => a
 table(['', 'median', 'p95', 'p99', 'max'], [['per IP', pct(oc, 0.5), pct(oc, 0.95), pct(oc, 0.99), oc[oc.length - 1] || 0], ['per address', pct(oa, 0.5), pct(oa, 0.95), pct(oa, 0.99), oa[oa.length - 1] || 0]]);
 
 console.log('What a limit of N would have refused (the leases handed out beyond it, and whose)');
-const what = (key, field) => [2, 3, 4, 8, 16, 32, 64].map((n) => {
+const what = (key, field) => [2, 3, 4, 8, 16, 32, 64, 128, 256].map((n) => {
   const over = L.filter((l) => l[field] > n);
   return [key + ' ' + n, over.length, share(over.length, L.length), new Set(over.map((l) => l[key === 'per IP' ? 'client' : 'addr'])).size, over.filter((l) => l.status === 'done').length];
 });
