@@ -17,14 +17,16 @@ nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
 /* phones: the price alone in the chip, a smaller logo and word, so BumbleBeam 3BMiner, the price and the status fit one row */
 /* middle widths: when the menu does not fit the brand's row (hdr() decides: the camera board's menu is longer),
    the brand, the price and the status keep the first row and the menu takes a row of its own on the right, as on the puzzle site */
+/* the status and price pills sit on the middle of the brand word's capitals, not of its line box (hdr() measures it) */
+header{--pill-dy:0px}#st,.chip{position:relative;top:var(--pill-dy)}
 header.two #st{margin-left:auto}header.two nav{order:3;flex:1 1 100%;justify-content:flex-end;margin:0 0 6px}
-@media(max-width:480px){.chip i{display:none}.brand .logo{width:34px;height:34px}.brand{font-size:16px!important;gap:7px!important}}
+@media(max-width:480px){.chip i{display:none}.brand .logo{width:34px;height:34px}.brand{font-size:16px!important}}
 nav a[hidden]{display:none}nav a{color:var(--text-dim);font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;padding:8px 11px;border-bottom:2px solid transparent;white-space:nowrap}
 nav a:hover{color:#fff}nav a.on{color:#fff;border-bottom-color:var(--accent)}
 /* one width for every state (the longest is 10 characters), so the header never moves */
 .pill{font:700 11px var(--font-mono);padding:5px 0;width:calc(10ch + 22px);text-align:center;border-radius:99px;border:1px solid;white-space:nowrap;flex:none;cursor:help}
 .ok{color:var(--accent);border-color:rgba(var(--accent-rgb),.5)}.bad{color:var(--color-red);border-color:rgba(242,95,91,.5)}.warn{color:var(--color-yellow);border-color:rgba(244,206,74,.5)}.idle{color:var(--muted);border-color:rgba(255,255,255,.2)}
-@media(max-width:760px){header{gap:0 10px;flex-wrap:wrap;padding-top:10px}.brand{gap:9px;font-size:18px;flex:1 1 0;min-width:0}.brand>span{overflow:hidden;text-overflow:ellipsis}.brand em{font-size:.66em;margin-left:3px}#st{font-size:10px;width:calc(10ch + 16px)}.chip{padding:5px 8px;font-size:10px}nav{order:3;flex:1 1 100%;margin:0 0 14px;justify-content:space-between}nav a{padding:8px 4px;font-size:12px}}
+@media(max-width:760px){header{gap:0 10px;flex-wrap:wrap;padding-top:10px}.brand{font-size:18px;flex:1 1 0;min-width:0}.brand>span{overflow:hidden;text-overflow:ellipsis}.brand em{font-size:.66em;margin-left:3px}#st{font-size:10px;width:calc(10ch + 16px)}.chip{padding:5px 8px;font-size:10px}nav{order:3;flex:1 1 100%;margin:0 0 14px;justify-content:space-between}nav a{padding:8px 4px;font-size:12px}}
 h2{font:700 13px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;margin:18px 0 12px}
 .p{background:var(--panel-bg);border:1px solid var(--border-dim);border-radius:8px;padding:16px;margin-bottom:12px;min-width:0}
 .k{font:700 10px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -62,7 +64,7 @@ footer{padding:10px 0 30px}.foot-copy .fp{white-space:nowrap}
 .hero .big{font-size:clamp(26px,7vw,34px);margin-top:6px}.hero>div:not(:first-child) .v{font-size:clamp(14px,4vw,16px)!important;margin-top:5px}
 .hero .k{font-size:clamp(8px,1.5vw,10px);letter-spacing:0;white-space:nowrap}.hero .u{display:none}}
 @media(min-width:560px) and (max-width:760px){.hero .u{display:inline}}
-@media(max-width:380px){.brand{font-size:17px;gap:7px}.brand em{font-size:.6em;margin-left:2px}#st{font-size:9px;width:calc(10ch + 12px)}.chip{padding:5px 6px;font-size:9px;letter-spacing:0}}
+@media(max-width:380px){.brand{font-size:17px}.brand em{font-size:.6em;margin-left:2px}#st{font-size:9px;width:calc(10ch + 12px)}.chip{padding:5px 6px;font-size:9px;letter-spacing:0}}
 /* confirmations (ask()): the operator dashboard's dialog, the tooltips' look instead of the browser's own */
 .ask-bg{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(2,18,34,.55);opacity:0;transition:opacity .14s}.ask-bg.on{opacity:1}
 .ask{width:min(440px,100%);padding:18px 18px 16px 20px;font:12px/1.6 var(--font-mono);color:rgba(255,255,255,.9);background:linear-gradient(180deg,rgba(18,108,150,.98),rgba(10,90,128,.98));border:1px solid rgba(var(--accent-rgb),.32);border-radius:8px;box-shadow:0 16px 40px rgba(0,0,0,.45),inset 3px 0 0 rgba(var(--accent-rgb),.55);transform:translateY(6px);transition:transform .14s;overflow-wrap:anywhere;white-space:pre-line}
@@ -251,7 +253,11 @@ const rejMsg=s=>s.lastRejectMsg!=null?(s.lastRejectMsg||'-'):(s.lastReject||'-')
 // values are written every 3 s and most do not change: an element is touched only when its text does (no layout work, and an
 // open tip or a selection inside it stays)
 // the header in two rows when its one row does not hold the menu (above the phone layout, which has its own)
-function hdr(){const H=document.querySelector('header');H.classList.remove('two');if(innerWidth<=760)return;const b=H.querySelector('.brand').getBoundingClientRect(),n=$('nav').getBoundingClientRect(),t=$('st').getBoundingClientRect();if(n.top>=b.bottom-4||t.top>=b.bottom-4)H.classList.add('two')}
+function hdr(){const H=document.querySelector('header');H.classList.remove('two');if(innerWidth>760){const b=H.querySelector('.brand').getBoundingClientRect(),n=$('nav').getBoundingClientRect(),t=$('st').getBoundingClientRect();if(n.top>=b.bottom-4||t.top>=b.bottom-4)H.classList.add('two')}pills()}
+// the pills' centre on the middle of the capitals of BumbleBeam: the baseline from a zero-size mark in the word, the cap height
+// from the font the browser drew it with (system fonts differ in where the letters sit in the line)
+function pills(){const H=document.querySelector('header'),w=H.querySelector('.brand>span');let m=w.querySelector('i.bl');if(!m){m=document.createElement('i');m.className='bl';m.style.cssText='display:inline-block;width:0;height:0';w.prepend(m)}const cs=getComputedStyle(w),c=document.createElement('canvas').getContext('2d');c.font=cs.fontWeight+' '+cs.fontSize+' '+cs.fontFamily;const cap=c.measureText('B').actualBoundingBoxAscent;if(!cap)return;H.style.setProperty('--pill-dy','0px');const s=$('st').getBoundingClientRect(),dy=m.getBoundingClientRect().bottom-cap/2-(s.top+s.bottom)/2;H.style.setProperty('--pill-dy',(Math.round(dy*2)/2)+'px')}
+if(document.fonts)document.fonts.ready.then(hdr);
 addEventListener('resize',hdr);addEventListener('DOMContentLoaded',hdr);
 const txt=(i,t)=>{const e=$(i);if(!e)return;t=String(t);if(e.textContent!==t)e.textContent=t;e.classList.remove('gone')},htm=(i,t)=>{const e=$(i);if(e&&e._h!==t){e._h=t;e.innerHTML=t}};
 // text from a board, the pool or another device on the LAN never goes into the page as markup
