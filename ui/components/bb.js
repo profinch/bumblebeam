@@ -161,9 +161,10 @@
   // a long address or id as its first 8 and last 6 characters
   function short(a) { return a && a.length > 16 ? a.slice(0, 8) + '\u2026' + a.slice(-6) : a; }
 
-  // copy buttons: one listener for the whole page (buttons drawn later count too)
+  // copy buttons: one listener for the whole page (buttons drawn later count too); none where there is no real
+  // document (a build that loads this file in Node with a stand-in, e.g. 3BMiner's)
   var TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  document.addEventListener('click', function (e) {
+  if (typeof document.addEventListener === 'function') document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest && e.target.closest('button.cp[data-copy]');
     if (!b || !navigator.clipboard || b.classList.contains('done')) return;
     navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function () {

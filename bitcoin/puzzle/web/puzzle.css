@@ -668,7 +668,7 @@
 .dash-tiles .tile .s { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1000px) { .dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (min-width: 701px) { .dash-row .chart-box { aspect-ratio: 1000 / 380; } }
+@media (min-width: 701px) { .dash-row .bb-chart-box { aspect-ratio: 1000 / 380; } }
 .dash-row { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; margin-bottom: 16px; }
 .dash-row > .panel { margin-bottom: 0; min-width: 0; }
 @media (max-width: 900px) { .dash-row { grid-template-columns: minmax(0, 1fr); } }

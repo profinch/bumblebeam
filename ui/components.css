@@ -228,8 +228,8 @@ tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
 .chart { width: 100%; height: auto; display: block; }
 /* a box a line() chart will fill (BBCharts.frame or .line): its height kept before the chart comes, in line()'s
    proportions (1000 x 260, a phone's 380 x 210) */
-.chart-box { aspect-ratio: 1000 / 260; }
-@media (max-width: 700px) { .chart-box { aspect-ratio: 380 / 210; } }
+.bb-chart-box { aspect-ratio: 1000 / 260; }
+@media (max-width: 700px) { .bb-chart-box { aspect-ratio: 380 / 210; } }
 .chart text { font: 9.5px var(--font-sans); fill: rgba(255, 255, 255, 0.6); }
 .chart text.pill-text { font: 700 9.5px var(--font-mono); fill: var(--bg); }
 .chart .grid { stroke: rgba(255, 255, 255, 0.06); }

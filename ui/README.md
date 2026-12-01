@@ -85,6 +85,7 @@ class, so a page without it looks exactly as before; a site turns one on when it
 | `.badge.dimmed` | a badge not (yet) earned |
 | `.accent-text` | text in the accent |
 | `.seg button:disabled` | a disabled segment |
+| `.bb-chart-box` | a box a `BBCharts.line` chart will fill keeps the chart's height before it comes (1000 × 260; a phone's 380 × 210) |
 | `.gauge` + `components/gauge.js` | a speedometer for one live rate (240° arc, needle, reading under the hub, optional log scale): `BB.gauge(el, {min, max, log, ticks, marks}).set(v, text, unit)`; marks are yardsticks outside the arc |
 | `[hidden]` on `.tiles`, `.row`, `.actions-row`, `.note`, `.bar`, `.panel`, `.log` | these set their own `display`, so `hidden` alone did not hide them |
 

@@ -50,7 +50,7 @@
   // ---------- the pool's speed chart ----------
   var RANGES = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days' };
   var range = RANGES[store('bb-pool-range')] ? store('bb-pool-range') : '24h', hist = null, chartOn = false;
-  // as tall as the way in beside it (puzzle.css: .dash-row .chart-box)
+  // as tall as the way in beside it (puzzle.css: .dash-row .bb-chart-box)
   function chartH() { return window.matchMedia && matchMedia('(max-width: 700px)').matches ? undefined : 380; }
   function drawChart() {
     var box = $('g-chart'), h = chartH();
