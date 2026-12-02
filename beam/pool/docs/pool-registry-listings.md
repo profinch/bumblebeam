@@ -18,6 +18,7 @@ https://pool.bumblebeam.org/api/stats. The server is in Finland.
 | NiceHash Compatible Pools | https://www.nicehash.com/compatible-pools | 2026-11-17 | after their review of our orders; footer mark, link in the /connect NiceHash tab, announced to the Beam community |
 | MiningRigRentals | https://www.miningrigrentals.com/pools | 2026-11-20 | first under "Suggested Pools", for a reciprocal banner: theirs is in our footer (223dfad) and the /connect MRR tab explains renting; they asked for a banner with the pool name instead of the square logo: `brand/banner-pool-700x300.png`, served as /img/bumblebeam-banner-700x300.png, sent in ticket 353611 2026-11-20 |
 | Beam explorer (BeamTerminal) | https://explorer.beam.mw/#/explorer/mining | 2026-10-08 | patch to `backend/src/mining/pools.ts`, merged |
+| Hive OS (Flight Sheet pool drop-down for BEAM) | https://github.com/minershive/hive-pooltemplates/pull/1859 | 2026-12-01 | `pool_templates/bumblebeam.json` merged: PPLNS 3443 and SOLO 3444 (TLS), `WALLET.WORKER`, miners from the `miners_beamhash` prototype; shows in the dashboard once Hive OS ships the updated templates |
 
 ## Waiting
 
@@ -41,7 +42,6 @@ https://pool.bumblebeam.org/api/stats. The server is in Finland.
 
 | Repository | PR | Since | Notes |
 |---|---|---|---|
-| minershive/hive-pooltemplates (HiveOS pool drop-down) | https://github.com/minershive/hive-pooltemplates/pull/1859 | 2026-10-08 | `pool_templates/bumblebeam.json`, TLS ports 3443/3444 |
 | BeamMW/beam-web (beam.mw/mining) | https://github.com/BeamMW/beam-web/pull/388 | 2026-10-08 | links the explorer's pool list and MXBM; names no pool |
 | RainbowMiner | https://github.com/RainbowMiner/RainbowMiner/pull/3237 | 2026-10-14 | PPLNS and SOLO pool modules and a balance module; outside add-pool PRs there sit unmerged for months |
 | BeamMW/docs-gitbook | https://github.com/BeamMW/docs-gitbook/pull/28 | 2026-10-14 | links the explorer's pool list next to MiningPoolStats; the official docs send miners to MiningPoolStats for pools |
