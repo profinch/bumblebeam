@@ -192,6 +192,13 @@ th {
 td { padding: 12px; border-bottom: 1px solid var(--border-dim); white-space: nowrap; }
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
+/* the viewer's own row (opt-in: tr.you): an accent bar at its start and brighter, bolder text; no fill (a translucent
+   fill reads as another colour per row over the fixed page gradient and shifts while scrolling) */
+tbody tr.you td { color: var(--text); font-weight: 700; }
+tbody tr.you td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+/* a gap row ("…") before a row that is not next in order, such as the viewer's own far below a top list */
+tbody tr.gap td { color: var(--muted); }
+tbody tr.gap td span { display: inline-block; text-align: center; position: relative; top: -0.3em; } /* the dots in the middle of the numbers above (its width: their digits, in ch) */
 .num { text-align: right; }
 
 /* badges and short values centred in their columns: Mode, Effort, Reward */

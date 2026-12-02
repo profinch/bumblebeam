@@ -216,8 +216,8 @@
   }
 
   // ---------- the live speed chart: a point a second over the last half second, ten minutes shown ----------
-  var live = { pts: [], marks: [], t0: 0 };
-  function liveStart() { live = { pts: [], marks: [], t0: performance.now() }; drawLive(); }
+  var live = { pts: [], marks: [], t0: 0, w0: Date.now() };
+  function liveStart() { live = { pts: [], marks: [], t0: performance.now(), w0: Date.now() }; drawLive(); }
   function liveFeed(mark) {
     var hist = [];
     return function (keys, sec) {
@@ -234,13 +234,14 @@
       drawLive();
     };
   }
-  function clock(t) { t = Math.round(t); return t < 60 ? t + ' s' : Math.floor(t / 60) + ':' + ('0' + t % 60).slice(-2); }
+  // the time axis: this device's clock (HH:MM:SS), not the seconds since Start (which ran into "848:49" after hours)
+  function clock(t) { var d = new Date(live.w0 + t * 1000), p2 = function (n) { return ('0' + n).slice(-2); }; return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
   function drawLive() {
     if (!onPool() || !window.BBCharts) return;
     var box = $('j-chart');
     if (live.pts.length < 2) { box.innerHTML = BBCharts.frame(running ? 'starting…' : 'press Start to see your speed here', { labelChars: 8 }); box.dataset.on = ''; return; }
     if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; }
-    box.innerHTML = BBCharts.line(live.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: clock, peak: true, marks: live.marks, labelChars: 8, title: 'Your speed' });
+    box.innerHTML = BBCharts.line(live.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: clock, peak: true, marks: live.marks, markVertical: true, labelChars: 8, title: 'Your speed' });
   }
   // gpuname.js drops names that name no card ("ANGLE", "Mozilla": browsers that hide the model)
   var gpuSeen = '';

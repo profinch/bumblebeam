@@ -48,7 +48,7 @@
   }
 
   // ---------- the pool's speed chart ----------
-  var RANGES = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days' };
+  var RANGES = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all the time there is' };
   var range = RANGES[store('bb-pool-range')] ? store('bb-pool-range') : '24h', hist = null, chartOn = false;
   // as tall as the way in beside it (puzzle.css: .dash-row .bb-chart-box)
   function chartH() { return window.matchMedia && matchMedia('(max-width: 700px)').matches ? undefined : 380; }
@@ -56,8 +56,14 @@
     var box = $('g-chart'), h = chartH();
     if (!window.BBCharts) return;
     if (!hist) { box.innerHTML = BBCharts.frame('', { labelChars: 8, height: h }); return; }
-    var pts = hist.points.concat([hist.now]);
-    if (!pts.some(function (p) { return p[1] > 0; })) { box.innerHTML = BBCharts.frame('no piece finished in ' + RANGES[range], { labelChars: 8, height: h }); return; }
+    // a bucket counts a piece's keys only once the piece is done, spread over the time it was out: the bucket under
+    // way and those a piece still under way reaches back into are short of keys and drew a dip at the right edge.
+    // They are left out: buckets ending later than a piece's length (hist.piece, the median now) before the buckets
+    // were counted (hist.at; the server keeps them up to a minute). The line ends with the speed now (hist.now)
+    var half = (hist.step || 0) / 2, settled = (hist.at || hist.now[0]) - Math.max(60, hist.piece || 0);
+    var pts = hist.points.filter(function (p) { return p[0] + half <= settled; }).concat([hist.now]);
+    if (pts.length < 2) { box.innerHTML = BBCharts.frame('the first pieces are still being counted', { labelChars: 8, height: h }); return; }
+    if (!pts.some(function (p) { return p[1] > 0; })) { box.innerHTML = BBCharts.frame(range === 'all' ? 'no piece finished yet' : 'no piece finished in ' + RANGES[range], { labelChars: 8, height: h }); return; }
     if (!chartOn) { fadeIn(box); chartOn = true; }
     box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peak: true, labelChars: 8, title: 'Pool speed', height: h });
   }
@@ -156,17 +162,21 @@
   }
 
   // ---------- what happened lately ----------
+  // the newest 7 only, with no scroll box of its own: a box of 60 rows caught the finger on a phone
+  var FEED_ROWS = 7;
   var seen = null;
   function feed() {
     P.get('/api/pool/recent').then(function (r) {
       var first = !seen, now = {};
-      $('g-feed').innerHTML = r.events.length ? r.events.map(function (e) {
+      $('g-feed').innerHTML = r.events.length ? r.events.slice(0, FEED_ROWS).map(function (e) {
         var key = e.t + e.kind + (e.addr || ''), fresh = !first && !seen[key];
         now[key] = 1;
         var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
         var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '');
         return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + day(e.t) + '">' + ago(e.t) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
+      // the last row fades only when there is more than the rows shown
+      $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_ROWS);
       if (first) fadeIn($('g-feed'));
       seen = now;
     }).catch(function () { /* keep */ });
@@ -178,7 +188,7 @@
     P.get('/api/pool/top').then(function (t) {
       var first = !topRows;
       topRows = t.players.map(function (p, i) { return Object.assign({ rank: i + 1 }, p); }); // the server's order is by keys
-      drawTop(); hive();
+      drawTop(); hive(); fetchMine();
       if (first) { fadeIn($('top')); fadeIn($('g-hive')); }
     }).catch(function () { /* keep */ });
   }
@@ -186,60 +196,162 @@
     if (!topRows) return;
     var k = topSort.key, d = topSort.dir, mine = window.BB.addr();
     var rows = topRows.slice().sort(function (a, b) { return (a[k] - b[k]) * d || a.rank - b.rank; });
-    $('top').innerHTML = rows.length ? rows.map(function (p) {
-      return '<tr' + (p.addr === mine ? ' class="ours"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + esc(P.int(p.chunks)) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
-    }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: be the first.</td></tr>';
+    var row = function (p, cls) {
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + esc(P.int(p.chunks)) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
+    };
+    var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: be the first.</td></tr>';
+    // the viewer's own row after a gap, when the browser knows their address and it is below the top 50
+    // (not when /me already places them in the top: they have just come in, the top is a little older)
+    if (myRow && myRow.addr === mine && myRow.rank > topRows.length && !topRows.some(function (p) { return p.addr === mine; })) {
+      // the dots as wide as the ranks above them
+      var gap = '<tr class="gap"><td class="num name"><span style="width:' + String(topRows[topRows.length - 1].rank).length + 'ch">…</span></td><td colspan="5"></td></tr>';
+      // first when the column's order puts it before the first row shown (ranks downwards, fewest keys upwards…), else last
+      var first = rows.length && ((myRow[k] - rows[0][k]) * d || myRow.rank - rows[0].rank) < 0;
+      html = first ? row(myRow, 'ours you') + gap + html : html + gap + row(myRow, 'ours you');
+    }
+    $('top').innerHTML = html;
+    topFit();
     Array.prototype.forEach.call(document.querySelectorAll('#top-head th[data-sort]'), function (th) {
       th.dataset.dir = th.dataset.sort === k ? (d > 0 ? '▲' : '▼') : '';
       th.setAttribute('aria-sort', th.dataset.sort === k ? (d > 0 ? 'ascending' : 'descending') : 'none');
     });
   }
+  // the viewer's own standing (/api/pool/me), fetched with the top only when they are not in it
+  var myRow = null;
+  function fetchMine() {
+    var addr = window.BB.addr();
+    if (!addr || !topRows || topRows.some(function (p) { return p.addr === addr; })) { myRow = null; return; }
+    P.get('/api/pool/me?addr=' + encodeURIComponent(addr)).then(function (m) {
+      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks, refs: m.refs, last: m.last } : null;
+      drawTop(); hive();
+    }).catch(function () { /* keep */ });
+  }
+  // the last row shown fades while there are rows below it (50 in a box of 11)
+  // the box holds the header and TOP_ROWS rows exactly, measured (row heights follow the font)
+  var TOP_ROWS = 11, topF = 0;
+  function topFit() {
+    var b = $('top-box'), th = b && b.querySelector('thead'), tr = b && b.querySelector('tbody tr:not(.gap)');
+    if (tr && th && tr.offsetHeight) b.style.height = (th.offsetHeight + TOP_ROWS * tr.offsetHeight) + 'px';
+    topFade();
+  }
+  function topFade() {
+    var b = $('top-box'); if (!b) return;
+    var more = b.scrollHeight - b.scrollTop - b.clientHeight > 2, edge = b.scrollTop + b.clientHeight;
+    var rows = Array.prototype.slice.call(b.querySelectorAll('tbody tr')), at = rows.map(function (tr) { return [tr.offsetTop, tr.offsetHeight]; });
+    // all read, then written: one style pass
+    rows.forEach(function (tr, i) {
+      var on = more && at[i][0] < edge && at[i][0] + at[i][1] > edge - 44;
+      tr.classList.toggle('fade', on);
+      // where the box's bottom edge falls in this row
+      if (on) tr.style.setProperty('--fade-at', (edge - at[i][0]) + 'px'); else tr.style.removeProperty('--fade-at');
+    });
+  }
+  function topScroll() { if (!topF) topF = requestAnimationFrame(function () { topF = 0; topFade(); }); }
+
+
 
   // ---------- the hive: every searcher a cell ----------
   function hive() {
     var box = $('g-hive');
     if (!topRows) return;
     var mine = window.BB.addr(), inTop = topRows.some(function (p) { return p.addr === mine; }), max = topRows.length ? topRows[0].keys : 1;
-    var html = inTop ? '' : '<a class="c plus" href="#g-join" title="' + (mine ? 'You: your first finished piece puts you here' : 'You: enter your address and press Start') + '"><span>+</span></a>';
+    var below = mine && myRow && myRow.addr === mine && myRow.rank > topRows.length;
+    var you = below ? 'You: #' + myRow.rank + ', below the top ' + topRows.length : mine ? 'You: your first finished piece puts you here' : 'You: enter your address and press Start';
+    var html = inTop ? '' : '<a class="c plus" href="#g-join" aria-label="' + esc(you) + '" title="' + esc(you) + '"><span>+</span></a>';
     html += topRows.map(function (p) {
       var o = (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2);
-      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(p.chunks) + ' pieces, last seen ' + ago(p.last) + '"><span>#' + p.rank + '<br>' + esc(p.addr.slice(0, 6)) + '</span></a>';
+      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(p.chunks) + ' pieces, last seen ' + ago(p.last) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(0, 6)) + '</b></span></a>';
     }).join('');
     box.innerHTML = html;
     layHive();
   }
+  // The hive grows from its top left corner: the "+" (you) sits there, #1 (the brightest) next to it, the others
+  // further out by rank. It grows cell by cell, each on a free place touching the hive (never a cell on its own),
+  // the one nearest the corner by a measure stretched over the whole width: it fills the free space to the right
+  // before it grows down.
+  // Cells glide to their new places on a resize.
+  // A big hive shrinks its cells, so it stays within about HIVE_ROWS rows of full-size cells in height (down to
+  // HIVE_MIN of the full size). Cells too small for the start of the address show the number only, smaller still
+  // nothing; the tip (the title) has it all
+  var hiveT = 0, hiveF = 0;
+  var HIVE_ROWS = 3.5, HIVE_MIN = 0.4, HIVE_ADDR = 0.8, HIVE_LABELS = 0.5;
   function layHive() {
-    var box = $('g-hive'), cells = box.children, W = 74, H = 64, G = 3;
+    var box = $('g-hive'), cells = Array.prototype.slice.call(box.children);
     if (!cells.length) return;
-    var cols = Math.max(2, Math.floor((box.clientWidth - W) / (W * 0.75 + G)) + 1), rows = 0;
-    for (var i = 0; i < cells.length; i++) {
-      var c = i % cols, r = Math.floor(i / cols);
-      cells[i].style.left = c * (W * 0.75 + G) + 'px';
-      cells[i].style.top = r * (H + G) + (c % 2 ? (H + G) / 2 : 0) + 'px';
-      rows = r + 1;
+    var bw = box.clientWidth || 600, k = 1, at;
+    for (;;) {
+      at = growHive(cells.length, bw, Math.round(74 * k), Math.round(64 * k));
+      if (at.h <= HIVE_ROWS * 67 || k <= HIVE_MIN) break;
+      k = Math.max(HIVE_MIN, Math.round((k - 0.05) * 100) / 100);
     }
-    box.style.height = rows * (H + G) + (cells.length > 1 ? H / 2 : 0) + 'px';
+    box.style.setProperty('--cw', Math.round(74 * k) + 'px'); box.style.setProperty('--ch', Math.round(64 * k) + 'px');
+    box.classList.toggle('small', k < HIVE_LABELS); box.classList.toggle('mid', k < HIVE_ADDR);
+    var ranked = cells.filter(function (el) { return !el.classList.contains('plus'); }), plus = cells.filter(function (el) { return el.classList.contains('plus'); });
+    plus.concat(ranked).forEach(function (el, i) { el.style.left = Math.round(at.spots[i].x) + 'px'; el.style.top = Math.round(at.spots[i].y) + 'px'; });
+    // a lower hive keeps its height until the cells have glided up (0.6 s), so none stands out below it meanwhile
+    var h = Math.round(at.h), was = parseFloat(box.style.height) || 0;
+    clearTimeout(hiveT);
+    if (h < was && box.classList.contains('laid') && !matchMedia('(prefers-reduced-motion: reduce)').matches) hiveT = setTimeout(function () { box.style.height = h + 'px'; }, 650);
+    else box.style.height = h + 'px';
+    box.style.minHeight = '0';
+    if (!box.classList.contains('laid')) requestAnimationFrame(function () { box.classList.add('laid'); });
+  }
+  // n cells of W x H in a box bw wide: their places, and the height they take
+  function growHive(n, bw, W, H) {
+    var G = 3, dx = W * 0.75 + G, dy = H + G, cols = Math.max(2, Math.floor((bw - W) / dx) + 1);
+    var area = n * dx * dy;
+    // growth: a quarter ellipse from the corner; it reaches for the whole width first (the long axis is the box's
+    // width in pixels, so its edge moves with every change of width), and only then grows down; upright, as an
+    // ellipse tilted from the corner leaves holes
+    var ax = Math.max(dx, bw - W / 2), ay = Math.max(dy * 1.2, 4 * area / (Math.PI * ax));
+    var rows = Math.ceil(n / cols) + Math.ceil(ay / dy) + 3, spots = [];
+    for (var c = 0; c < cols; c++) for (var r = 0; r < rows; r++) {
+      var x = c * dx, y = r * dy + (c % 2 ? dy / 2 : 0);
+      if (c === 0 && r === 0) continue; // the corner: the "+" (or #1 when there is no "+")
+      spots.push({ x: x, y: y, d: (x / ax) * (x / ax) + (y / ay) * (y / ay) + 1e-6 * (x + y) });
+    }
+    // grown, not picked: each next cell goes to the free place touching the cells already there (a honeycomb
+    // neighbour) that lies nearest the corner by the measure above, so the hive is always one piece
+    var near = Math.hypot(dx, dy / 2) * 1.05, placed = [{ x: 0, y: 0 }], maxY = 0;
+    while (placed.length < n && spots.length) {
+      var best = -1, bd = Infinity;
+      for (var k = 0; k < spots.length; k++) {
+        var sp = spots[k];
+        if (sp.d >= bd) continue;
+        for (var j = placed.length - 1; j >= 0; j--) if (Math.hypot(sp.x - placed[j].x, sp.y - placed[j].y) <= near) { best = k; bd = sp.d; break; }
+      }
+      if (best < 0) break;
+      placed.push(spots.splice(best, 1)[0]);
+    }
+    placed.forEach(function (p) { maxY = Math.max(maxY, p.y); });
+    return { spots: placed, h: maxY + H };
   }
 
   // ---------- the haystack ----------
   // Specks are not drawn where the pieces are (the order is the pool's secret): a fixed sequence places them, so a
-  // new one never moves the others.
-  var MAX_SPECKS = 800;
+  // new one never moves the others. Roughly to scale: a speck is a 1-pixel line and there are as many as the share
+  // searched is of the line's pixels (50% searched: half the line). Below a dozen pixels' worth (all of today's
+  // puzzles) a few specks stand in, so the line shows the search is on; the note says it is not to scale then.
+  var HAY_MIN = 12;
   function hay() {
     var s = stats, box = $('g-hay');
     if (!s || !s.chunks_total) return;
-    var n = Math.min(s.chunks_done, MAX_SPECKS), have = box.children.length, html = '';
-    if (have > n) { box.innerHTML = ''; have = 0; }
-    for (var i = have; i < n; i++) html += '<i style="left:' + (((i + 1) * 0.6180339887498949 + 0.11) % 1 * 100).toFixed(3) + '%"></i>';
+    var w = box.clientWidth || 1000, share = s.share_done || 0, scaled = Math.round(share * w);
+    var n = Math.min(s.chunks_done, Math.max(scaled, HAY_MIN)), toScale = scaled >= HAY_MIN;
+    var have = box.children.length, html = '';
+    // on whole pixels (a speck between two would blur over both): drawn anew when the width changes
+    if (have > n || +box.dataset.w !== w) { box.innerHTML = ''; have = 0; box.dataset.w = w; }
+    for (var i = have; i < n; i++) html += '<i style="left:' + Math.round(((i + 1) * 0.6180339887498949 + 0.11) % 1 * (w - 1)) + 'px"></i>';
     if (html) box.insertAdjacentHTML('beforeend', html);
     $('g-hay-lo').textContent = '2' + P.sup(s.puzzle - 1);
     $('g-hay-hi').textContent = '2' + P.sup(s.puzzle);
     $('g-hay-mid').textContent = 'puzzle #' + s.puzzle + ': ' + P.sci(Math.pow(2, s.puzzle - 1)) + ' keys';
-    $('g-hay-m').textContent = s.share_done ? '1 in ' + P.sci(1 / s.share_done) + ' searched' : 'nothing searched yet';
-    var w = box.clientWidth || 1000, wider = '10' + P.sup(Math.round(Math.log10(2 * s.chunks_total / w)));
-    $('g-hay-note').textContent = s.chunks_done
-      ? 'Each speck is a piece the pool has searched: ' + P.int(s.chunks_done) + ' of ' + P.sci(s.chunks_total) + (s.chunks_done > MAX_SPECKS ? ' (the first ' + MAX_SPECKS + ' drawn)' : '') + '. They are not drawn where they are, as the order is a secret, and each is drawn about ' + wider + ' times wider than it is: to scale, all of them together would be 1 in ' + P.sci(1 / s.share_done) + ' of this line.'
-      : 'Each piece the pool searches will show here as a speck. Even drawn as a speck, a piece is billions of times wider here than it is.';
+    $('g-hay-m').textContent = share ? '1 in ' + P.sci(1 / share) + ' searched' : 'nothing searched yet';
+    $('g-hay-note').textContent = !s.chunks_done
+      ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
+      : toScale
+        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(s.chunks_done) + ' of ' + P.sci(s.chunks_total) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
+        : 'Not to scale yet: the pool has searched ' + P.int(s.chunks_done) + ' of ' + P.sci(s.chunks_total) + ' pieces, 1 in ' + P.sci(1 / share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
   }
 
   // ---------- attach ----------
@@ -265,8 +377,14 @@
   });
   // once the window has stopped changing size (a drag fires it every frame; each one draws the chart and the hive again)
   var resizeT = 0;
-  function resize() { clearTimeout(resizeT); resizeT = setTimeout(function () { drawChart(); layHive(); hay(); }, 120); }
+  // the hive at once (once a frame), so its cells never wait outside a narrower box
+  function resize() {
+    if (!hiveF) hiveF = requestAnimationFrame(function () { hiveF = 0; layHive(); });
+    clearTimeout(resizeT); resizeT = setTimeout(function () { drawChart(); hay(); topFit(); }, 120);
+  }
   addEventListener('resize', resize);
+  $('top-box').addEventListener('scroll', topScroll, { passive: true });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(topFit);
 
   drawChart(); join(); refresh(); chart(); feed(); top();
   // live numbers over SSE; the top, feed and chart poll on their own; all of it only while the tab is seen (head.js)
@@ -279,6 +397,6 @@
   timers.push(live.every(chart, 300000));
   timers.push(setInterval(function () { if (st === 'run') join(); }, 1000));
   window.addEventListener('bb:leave', function () {
-    timers.forEach(function (t) { if (t && t.stop) t.stop(); else clearInterval(t); }); if (es) es.stop(); removeEventListener('resize', resize); clearTimeout(resizeT); clearTimeout(checkTimer); clearTimeout(listsTimer);
+    timers.forEach(function (t) { if (t && t.stop) t.stop(); else clearInterval(t); }); if (es) es.stop(); removeEventListener('resize', resize); clearTimeout(resizeT); clearTimeout(hiveT); cancelAnimationFrame(hiveF); cancelAnimationFrame(topF); clearTimeout(checkTimer); clearTimeout(listsTimer);
   }, { once: true });
 })();

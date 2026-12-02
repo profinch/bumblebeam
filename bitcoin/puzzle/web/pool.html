@@ -65,7 +65,7 @@
 
   <div class="dash-row">
     <section class="panel">
-      <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="The keys the pool really checked per second: each finished piece counted over the time it was out, pauses included. The last point is what the browsers report right now.">Pool speed</span></h2><div class="panel-meta"><div class="seg range" role="group" aria-label="Chart range" id="g-range"><button type="button" data-r="24h">24h</button><button type="button" data-r="7d">7d</button><button type="button" data-r="30d">30d</button></div></div></div>
+      <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="The keys the pool really checked per second: each finished piece counted over the time it was out, pauses included. The last point is what the browsers report right now.">Pool speed</span></h2><div class="panel-meta"><div class="seg range" role="group" aria-label="Chart range" id="g-range"><button type="button" data-r="24h">24h</button><button type="button" data-r="7d">7d</button><button type="button" data-r="30d">30d</button><button type="button" data-r="all">all</button></div></div></div>
       <div class="bb-chart-box" id="g-chart"></div>
     </section>
 
@@ -109,7 +109,7 @@
 
   <section class="panel">
     <div class="panel-head"><h2 class="panel-title">Top searchers</h2><div class="panel-meta tagline">by keys checked</div></div>
-    <div class="table-wrap rows-box"><table>
+    <div class="table-wrap rows-box" id="top-box"><table>
       <thead id="top-head"><tr><th class="num sortable" data-sort="rank" title="Rank by keys checked" tabindex="0">#</th><th>Address</th><th class="num sortable" data-sort="keys" tabindex="0">Keys</th><th class="num sortable" data-sort="chunks" tabindex="0">Pieces</th><th class="num sortable" data-sort="refs" tabindex="0">Invited</th><th class="sortable" data-sort="last" tabindex="0">Last seen</th></tr></thead>
       <tbody id="top"></tbody>
     </table></div>
@@ -119,7 +119,7 @@
     <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="The whole range of the puzzle as one line. Each speck is a piece the pool has searched.">The haystack</span></h2><div class="panel-meta tagline" id="g-hay-m">&nbsp;</div></div>
     <div class="hay" id="g-hay"></div>
     <div class="hay-scale mono"><span id="g-hay-lo">2⁷⁰</span><span id="g-hay-mid">&nbsp;</span><span id="g-hay-hi">2⁷¹</span></div>
-    <p class="hay-note" id="g-hay-note">&nbsp;</p>
+    <aside class="tile key-info hay-note"><span class="key-info-badge" aria-hidden="true">i</span><span id="g-hay-note">&nbsp;</span></aside>
   </section>
 
   <section class="panel">
@@ -134,7 +134,7 @@
   <a href="https://pool.bumblebeam.org" target="_blank" rel="noopener">Beam pool</a>
   <a href="mailto:support@bumblebeam.org">Support</a>
   <span class="pill-status" id="foot-status"><i></i><span id="foot-status-text">connecting…</span></span>
-  <bb-socials only="telegram x reddit youtube substack github"></bb-socials>
+  <bb-socials only="telegram x reddit youtube instagram substack github"></bb-socials>
   <p class="foot-copy"><span class="fp">© 2026 <a href="https://bumblebeam.org" target="_blank" rel="noopener">BumbleBeam</a></span><span class="fd d1"> · </span><span class="fp">a community search for the <a href="https://bitcoin.org" target="_blank" rel="noopener">Bitcoin (BTC)</a> puzzle</span><span class="fd d2"> · </span><span class="fp">open source under Apache-2.0 on <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/puzzle" target="_blank" rel="noopener">GitHub</a></span></p>
 </footer>
 

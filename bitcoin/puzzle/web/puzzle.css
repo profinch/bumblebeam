@@ -11,6 +11,7 @@
 .about-body.clue-body, .about-body.rules { max-width: none; }
 /* a table whose rows come later: its height set from the start (nothing moves), the rest scrolled under a sticky head */
 .rows-box { height: 386px; overflow: auto; overscroll-behavior: contain; }
+#top-box { height: calc(32.5px + 11 * 39px); } /* Top searchers: the header + exactly 11 rows, then the scroll */
 .rows-box thead th { position: sticky; top: 0; z-index: 1; background: linear-gradient(rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.04)) fixed, var(--page-gradient) fixed; }
 .rules p, .rules li { text-align: justify; }
 .clue-body p { text-align: justify; }
@@ -252,7 +253,7 @@
 .invite .qr { flex: none; width: 180px; height: 180px; border-radius: 8px; overflow: hidden; }
 .invite .qr svg, .invite .qr canvas { display: block; width: 100%; height: 100%; }
 .inv-side { flex: 1 1 240px; min-width: 0; }
-.inv-side .hint { margin: 10px 0 0; font: 13px/1.55 var(--font-sans); color: var(--text-dim); }
+.inv-side .tile.key-info.inv-info { margin-top: 24px; } /* the info tile, as on /learn: room for the "i" on its top edge */
 .inv-side .code { align-items: center; }
 
 /* the claim (claim.js) and the find (found.js): what was sent, step by step (ui's .checks) */
@@ -693,7 +694,9 @@ html[data-pool-st="found"] .g-found { display: flex; flex-direction: column; fle
 .g-a { margin-top: 3px; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-s { margin-top: 3px; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* what happened lately: the radar's scrolling table */
-.feed-scroll { height: 300px; }
+.radar-head:has(+ .feed-scroll) { padding-right: 0; }
+.radar-scroll.feed-scroll { height: auto; overflow: visible; padding-right: 0; -webkit-mask-image: none; mask-image: none; } /* 7 rows, no scroll box of its own (pooldash.js FEED_ROWS) */
+.radar-scroll.feed-scroll.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)); mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)); } /* the last row fades: there is more than shown */
 .feed-t { table-layout: fixed; }
 .feed-t td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-t .c-when { width: 14%; } .feed-t .c-who { width: 22%; } .feed-t .c-what { width: 36%; } .feed-t .c-keys { width: 14%; } .feed-t .c-rate { width: 14%; }
@@ -703,23 +706,29 @@ html[data-pool-st="found"] .g-found { display: flex; flex-direction: column; fle
 @media (max-width: 700px) {
   .feed-t th:nth-child(n+4), .feed-t td:nth-child(n+4) { display: none; }
   .feed-t .c-when { width: 22%; } .feed-t .c-who { width: 41%; } .feed-t .c-what { width: 37%; } .feed-t .c-keys, .feed-t .c-rate { width: 0; }
-  .feed-scroll { height: 260px; }
 }
 .rows-box tr.ours td { background: rgba(var(--accent-rgb), 0.07); }
+#top-box tr.fade td { -webkit-mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); } /* more rows below: the radar's fade (.feed-scroll.more), its bottom at the box's bottom edge; on the cells of the rows there only (pooldash.js topFade), as a mask on the box or the table breaks the sticky header */
+.tile.key-info.hay-note { margin-top: 24px; min-height: 6em; } /* how to read the line (the info tile, as on /learn): room for the "i" on its top edge, its place kept while it loads */
+@media (max-width: 560px) { .tile.key-info.hay-note { min-height: 13em; } } /* the note's longest wording on a phone (390 px), measured */
 /* the haystack: the whole range, a speck per piece searched */
 .hay { position: relative; height: 54px; border-radius: 8px; border: 1px solid var(--border); background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0 2px, transparent 2px 9px); overflow: hidden; }
-.hay i { position: absolute; top: 8px; bottom: 8px; width: 2px; margin-left: -1px; background: var(--accent); box-shadow: 0 0 6px var(--accent); opacity: 0.85; }
+.hay i { position: absolute; top: 10px; bottom: 10px; width: 1px; background: var(--accent); box-shadow: 0 0 3px rgba(var(--accent-rgb), 0.6); opacity: 0.75; }
 .hay-scale { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--muted); }
-.hay-note { margin: 10px 0 0; font-size: 13px; line-height: 1.55; color: var(--text-dim); min-height: 3.1em; }
-@media (max-width: 560px) { .hay-note { min-height: 9.3em; } } /* the note in six lines on a phone, its place kept */
 /* the hive (pooldash.js lays it out) */
-.hive { position: relative; min-height: 131px; }
-.hive .c { position: absolute; width: 74px; height: 64px; display: grid; place-items: center; text-align: center; text-decoration: none; font: 700 10px/1.25 var(--font-mono); color: var(--bg); clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); background: rgba(var(--accent-rgb), var(--o, 0.5)); transition: filter 0.15s; }
+.hive { position: relative; min-height: 131px; overflow-x: clip; } /* cells still gliding in after a quick narrowing are cut at the edge, not shown past it */
+.hive .c { position: absolute; width: var(--cw, 74px); height: var(--ch, 64px); display: grid; place-items: center; text-align: center; text-decoration: none; font: 700 10px/1.25 var(--font-mono); color: var(--bg); clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); background: rgba(var(--accent-rgb), var(--o, 0.5)); transition: filter 0.15s; }
 .hive .c:hover { filter: brightness(1.25); }
+.hive.laid .c { transition: left 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), top 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), width 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), height 0.6s cubic-bezier(0.3, 0.7, 0.2, 1); } /* cells glide to their new places on a resize, not on the first layout */
+@media (prefers-reduced-motion: reduce) { .hive.laid .c { transition: none; } }
 .hive .c span { padding: 0 6px; overflow: hidden; }
+.hive .c b { display: block; font-weight: inherit; }
+.hive.mid .c b { display: none; } /* smaller cells: the number only, the address in the tip */
 .hive .c.mine { background: rgba(0, 246, 210, var(--o, 0.6)); }
 .hive .c.plus { background: rgba(255, 255, 255, 0.07); color: var(--accent); }
 .hive .c.plus span { font-size: 22px; }
+.hive.small .c:not(.plus) span { display: none; } /* a big hive's small cells: the label is in the tip */
+.hive.small .c.plus span { font-size: 16px; padding: 0; }
 
 /* ---------- a searcher's page (searcher.html): which parts show is set before it is drawn (head.js) ---------- */
 .s-addr-row { display: flex; align-items: center; gap: 12px; margin: -6px 0 16px; min-width: 0; }

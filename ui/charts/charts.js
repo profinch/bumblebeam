@@ -165,12 +165,47 @@
       body += '<path d="M' + d + '" fill="none" style="stroke:' + s.color + '" stroke-width="1.5" vector-effect="non-scaling-stroke"/>';
     });
     // marks: [[t, label], ...] a dotted vertical line at each t, its label at the top (a run's parts, an event)
-    (opts.marks || []).forEach(function (m) {
-      if (!(m[0] >= t0 && m[0] < t1)) return;
-      var mx = f1(x(m[0]));
-      body += '<line class="now" x1="' + mx + '" x2="' + mx + '" y1="' + T + '" y2="' + (H - B) + '" vector-effect="non-scaling-stroke"/>' +
-        (m[1] ? '<text class="peak-text" x="' + f1(+mx + 5) + '" y="' + (T + 10) + '">' + esc(m[1]) + '</text>' : '');
-    });
+    // labels never overlap: from the newest (rightmost) back, a label is drawn only where it clears the one after it
+    // (and the peak's text, when the peak is near the top). markVertical: a label stands up, bottom to top above the
+    // time axis, in the middle of its span (its mark to the next: a run's part, such as a piece), only where it fits. Lines closer than 4 units are thinned
+    // too, so a fast run (a piece every few seconds) does not turn into a solid hatch.
+    var marks = (opts.marks || []).filter(function (m) { return m[0] >= t0 && m[0] < t1; }).sort(function (a, b) { return a[0] - b[0]; });
+    var vert = !!opts.markVertical, nextLeft = W - R, lastLine = Infinity, peakTop = null, every = 1, minLine = 4;
+    // spans too narrow for a label each (a fast card, a phone): only round numbers get one (every 5th, 10th, 20th...)
+    // and the lines thin out more, so the run's rhythm stays readable
+    if (vert && marks.length > 1) {
+      var avg = (+f1(x(marks[marks.length - 1][0])) - +f1(x(marks[0][0]))) / (marks.length - 1);
+      if (avg < 14) { [5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000].some(function (k) { every = k; return avg * k >= 18; }); minLine = 8; }
+    }
+    if (!vert && opts.peak && main.points.length) {
+      var pk = -Infinity; main.points.forEach(function (p) { pk = Math.max(pk, p[1]); });
+      if (y(pk) - 6 < T + 22) peakTop = W - R - 4 - (('max ' + label(pk)).length * CHAR_W) - 8;
+    }
+    for (var mi = marks.length - 1; mi >= 0; mi--) {
+      var m = marks[mi], mx = +f1(x(m[0])), show = false, lx = 0;
+      if (m[1]) {
+        if (vert) {
+          // in the middle of its piece: from this mark to the next (the last: to the right edge), if the piece is wide
+          // enough to hold it and it clears the label after it
+          var nx = mi + 1 < marks.length ? +f1(x(marks[mi + 1][0])) : W - R, mid = (mx + nx) / 2, num = /\d+/.exec(m[1]);
+          var fits = nx - mx >= 14 || (every > 1 && !!num && +num[0] % every === 0);
+          if (fits && mid + 6 <= nextLeft) { show = true; nextLeft = mid - 6; lx = mid; }
+        }
+        else {
+          // right of its line; where that does not fit (the newest mark, near the right edge), left of it
+          var lw = String(m[1]).length * CHAR_W + 5;
+          if (mx + 5 + lw + 6 <= nextLeft && !(peakTop !== null && mx + 5 + lw > peakTop)) { show = true; nextLeft = mx; }
+          else if (mx - 5 - lw >= L && mx - 5 + 6 <= nextLeft && !(peakTop !== null && mx - 5 > peakTop)) { show = true; lx = -1; nextLeft = mx - 5 - lw; }
+        }
+      }
+      if (!show && lastLine - mx < minLine) continue;
+      lastLine = mx;
+      body += '<line class="now" x1="' + mx + '" x2="' + mx + '" y1="' + T + '" y2="' + (H - B) + '" vector-effect="non-scaling-stroke"/>';
+      if (show) body += vert
+        ? '<text class="peak-text" x="' + f1(lx + 3.5) + '" y="' + (H - B - 6) + '" transform="rotate(-90 ' + f1(lx + 3.5) + ' ' + (H - B - 6) + ')">' + esc(m[1]) + '</text>'
+        : lx < 0 ? '<text class="peak-text" x="' + f1(mx - 5) + '" y="' + (T + 10) + '" text-anchor="end">' + esc(m[1]) + '</text>'
+        : '<text class="peak-text" x="' + f1(mx + 5) + '" y="' + (T + 10) + '">' + esc(m[1]) + '</text>';
+    }
     if (opts.peak) {
       var top = -Infinity; main.points.forEach(function (p) { top = Math.max(top, p[1]); });
       var py = y(top), ty = py - 6 < T + 8 ? py + 13 : py - 6;

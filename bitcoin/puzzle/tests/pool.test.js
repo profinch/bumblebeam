@@ -357,12 +357,21 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     const t0 = performance.now(); const [code] = await http2(u); const ms = performance.now() - t0;
     ok(code === 200 && ms < (/history/.test(u) ? 2000 : 400), u + ': ' + ms.toFixed(0) + ' ms');
   }
+  {
+    // ranked by keys, not pieces (pieces differ in size between puzzles); ties (same keys, same pieces): the top and
+    // each searcher's rank agree, place by place
+    const [t1, t2] = [A(901), A(902)].sort(), t3 = A(903), t4 = A(904);
+    ip.run(t2, null, 1, 1, 9999, 5e12); ip.run(t1, null, 1, 1, 9999, 5e12); ip.run(t3, null, 1, 1, 9000, 5e12); ip.run(t4, null, 1, 1, 99999, 4e12);
+    const [, tp] = await http2('/api/pool/top'), ranks = [];
+    for (const p of tp.players.slice(0, 4)) ranks.push((await http2('/api/pool/me?addr=' + encodeURIComponent(p.addr)))[1].rank);
+    ok(tp.players.slice(0, 4).map((p) => p.addr).join() === [t1, t2, t3, t4].join() && ranks.every((r, i) => r === i + 1), 'ranks: the top by keys, pieces, then the address (more pieces, fewer keys ranks lower), and /me gives each the same place', [tp.players.slice(0, 4).map((p) => p.addr), ranks]);
+  }
 
   console.log('the speed history, kept between minutes, is the one worked out anew');
   {
     // incremental history against a full recount (a second pool on the same database)
     const hist = (pl, r) => new Promise((res) => pl.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('/api/pool/history?range=' + r, 'http://x'), (_, code, body) => res(body)));
-    for (const r of ['24h', '7d', '30d']) await hist(pool, r);
+    for (const r of ['24h', '7d', '30d', 'all']) await hist(pool, r);
     for (const step of [61, 3600, 86400 + 7]) {
       clock += step;
       for (let i = 0; i < 50; i++) { const d = clock - 1 - Math.floor(i * (step - 2) / 50); il.run('h' + clock + '_' + i, 'x' + i, 'k' + i, d - 3000 - i * 37, clock + 600, d); }
@@ -370,7 +379,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
         dataDir: dir, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node in these tests'); },
         target: () => targets[0], targets: () => targets, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
       });
-      for (const r of ['24h', '7d', '30d']) {
+      for (const r of ['24h', '7d', '30d', 'all']) {
         const a = await hist(pool, r), b = await hist(fresh, r);
         ok(a.points.length === b.points.length && a.points.every((pt, i) => pt[0] === b.points[i][0] && Math.abs(pt[1] - b.points[i][1]) <= 1e-9 * Math.max(1, b.points[i][1])), r + ', ' + step + ' s later: the same ' + a.points.length + ' points');
       }
@@ -587,7 +596,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
         target: () => targets[0], targets: () => targets, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
       });
       let all = true;
-      for (const r of ['24h', '7d', '30d']) {
+      for (const r of ['24h', '7d', '30d', 'all']) {
         const a = await get(pool, '/api/pool/history?range=' + r), b = await get(fresh, '/api/pool/history?range=' + r);
         all = all && a.points.length === b.points.length && a.points.every((pt, i) => pt[0] === b.points[i][0] && Math.abs(pt[1] - b.points[i][1]) <= 1e-9 * Math.max(1, b.points[i][1]));
       }
@@ -598,7 +607,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     const X = A(800), tD = 'd4'.repeat(16), tE = 'e5'.repeat(16);
     await credit(tE, X, 3);
     await credit(tD, X, 4);
-    for (const r of ['24h', '7d', '30d']) await get(pool, '/api/pool/history?range=' + r); // the buckets kept, the four pieces in them
+    for (const r of ['24h', '7d', '30d', 'all']) await get(pool, '/api/pool/history?range=' + r); // the buckets kept, the four pieces in them
     clock += 5;
     eq((await fail(tD, X))[1].back, 4, "a failed report: this browser's four pieces go back");
     const p = db.prepare('SELECT * FROM players WHERE addr = ?').get(X);
@@ -610,7 +619,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     await credit(tF, Y, 3, INV);
     eq(pool.me(INV)[1].refs, 1, 'invited by INV, three pieces credited');
     ok((await get(pool, '/api/pool/recent')).events.some((e) => e.addr === Y && e.kind === 'joined'), '... a "joined" line in the recent list');
-    for (const r of ['24h', '7d', '30d']) await get(pool, '/api/pool/history?range=' + r);
+    for (const r of ['24h', '7d', '30d', 'all']) await get(pool, '/api/pool/history?range=' + r);
     clock += 5;
     eq((await fail(tF, Y))[1].back, 3, 'a failed report: all three go back');
     ok(!db.prepare('SELECT 1 FROM players WHERE addr = ?').get(Y), 'no searcher row left');
@@ -1354,7 +1363,8 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     ok(b.v === 1 && b.at === clock && b.pool.puzzle === 30 && b.pool.searchers === 1, 'v 1, the server\'s time, the target, 1 searcher credited (the other\'s pieces all taken back by the redo)', [b.v, b.at, b.pool.puzzle, b.pool.searchers]);
     ok(b.pool.pieces.done === n("SELECT COUNT(*) AS n FROM leases WHERE status = 'done'") && b.pool.pieces.done === 2 && b.pool.keys_done === String(2 * 65536), 'pieces.done: the credited leases (2: the first 3 sent back by the redo), keys_done "131072" exact, as a string', b.pool);
     ok(b.pool.pieces.issued === 4 && b.pool.pieces.open === 1 && b.pool.pieces.failed_24h === 1 && b.pool.pieces.redo_24h === 3 && b.pool.pieces.back_24h === 1, 'pieces: issued 4 (the pieces sent back handed out again), open 1, failed 1, sent back by the redo 3, given back 1 (the last day)', b.pool.pieces);
-    ok(b.pool.history.length >= 168 && b.pool.history.reduce((a, x) => a + x[2], 0) === 2, 'history: 7 days by the hour, the 2 credited pieces in it', b.pool.history.slice(-1));
+    ok(b.pool.history.length >= 168 && b.pool.history.length <= 169 && b.pool.history.every((x, i, h) => !i || x[0] - h[i - 1][0] === 3600) && b.pool.history.reduce((a, x) => a + x[2], 0) === 2, 'history: 7 days by the hour, in order, the 2 credited pieces in it', b.pool.history.slice(-1));
+    ok(!b.pool.history.some((x) => x[1] > 0) || b.pool.history[b.pool.history.length - 1][1] > 0, 'history: the hour now carries the last settled speed (no dip to 0 while pieces are under way)', b.pool.history.slice(-3));
     const f3090 = b.faults.filter((r) => r.gpu === 'NVIDIA RTX 3090');
     ok(f3090.reduce((a, r) => a + r.pieces, 0) === 5 && f3090.reduce((a, r) => a + r.faults, 0) === 1 && f3090.every((r) => ['browser', 'checks', 'repairs', 'relapses', 'networks'].every((k) => k in r)), 'faults: faults.js\'s rows of the week (5 pieces credited on the 3090, 1 hard fault)', b.faults);
     ok(b.suspects.pieces_24h === 3 && b.suspects.events_24h === 1 && b.suspects.by_gpu.length === 1 && b.suspects.by_gpu[0].gpu === 'NVIDIA RTX 3090' && b.suspects.by_gpu[0].pieces === 3, 'suspects of the day: 3 pieces, 1 report, by card', b.suspects);
