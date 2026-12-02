@@ -112,9 +112,22 @@
   }
   var EFFECT_MS = 1150;
 
+  var YT = 'https://www.youtube-nocookie.com';
+  // YouTube shows its auto-generated captions by default to some viewers (it decides; logged out, a private window):
+  // the captions module is unloaded through the player's API, a few times over the first seconds as it comes with
+  // the video. The viewer can still turn them on with the player's CC button
+  function captionsOff(f) {
+    var send = function (msg) { try { f.contentWindow.postMessage(JSON.stringify(msg), YT); } catch (_) {} };
+    send({ event: 'listening', id: 'bb-video', channel: 'widget' });
+    var n = 0, t = setInterval(function () {
+      send({ event: 'command', func: 'unloadModule', args: ['captions'] });
+      if (++n >= 15 || !f.isConnected) clearInterval(t);
+    }, 400);
+  }
   function frameEl() {
     var f = document.createElement('iframe');
-    f.src = 'https://www.youtube-nocookie.com/embed/' + VID + '?autoplay=1&rel=0';
+    // enablejsapi: only to turn YouTube's own captions off (captionsOff below); origin as the API asks
+    f.src = YT + '/embed/' + VID + '?autoplay=1&rel=0&enablejsapi=1&origin=' + encodeURIComponent(location.origin);
     f.setAttribute('aria-label', TITLE); // not a title: tips.js turns every title into the site's tooltip
     f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen; web-share';
     f.referrerPolicy = 'strict-origin-when-cross-origin';
@@ -145,7 +158,7 @@
     // page so long that the effect's start is missed; shown once loaded and given a moment to draw its picture
     function make() {
       f = frameEl();
-      f.addEventListener('load', function () { setTimeout(function () { ready = true; show(); }, 400); });
+      f.addEventListener('load', function () { captionsOff(f); setTimeout(function () { ready = true; show(); }, 400); });
       box.insertBefore(f, box.firstChild);
     }
     late = setTimeout(function () { ready = true; show(); }, 9000);
