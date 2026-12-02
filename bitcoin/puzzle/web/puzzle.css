@@ -11,15 +11,14 @@
    column below 900 px */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr); gap: 24px; margin-bottom: 16px; }
 .hero #tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0; }
-.hero-video { margin: 0; display: flex; }
-.hero-video iframe { display: block; width: 100%; height: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: 12px; background: #000; }
+.hero-video { position: relative; isolation: isolate; margin: 0; display: flex; min-height: 220px; }
 /* middle widths: the lead beside the video, the tiles in one row of four under both */
 @media (min-width: 901px) and (max-width: 1199px) {
   .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr); grid-template-areas: 'lead video' 'tiles tiles'; row-gap: 16px; }
   .hero-main { display: contents; }
   .hero #lead { grid-area: lead; margin-bottom: 0; }
   .hero #tiles { grid-area: tiles; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .hero-video { grid-area: video; }
+  .hero-video { grid-area: video; aspect-ratio: 16 / 9; min-height: 0; }
 }
 /* phones: the lead, the video, then the tiles */
 @media (max-width: 900px) {
@@ -28,8 +27,64 @@
   .hero #lead { grid-area: lead; margin-bottom: 0; }
   .hero #tiles { grid-area: tiles; }
   .hero-video { grid-area: video; }
-  .hero-video iframe { height: auto; }
+  .hero-video { aspect-ratio: 16 / 9; min-height: 0; }
 }
+/* the video (video.js): our cover until it is pressed, then cells fly in while the player loads under them, then the
+   player fades in; nothing of YouTube before the press. Without scripts, the link to YouTube */
+.hero-video-link { margin: auto; padding: 12px 18px; border: 1px solid var(--border); border-radius: 999px; }
+.hero-video > iframe { position: relative; z-index: 0; display: block; width: 100%; height: 100%; border: 1px solid var(--border); border-radius: 12px; background: #000; transition: opacity .7s ease, transform .7s cubic-bezier(.2, .8, .2, 1); }
+.hero-video.play:not(.done) > iframe { opacity: 0; transform: scale(.985); }
+.vid-cover { position: absolute; inset: 0; z-index: 1; display: block; padding: 0; border: 0; border-radius: 12px; background: none; color: #fff; font: inherit; cursor: pointer; transition: opacity .4s ease, transform .4s ease; }
+.vid-cover:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.vid-cover.leaving { opacity: 0; transform: scale(.97); pointer-events: none; }
+.vid-cover .art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.vid-cover .art text, .vid-cover .art tspan { text-transform: none; }
+.vid-cover .vc-try { transition: fill .3s; }
+.vid-cover.vc-run .vc-try { fill: rgba(255, 255, 255, .8); }
+.vid-cover.vc-xx .vc-try { fill: rgba(var(--accent-rgb), .85); letter-spacing: 3px; }
+/* the key: in the middle of the 2 and its power; at each power it turns about its own shaft as in a lock (the shaft of
+   🔑 runs at 135 degrees: turned onto the x axis, squeezed across, turned back); still while everything runs; at XX it
+   shakes from side to side */
+.vid-cover .vc-key { transform: translate(216px, 71px); }
+.vid-cover .vc-key text { transform-box: fill-box; transform-origin: 50% 50%; }
+.vid-cover .vc-key.turn text { animation: vc-turn .8s ease-in-out; }
+@keyframes vc-turn {
+  0%, 100% { transform: rotate(-45deg) translateX(0) scaleY(1) rotate(45deg); }
+  25% { transform: rotate(-45deg) translateX(-3px) scaleY(1) rotate(45deg); }
+  55%, 75% { transform: rotate(-45deg) translateX(-3px) scaleY(.18) rotate(45deg); }
+}
+.vid-cover.vc-run .vc-key text { animation: none; transform: none; }
+.vid-cover.vc-xx .vc-key text { animation: vc-shake .5s ease-in-out infinite; }
+@keyframes vc-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
+/* the play pill */
+.vc-pill-wrap { position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); }
+.vc-pill { display: inline-flex; align-items: center; gap: 12px; padding: 6px 20px 6px 6px; border-radius: 999px; white-space: nowrap; background: rgba(4, 22, 44, .9); border: 1px solid rgba(var(--accent-rgb), .45); box-shadow: 0 12px 30px rgba(0, 0, 0, .35), 0 0 22px rgba(var(--accent-rgb), .18); transition: border-color .2s, box-shadow .2s; }
+.vc-pill .o { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--gradient-accent); transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+.vc-pill .o svg { width: 12px; height: 14px; margin-left: 3px; fill: var(--bg); }
+.vc-pill .l { font: 700 13px/1 var(--font-sans, system-ui); letter-spacing: .1em; text-transform: uppercase; }
+.vc-pill .d { font: 500 11px/1 var(--font-mono, monospace); color: rgba(255, 255, 255, .5); }
+.vid-cover:hover .vc-pill, .vid-cover:focus-visible .vc-pill { border-color: var(--accent); box-shadow: 0 14px 34px rgba(0, 0, 0, .4), 0 0 30px rgba(var(--accent-rgb), .4); }
+.vid-cover:hover .vc-pill .o { transform: scale(1.12); }
+@media (max-width: 900px) {
+  .vid-cover .art { height: 76%; }
+  .vc-pill-wrap { bottom: 5%; }
+  .vc-pill { gap: 9px; padding: 4px 14px 4px 4px; }
+  .vc-pill .o { width: 30px; height: 30px; }
+  .vc-pill .l { font-size: 12px; }
+}
+/* pressed: the cells */
+.vid-intro { position: absolute; inset: 0; z-index: 2; pointer-events: none; transition: opacity .6s ease; }
+.hero-video.done .vid-intro { opacity: 0; }
+.vid-intro .cl { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+.vid-intro .hx { position: absolute; width: 30px; height: 26px; margin: -13px 0 0 -15px; background: var(--accent); clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); opacity: 0; transform: translate(var(--fx), var(--fy)) rotate(var(--fr)) scale(.3); animation: vc-cells .7s cubic-bezier(.2, .9, .3, 1) var(--d) forwards; }
+@keyframes vc-cells { to { opacity: var(--o); transform: translate(var(--x), var(--y)); } }
+.vid-intro .cl.flash { animation: vc-flash .3s ease-out; }
+@keyframes vc-flash { 50% { filter: brightness(1.8) drop-shadow(0 0 20px var(--accent)); } }
+.hero-video.done .vid-intro .cl { transition: transform .55s ease-in, opacity .55s ease-in; transform: scale(7); opacity: 0; }
+/* waiting for the player: only the middle cell breathes */
+.hero-video.wait .vid-intro .hx.c0 { opacity: 1; transform: translate(var(--x), var(--y)); animation: vc-mid 1s ease-in-out infinite alternate; }
+@keyframes vc-mid { from { transform: translate(var(--x), var(--y)) scale(1); } to { transform: translate(var(--x), var(--y)) scale(.72); opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .vid-cover, .vid-cover .vc-key text, .hero-video > iframe { animation: none !important; transition: none; } .vid-intro { display: none; } }
 .about-body { max-width: none; }
 .about-body.clue-body, .about-body.rules { max-width: none; }
 /* a table whose rows come later: its height set from the start (nothing moves), the rest scrolled under a sticky head */
