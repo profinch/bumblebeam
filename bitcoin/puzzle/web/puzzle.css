@@ -7,6 +7,29 @@
 .intro { margin: -4px 0 18px; font-size: var(--fs-body); line-height: 1.65; color: var(--text-dim); }
 .intro b { color: var(--text); }
 .intro sup { font-size: 0.75em; }
+/* the home page's top: the lead and its tiles on the left, the explainer video on the right, as tall as they are; one
+   column below 900 px */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr); gap: 24px; margin-bottom: 16px; }
+.hero #tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0; }
+.hero-video { margin: 0; display: flex; }
+.hero-video iframe { display: block; width: 100%; height: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: 12px; background: #000; }
+/* middle widths: the lead beside the video, the tiles in one row of four under both */
+@media (min-width: 901px) and (max-width: 1199px) {
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr); grid-template-areas: 'lead video' 'tiles tiles'; row-gap: 16px; }
+  .hero-main { display: contents; }
+  .hero #lead { grid-area: lead; margin-bottom: 0; }
+  .hero #tiles { grid-area: tiles; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hero-video { grid-area: video; }
+}
+/* phones: the lead, the video, then the tiles */
+@media (max-width: 900px) {
+  .hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'lead' 'video' 'tiles'; gap: 16px; }
+  .hero-main { display: contents; }
+  .hero #lead { grid-area: lead; margin-bottom: 0; }
+  .hero #tiles { grid-area: tiles; }
+  .hero-video { grid-area: video; }
+  .hero-video iframe { height: auto; }
+}
 .about-body { max-width: none; }
 .about-body.clue-body, .about-body.rules { max-width: none; }
 /* a table whose rows come later: its height set from the start (nothing moves), the rest scrolled under a sticky head */
