@@ -3,7 +3,7 @@
    🔑 2^71, 2^72, 2^73 in turn, then two seconds of everything running, then 2^XX; below, the key being tried (both
    settle as the lucky key on this page does, BB.decode). Pressed: the cover fades, cells fly in and lock into a
    hexagon, the player loads under them and shows once it has its picture (its middle cell breathes meanwhile), then
-   plays. Without scripts the figure's link goes to YouTube. The CSP needs frame-src https://www.youtube-nocookie.com. */
+   plays. Without scripts the figure's link goes to YouTube. A page script (nav.js runs it again on an in-site move). The CSP needs frame-src https://www.youtube-nocookie.com. */
 (function () {
   'use strict';
   var box = document.querySelector('.hero-video[data-yt]');
@@ -73,8 +73,10 @@
     function go() { if (!on && seen && !document.hidden && !btn.disabled && !reduce) { on = true; requestAnimationFrame(frame); } }
     if (window.IntersectionObserver) (io = new IntersectionObserver(function (es) { seen = es[es.length - 1].isIntersecting; go(); })).observe(btn);
     document.addEventListener('visibilitychange', go);
-    // pressed: no more frames, no more watching
-    btn.addEventListener('click', function () { if (io) io.disconnect(); document.removeEventListener('visibilitychange', go); });
+    // pressed, or the page left by an in-site move (nav.js 'bb:leave'): no more frames, no more watching
+    function stop() { btn.disabled = true; if (io) io.disconnect(); document.removeEventListener('visibilitychange', go); }
+    btn.addEventListener('click', stop);
+    window.addEventListener('bb:leave', stop, { once: true });
     function frame(now) {
       if (btn.disabled || !seen || document.hidden) { on = false; return; }
       var t = (now - t0) / 1000, x = 240 + 158 * Math.sin(t * 0.55) * (0.85 + 0.15 * Math.sin(t * 1.3));

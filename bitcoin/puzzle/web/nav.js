@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   if (window.BBNav) return;
-  var PAGE = /^\/(app|play|learn|bench|pool|pooldash|proof|puzzle|send)\.js$/; // page scripts: run again on every visit
+  var PAGE = /^\/(app|video|play|learn|bench|pool|pooldash|proof|puzzle|send)\.js$/; // page scripts: run again on every visit
   var ROUTE = /^\/(|pool|pool\/[A-Za-z0-9]{25,90}|puzzle\/\d{1,3}|play|learn|bench|rules|proof|send)$/;
   // read the loaded scripts at move time, not now (this runs in the header, before the page's libraries exist),
   // or a move would run every library a second time beside the search
