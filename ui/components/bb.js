@@ -83,7 +83,7 @@
       '<circle class="eye" cx="22.6" cy="17" r=".95" style="fill:' + to + '"/></g></svg>';
   }
 
-  function define(name, render) {
+  function define(name, render, reserve) {
     if (!window.customElements || customElements.get(name)) return;
     customElements.define(name, class extends HTMLElement {
       // While the page is still being read (bb.js loads in <head>), the element is created before its own
@@ -91,7 +91,8 @@
       // add a second one. So draw once the page is read, replacing whatever is inside.
       connectedCallback() {
         var el = this;
-        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { render(el); }, { once: true });
+        // (reserve: its size kept meanwhile, so nothing moves when it is drawn)
+        if (document.readyState === 'loading') { if (reserve) reserve(el); document.addEventListener('DOMContentLoaded', function () { render(el); }, { once: true }); }
         else render(el);
       }
       static get observedAttributes() { return ['here', 'size']; }
@@ -113,13 +114,21 @@
     el.style.display = 'block';
   });
 
-  define('bb-socials', function (el) {
+  function socialsOf(el) {
     var only = (el.getAttribute('only') || '').split(/[\s,]+/).filter(Boolean);
-    var list = only.length ? only.map(function (id) { return SOCIALS.filter(function (s) { return s.id === id; })[0]; }).filter(Boolean) : SOCIALS;
+    return only.length ? only.map(function (id) { return SOCIALS.filter(function (s) { return s.id === id; })[0]; }).filter(Boolean) : SOCIALS;
+  }
+  define('bb-socials', function (el) {
+    var list = socialsOf(el);
+    el.style.minWidth = '';
     el.innerHTML = '<nav class="socials" aria-label="BumbleBeam elsewhere">' + list.map(function (s) {
       return '<a href="' + s.href + '" target="_blank" rel="noopener" style="--c:' + s.colour + '" title="' + s.tip + '" aria-label="' + s.name + '">' +
         '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + s.d + '"/></svg></a>';
     }).join('') + '</nav>';
+  }, function (el) {
+    // the row as wide as it will be: icons of 17 px with 5 px around (27) and 4 px between (components.css .socials)
+    var n = socialsOf(el).length;
+    if (n) el.style.minWidth = (n * 27 + (n - 1) * 4) + 'px';
   });
 
   var HEX = '0123456789abcdef';

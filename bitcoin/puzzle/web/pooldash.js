@@ -275,15 +275,27 @@
   // nothing; the tip (the title) has it all
   var hiveT = 0, hiveF = 0;
   var HIVE_ROWS = 3.5, HIVE_MIN = 0.4, HIVE_ADDR = 0.8, HIVE_LABELS = 0.5;
+  // n cells in a box bw wide: the cells' scale k and their places (at)
+  function fitHive(n, bw) {
+    var k = 1, at;
+    for (;;) {
+      at = growHive(n, bw, Math.round(74 * k), Math.round(64 * k));
+      if (at.h <= HIVE_ROWS * 67 || k <= HIVE_MIN) return { k: k, at: at };
+      k = Math.max(HIVE_MIN, Math.round((k - 0.05) * 100) / 100);
+    }
+  }
+  // before the top comes: the hive's height for the searchers the page was served with (the top's 50 at most and
+  // the "+"), so the page does not move when the cells come
+  function reserveHive() {
+    var box = $('g-hive'), n = parseInt(($('t-players').textContent || '').replace(/[^0-9]/g, ''), 10);
+    if (box.children.length || !(n >= 0)) return;
+    box.style.height = Math.round(fitHive(Math.min(n, 50) + 1, box.clientWidth || 600).at.h) + 'px';
+    box.style.minHeight = '0';
+  }
   function layHive() {
     var box = $('g-hive'), cells = Array.prototype.slice.call(box.children);
     if (!cells.length) return;
-    var bw = box.clientWidth || 600, k = 1, at;
-    for (;;) {
-      at = growHive(cells.length, bw, Math.round(74 * k), Math.round(64 * k));
-      if (at.h <= HIVE_ROWS * 67 || k <= HIVE_MIN) break;
-      k = Math.max(HIVE_MIN, Math.round((k - 0.05) * 100) / 100);
-    }
+    var fit = fitHive(cells.length, box.clientWidth || 600), k = fit.k, at = fit.at;
     box.style.setProperty('--cw', Math.round(74 * k) + 'px'); box.style.setProperty('--ch', Math.round(64 * k) + 'px');
     box.classList.toggle('small', k < HIVE_LABELS); box.classList.toggle('mid', k < HIVE_ADDR);
     var ranked = cells.filter(function (el) { return !el.classList.contains('plus'); }), plus = cells.filter(function (el) { return el.classList.contains('plus'); });
@@ -386,7 +398,7 @@
   $('top-box').addEventListener('scroll', topScroll, { passive: true });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(topFit);
 
-  drawChart(); join(); refresh(); chart(); feed(); top();
+  reserveHive(); drawChart(); join(); refresh(); chart(); feed(); top();
   // live numbers over SSE; the top, feed and chart poll on their own; all of it only while the tab is seen (head.js)
   var polling = false, live = window.BBLive;
   function poll() { if (!polling) { polling = true; timers.push(live.every(refresh, 20000)); } }

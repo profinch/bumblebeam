@@ -34,7 +34,7 @@
 .about-body.clue-body, .about-body.rules { max-width: none; }
 /* a table whose rows come later: its height set from the start (nothing moves), the rest scrolled under a sticky head */
 .rows-box { height: 386px; overflow: auto; overscroll-behavior: contain; }
-#top-box { height: calc(32.5px + 11 * 39px); } /* Top searchers: the header + exactly 11 rows, then the scroll */
+#top-box { height: calc(33px + 11 * 39px); } /* Top searchers: the header + exactly 11 rows, then the scroll; as topFit() measures them (offsetHeight: the header's 32.5 px as 33), so nothing moves when it does */
 .rows-box thead th { position: sticky; top: 0; z-index: 1; background: linear-gradient(rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.04)) fixed, var(--page-gradient) fixed; }
 .rules p, .rules li { text-align: justify; }
 .clue-body p { text-align: justify; }
@@ -476,7 +476,6 @@
 /* home: the 160 table's room until its rows come: --open-rows (head.js) is the count this browser saw last, 77
    when none */
 #puzzles .table-wrap:has(#rows:empty) { min-height: calc(var(--open-rows, 77) * 43px + 38px); }
-@media (max-width: 820px) { #puzzles .table-wrap:has(#rows:empty) { min-height: calc(var(--open-rows, 77) * 43px + 42px); } }
 .calc-verdict.warn b { color: var(--color-red); } .calc-verdict.ok b { color: var(--color-green); }
 .lotto { margin-top: 6px; font-size: var(--fs-s); color: var(--muted); }
 .cta { border-color: rgba(var(--accent-rgb), 0.35); }
@@ -718,7 +717,7 @@ html[data-pool-st="found"] .g-found { display: flex; flex-direction: column; fle
 .g-s { margin-top: 3px; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* what happened lately: the radar's scrolling table */
 .radar-head:has(+ .feed-scroll) { padding-right: 0; }
-.radar-scroll.feed-scroll { height: auto; overflow: visible; padding-right: 0; -webkit-mask-image: none; mask-image: none; } /* 7 rows, no scroll box of its own (pooldash.js FEED_ROWS) */
+.radar-scroll.feed-scroll { height: auto; min-height: 288px; overflow: visible; padding-right: 0; -webkit-mask-image: none; mask-image: none; } /* 7 rows, no scroll box of its own (pooldash.js FEED_ROWS); their height (7 of 39 px and the wrap's padding) kept from the start, so the page below does not move when they come */
 .radar-scroll.feed-scroll.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)); mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)); } /* the last row fades: there is more than shown */
 .feed-t { table-layout: fixed; }
 .feed-t td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -733,6 +732,8 @@ html[data-pool-st="found"] .g-found { display: flex; flex-direction: column; fle
 .rows-box tr.ours td { background: rgba(var(--accent-rgb), 0.07); }
 #top-box tr.fade td { -webkit-mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); } /* more rows below: the radar's fade (.feed-scroll.more), its bottom at the box's bottom edge; on the cells of the rows there only (pooldash.js topFade), as a mask on the box or the table breaks the sticky header */
 .tile.key-info.hay-note { margin-top: 24px; min-height: 6em; } /* how to read the line (the info tile, as on /learn): room for the "i" on its top edge, its place kept while it loads */
+@media (max-width: 999px) { .tile.key-info.hay-note { min-height: 7.5em; } } /* the longest wording: 3 lines at 700-999 px */
+@media (max-width: 699px) { .tile.key-info.hay-note { min-height: 9.1em; } } /* 4 lines at 561-699 px */
 @media (max-width: 560px) { .tile.key-info.hay-note { min-height: 13em; } } /* the note's longest wording on a phone (390 px), measured */
 /* the haystack: the whole range, a speck per piece searched */
 .hay { position: relative; height: 54px; border-radius: 8px; border: 1px solid var(--border); background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0 2px, transparent 2px 9px); overflow: hidden; }
