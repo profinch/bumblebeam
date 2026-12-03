@@ -1,8 +1,9 @@
 // The dash stats, GET /dash/stats, and the owner's decision on a knock note, POST /dash/knocks/approve, on a listener
 // of its own (server.js): for the owner's dashboard, behind a bearer token, never through puzzle-web. Counts and
 // statuses only (README, Dash stats): no key, salt, commitment, payout address, client or network hash, lease id,
-// transaction or IP; what is read here is counted, not passed on. One exception, `knocks`: the knock notes with their
-// txid and puzzle (public on chain), for the owner to approve or hide.
+// transaction or IP; what is read here is counted, not passed on. Two exceptions: `knocks`, the knock notes with their
+// txid and puzzle (public on chain), for the owner to approve or hide; and GET /dash/searchers, every searcher's payout
+// address with its keys and pieces (the public top's columns, for all of them), for the owner's own labels.
 'use strict';
 const crypto = require('crypto');
 const report = require('./report.js');
@@ -13,6 +14,8 @@ const CACHE_MS = 15000;
 const TOKEN_MIN = 32;
 // POST /dash/knocks/approve's body
 const BODY_MAX = 1024;
+// GET /dash/searchers: at most this many, by keys checked
+const SEARCHERS_MAX = 5000;
 
 // { port, token } from the env, or null (off) unless both DASH_PORT and DASH_TOKEN are set; a bad one throws,
 // naming it (server.js refuses to start). Port 0: one the system picks (tests)
@@ -62,7 +65,13 @@ function createDash(o) {
       knocks: o.knocks ? o.knocks() : null,
     };
   }
-  let cache = null;
+  // every searcher, ranked as the public top (keys, pieces, the address): address, keys, pieces, first and last seen,
+  // who invited them and how many they invited
+  function searchers() {
+    const rows = o.pool.db.prepare('SELECT p.addr, p.chunks, p.keys, p.first, p.last, p.ref, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p ORDER BY p.keys DESC, p.chunks DESC, p.addr LIMIT ?').all(SEARCHERS_MAX);
+    return { v: 1, at: Math.floor(Date.now() / 1000), searchers: rows.map((r) => ({ addr: r.addr, keys: r.keys, pieces: r.chunks, first: r.first, last: r.last, ref: r.ref || null, refs: r.refs })) };
+  }
+  let cache = null, cacheS = null;
   function send(res, status, text, extra) {
     res.writeHead(status, Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, extra || {}));
     res.end(text);
@@ -102,6 +111,13 @@ function createDash(o) {
       return approve(req, res);
     }
     req.resume();
+    if (p === '/dash/searchers') {
+      if (req.method !== 'GET') return send(res, 405, '{"error":"GET only"}', { allow: 'GET' });
+      try {
+        if (!cacheS || Date.now() - cacheS.at >= CACHE_MS || Date.now() < cacheS.at) cacheS = { at: Date.now(), text: JSON.stringify(searchers()) };
+      } catch (e) { console.error('dash searchers:', e); return send(res, 500, '{"error":"internal error"}'); }
+      return send(res, 200, cacheS.text);
+    }
     if (p !== '/dash/stats') return send(res, 404, '{"error":"not found"}');
     if (req.method !== 'GET') return send(res, 405, '{"error":"GET only"}', { allow: 'GET' });
     try {
@@ -109,7 +125,7 @@ function createDash(o) {
     } catch (e) { console.error('dash stats:', e); return send(res, 500, '{"error":"internal error"}'); }
     send(res, 200, cache.text);
   }
-  return { handle, build };
+  return { handle, build, searchers };
 }
 
-module.exports = { dashSettings, createDash, CACHE_MS, TOKEN_MIN };
+module.exports = { dashSettings, createDash, CACHE_MS, TOKEN_MIN, SEARCHERS_MAX };

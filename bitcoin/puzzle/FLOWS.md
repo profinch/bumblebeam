@@ -28,7 +28,7 @@ Contents: [1 Actors and data](#1-actors-and-data) · [2 State machines](#2-state
 | Finds | `api/finds.js` (`createFinds`) | `/found`, `/solo`, `/found/address`, `/found/check`, `/finds`; the claim watch |
 | Vault | `api/vault.js` | One AES-256-GCM file per puzzle address with the key, salt and signed txs |
 | SSR | `api/pages.js` | `/api/page/<name>`: the page's HTML with its numbers filled in |
-| Dash stats | `api/dash.js` | `GET /dash/stats` and `POST /dash/knocks/approve` on its own listener (`DASH_PORT`), bearer token: counts for the owner's dashboard on the private network, and its decisions on knock notes (§5.4) |
+| Dash stats | `api/dash.js` | `GET /dash/stats`, `GET /dash/searchers` and `POST /dash/knocks/approve` on its own listener (`DASH_PORT`), bearer token: counts for the owner's dashboard on the private network, and its decisions on knock notes (§5.4) |
 | Bitcoin node (REST, esplora-style: `NODE_API`, mempool.bumblebeam.org; mempool.space as a stand-in) | `server.js node()` | Addresses, txs, utxos, tip, fees, raw txs, block hashes, coinbases; `EXPLORER_URL` (mempool.bumblebeam.org) for the site's links |
 | MARA Slipstream | `finds.js relayPost/send1/slipMin` | The only relay a claim goes to (`/api/transactions`, `/api/rates`) |
 | Telegram | `server.js tgSend` | Radar posts (public chat) and owner notices (owner chat) |
@@ -647,7 +647,7 @@ counted as owner notices dropped".
 
 Off unless `DASH_PORT` and `DASH_TOKEN` are both set (one alone: off, said in the log); a token under 32 characters
 or with a space refuses the start naming `DASH_TOKEN`, in tests too. A second `http` server on `DASH_PORT` serves
-`GET /dash/stats` and `POST /dash/knocks/approve` only: the bearer token first (both sides hashed, `timingSafeEqual`),
+`GET /dash/stats`, `GET /dash/searchers` (every searcher's address, keys, pieces, first and last seen, inviter and invited, ranked as the public top, at most 5000, cached 15 s: for the owner's labels) and `POST /dash/knocks/approve` only: the bearer token first (both sides hashed, `timingSafeEqual`),
 else 401 on any path; then the path (404), then the method (405: GET only for the stats, POST only for the approval). The body is built at most once in 15 s from what the process holds: `stats()`,
 `pool.js dashStats` (1053: totals, `issued`, the leases' statuses by index, `history('7d')` by the hour, the quiet
 windows of the day), `finds.js dashStats` (1262: finds and `also_found` by status and time, vault rows by kind,
@@ -748,6 +748,7 @@ stats … are never reached through puzzle-web".
 | `GET /api/page/{index\|pool\|bench\|proof\|puzzle/n}` | nginx only | 200 html / 404 / 503 | nginx falls back to the file |
 | any non-GET elsewhere | – | 405 | – |
 | `GET /dash/stats` (dash listener, `DASH_PORT`) | `Authorization: Bearer <DASH_TOKEN>` | 200 v1 counts (`no-store`, 15 s cache); 401 `{"error":"unauthorized"}` without the token, on any path; 404 another path; 405 another method | the owner's dashboard, not the site |
+| `GET /dash/searchers` (dash listener) | the token | 200 `{v, at, searchers: [{addr, keys, pieces, first, last, ref, refs}]}` (`no-store`, 15 s); 401 / 405 as above | the owner's dashboard: labels on searchers' addresses (§5.4) |
 | `POST /dash/knocks/approve` (dash listener) | the token; `{"txid", "approve"}` JSON ≤ 1 KiB | 200 the `knocks` block; 400 a bad body; 404 no knock note under that txid; 409 `knock-approvals.json` broken; 500 the file not written (nothing changed); 401 / 405 as above | the owner's dashboard: a knock note shown or hidden on the site (§5.4) |
 
 ---

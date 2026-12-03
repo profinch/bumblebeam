@@ -690,6 +690,15 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     r = await ask('/dash/stats', auth, 'POST');
     ok(r.status === 405 && r.cc === 'no-store', 'POST with the token: 405', r);
     for (const p of ['/dash/stats/', '/admin', '/', '/api/pool', '/dash/statsx']) eq((await ask(p, auth)).status, 404, p + ' with the token: 404');
+    // GET /dash/searchers: every searcher's payout address with its keys and pieces, for the owner's labels
+    eq((await ask('/dash/searchers')).status, 401, '/dash/searchers without the token: 401');
+    r = await ask('/dash/searchers', auth);
+    const sr = JSON.parse(r.text), me = (sr.searchers || []).find((x) => x.addr === FINDER);
+    ok(r.status === 200 && r.cc === 'no-store' && sr.v === 1 && Array.isArray(sr.searchers) && me && me.keys === 2 ** 16 && me.pieces === 1 && me.refs === 0 && me.ref === null && me.first <= me.last,
+      '/dash/searchers with the token: 200, the searcher with its keys (one piece of 2^16), pieces 1, first/last seen, no inviter, none invited', sr);
+    ok(sr.searchers.every((x) => Object.keys(x).sort().join() === 'addr,first,keys,last,pieces,ref,refs'), '/dash/searchers rows: addr, keys, pieces, first, last, ref, refs only', sr.searchers[0]);
+    eq((await ask('/dash/searchers', auth, 'POST')).status, 405, 'POST /dash/searchers: 405 (GET only)');
+    eq((await fetch(s.base + '/dash/searchers', { headers: auth })).status, 404, 'the site\'s listener: /dash/searchers 404');
     const m = await fetch(s.base + '/dash/stats', { headers: auth });
     ok(m.status === 404 && (await s.get('/api/pool'))[0] === 200, 'the site\'s listener: /dash/stats 404 as any unknown path, /api/pool as before');
     ro.close();
