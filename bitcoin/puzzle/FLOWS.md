@@ -266,7 +266,8 @@ card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wr
    5xx it serves the file from `/_tpl/` (`/puzzle/<n>` with 503) (`default.conf:266-286`); `pages.js` caches the
    template 60 s (kept 1 h if puzzle-web fails) and a page 10 s. T: seo.js "the pages with the API down".
 6. "A GPU search runs" (`bb-gpu-busy` on `<html>`: nothing animates, the home page's lucky key draws nothing:
-   `app.js:201`) is set and cleared by `paint()` (`P.quiet(running)`) first thing, whatever page is shown, so a search
+   `app.js:201`, and says so with a "paused during your pool search" badge, `puzzle.css` `.kp`; the video cover's lens
+   stands still, `video.js` `busy()`) is set and cleared by `paint()` (`P.quiet(running)`) first thing, whatever page is shown, so a search
    that ends on another page (a 426, too slow, a pause) clears it too. T: poolfault "a search that ends while
    another page of the site is shown leaves nothing \"busy\"…".
 

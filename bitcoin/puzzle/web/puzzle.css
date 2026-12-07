@@ -557,6 +557,11 @@
 .target-try .k { position: relative; }
 .target-try .fw { position: absolute; left: calc(100% - 28px); top: -150px; width: 300px; height: 225px; pointer-events: none; z-index: 3; }
 .target-try .k { width: max-content; max-width: 100%; }
+/* a GPU search runs (bb-gpu-busy): the draw stops (app.js), and says why */
+.target-try .kp { display: none; margin: -3px 0 -3px 8px; vertical-align: 1px; }
+html.bb-gpu-busy .target-try:not(:has(#target-try.found)) .kp { display: inline-block; }
+html.bb-gpu-busy #target-try:not(.found) i.o { opacity: 0.45; }
+@media (max-width: 400px) { .target-try .kp-w { display: none; } }
 #target-try .cp svg { width: 14px; height: 14px; }
 /* three columns: the text column as tall as the key's, the random key on its bottom edge, level with the square */
 @media (min-width: 1181px) {

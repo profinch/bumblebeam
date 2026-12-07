@@ -69,16 +69,19 @@
     }
     var PH = [{ e: 71, ms: 2400 }, { e: 72, ms: 2400 }, { e: 73, ms: 2400 }, { run: true, ms: 2000 }, { xx: true, ms: 2800 }];
     // only while it can be seen: not scrolled away, not in a hidden tab (it costs nothing then)
-    var seen = true, on = false, io = null;
-    function go() { if (!on && seen && !document.hidden && !btn.disabled && !reduce) { on = true; requestAnimationFrame(frame); } }
+    // and not while a GPU search runs on this page (common.js quiet(): a page that keeps drawing holds WebGPU back)
+    var seen = true, on = false, io = null, root = document.documentElement, mo = null;
+    function busy() { return root.classList.contains('bb-gpu-busy'); }
+    function go() { if (!on && seen && !document.hidden && !btn.disabled && !reduce && !busy()) { on = true; requestAnimationFrame(frame); } }
     if (window.IntersectionObserver) (io = new IntersectionObserver(function (es) { seen = es[es.length - 1].isIntersecting; go(); })).observe(btn);
     document.addEventListener('visibilitychange', go);
+    if (window.MutationObserver) (mo = new MutationObserver(go)).observe(root, { attributes: true, attributeFilter: ['class'] });
     // pressed, or the page left by an in-site move (nav.js 'bb:leave'): no more frames, no more watching
-    function stop() { btn.disabled = true; if (io) io.disconnect(); document.removeEventListener('visibilitychange', go); }
+    function stop() { btn.disabled = true; if (io) io.disconnect(); if (mo) mo.disconnect(); document.removeEventListener('visibilitychange', go); }
     btn.addEventListener('click', stop);
     window.addEventListener('bb:leave', stop, { once: true });
     function frame(now) {
-      if (btn.disabled || !seen || document.hidden) { on = false; return; }
+      if (btn.disabled || !seen || document.hidden || busy()) { on = false; return; }
       var t = (now - t0) / 1000, x = 240 + 158 * Math.sin(t * 0.55) * (0.85 + 0.15 * Math.sin(t * 1.3));
       lens.setAttribute('transform', 'translate(' + x.toFixed(1) + ' 130)');
       mag.setAttribute('transform', 'scale(1.8) translate(' + (-x).toFixed(1) + ' -130)');
