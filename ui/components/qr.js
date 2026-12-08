@@ -61,7 +61,8 @@
     const mid = stops.find((s) => +s[2] > 0 && +s[2] < 100) || stops[0];
     let base = (mid && hexRgb(mid[1])) || hexRgb(css(at, '--bg', '#042548')) || [4, 37, 72];
     const layers = [];
-    for (let el = at; el && el.nodeType === 1; el = el.parentElement) {
+    // (not <html>: its own colour is under body::before's gradient, the ground one sees)
+    for (let el = at; el && el.nodeType === 1 && el !== document.documentElement; el = el.parentElement) {
       const c = rgba(getComputedStyle(el).backgroundColor);
       if (!c || !c[3]) continue;
       if (c[3] >= 1) { base = c.slice(0, 3); break; }
