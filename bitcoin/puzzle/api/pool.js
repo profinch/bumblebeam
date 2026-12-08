@@ -1069,6 +1069,16 @@ function createPool(o) {
   // given back (released then, or run out: its end then), failed reports, credited then and sent back since by a redo.
   // keys_done exact (a string: past 2^53). history: per hour of the last 7 days, [start, keys/s, pieces credited],
   // from history('7d') (its buckets, 15 min or 5 min while the pool is young, averaged per hour). quiet: the windows of the last day the outage rule held leases over
+  // the pieces given back, failed and searched again since t (s) - the dash's chart range; those older than KEEP_DAYS
+  // are pruned, so a range past it counts what is kept
+  function dashPeriod(since) {
+    const n = (sql, ...v) => db.prepare(sql).get(...v).n;
+    return {
+      back: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'released' AND done_at > ?", since) + n("SELECT COUNT(*) AS n FROM leases WHERE status = 'expired' AND expires > ?", since),
+      failed: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'failed' AND done_at > ?", since),
+      redo: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'redo' AND done_at > ?", since),
+    };
+  }
   function dashStats() {
     const t = now(), day = t - 86400, n = (sql, ...v) => db.prepare(sql).get(...v).n;
     let done = 0, keys = 0n;
@@ -1230,7 +1240,7 @@ function createPool(o) {
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
   function stop() { stopped = true; timers.forEach(clearInterval); }
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target, dashStats, history,
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
     _test: { limited, counted, back, dropIdle, beats: () => beats.size } };
 }

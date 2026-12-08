@@ -60,7 +60,7 @@ function createDash(o) {
         networks_at_cap: new Set(log.filter((r) => r.kind === 'open').map((r) => r.client)).size,
       },
       finds: f.finds, vault: f.vault,
-      health: { node: h.node, slipstream: f.slipstream, telegram: h.telegram, quiet: a.quiet, started_at: h.started_at, version: h.version },
+      health: { node: h.node, slipstream: f.slipstream, telegram: h.telegram, quiet: a.quiet, started_at: h.started_at, version: h.version, release: h.release },
       // v1's extra field: the knock notes the site does not show (waiting), and the last ones it does
       knocks: o.knocks ? o.knocks() : null,
     };
@@ -117,6 +117,24 @@ function createDash(o) {
         if (!cacheS || Date.now() - cacheS.at >= CACHE_MS || Date.now() < cacheS.at) cacheS = { at: Date.now(), text: JSON.stringify(searchers()) };
       } catch (e) { console.error('dash searchers:', e); return send(res, 500, '{"error":"internal error"}'); }
       return send(res, 200, cacheS.text);
+    }
+    // the pieces given back, failed or searched again, the refusals and the suspects over the chart's range (24h, 7d,
+    // 30d, all). all: since the start, which is what is kept (pieces and the limit log for kept_days, suspects all)
+    if (p === '/dash/period') {
+      if (req.method !== 'GET') return send(res, 405, '{"error":"GET only"}', { allow: 'GET' });
+      const r = new URL(req.url, 'http://x').searchParams.get('range') || '24h';
+      const SPAN = { '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400, all: null };
+      if (!Object.hasOwn(SPAN, r)) return send(res, 400, '{"error":"range: 24h, 7d, 30d or all"}');
+      try {
+        const t = Math.floor(Date.now() / 1000), since = SPAN[r] == null ? 0 : t - SPAN[r], db = o.pool.db;
+        const sus = report.suspectsSince(db, since), log = report.limitLog(db, since);
+        const refused = (...kinds) => log.filter((x) => kinds.includes(x.kind)).length;
+        return send(res, 200, JSON.stringify({ v: 1, at: t, range: r, since, kept_days: o.pool.keepDays,
+          pieces: o.pool.dashPeriod(since),
+          limits: { refused: { open: refused('open'), minute: refused('rate'), back: refused('back'), keys: null, busy: refused('live', 'live_all') },
+            networks_at_cap: new Set(log.filter((x) => x.kind === 'open').map((x) => x.client)).size },
+          suspects: { pieces: sus.pieces, events: sus.events, by_gpu: sus.byGpu.map((x) => ({ gpu: x.gpu || 'unknown', pieces: x.pieces })) } }));
+      } catch (e) { console.error('dash period:', e); return send(res, 500, '{"error":"internal error"}'); }
     }
     // the pool's speed over a range, as the public /api/pool/history (24h, 7d, 30d, all): the dash's chart switch
     if (p === '/dash/history') {

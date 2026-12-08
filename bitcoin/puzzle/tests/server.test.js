@@ -672,8 +672,8 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     ok(['issued', 'done', 'open', 'back_24h', 'failed_24h', 'redo_24h'].every((k) => Number.isInteger(b.pool.pieces[k])), 'pool.pieces: issued, done, open, back_24h, failed_24h, redo_24h, whole numbers', b.pool.pieces);
     ok(['pieces_24h', 'events_24h', 'by_gpu'].every((k) => k in b.suspects) && ['open', 'minute', 'back', 'keys', 'busy'].every((k) => k in b.limits.refused) && 'networks_at_cap' in b.limits, 'suspects and limits: the contract\'s keys', [b.suspects, b.limits]);
     ok(['rows', 'awaiting_owner', 'kinds'].every((k) => k in b.vault) && ['find', 'refused', 'failed', 'pruned', 'held'].every((k) => k in b.vault.kinds), 'vault: rows, awaiting_owner, kinds', b.vault);
-    ok(keys(b.health) === 'node,quiet,slipstream,started_at,telegram,version' && keys(b.health.node) === 'last_ok_s,unread' && keys(b.health.slipstream) === 'last_error,last_ok_s'
-      && keys(b.health.telegram) === 'dropped_1h,last_error,owner_set,sent_1h' && keys(b.health.telegram.sent_1h) === 'critical,info,radar' && keys(b.health.quiet) === 'seconds_24h,windows_24h', 'health: node, slipstream, telegram, quiet, started_at, version, each with the contract\'s keys', b.health);
+    ok(keys(b.health) === 'node,quiet,release,slipstream,started_at,telegram,version' && typeof b.health.release === 'string' && keys(b.health.node) === 'last_ok_s,unread' && keys(b.health.slipstream) === 'last_error,last_ok_s'
+      && keys(b.health.telegram) === 'dropped_1h,last_error,owner_set,sent_1h' && keys(b.health.telegram.sent_1h) === 'critical,info,radar' && keys(b.health.quiet) === 'seconds_24h,windows_24h', 'health: node, slipstream, telegram, quiet, started_at, version, release (the site\'s), each with the contract\'s keys', b.health);
     const done1 = ro.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done'").get().n;
     ok(done1 === 1 && b.pool.pieces.done === done1 && b.pool.pieces.open === 1 && b.pool.pieces.issued === 2 && b.pool.keys_done === String(2 ** 16), 'pieces.done equals the credited leases (1), open 1, issued 2, keys_done "65536" (one piece of 2^16 keys)', b.pool);
     ok(b.pool.puzzle === 20 && b.pool.searchers === 1 && b.pool.shuffle && b.pool.shuffle.of === 1000 && typeof b.pool.speed === 'number', 'puzzle 20, one searcher, the Shuffle, the speed', b.pool);
@@ -707,6 +707,15 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     }
     eq((await ask('/dash/history?range=1y', auth)).status, 400, '/dash/history with another range: 400');
     eq((await ask('/dash/history?range=24h', auth, 'POST')).status, 405, 'POST /dash/history: 405');
+    // GET /dash/period?range=: pieces back / failed / redo, refusals and suspects over the chart's range
+    eq((await ask('/dash/period?range=7d')).status, 401, '/dash/period without the token: 401');
+    for (const rg of ['24h', '7d', '30d', 'all']) {
+      r = await ask('/dash/period?range=' + rg, auth);
+      const pj = JSON.parse(r.text);
+      ok(r.status === 200 && pj.range === rg && pj.kept_days === 30 && ['back', 'failed', 'redo'].every((k) => typeof pj.pieces[k] === 'number') && typeof pj.limits.refused.open === 'number' && typeof pj.suspects.pieces === 'number' && (rg === 'all' ? pj.since === 0 : pj.since > 0), '/dash/period range ' + rg + ': pieces, limits, suspects, kept_days (all: since 0)', pj);
+      eq(leaks(r.text).join(' '), '', '/dash/period ' + rg + ': no key, address, lease or network hash');
+    }
+    eq((await ask('/dash/period?range=1y', auth)).status, 400, '/dash/period with another range: 400');
     eq((await fetch(s.base + '/dash/searchers', { headers: auth })).status, 404, 'the site\'s listener: /dash/searchers 404');
     const m = await fetch(s.base + '/dash/stats', { headers: auth });
     ok(m.status === 404 && (await s.get('/api/pool'))[0] === 200, 'the site\'s listener: /dash/stats 404 as any unknown path, /api/pool as before');

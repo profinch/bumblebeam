@@ -950,6 +950,8 @@ function dashHealth() {
     telegram: { owner_set: !!(TG_TOKEN && TG_OWNER), sent_1h: { critical: hour('critical'), info: hour('info'), radar: hour('radar') },
       dropped_1h: tgDrops.filter((x) => t - x < 3600000).length, last_error: tgLastError },
     started_at: Math.floor(started / 1000), version: CODE_ID,
+    // the site's release (puzzle-web's version.json; the API's own image while that is not read)
+    release: RELEASE.web ? RELEASE.web.version : RELEASE.api.version,
   };
 }
 // the owner's "started" notice; target: the pool's puzzle, null before the first read of the node
