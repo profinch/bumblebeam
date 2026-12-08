@@ -65,9 +65,13 @@
       if (inviteLink(addr() || '') !== link || !onPool()) return; // another page meanwhile
       BB.qr($('inv-qr'), link, BB.qrSizes.s);
       // the png made now: a phone allows sharing a file only synchronously from the tap
-      BB.qrBlob(link, $('inv-qr')).then(function (b) { if (inviteLink(addr() || '') === link) invBlob = new File([b], 'bumblebeam-puzzle-invite.png', { type: 'image/png' }); }).catch(function () { /* Share sends the words */ });
+      BB.qrBlob(link, $('inv-qr'), qrOpts()).then(function (b) { if (inviteLink(addr() || '') === link) invBlob = new File([b], 'bumblebeam-puzzle-invite.png', { type: 'image/png' }); }).catch(function () { /* Share sends the words */ });
     }, function () { $('inv-qr').textContent = 'QR code unavailable'; });
   }
+  // "Transparent" (bb-qr-clear, on by default): the saved and shared image on a clear ground, else on the ground it has
+  // here (ui qr.js o.ground), the same size
+  function qrClear() { return store('bb-qr-clear') !== '0'; }
+  function qrOpts() { return qrClear() ? undefined : { ground: true }; }
   // the QR library (48 KB) loads only where an invite is shown
   var qrP = null;
   function qrLib() {
@@ -1032,9 +1036,10 @@
       }).catch(function () { /* not allowed here */ });
     });
     // Share: the png and link where files can be shared, else the words, else copied (navigator.share needs https)
-    $('inv-png').addEventListener('click', function () { var a = addr(); if (a && window.BB && BB.qrSave) BB.qrSave(inviteLink(a), 'bumblebeam-puzzle-invite', $('inv-qr')); });
-    // the same code on the ground it has here (ui qr.js o.ground), the same size
-    $('inv-png-bg').addEventListener('click', function () { var a = addr(); if (a && window.BB && BB.qrSave) BB.qrSave(inviteLink(a), 'bumblebeam-puzzle-invite-bg', $('inv-qr'), { ground: true }); });
+    $('inv-png').addEventListener('click', function () { var a = addr(); if (a && window.BB && BB.qrSave) BB.qrSave(inviteLink(a), 'bumblebeam-puzzle-invite', $('inv-qr'), qrOpts()); });
+    $('inv-clear').checked = qrClear();
+    // (the png for Share made again: a phone shares a file only synchronously from the tap)
+    $('inv-clear').addEventListener('change', function () { store('bb-qr-clear', this.checked ? '1' : '0'); invite(); });
     $('inv-share').addEventListener('click', function () {
       var b = this, a = addr(); if (!a) return;
       var link = inviteLink(a), title = 'Search Bitcoin Puzzle #' + ((stats && stats.puzzle) || 71) + ' together', text = 'Join me in the search for the next key of the Bitcoin puzzle, right in your browser';

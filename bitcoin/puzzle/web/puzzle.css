@@ -333,6 +333,7 @@
 .inv-side { flex: 1 1 240px; min-width: 0; }
 .inv-side .tile.key-info.inv-info { margin-top: 24px; } /* the info tile, as on /learn: room for the "i" on its top edge */
 .inv-side .code { align-items: center; }
+.inv-side .actions-row .inv-clear { align-self: center; margin-left: 4px; }
 
 /* the claim (claim.js) and the find (found.js): what was sent, step by step (ui's .checks) */
 .found-lead { margin: 4px 0 2px; font-size: var(--fs-body); line-height: 1.55; color: var(--text); }
