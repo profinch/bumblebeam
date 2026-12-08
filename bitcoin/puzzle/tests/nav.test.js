@@ -80,27 +80,34 @@ async function resumes() {
   const noop = () => {};
   function run(o) {
     const have = o.have.map((p) => ({ src: 'https://puzzle.bumblebeam.org' + p + '?v=sha-abc1234', getAttribute: () => p + '?v=sha-abc1234' }));
-    const added = [];
+    const added = [], pinned = {};
     const doc = {
       readyState: 'complete', addEventListener: noop,
       querySelectorAll: (q) => (q === 'script[src]' ? have : []),
       querySelector: (q) => (q === 'script[src*="/nav.js"]' ? have.find((h) => h.src.includes('/nav.js')) || null : null),
       getElementById: () => null,
       createElement: () => ({}),
-      body: { appendChild: (s) => { added.push(s.src); setTimeout(() => (o.fail && s.src.startsWith(o.fail) ? s.onerror() : s.onload()), 0); } },
+      body: { appendChild: (s) => { added.push(s.src); if (s.integrity) pinned[s.src.split('?')[0]] = s.integrity; setTimeout(() => (o.fail && s.src.startsWith(o.fail) ? s.onerror() : s.onload()), 0); } },
     };
     const win = { addEventListener: noop, dispatchEvent: noop, BBPool: o.pool ? { running: () => false } : undefined };
     const ctx = { window: win, location: { href: 'https://puzzle.bumblebeam.org/learn' }, history: {}, URL, Event: function () {}, console, document: doc, encodeURIComponent,
       navigator: o.gpu === false ? {} : { gpu: {} },
+      // searcher.html of the release, as text (/_raw/), for the pins
+      fetch: o.page ? (u) => (u.startsWith('/_raw/searcher.html') ? Promise.resolve({ ok: true, text: () => Promise.resolve(o.page) }) : Promise.reject(new Error('no'))) : undefined,
       sessionStorage: { getItem: (k) => (k === 'bb-autorun' ? o.flag || null : null) } };
     vm.runInNewContext(src, ctx);
-    return new Promise((r) => setTimeout(() => r({ added, nav: win.BBNav }), 50));
+    return new Promise((r) => setTimeout(() => r({ added, pinned, nav: win.BBNav }), 50));
   }
   const learn = ['/ui/components/bb.js', '/head.js', '/nav.js', '/keep.js', '/ui/components/tips.js', '/ui/components/keys.js', '/engine/secp.js', '/engine/puzzles.js', '/ui/components/dd.js', '/ui/components/stepper.js', '/common.js', '/learn.js'];
   let r = await run({ have: learn, flag: 'a1b2c3d4e5f60718' });
   ok(JSON.stringify(r.nav.SEARCH) === JSON.stringify(searcherScripts), 'nav.js\'s list of the search\'s scripts is searcher.html\'s, in its order (' + searcherScripts.length + ')', { nav: r.nav.SEARCH, page: searcherScripts });
   const want = searcherScripts.filter((p) => !learn.includes(p)).map((p) => p + '?v=sha-abc1234');
   ok(JSON.stringify(r.added) === JSON.stringify(want), 'a searching tab loaded afresh on /learn: the ' + want.length + ' scripts /learn lacks, in order, ending with pool.js, of this page\'s release', r.added);
+  const page = searcherScripts.map((p, i) => `<script src="${p}?v=sha-abc1234" integrity="sha384-pin${i}"></script>`).join('\n');
+  r = await run({ have: learn, flag: 'a1b2c3d4e5f60718', page });
+  ok(want.every((w) => r.pinned[w.split('?')[0]] === 'sha384-pin' + searcherScripts.indexOf(w.split('?')[0])), 'each script it loads carries its pin from searcher.html of the release (/_raw/)', r.pinned);
+  r = await run({ have: learn, flag: 'a1b2c3d4e5f60718' });
+  ok(r.added.length === want.length && !Object.keys(r.pinned).length, 'searcher.html not to be had: the scripts are loaded unpinned, the search goes on as before', r.added);
   r = await run({ have: learn });
   ok(r.added.length === 0, 'no flag (the tab was not searching): nothing loaded', r.added);
   r = await run({ have: learn, flag: 'a1b2c3d4e5f60718', pool: true });

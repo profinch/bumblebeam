@@ -64,5 +64,16 @@ try { R.stamp('<p></p>', 'x"><script>', () => null); } catch (_) { threw = true;
 ok(threw, 'a release name that is not a plain word is refused (it is written into every page)');
 ok(R.stamp('<script src="/nope.js?v=dev"></script>', 'v1', () => null) === '<script src="/nope.js?v=v1"></script>', 'a tag for a file the site does not have is left unpinned (the build and the checks agree on it)');
 ok(out.files === undefined || Object.keys(out.files).length === listed.length, 'build() answers what it wrote');
+// what the checks look at (release.js): the list the build makes is the commit's text files; every route's file is
+// one; no page has a script it does not pin; the policy only /verify gets GitHub in
+const repoPaths = require('child_process').execFileSync('git', ['ls-files', 'bitcoin/puzzle/web', 'ui'], { cwd: path.join(__dirname, '..', '..', '..') }).toString().split('\n').filter(Boolean);
+const want = R.served(repoPaths);
+ok(JSON.stringify(want) === JSON.stringify(listed.slice().sort()), `the list of a commit's files (release.js served()) is the build's list (${want.length} files)`, { notBuilt: want.filter((f) => !listed.includes(f)), notListed: listed.filter((f) => !want.includes(f)) });
+ok(R.ROUTES.every((r) => fs.existsSync(path.join(WEB, r.file))) && R.ROUTES.length >= 12, 'every page address the checks load has its file (' + R.ROUTES.length + ' addresses)');
+ok(pages.every((f) => !R.others(fs.readFileSync(path.join(WEB, f), 'utf8')).length), 'no page has a script it does not pin (no inline script, no other src)');
+ok(JSON.stringify(R.others('<script>x</script><script type="application/ld+json">{}</script><script data-cfasync="false" src="/cdn-cgi/x.js"></script><script src="/a.js" integrity="sha384-x"></script>')) === JSON.stringify(['inline', '/cdn-cgi/x.js']), '... what the checks call another script: inline ones, a CDN\'s; not structured data, not a pinned one');
+const CONFT = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'deploy', 'docker', 'containers', 'puzzle-web', 'default.conf'), 'utf8');
+ok(/raw\.githubusercontent\.com/.test(R.csp(CONFT, '/verify.html')) && /api\.github\.com/.test(R.csp(CONFT, '/verify.html')) && !/github/.test(R.csp(CONFT, '/rules.html')) && !/\$/.test(R.csp(CONFT, '/rules.html')), 'the policy (default.conf): GitHub only for /verify, no variable left');
+ok(R.plain('/engine/gpu.js') && !R.plain('@evil.example/x') && !R.plain('/a/../b') && !R.plain('//evil.example/x') && !R.plain('/a b'), 'only plain paths of the site are fetched (not "@host/x", "//host", "..")');
 fs.rmSync(dir, { recursive: true, force: true });
 done();

@@ -740,11 +740,16 @@ bytes differ; nav.js copies the pin on in-page moves); then `/version.json` list
 time and the sha256 of every text file served. The API reads it every minute from puzzle-web (`/_tpl/version.json`)
 and tells it in `/api/version` (with its own release, commit and code hash from `PUZZLE_VERSION`, `PUZZLE_COMMIT`,
 `CODE_ID`) and as `release` in `/api/pool` (3.1a); a value that is not a plain word is not taken. `/verify` (and the
-footer's link, which names the page's release) fetches each listed file from the site (pages as their files,
-as plain text from `/_raw/`, which Cloudflare's e-mail obfuscation does not rewrite) and GitHub's at the commit, builds GitHub's pages the way the build does, and compares the sha256; the
-pages filled with live numbers must pin the same tags as their files (Cloudflare's own e-mail script, which it adds to
-pages with an address, is named; any other unpinned script fails). `tools/verify.js` does it from a copy of the
-repository (`git show <commit>:<path>`), trusting nothing of the site. The CSP lets only /verify fetch from `raw.githubusercontent.com` (`$puzzle_csp_gh`); `tools/verify.js` fetches only
+footer's link, which names the page's release) and `tools/verify.js` check three things against GitHub's files of
+the commit: the list (every text file of the commit, `release.js served()`, no more, no less: the CLI by `git ls-tree`,
+the page by GitHub's tree API); every listed file, fetched with the release's `?v=` (pages as plain text from
+`/_raw/`, which Cloudflare's e-mail obfuscation does not rewrite), against GitHub's made the way the build makes it;
+and every page at its address (`release.js ROUTES`: the 5 filled with live numbers by their pins, the others byte for
+byte, the searcher's page with BIP-173's example address, the 404 at a path that is no page), with no script it does
+not pin (inline, a CDN's) and the Content-Security-Policy `default.conf` of the commit sends (`release.js csp()`).
+The CLI reads the commit once (`git archive`): about 8 s. nav.js `resume()` pins the scripts it loads from
+`/_raw/searcher.html` of the release (unpinned only if that page cannot be had). `tools/verify.js` does it from a copy of the
+repository (`git show <commit>:<path>`), trusting nothing of the site. The CSP lets only /verify fetch from `raw.githubusercontent.com` and `api.github.com` (`$puzzle_csp_gh`); `tools/verify.js` fetches only
 plain paths of the site (`/[\w.-]+(/[\w.-]+)*`, no `..`). The CI signs a build record of each image
 (`actions/attest-build-provenance`): `gh attestation verify oci://ghcr.io/profinch/<image>:<tag> --owner profinch`.
 The API's code cannot be checked from outside. T: release.test.js; server.test.js "/api/version and /api/pool's
@@ -900,10 +905,9 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 5. A tab that was searching holds `bb-autorun` until a Stop, and a browser that restores its tabs restores
    sessionStorage too, so the search starts again when the browser does, even with "Start by itself" off (a tab not
    in front stays paused unless "Keep searching in the background" is on).
-6. What /verify and `tools/verify.js` do not see: pages other than the five filled with live numbers are compared
-   as their files (`/_raw/`), not at the URLs the browser loads (`/pool/<addr>`, /play, /send, /verify); inline
-   scripts and Cloudflare's `/cdn-cgi/` scripts are named, not failed; the CSP header is not checked; the file list
-   is version.json's. Cloudflare keeps unversioned files (`/_raw/*.js` among them) up to 4 h, so just after a deploy
-   they may read as not matching. The scripts nav.js `resume()` loads, and the workers (`rest.js`,
-   `cpu-worker.js`), carry no pin.
+6. What /verify and `tools/verify.js` do not see: the 5 pages filled with live numbers are checked by their pins
+   and policy, not their bytes (the numbers change); the searcher's page at one example address, not at every one;
+   images and fonts are not listed. Workers (`rest.js`, `cpu-worker.js`) cannot carry a pin (browsers have none for
+   `new Worker`, and the CSP allows no blob workers); they are compared with GitHub's as files. /verify's own result
+   is only as good as the site that serves it: `tools/verify.js` from one's own copy is the independent check.
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.

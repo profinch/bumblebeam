@@ -68,15 +68,15 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2 class="panel-title">Pages with live numbers</h2></div>
-    <p class="dim v-p">Some pages are filled with live numbers by our server before they are sent. Their scripts must still be the release's, with the same pins: each is compared with its file above.</p>
-    <div class="table-wrap"><table class="v-table"><thead><tr><th>Page</th><th>Scripts and styles</th></tr></thead><tbody id="v-live"></tbody></table></div>
+    <div class="panel-head"><h2 class="panel-title">Every page at its address</h2><div class="panel-meta" id="v-routes-meta"></div></div>
+    <p class="dim v-p">Each page as your browser loads it: the bytes of its file as the release builds it (the pages our server fills with live numbers: the same pinned scripts and styles), no script it does not pin, and the security policy the server configuration of that commit sends.</p>
+    <div class="table-wrap"><table class="v-table"><thead><tr><th>Page</th><th>Content</th><th>Other scripts</th><th>Policy</th></tr></thead><tbody id="v-live"></tbody></table></div>
   </section>
 
   <section class="panel about-body">
     <h2 class="panel-title">What this proves, and what it cannot</h2>
     <ul>
-      <li>It shows that the code and text files this site serves now are those of the commit named above, which anyone can read on GitHub. The key of a puzzle appears only in your browser, so this is the code that matters. Pages are compared as their files; the routes (<span class="mono">/play</span>, <span class="mono">/pool/&lt;address&gt;</span>, …) serve those files, and the pages with live numbers are checked for the same pins.</li>
+      <li>It shows that the code and text files this site serves now are exactly those of the commit named above (the list too: none missing, none added), which anyone can read on GitHub, and that every page at its address is the release's, runs no other script and sends that commit's security policy. The key of a puzzle appears only in your browser, so this is the code that matters.</li>
       <li>This page itself came from our server, so a server that lied could also lie here. The check that trusts nothing of ours is the same comparison run from your own copy of the repository: <span class="mono">node bitcoin/puzzle/tools/verify.js</span>.</li>
       <li>Scripts a page loads later by itself (the search's engine when a tab goes on searching on another page, the find's card, the QR code library, the engine's rest worker) carry no pin; they are among the files compared above.</li>
       <li>The images are built by GitHub Actions from that commit, with a signed record of it: <span class="mono">gh attestation verify oci://ghcr.io/profinch/bumblebeam-puzzle-web:&lt;release&gt; --owner profinch</span>.</li>

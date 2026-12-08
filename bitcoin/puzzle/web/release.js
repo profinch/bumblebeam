@@ -33,6 +33,56 @@
   // a served path's file in the repository: /ui/... is ui/, the rest bitcoin/puzzle/web/
   function source(served) { return served.indexOf('/ui/') === 0 ? served.slice(1) : 'bitcoin/puzzle/web' + served; }
 
+  // ---------- what the checks (/verify, tools/verify.js) look at ----------
+  // Every page at the address the browser loads it from, and its file. live: filled with live numbers by our server
+  // (its pins and policy checked, not its bytes); status: what the address answers. The searcher's page is checked
+  // with BIP-173's example address, the 404 with a path that is no page
+  var EXAMPLE = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+  var ROUTES = [
+    { url: '/', file: '/index.html', live: true }, { url: '/pool', file: '/pool.html', live: true },
+    { url: '/proof', file: '/proof.html', live: true }, { url: '/bench', file: '/bench.html', live: true },
+    { url: '/puzzle/71', file: '/puzzle.html', live: true },
+    { url: '/play', file: '/play.html' }, { url: '/learn', file: '/learn.html' }, { url: '/rules', file: '/rules.html' },
+    { url: '/send', file: '/send.html' }, { url: '/verify', file: '/verify.html' },
+    { url: '/pool/' + EXAMPLE, file: '/searcher.html' }, { url: '/no-such-page', file: '/404.html', status: 404 },
+  ];
+  // a page's pinned tags, in order ("path integrity", "-" for none)
+  function pinned(html) {
+    var out = [], re = /<script src="(\/[^"]+)"(?: integrity="([^"]+)")?><\/script>|<link rel="stylesheet" href="(\/[^"]+)"(?: integrity="([^"]+)")?>/g, m;
+    while ((m = re.exec(html))) out.push((m[1] || m[3]) + ' ' + (m[2] || m[4] || '-'));
+    return out;
+  }
+  // its other scripts (none may be there): a src, or "inline"; structured data (application/ld+json) runs nothing
+  function others(html) {
+    var out = [], re = /<script\b([^>]*)>/g, m;
+    while ((m = re.exec(html))) {
+      var at = m[1];
+      if (/^ src="\/[^"]+"( integrity="[^"]+")?$/.test(at) || /\btype="application\/ld\+json"/.test(at)) continue;
+      var src = /\bsrc="([^"]*)"/.exec(at);
+      out.push(src ? src[1] : 'inline');
+    }
+    return out;
+  }
+  // the Content-Security-Policy puzzle-web's default.conf (its text, at the release's commit) sends with a page's file
+  function csp(conf, file) {
+    var m = /^ {4}add_header Content-Security-Policy "([^"]+)" always;$/m.exec(conf);
+    if (!m) return null;
+    var gh = /^ {4}\/verify\.html\s+"([^"]*)";$/m.exec(conf);
+    return m[1].replace('$puzzle_csp_gh', file === '/verify.html' && gh ? gh[1] : '');
+  }
+  // the files a release lists, from the repository's paths at its commit: web/ at the root, ui/ under /ui (but what
+  // .dockerignore keeps out of the image: ui/showcase, the docs), the text ones
+  function served(repoPaths) {
+    var out = [];
+    repoPaths.forEach(function (p) {
+      var s = p.indexOf('bitcoin/puzzle/web/') === 0 ? p.slice('bitcoin/puzzle/web'.length) : p.indexOf('ui/') === 0 && p.indexOf('ui/showcase/') !== 0 && !/\.md$/.test(p) ? '/' + p : null;
+      if (s && TEXT.test(s) && s !== '/version.json') out.push(s);
+    });
+    return out.sort();
+  }
+  // a path a release may list: plain names under the site's root (a name like "@other.host/x" would lead elsewhere)
+  function plain(p) { return /^\/[\w.-]+(\/[\w.-]+)*$/.test(p) && p.split('/').indexOf('..') < 0; }
+
   // ---------- the build, in Node ----------
   function build(dir, version, commit) {
     var fs = require('fs'), path = require('path'), crypto = require('crypto');
@@ -65,5 +115,5 @@
     var r = build(a[0], a[1], a[2]);
     console.log('release ' + r.version + (r.commit ? ' (' + r.commit + ')' : '') + ': ' + Object.keys(r.files).length + ' files listed, pages pinned');
   }
-  return { refs: refs, stamp: stamp, source: source, build: build, TEXT: TEXT };
+  return { refs: refs, stamp: stamp, source: source, build: build, TEXT: TEXT, ROUTES: ROUTES, EXAMPLE: EXAMPLE, pinned: pinned, others: others, csp: csp, served: served, plain: plain };
 });

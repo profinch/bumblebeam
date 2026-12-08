@@ -154,11 +154,19 @@
     var mine = document.querySelector('script[src*="/nav.js"]'), v = mine ? ver(mine.getAttribute('src')) : '';
     var have = {};
     Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (s) { have[path(s.src)] = true; });
+    // their pins, as searcher.html of this release has them (its file as text: /_raw/, never rewritten on the way), so
+    // the browser runs none whose bytes differ; a page that cannot be had: loaded unpinned, as before
+    var pins = {};
+    try {
+      var r = await fetch('/_raw/searcher.html' + (v ? '?v=' + encodeURIComponent(v) : ''));
+      if (r.ok) { var t = await r.text(), m, re = /<script src="(\/[^"?]+)[^"]*" integrity="([^"]+)"><\/script>/g; while ((m = re.exec(t))) pins[m[1]] = m[2]; }
+    } catch (_) { /* unpinned */ }
     try {
       for (var i = 0; i < SEARCH.length; i++) {
         if (have[SEARCH[i]]) continue;
         await new Promise(function (ok, no) {
           var s = document.createElement('script');
+          if (pins[SEARCH[i]]) s.integrity = pins[SEARCH[i]];
           s.src = SEARCH[i] + (v ? '?v=' + encodeURIComponent(v) : ''); s.onload = ok; s.onerror = no;
           document.body.appendChild(s);
         });
