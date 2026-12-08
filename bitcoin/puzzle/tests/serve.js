@@ -12,6 +12,10 @@ const CONF = fs.readFileSync(path.join(ROOT, 'deploy', 'docker', 'containers', '
 const HEADERS = {};
 for (const m of CONF.matchAll(/^ {4}add_header (Content-Security-Policy|X-Content-Type-Options|Referrer-Policy) "([^"]+)" always;$/gm)) HEADERS[m[1]] = m[2];
 if (!HEADERS['Content-Security-Policy']) throw new Error('serve.js: no Content-Security-Policy in default.conf');
+// $puzzle_csp_gh: GitHub's raw files on /verify only (default.conf's map), nothing elsewhere
+const CSP_GH = /^ {4}\/verify\.html\s+"([^"]*)"/m.exec(CONF)[1], CSP = HEADERS['Content-Security-Policy'];
+HEADERS['Content-Security-Policy'] = CSP.replace('$puzzle_csp_gh', '');
+const VERIFY_HEADERS = Object.assign({}, HEADERS, { 'Content-Security-Policy': CSP.replace('$puzzle_csp_gh', CSP_GH) });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.txt': 'text/plain', '.xml': 'text/xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 
 // apiPort: the API's port, or a function that gives it (the stack starts the site first: the API reads its pages here)
@@ -62,7 +66,7 @@ function serve(port, apiPort, host) {
     if (!f.startsWith(ROOT)) { s.writeHead(403); s.end(); return; }
     fs.readFile(f, (e, b) => {
       if (e) return fs.readFile(path.join(WEB, '404.html'), (e2, b2) => { s.writeHead(404, Object.assign({ 'content-type': 'text/html' }, HEADERS)); s.end(b2 || 'not found'); });
-      s.writeHead(200, Object.assign({ 'content-type': u.startsWith('/_raw/') ? 'text/plain' : TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' }, HEADERS, robots));
+      s.writeHead(200, Object.assign({ 'content-type': u.startsWith('/_raw/') ? 'text/plain' : TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' }, f === path.join(WEB, 'verify.html') && !u.startsWith('/_') ? VERIFY_HEADERS : HEADERS, robots));
       s.end(b);
     });
   });

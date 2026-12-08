@@ -744,7 +744,8 @@ footer's link, which names the page's release) fetches each listed file from the
 as plain text from `/_raw/`, which Cloudflare's e-mail obfuscation does not rewrite) and GitHub's at the commit, builds GitHub's pages the way the build does, and compares the sha256; the
 pages filled with live numbers must pin the same tags as their files (Cloudflare's own e-mail script, which it adds to
 pages with an address, is named; any other unpinned script fails). `tools/verify.js` does it from a copy of the
-repository (`git show <commit>:<path>`), trusting nothing of the site. The CI signs a build record of each image
+repository (`git show <commit>:<path>`), trusting nothing of the site. The CSP lets only /verify fetch from `raw.githubusercontent.com` (`$puzzle_csp_gh`); `tools/verify.js` fetches only
+plain paths of the site (`/[\w.-]+(/[\w.-]+)*`, no `..`). The CI signs a build record of each image
 (`actions/attest-build-provenance`): `gh attestation verify oci://ghcr.io/profinch/<image>:<tag> --owner profinch`.
 The API's code cannot be checked from outside. T: release.test.js; server.test.js "/api/version and /api/pool's
 release…".
@@ -882,3 +883,27 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
    without it: a lease whose end and grace the jump carried it past is answered 410 "the lease expired" (its piece back
    to the pool at that sweep) though the sweep after would have held it. Rare (a jump of minutes on the server), and
    the cost is one piece searched again.
+2. Who sees a find's key, by design. Our server opens the sealed find at once (it signs the claim). MARA Slipstream
+   gets the signed claim, which shows the puzzle's public key: a 71-bit key falls to a kangaroo search in seconds,
+   so Slipstream (or anything that leaks from it) could take the prize; every re-sign, fee bump and resend after a
+   reorganisation shows it again. The searcher's own browser could keep a key it finds (the puzzle's target is
+   always `targets[0]`; its address is public anyway). Whoever can change the scripts the site serves (our server,
+   Cloudflare in front) could swap `TRANSPORT_PUB` and read finds: the pins (`integrity`) and /verify do not change
+   that, as the same party serves the pins and /verify (only `tools/verify.js` from one's own copy is independent).
+3. A find kept without a payout address (/play, the lucky key) is claimed for the finder by its commitment and salt
+   alone (`/api/pool/found/address`, within `LUCKY_HOURS`): the salt sits in clear in localStorage (and on the card),
+   so a script running on the site, a browser extension or anyone with the browser's profile could name their own
+   address first.
+4. "Search under it here" (someone else's `/pool/<addr>` declared one's own) replaces the saved payout address with
+   no question asked, and a search going on in another tab of the browser continues under it at its next full load
+   (it takes `BB.addr` off its own page). Accepted (owner, 2026-12-08): the button says the address is one's own.
+5. A tab that was searching holds `bb-autorun` until a Stop, and a browser that restores its tabs restores
+   sessionStorage too, so the search starts again when the browser does, even with "Start by itself" off (a tab not
+   in front stays paused unless "Keep searching in the background" is on).
+6. What /verify and `tools/verify.js` do not see: pages other than the five filled with live numbers are compared
+   as their files (`/_raw/`), not at the URLs the browser loads (`/pool/<addr>`, /play, /send, /verify); inline
+   scripts and Cloudflare's `/cdn-cgi/` scripts are named, not failed; the CSP header is not checked; the file list
+   is version.json's. Cloudflare keeps unversioned files (`/_raw/*.js` among them) up to 4 h, so just after a deploy
+   they may read as not matching. The scripts nav.js `resume()` loads, and the workers (`rest.js`,
+   `cpu-worker.js`), carry no pin.
+7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.

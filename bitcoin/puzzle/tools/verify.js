@@ -52,7 +52,9 @@ function pinned(html) {
   try { const a = JSON.parse(await get('/api/version')); console.log(`its server says: release ${a.api && a.api.version}, code ${a.api && a.api.code} (its code cannot be checked from outside)`); } catch (e) { console.log('its server: ' + e.message); }
   if (!/^[0-9a-f]{40}$/.test(v.commit || '')) { console.log('no commit named: nothing to compare'); process.exit(1); }
   try { execFileSync('git', ['cat-file', '-e', v.commit + '^{commit}'], { cwd: REPO, stdio: 'ignore' }); } catch (_) { console.log(`commit ${v.commit} is not in this copy: git fetch origin, then again`); process.exit(1); }
-  const names = Object.keys(v.files).sort(), bad = [], note = new Set();
+  // only plain paths of this site (a name like "@other.host/x" would send the request elsewhere)
+  const all = Object.keys(v.files).sort(), names = all.filter((n) => /^\/[\w.-]+(\/[\w.-]+)*$/.test(n) && !n.split('/').includes('..'));
+  const bad = all.filter((n) => !names.includes(n)).map((n) => `${JSON.stringify(n)}: not a plain path of the site (not fetched)`), note = new Set();
   let i = 0;
   async function worker() {
     while (i < names.length) {
