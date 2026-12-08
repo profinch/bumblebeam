@@ -45,11 +45,12 @@
     if (what) $('v-scan-now').textContent = what;
   }
   function now(what) { $('v-scan-now').textContent = what; }
-  // the verdict, in the info tile; bad: in red (key-info attn)
-  function verdict(bad, text) {
+  // the verdict: the info tile ("i"); bad: the site's attention block ("!", its lead in red, as a find's card has it)
+  function verdict(bad, text, lead) {
     var s = $('v-sum');
     s.classList.toggle('attn', !!bad);
-    $('v-sum-t').textContent = text;
+    s.querySelector('.key-info-badge').textContent = bad ? '!' : 'i';
+    $('v-sum-t').innerHTML = (bad ? '<b>' + esc(lead || 'Not all as it should be.') + '</b> ' : '') + esc(text);
     s.hidden = false; window.BB.fade(s);
     $('v-dot').classList.remove('on');
     $('v-scan-t').textContent = bad ? 'Checked: not all as it should be' : 'Checked';
@@ -84,7 +85,7 @@
     } else put('v-api', 'no answer');
     try { v = await fetch('/version.json', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('answered ' + r.status); return r.json(); }); } catch (e) {
       put('v-rel', 'none'); put('v-commit', '—'); put('v-match', '—');
-      verdict(true, 'This copy of the site has no release file (/version.json: ' + e.message + '): a local build, nothing to compare.');
+      verdict(true, 'This copy of the site has no release file (/version.json: ' + e.message + '): a local build, nothing to compare.', 'No release to check.');
       return;
     }
     if (gone) return;
@@ -97,7 +98,7 @@
     var all = Object.keys(v.files || {}).sort(), names = all.filter(R.plain);
     $('v-rows').innerHTML = names.map(function (n, i) { return '<tr id="vr-' + i + '"><td class="mono"><a href="' + esc(n) + '" target="_blank" rel="noopener">' + esc(n) + '</a></td><td class="num dim">' + WAIT + '</td><td>' + WAIT + '</td><td>' + WAIT + '</td></tr>'; }).join('');
     $('v-live').innerHTML = R.ROUTES.map(function (r, k) { return '<tr id="vl-' + k + '"><td class="mono"><a href="' + esc(r.url) + '">' + esc(short(r.url)) + '</a></td><td>' + WAIT + '</td><td>' + WAIT + '</td><td>' + WAIT + '</td></tr>'; }).join('');
-    if (!ok40) { verdict(true, 'This release names no commit: nothing to compare.'); return; }
+    if (!ok40) { verdict(true, 'This release names no commit: nothing to compare.', 'No release to check.'); return; }
     // the steps: the list, every file, every page
     prog = { done: 0, of: 1 + names.length + R.ROUTES.length, t0: performance.now() };
     $('v-scan-n').textContent = '0 / ' + prog.of;
@@ -139,7 +140,7 @@
     if (L.extra.length) probs.push('it lists ' + L.extra.length + ' file(s) the commit does not have (' + L.extra.slice(0, 3).join(', ') + ')');
     if (P.bad) probs.push(P.bad + ' of ' + R.ROUTES.length + ' pages at their addresses are not as they should be');
     if (!probs.length) verdict(false, 'All ' + all.length + ' files are those of commit ' + v.commit.slice(0, 7) + ' on GitHub, built as the release builds them' + (L.checked ? ', and the release lists exactly the commit\'s files' : ' (the list of the commit\'s files could not be had from GitHub just now: not compared)') + '; all ' + R.ROUTES.length + ' pages at their addresses are the release\'s, with no other script and that commit\'s security policy.');
-    else verdict(true, probs.join('; ') + '. A network that changes pages on the way (a proxy, an extension) can cause this; if it stays, please tell support@bumblebeam.org.');
+    else verdict(true, probs.join('; ') + '. A network that changes pages on the way (a proxy, an extension) can cause this; if it stays, please write to support@bumblebeam.org.', 'This site does not match GitHub.');
   }
   // the commit's list of files (GitHub's tree of it) against the release's: { checked, missing, extra }
   async function list(v, all) {
@@ -181,5 +182,5 @@
     }
     return { bad: bad };
   }
-  run().catch(function (e) { verdict(true, 'The check stopped: ' + ((e && e.message) || e)); });
+  run().catch(function (e) { verdict(true, (e && e.message) || String(e), 'The check stopped.'); });
 })();
