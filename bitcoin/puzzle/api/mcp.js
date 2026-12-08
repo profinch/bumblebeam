@@ -8,14 +8,26 @@ const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 // o: { cat: web/apicat.js, base: the API's own address (http://127.0.0.1:<port>), version(): the release or null }
 function createMcp(o) {
   const C = o.cat;
-  async function get(path) {
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
-    try {
-      const r = await fetch(o.base + path, { signal: ctl.signal, headers: { 'x-mcp': '1' } });
-      const body = await r.json().catch(() => null);
-      if (!r.ok && !(path === '/api/health' && r.status === 503)) throw new Error((body && body.error) || ('the API answered ' + r.status));
-      return body;
-    } finally { clearTimeout(t); }
+  // An endpoint's answer, kept for its cache time (apicat's `cache`, at least 2 s): many calls at once ask the API
+  // once (a request on its way is shared). Each caller gets its own copy (a tool may cut it)
+  const memo = new Map();
+  const ttlOf = (path) => { const e = C.ENDPOINTS.find((x) => x.path === path.split('?')[0]); return Math.max(2, (e && e.cache) || 0) * 1000; };
+  function get(path) {
+    const hit = memo.get(path);
+    if (hit && Date.now() - hit.at < hit.ttl) return hit.p.then((b) => JSON.parse(b));
+    const p = (async () => {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+      try {
+        const r = await fetch(o.base + path, { signal: ctl.signal });
+        const text = await r.text(), body = (() => { try { return JSON.parse(text); } catch (_) { return null; } })();
+        if (!r.ok && !(path === '/api/health' && r.status === 503)) throw new Error((body && body.error) || ('the API answered ' + r.status));
+        return text;
+      } finally { clearTimeout(t); }
+    })();
+    if (memo.size > 500) memo.clear();
+    memo.set(path, { at: Date.now(), ttl: ttlOf(path), p });
+    p.catch(() => memo.delete(path));
+    return p.then((b) => JSON.parse(b));
   }
   const int = (v, lo, hi, d) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const RUN = {
@@ -67,6 +79,8 @@ function createMcp(o) {
       case 'ping': return reply({});
       case 'tools/list': return reply({ tools: TOOLS });
       case 'tools/call': {
+        // (a notification asks for no answer: nothing is run for it)
+        if (note) return null;
         const name = msg.params && msg.params.name, run = RUN[name];
         if (!run || !TOOLS.some((t) => t.name === name)) return fail(-32602, 'unknown tool ' + name);
         const args = (msg.params && msg.params.arguments) || {};
@@ -87,12 +101,17 @@ function createMcp(o) {
     const out = (status, body, extra) => { res.writeHead(status, Object.assign({}, head, extra || {})); res.end(body === undefined ? '' : JSON.stringify(body)); };
     if (req.method === 'OPTIONS') return out(204, undefined, { 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'Content-Type, Mcp-Protocol-Version, Mcp-Session-Id, Accept' });
     if (req.method !== 'POST') return out(405, { error: 'POST JSON-RPC to /mcp (MCP Streamable HTTP, stateless). Docs: ' + C.DOCS }, { allow: 'POST, OPTIONS' });
-    let body = '';
-    for await (const chunk of req) { body += chunk; if (body.length > 65536) return out(413, { error: 'too large' }); }
+    // JSON only: a page elsewhere cannot send a "simple" text/plain POST here without the browser asking first
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return out(415, { error: 'Content-Type: application/json' });
+    const parts = [];
+    let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > 65536) return out(413, { error: 'too large' }); parts.push(chunk); }
     let msg;
-    try { msg = JSON.parse(body); } catch (_) { return out(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }); }
+    try { msg = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (_) { return out(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }); }
     if (Array.isArray(msg)) {
-      if (msg.length > 20) return out(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'at most 20 messages in a batch' } });
+      // a batch (older protocols; 2025-06-18 has none): at most 3 messages, one tool call among them, so one request
+      // through nginx's zone is never many reads
+      if (msg.length > 3 || msg.filter((m) => m && m.method === 'tools/call').length > 1) return out(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'a batch: at most 3 messages, one tools/call' } });
       const all = (await Promise.all(msg.map(call))).filter(Boolean);
       return all.length ? out(200, all) : out(202);
     }

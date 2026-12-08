@@ -48,7 +48,7 @@ function md() {
   L.push('## Reading the answers', '');
   READING.forEach((r) => L.push('- ' + r));
   L.push('', '## MCP for agents', '');
-  L.push('`' + C.MCP.url + '` is the site\'s MCP server (Streamable HTTP, stateless, read-only). Each tool reads the endpoints above, with their caches.', '');
+  L.push('`' + C.MCP.url + '` is the site\'s MCP server (Streamable HTTP, stateless, read-only). Each tool reads the endpoints above, with their caches. JSON only (`Content-Type: application/json`), about 2 requests a second per client network, a batch of at most 3 messages with one tool call among them; a tool call sent as a notification is not run.', '');
   L.push('| tool | what it answers |', '|---|---|');
   C.TOOLS.forEach((t) => L.push('| `' + t.name + '` | ' + cell(t.about) + ' |'));
   L.push('', '```sh', MCP_CMD, '```', '');

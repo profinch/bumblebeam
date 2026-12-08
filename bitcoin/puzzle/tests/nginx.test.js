@@ -135,14 +135,16 @@ console.log('a find, a report, a lease and a ping each count in a zone of their 
 {
   const zones = {};
   for (const m of WEB.matchAll(/\nlimit_req_zone (\S+) zone=(\w+):(\d+)m rate=(\d+)r\/s;/g)) zones[m[2]] = { key: m[1], mb: Number(m[3]), rate: Number(m[4]) };
-  for (const z of ['puzzle_api', 'puzzle_read', 'puzzle_send', 'puzzle_ping', 'puzzle_lease', 'puzzle_report']) ok(zones[z] && zones[z].key === '$puzzle_client_net' && zones[z].mb >= 10, 'the zone ' + z + ', keyed on $puzzle_client_net (the /48)', zones[z]);
-  eq(Object.keys(zones).length, 6, 'six zones, no other', Object.keys(zones));
+  for (const z of ['puzzle_api', 'puzzle_read', 'puzzle_send', 'puzzle_ping', 'puzzle_lease', 'puzzle_report', 'puzzle_mcp']) ok(zones[z] && zones[z].key === '$puzzle_client_net' && zones[z].mb >= 10, 'the zone ' + z + ', keyed on $puzzle_client_net (the /48)', zones[z]);
+  eq(Object.keys(zones).length, 7, 'seven zones, no other', Object.keys(zones));
   const locs = blocks(WEB), lim = (at) => { const l = locs.find((x) => x.at === at); const m = l && /limit_req zone=(\w+) burst=(\d+) nodelay;/.exec(l.body); return m && { zone: m[1], burst: Number(m[2]) }; };
   const zone = (at) => { const x = lim('= ' + at); return x && x.zone; };
   for (const at of ['/api/pool/found', '/api/pool/solo', '/api/pool/found/address']) eq(zone(at), 'puzzle_send', at + ': puzzle_send');
   for (const [at, z] of [['/api/pool/ping', 'puzzle_ping'], ['/api/pool/lease', 'puzzle_lease'], ['/api/pool/release', 'puzzle_lease'], ['/api/pool/report', 'puzzle_report']]) eq(zone(at), z, at + ': ' + z);
   for (const at of ['/api/bench', '/api/bench/challenge', '/api/bench/check']) eq(zone(at), 'puzzle_api', at + ': puzzle_api as before');
   eq(lim('^~ /api/').zone, 'puzzle_api', '^~ /api/ (the other GETs): puzzle_api as before');
+  // the MCP server: a tool call reads up to three endpoints inside, which no zone sees, so a zone of its own, small
+  ok(zones.puzzle_mcp.rate <= 2 && lim('= /mcp').zone === 'puzzle_mcp' && lim('= /mcp').burst <= 5, '= /mcp: puzzle_mcp, at most 2 a second, burst at most 5 (a tool call is up to three reads inside)', { rate: zones.puzzle_mcp.rate, lim: lim('= /mcp') });
   // a searcher page's reads and a find's state: their own zone (a farm's two reads for each piece credited would
   // take all of puzzle_api)
   for (const at of ['/api/pool', '/api/pool/me', '/api/pool/found/check']) eq(zone(at), 'puzzle_read', at + ': puzzle_read');

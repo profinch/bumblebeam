@@ -38,7 +38,7 @@
       fields: '`events[]`: `t`, `kind`, `addr`, `puzzle`, `keys`, `rate`', params: [], cache: 10, example: '/api/pool/recent', tool: 'puzzle_pool_recent' },
     { group: 'Pool', path: '/api/pool/me', what: 'One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited',
       fields: '`rank`, `keys`, `chunks`, `first`, `last`, `ref`, `refs`, `ref_keys`, `referrals[]`',
-      params: [p('addr', 'query', 'string', 'the searcher\'s Bitcoin payout address', { example: 'bc1qhwwgk354vlen99kk2dvd708esmz4vlgydzfeku' })], cache: 0, example: '/api/pool/me?addr=bc1qhwwgk354vlen99kk2dvd708esmz4vlgydzfeku', tool: 'puzzle_searcher' },
+      params: [p('addr', 'query', 'string', 'the searcher\'s Bitcoin payout address', { example: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' })], cache: 0, example: '/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', tool: 'puzzle_searcher' },
     { group: 'Pool', path: '/api/pool/finds', what: 'Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep',
       fields: '`finds[]`: `puzzle`, `address`, `payout`, `source` (pool, play, lucky), `commitment`, `created`, `status`, `ots`, and once published `key`, `salt`, `piece`, `coins`, `finder_sats`, `txids`, `spend`, `receipt`', params: [], cache: 30, example: '/api/pool/finds', tool: 'puzzle_finds' },
     { group: 'Pool', path: '/api/pool/finds/{commitment}.ots', what: 'A find\'s OpenTimestamps file (binary)',

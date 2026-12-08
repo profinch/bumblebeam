@@ -731,6 +731,18 @@ stats … are never reached through puzzle-web".
 
 ---
 
+### 5.6 The public API's description and the MCP server (`web/apicat.js`, `api/mcp.js`, `tools/apidoc.js`)
+
+`web/apicat.js` describes every public GET once. From it the API serves `/api/` (the index), `/api/openapi.json` and
+the list in its 404; `tools/apidoc.js` writes `API.md`, the /api page's tables, `skills/bumblebeam-puzzle/SKILL.md`
+and llms.txt's list (apidoc.test.js holds them to it). `/mcp` (nginx: its own zone `puzzle_mcp`, 2 r/s, burst 5,
+64 KiB) is JSON-RPC over POST, stateless, read-only: `Content-Type: application/json` only (415 else), a batch at most
+3 messages with one `tools/call`, a tool call sent as a notification not run. Each of its 12 `puzzle_*` tools reads the
+API's own GETs over loopback (`127.0.0.1:PORT`, no zone sees those: hence the small zone), each answer kept for its
+endpoint's cache time (at least 2 s) and shared by calls meanwhile; arguments are checked before any request (a
+number 1-160, a whitelisted range, an address by its pattern). T: server.test.js "the API itself: its index (/api/),
+OpenAPI, the 404's list, and the MCP server (/mcp)"; nginx.test "= /mcp: puzzle_mcp…".
+
 ### 5.5 Release and /verify (`web/release.js`, `verify.js`, `tools/verify.js`, `server.js readRelease`)
 
 puzzle-web's image is built in two stages: a Node stage runs `release.js <site> <version> <commit>` on web/ + ui/ (the

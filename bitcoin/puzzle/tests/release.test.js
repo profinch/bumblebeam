@@ -73,7 +73,7 @@ ok(R.ROUTES.every((r) => fs.existsSync(path.join(WEB, r.file))) && R.ROUTES.leng
 ok(pages.every((f) => !R.others(fs.readFileSync(path.join(WEB, f), 'utf8')).length), 'no page has a script it does not pin (no inline script, no other src)');
 ok(JSON.stringify(R.others('<script>x</script><script type="application/ld+json">{}</script><script data-cfasync="false" src="/cdn-cgi/x.js"></script><script src="/a.js" integrity="sha384-x"></script>')) === JSON.stringify(['inline', '/cdn-cgi/x.js']), '... what the checks call another script: inline ones, a CDN\'s; not structured data, not a pinned one');
 const CONFT = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'deploy', 'docker', 'containers', 'puzzle-web', 'default.conf'), 'utf8');
-ok(/raw\.githubusercontent\.com/.test(R.csp(CONFT, '/verify.html')) && /api\.github\.com/.test(R.csp(CONFT, '/verify.html')) && !/github/.test(R.csp(CONFT, '/rules.html')) && !/\$/.test(R.csp(CONFT, '/rules.html')), 'the policy (default.conf): GitHub only for /verify, no variable left');
+ok(R.csp(CONFT, '/verify.html').includes('https://raw.githubusercontent.com/profinch/bumblebeam/ https://api.github.com/repos/profinch/bumblebeam/git/trees/;') && !/githubusercontent\.com;|api\.github\.com;/.test(R.csp(CONFT, '/verify.html')) && !/github/.test(R.csp(CONFT, '/rules.html')) && !/\$/.test(R.csp(CONFT, '/rules.html')), 'the policy (default.conf): GitHub only for /verify, and there only this repository\'s raw files and trees, no variable left');
 ok(R.plain('/engine/gpu.js') && !R.plain('@evil.example/x') && !R.plain('/a/../b') && !R.plain('//evil.example/x') && !R.plain('/a b'), 'only plain paths of the site are fetched (not "@host/x", "//host", "..")');
 fs.rmSync(dir, { recursive: true, force: true });
 done();

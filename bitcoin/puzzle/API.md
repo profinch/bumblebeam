@@ -26,7 +26,7 @@ The pool that searches it in browsers.
 | `GET /api/pool/top` | The top 50 searchers by keys checked ([try](https://puzzle.bumblebeam.org/api/pool/top)) | `players[]`: `addr`, `chunks` (pieces), `keys`, `refs` (invited), `last` | 30 s |
 | `GET /api/pool/history?range=` | The pool's speed over time, from finished pieces. `range`: how far back (default 24h) (24h, 7d, 30d, all) ([try](https://puzzle.bumblebeam.org/api/pool/history?range=7d)) | `range`, `step` (s), `points[]`: [unix time, keys/s] | 60 s |
 | `GET /api/pool/recent` | The latest pieces finished or failed and new searchers ([try](https://puzzle.bumblebeam.org/api/pool/recent)) | `events[]`: `t`, `kind`, `addr`, `puzzle`, `keys`, `rate` | 10 s |
-| `GET /api/pool/me?addr=` | One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited. `addr`: the searcher's Bitcoin payout address ([try](https://puzzle.bumblebeam.org/api/pool/me?addr=bc1qhwwgk354vlen99kk2dvd708esmz4vlgydzfeku)) | `rank`, `keys`, `chunks`, `first`, `last`, `ref`, `refs`, `ref_keys`, `referrals[]` | none |
+| `GET /api/pool/me?addr=` | One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited. `addr`: the searcher's Bitcoin payout address ([try](https://puzzle.bumblebeam.org/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4)) | `rank`, `keys`, `chunks`, `first`, `last`, `ref`, `refs`, `ref_keys`, `referrals[]` | none |
 | `GET /api/pool/finds` | Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep ([try](https://puzzle.bumblebeam.org/api/pool/finds)) | `finds[]`: `puzzle`, `address`, `payout`, `source` (pool, play, lucky), `commitment`, `created`, `status`, `ots`, and once published `key`, `salt`, `piece`, `coins`, `finder_sats`, `txids`, `spend`, `receipt` | 30 s |
 | `GET /api/pool/finds/{commitment}.ots` | A find's OpenTimestamps file (binary). `commitment`: the find's commitment, 64 hex digits | the .ots file | 30 s |
 | `GET /api/pool/live` | The same as /api/pool, pushed as Server-Sent Events | an event stream of /api/pool bodies | none |
@@ -62,7 +62,7 @@ curl -s https://puzzle.bumblebeam.org/api/pool | jq '{puzzle, speed, active, key
 
 ## MCP for agents
 
-`https://puzzle.bumblebeam.org/mcp` is the site's MCP server (Streamable HTTP, stateless, read-only). Each tool reads the endpoints above, with their caches.
+`https://puzzle.bumblebeam.org/mcp` is the site's MCP server (Streamable HTTP, stateless, read-only). Each tool reads the endpoints above, with their caches. JSON only (`Content-Type: application/json`), about 2 requests a second per client network, a batch of at most 3 messages with one tool call among them; a tool call sent as a notification is not run.
 
 | tool | what it answers |
 |---|---|
