@@ -86,7 +86,7 @@
 @keyframes vc-mid { from { transform: translate(var(--x), var(--y)) scale(1); } to { transform: translate(var(--x), var(--y)) scale(.72); opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .vid-cover, .vid-cover .vc-key text, .hero-video > iframe { animation: none !important; transition: none; } .vid-intro { display: none; } }
 .about-body { max-width: none; }
-.about-body.clue-body, .about-body.rules, .about-body.v-about { max-width: none; }
+.about-body.clue-body, .about-body.rules, .about-body.v-about, .about-body.api-about { max-width: none; }
 /* a table whose rows come later: its height set from the start (nothing moves), the rest scrolled under a sticky head */
 .rows-box { height: 386px; overflow: auto; overscroll-behavior: contain; }
 #top-box { height: calc(33px + 11 * 39px); } /* Top searchers: the header + exactly 11 rows, then the scroll; as topFit() measures them (offsetHeight: the header's 32.5 px as 33), so nothing moves when it does */
@@ -908,3 +908,12 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .v-scan .tile.key-info.v-sum { margin-top: 22px; }
 .tile.key-info.v-info { margin: 12px 0 14px; }
 .v-about .code.v-cmd { margin: 8px 0 4px; }
+
+/* /api: the endpoint and tool tables (written by tools/apidoc.js): long words wrap, the endpoint stays on one line */
+.api-table { table-layout: auto; width: 100%; }
+.api-table td { white-space: normal; vertical-align: top; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.api-table td:first-child { white-space: nowrap; overflow-wrap: normal; width: 1%; padding-right: 18px; }
+.api-table td.num { white-space: nowrap; width: 1%; }
+.api-params { margin-top: 4px; color: var(--text-dim); }
+.api-fields { margin-top: 4px; color: var(--muted); }
+.api-cmd { margin: 0 0 12px; }
