@@ -18,7 +18,8 @@
 //   BB.qrSave(text, name, at, o)     downloads it as a png, 1024 px (in the colours at element at)
 //   BB.qrBlob(text, at, o)           the same png as a Promise of a Blob (to share it: navigator.share)
 //                                    opt-in o.ground: true (the ground the code is seen on at `at`: BB.qrGround) or a
-//                                    colour; the png then has that ground under it, at the same size. Without: clear
+//                                    colour; the png then has that ground under it and a margin of 1.5 modules round
+//                                    the code. Without: clear, no margin
 //   BB.qrGround(at)                  that ground as one colour: the see-through backgrounds of at and its parents over
 //                                    the page's gradient at its middle stop (on a panel of a Bitcoin page: #0e4261)
 //   BB.qrSizes                       { s: 180, m: 220, l: 260 }
@@ -137,10 +138,18 @@
     if (!window.QRCodeStyling) { no(new Error('no QR library')); return; }
     const { n } = matrix(text), size = SIZES.m, cell = Math.ceil(1024 / n), holeR = HOLE / (size / n);
     const ground = o && o.ground ? (o.ground === true ? qrGround(at) : o.ground) : null;
-    const { c } = paint(text, cell, at, holeR, ground);
+    const code = paint(text, cell, at, holeR, ground).c;
+    // on a ground, a margin of about a module and a half round the code (a scanner needs a calm edge, and the dots
+    // do not touch the picture's edge); clear, none
+    const pad = ground ? Math.round(cell * 1.5) : 0;
+    let c = code;
+    if (pad) {
+      c = document.createElement('canvas'); c.width = c.height = code.width + 2 * pad;
+      const g0 = c.getContext('2d'); g0.fillStyle = ground; g0.fillRect(0, 0, c.width, c.height); g0.drawImage(code, pad, pad);
+    }
     const img = new Image();
     img.onload = () => {
-      const g = c.getContext('2d'), w = c.width * (LOGO / size);
+      const g = c.getContext('2d'), w = code.width * (LOGO / size);
       g.drawImage(img, (c.width - w) / 2, (c.width - w) / 2, w, w);
       c.toBlob((b) => (b ? ok(b) : no(new Error('no png'))), 'image/png');
     };
