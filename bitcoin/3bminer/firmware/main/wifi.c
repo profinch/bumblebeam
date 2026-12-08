@@ -62,6 +62,12 @@ void wifi_start(void) {
     wc.sta.pmf_cfg.capable = true;
     wc.sta.threshold.authmode = g_cfg.pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     esp_wifi_set_mode(WIFI_MODE_STA); esp_wifi_set_config(WIFI_IF_STA, &wc); esp_wifi_set_ps(WIFI_PS_NONE); esp_wifi_start();
+#if CONFIG_BOARD_WIFI_MAX_TX_QDBM > 0
+    // the C3 SuperMini at the chip's full 20 dBm: its AP never answers the authentication (reason 2, auth expired, for an
+    // hour on end) while 8.5 dBm connects at once - the board's antenna and supply, a known trait of these boards
+    esp_err_t pe = esp_wifi_set_max_tx_power(CONFIG_BOARD_WIFI_MAX_TX_QDBM); int8_t pw = 0; esp_wifi_get_max_tx_power(&pw);
+    ESP_LOGI(TAG, "transmit power capped at %.2f dBm (%s)", pw / 4.0, esp_err_to_name(pe));
+#endif
     s_down_since = esp_timer_get_time(); ap_check(NULL);
     const esp_timer_create_args_t a = { .callback = ap_check, .name = "wifi-ap" }; esp_timer_handle_t t;
     if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 10ULL * 1000000);

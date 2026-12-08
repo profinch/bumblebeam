@@ -24,7 +24,7 @@ the `3BMINER_BOARD=<id>;` marker).
 |---|---|---|---|
 | `devkit` | `3bminer-devkit-<version>.bin` | ESP32-DevKitC type (sold as DOIT DevKit V1): 4 MB flash, CP2102 USB serial, BOOT and EN buttons, LED on GPIO2 | ~1003 KH/s |
 | `esp32cam` | `3bminer-esp32cam-<version>.bin` | OV2640 camera, 4 MB flash, 4 MB PSRAM, microSD (up to 4 GB, 1-bit), flash LED on GPIO4, red LED on GPIO33, no USB (flashed through the ESP32-CAM-MB) | ~1003 KH/s, ~946 KH/s while streaming VGA |
-| `c3-supermini` | `3bminer-c3-supermini-<version>.bin` | ESP32-C3 SuperMini: ESP32-C3 (RISC-V, 1 core, 160 MHz), 4 MB flash, LED on GPIO8 (active low), BOOT on GPIO9, native USB-C (USB Serial/JTAG) | ~455 KH/s (SHA engine via `hwsha.c`, loop in C, ~350 cycles/nonce), ~450 KH/s live; one core, no software side task |
+| `c3-supermini` | `3bminer-c3-supermini-<version>.bin` | ESP32-C3 SuperMini: ESP32-C3 (RISC-V, 1 core, 160 MHz), 4 MB flash, LED on GPIO8 (active low), BOOT on GPIO9, native USB-C (USB Serial/JTAG) | ~455 KH/s (SHA engine via `hwsha.c`, loop in C, ~350 cycles/nonce), ~450 KH/s live; one core, no software side task; the radio capped at 8.5 dBm (at 20 dBm it stops getting through the AP's authentication) |
 | `tdisplay-s3` | `3bminer-tdisplay-s3-<version>.bin` | LILYGO T-Display-S3: ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, 1.9" ST7789 (backlight GPIO38, used for find-me), BOOT and KEY buttons, native USB-C | ~405 KH/s (S3 engine ~361 + software ~44), the screen on: four pages, KEY turns, BOOT dims |
 
 Notes

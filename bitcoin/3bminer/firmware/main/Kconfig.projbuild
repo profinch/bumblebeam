@@ -66,4 +66,8 @@ config BOARD_MINING_DEFAULT
     default n if BOARD_ESP32CAM
     default y if BOARD_TDISPLAY_S3
     default y if BOARD_C3_SUPERMINI
+config BOARD_WIFI_MAX_TX_QDBM   # the radio's transmit power cap in 0.25 dBm (esp_wifi_set_max_tx_power), 0 = the chip's default
+    int
+    default 34 if BOARD_C3_SUPERMINI
+    default 0
 endmenu

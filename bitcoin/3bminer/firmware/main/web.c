@@ -6,6 +6,7 @@
 #include "stratum.h"
 #include "esp_http_server.h"
 #include "esp_ota_ops.h"
+#include "esp_app_format.h"   // ESP_IMAGE_HEADER_MAGIC
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -164,7 +165,9 @@ static esp_err_t h_bench(httpd_req_t *r) {   // GET /api/bench?t=W1,W2,W3,L1,L2&
     httpd_resp_set_type(r, "application/json"); web_cors(r);
     if (!g_cfg.mining) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_send(r, "{\"error\":\"mining is off\"}", -1); }
 #if !CONFIG_IDF_TARGET_ESP32
-    httpd_resp_set_status(r, "501 Not Implemented"); return httpd_resp_send(r, "{\"error\":\"no engine kernel on this chip yet: software hasher only\"}", -1);
+    // the timing sweep is for the classic ESP32's kernels (mine*.S); the S3 and C3 mine with the SHA engine from a midstate
+    // (hwsha.c), whose rate and self-test are in /api/system/info (hashRateEngine, kernelCycles) and the boot log
+    httpd_resp_set_status(r, "501 Not Implemented"); return httpd_resp_send(r, "{\"error\":\"the timing bench is for the classic ESP32's engine kernels; this chip mines with its SHA engine from a midstate (hwsha.c): see hashRateEngine and kernelCycles in /api/system/info\"}", -1);
 #endif
     char q[128] = "", v[48]; httpd_req_get_url_query_str(r, q, sizeof q);
     uint32_t t[5]; for (int i = 0; i < 5; i++) t[i] = g_timing[i];
@@ -283,9 +286,11 @@ static int marker_scan(char *w, const char *buf, int n, char *tail, int *tl) {  
 // always work), and the reason goes back to the page
 static esp_err_t ota_fail(httpd_req_t *r, esp_ota_handle_t *h, char *buf, const char *status, const char *msg) {
     if (h) esp_ota_abort(*h);
-    free(buf); g_ota_busy = false;
+    free(buf);
 #ifdef CONFIG_BOARD_HAS_CAMERA
-    web_restart_soon();
+    web_restart_soon();   // g_ota_busy stays: no upload starts in the restart's shadow
+#else
+    g_ota_busy = false;
 #endif
     httpd_resp_set_status(r, status); web_cors(r); return httpd_resp_send(r, msg, -1);
 }
@@ -294,19 +299,35 @@ static esp_err_t h_update(httpd_req_t *r) {   // POST raw firmware image
     if (!web_post_allowed(r)) return ESP_OK;
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL); if (!part) return httpd_resp_send_500(r);
     if (r->content_len < 65536 || r->content_len > part->size) return bad(r, "400 Bad Request", "no image or larger than the slot");
-    char *buf = malloc(CHUNK + 96 + CHUNK); if (!buf) return httpd_resp_send_500(r);   // a chunk, then the marker window
+    // the server takes one request at a time: a second upload sent with the first one waits and comes here after it. Once an
+    // image is in (or a camera board restarts after a failed one) the restart is 0.6 s away, and this upload would be
+    // erasing the slot just written, the one the board is about to boot
+    if (g_ota_busy) return bad(r, "503 Service Unavailable", "the board is restarting after an upload: try again in 15 s");
+    // a new image runs unconfirmed for its first ~10 s (main.c marks it valid once its page answers): the slot it came from
+    // is its way back, and esp_ota_begin refuses to write over it until then
+    esp_ota_img_states_t st; const esp_partition_t *run = esp_ota_get_running_partition();
+    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) return bad(r, "503 Service Unavailable", "this firmware has just started and is not confirmed yet: try again in 15 s");
     g_ota_busy = true;
     // on a camera board the image is written with the sensor off (a restart follows anyway); a viewer that does not let go of
     // the stream keeps the camera, and the upload is refused rather than freeing frame buffers under it
-    if (!camera_stop()) { free(buf); g_ota_busy = false; httpd_resp_set_status(r, "409 Conflict"); web_cors(r); return httpd_resp_send(r, "the camera stream is still open: close it and try again", -1); }
-    // erased sector by sector as the image arrives: no seconds-long erase up front with the cache off and Wi-Fi waiting
-    esp_ota_handle_t h; if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h) != ESP_OK) return ota_fail(r, NULL, buf, "500 Internal Server Error", "ota begin failed");
+    if (!camera_stop()) { g_ota_busy = false; httpd_resp_set_status(r, "409 Conflict"); web_cors(r); return httpd_resp_send(r, "the camera stream is still open: close it and try again", -1); }
+    // after the camera has given back its internal RAM
+    char *buf = malloc(CHUNK + 96 + CHUNK); if (!buf) return ota_fail(r, NULL, NULL, "500 Internal Server Error", "no memory for the upload");   // a chunk, then the marker window
+    // the image's length erased up front, in 64 KB blocks (yielding between them): sector by sector as it arrived, the 4 KB
+    // erases took most of an upload on the classic ESP32 (devkit 22 s, camera 40 s for 1 MB; the C3 8 s)
+    int64_t te = esp_timer_get_time();
+    esp_ota_handle_t h; if (esp_ota_begin(part, r->content_len, &h) != ESP_OK) return ota_fail(r, NULL, buf, "500 Internal Server Error", "ota begin failed");
+    ESP_LOGI(TAG, "OTA slot %s erased in %.1f s", part->label, (esp_timer_get_time() - te) / 1e6);
     int remaining = r->content_len, total = 0; char tail[96]; int tl = 0, mk = 0;
-    int64_t end = esp_timer_get_time() + 180000000;   // an image takes seconds; a client trickling it must not hold the server
+    // an image takes ~9 s over Wi-Fi. The server has one task: an upload whose sender went away (Wi-Fi dropped, client
+    // gone) held it, and every page with it, for the whole 180 s; now 15 s without a byte end it, 180 s in all still do
+    int64_t now = esp_timer_get_time(), end = now + 180000000, last = now, t0 = now;
     ESP_LOGI(TAG, "OTA start, %d bytes -> %s", remaining, part->label);
-    while (remaining > 0) { int n = httpd_req_recv(r, buf, remaining > CHUNK ? CHUNK : remaining);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && esp_timer_get_time() < end) continue;
-        if (n <= 0 || esp_timer_get_time() > end) return ota_fail(r, &h, buf, "408 Request Timeout", "the upload stopped");
+    while (remaining > 0) { int n = httpd_req_recv(r, buf, remaining > CHUNK ? CHUNK : remaining); now = esp_timer_get_time();
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && now < end && now - last < 15000000) continue;
+        if (n <= 0 || now > end) { ESP_LOGW(TAG, "OTA stopped at %d of %d bytes (%s)", total, r->content_len, n == HTTPD_SOCK_ERR_TIMEOUT ? "nothing for 15 s" : n <= 0 ? "connection closed" : "180 s"); return ota_fail(r, &h, buf, "408 Request Timeout", "the upload stopped"); }
+        last = now;
+        if (!total && (uint8_t)buf[0] != ESP_IMAGE_HEADER_MAGIC) return ota_fail(r, &h, buf, "400 Bad Request", "not a firmware image (no ESP image header)");
         if (mk == 0 || mk == 1) { int m = marker_scan(buf + CHUNK, buf, n, tail, &tl); if (m) mk = m; }
         if (mk < 0) return ota_fail(r, &h, buf, "409 Conflict", "image is for another board (this is " CONFIG_BOARD_ID ")");
         if (esp_ota_write(h, buf, n) != ESP_OK) return ota_fail(r, &h, buf, "500 Internal Server Error", "ota write failed");
@@ -315,6 +336,7 @@ static esp_err_t h_update(httpd_req_t *r) {   // POST raw firmware image
     if (mk != 1) return ota_fail(r, &h, buf, "409 Conflict", "not a 3BMiner image for " CONFIG_BOARD_ID " (no board marker)");
     free(buf);
     if (esp_ota_end(h) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) return ota_fail(r, NULL, NULL, "500 Internal Server Error", "ota end/validate failed");
+    ESP_LOGI(TAG, "OTA done, %d bytes in %.1f s -> %s, restarting", total, (esp_timer_get_time() - t0) / 1e6, part->label);
     char b[96]; snprintf(b, sizeof b, "{\"status\":\"ok\",\"bytes\":%d,\"partition\":\"%s\",\"note\":\"restarting\"}", total, part->label);
     web_json(r, b); web_restart_soon(); return ESP_OK;
 }

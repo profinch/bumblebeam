@@ -172,10 +172,30 @@ Boards
   15 s" instead of "ota begin failed". Checked on the C3: 6 uploads in a row over Wi-Fi, ~8.6 s each, each booting the new
   image on the other slot; a stalled upload answered 408 after 15 s and mining went on; an image reset before it confirmed
   itself was rolled back by the bootloader.
+- OTA rollback: a new image is kept only once it is on the network and its page answers (it was kept as soon as its page
+  answered over loopback, with no network at all). One that cannot reach the saved network restarts after 5 min and the
+  bootloader takes the previous image back (with the set-up network open it used to wait there for good). The main task
+  is under the task watchdog from its first line: an image that hangs while starting restarts and is rolled back instead
+  of hanging unconfirmed.
+- OTA: a second upload sent together with the first (the server takes them one at a time) came in once the first had
+  been written, in the 0.6 s before the restart, and started erasing the slot just written: now 503 "restarting". The
+  image's length is erased up front in 64 KB blocks instead of 4 KB sectors as it arrives, which was most of an upload on
+  the classic ESP32: devkit 22 -> 12 s, ESP32-CAM 40 -> 16.5 s, C3 7.6 -> 4.6 s. A file that is not an ESP image at all
+  gets 400 "not a firmware image" (was "ota write failed"); the upload buffer is taken after the camera has given its
+  RAM back; the log says how long the erase and the upload took.
+- ESP32-CAM: 32 Wi-Fi RX buffers (were 16; PSRAM, taken as needed). A second upload queued behind the first held up to
+  its 16 KB receive window of them unread, and the first one stalled until its 15 s timeout.
+- Page: an upload whose answer is lost after the whole image went out (the board restarting) waits for the board and
+  reloads instead of saying "upload failed"; a connection cut midway says the board keeps its firmware.
+- Checked over Wi-Fi with mining on, on the devkit, the ESP32-CAM and the C3 SuperMini: uploads in a row, two at once,
+  one killed midway, one stalled (408 after 15 s), another board's image (409), random bytes (400), random bytes behind
+  an image header (409), a cut image and one with a damaged tail (500, the slot untouched); each board back on the other
+  slot, its image confirmed and mining. The devkit also through the page (headless Chromium). The T-Display-S3 builds.
 - C3: the hashing chunk is 4096 nonces (was 16384, 36 ms at 450 KH/s): a new job reaches the hasher within ~9 ms. The rare
-  "Job not found" rejects (code 21) are the pool's race, not ours: a share for the newest job the board has (oldJobSubmits
-  0) reaches solobtc (~160 ms round trip) after the pool has moved on. Same pool, same hour: ESP32-CAM 2 in 493, devkit 0
-  in 453; NMMiner's own firmware had 1.0-1.4% there (HISTORY). The C3 after the fix: 185 accepted, 0 rejected in 22 min.
+  "Job not found" rejects (code 21) are the pool's, not ours: the one seen in the C3's 22 min after the fix was a share
+  sent 2.0 s before the new block's clean notify, on the newest job the board had (oldJobSubmits 0), answered 2.9 s later
+  once solobtc had moved to the new block; the ESP32-CAM got one in the same minute. Same pool, same window: C3 1 in 204,
+  devkit 1 in 862, ESP32-CAM 3 in 893; NMMiner's own firmware had 1.0-1.4% there (HISTORY).
 - `/api/bench` on the S3 and C3 says what it is for (the classic ESP32's kernel timings) instead of "software hasher only".
 - The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
 - `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).

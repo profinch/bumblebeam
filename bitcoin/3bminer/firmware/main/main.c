@@ -40,6 +40,9 @@ static bool web_alive(void) {
     close(s); return ok;
 }
 void app_main(void) {
+    // under the task watchdog (60 s) from the first line: a new image that hangs while starting restarts, and the bootloader
+    // takes the previous one back, instead of hanging unconfirmed until someone pulls the plug
+    esp_task_wdt_add(NULL);
     logbuf_start();   // from the first line: /api/logs shows the start too
     if (s_why_magic == 0x3B3B3B3B) { memcpy(s_last_why, s_why, sizeof s_last_why); s_last_why[sizeof s_last_why - 1] = 0; ESP_LOGW(TAG, "restarted itself: %s", s_last_why); } s_why_magic = 0;
     esp_err_t e = nvs_flash_init(); if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
@@ -56,17 +59,20 @@ void app_main(void) {
     display_start();   // core 1, once a second; the mempool data for its pages too
 #endif
     const esp_partition_t *run = esp_ota_get_running_partition(); ESP_LOGI(TAG, "running from %s", run ? run->label : "?");
+    esp_ota_img_states_t st; bool trial = run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;   // a new image, not yet kept
     // health, every 30 s: this loop itself under the task watchdog (2 min), Wi-Fi back within 5 min, the web server answering.
     // A board that loses one of them restarts and says why, instead of mining on unreachable until someone pulls the plug.
-    esp_task_wdt_add(NULL); int64_t wifi_ok = esp_timer_get_time(); int web_miss = 0; bool valid = false;
-    for (int first = 1;; first = 0) { vTaskDelay(pdMS_TO_TICKS(first ? 5000 : 30000)); esp_task_wdt_reset(); history_save();   // the first look early: a new image is kept within seconds
+    int64_t wifi_ok = esp_timer_get_time(); int web_miss = 0;
+    for (int first = 1;; first = 0) { vTaskDelay(pdMS_TO_TICKS(first || trial ? 5000 : 30000)); esp_task_wdt_reset(); history_save();   // the first look early, a new image every 5 s: kept within seconds
         int64_t now = esp_timer_get_time();
-        // with the set-up network open the board waits for its own (and for whoever is setting it up), no restarts
-        if (wifi_connected() || wifi_ap_active()) wifi_ok = now; else if (now - wifi_ok > 300LL * 1000000) restart_because("wifi down 5 min");
+        // with the set-up network open the board waits for its own (and for whoever is setting it up), no restarts; a new
+        // image does not: one that cannot reach the saved network in 5 min restarts, which takes the previous one back
+        if (wifi_connected() || (wifi_ap_active() && !trial)) wifi_ok = now; else if (now - wifi_ok > 300LL * 1000000) restart_because(trial ? "new image: no wifi 5 min" : "wifi down 5 min");
         if (!g_ota_busy && !g_web_long) { if (web_alive()) web_miss = 0; else if (++web_miss >= 5) restart_because("web server not answering"); }
         else web_miss = 0;   // a long request holds the server: no verdict
-        // a new image is kept once its page answers (the bootloader goes back to the previous one if it never gets here); the
-        // web server is what an update needs to undo itself
-        if (!valid && web_miss == 0 && web_alive()) { valid = true; esp_ota_img_states_t st; if (esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) { esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid"); } }
+        // a new image is kept once it is on the network and its page answers (the bootloader goes back to the previous one if
+        // it never gets here): Wi-Fi and the web server are what the next update needs. The page alone answered over loopback
+        // with no network at all. A board with no network saved is reached on its set-up network only
+        if (trial && web_miss == 0 && (wifi_connected() || !g_cfg.ssid[0]) && web_alive()) { trial = false; esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid"); }
         ESP_LOGI(TAG, "hashrate %.1f KH/s (engine) + %.1f KH/s (sw core1), shares %u/%u, best %.4g, jobs %u, kernel %u cyc/nonce, heap %u", g_miner.hashrate / 1e3, g_miner.sw_hashrate / 1e3, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, g_stratum.best_session, (unsigned)g_stratum.jobs, (unsigned)g_miner.kernel_cycles, (unsigned)esp_get_free_heap_size()); }
 }

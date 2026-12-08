@@ -427,9 +427,11 @@ while(e<b.length&&e-i-j<32&&/[a-z0-9_-]/.test(String.fromCharCode(b[e])))id+=Str
 $('f-up-b').onclick=async()=>{const fl=$('f-file').files[0];if(!fl)return;const me=D&&D.identity.boardId,ib=await imgBoard(fl);
 if(!ib||ib=='?'){txt('f-m','not a 3BMiner image: '+fl.name);return}if(me&&ib!=me){txt('f-m','this image is for '+ib+', the board is '+me);return}
 if(!await ask('Install firmware',['Write ',{b:fl.name},' ('+(fl.size/1024|0)+' KB) to the spare slot and restart into it? The installed version stays in the other slot.'],{ok:'Install'}))return;const x=new XMLHttpRequest();x.open('POST',B+'/update');
-busy=1;$('f-up-b').disabled=1;x.upload.onprogress=e=>{if(!e.lengthComputable)return;const q=(100*e.loaded/e.total).toFixed(0);$('f-pr').style.width=q+'%';txt('f-m','uploading '+q+'%')};x.onloadend=()=>{busy=0;$('f-up-b').disabled=0};
+let sent=0;busy=1;$('f-up-b').disabled=1;x.upload.onprogress=e=>{if(!e.lengthComputable)return;sent=e.loaded>=e.total;const q=(100*e.loaded/e.total).toFixed(0);$('f-pr').style.width=q+'%';txt('f-m','uploading '+q+'%')};x.onloadend=()=>{busy=0;$('f-up-b').disabled=0};
 x.timeout=300000;x.ontimeout=()=>txt('f-m','upload stalled: no answer in 5 minutes');   // busy is released in onloadend either way
-x.onload=()=>{txt('f-m',x.status==200?'installed, restarting…':'failed: '+x.responseText);if(x.status==200)reloadWhenBack()};x.onerror=()=>txt('f-m','upload failed');x.send(fl)};
+x.onload=()=>{txt('f-m',x.status==200?'installed, restarting…':'failed: '+x.responseText);if(x.status==200)reloadWhenBack()};
+// no answer: cut off midway (Wi-Fi), or all sent and the answer lost to the restart - then the board comes back on the new image or the old one
+x.onerror=()=>{if(!sent)return txt('f-m','upload failed: the connection dropped (the board keeps its firmware), try again');txt('f-m','sent, but no answer: waiting for the board…');reloadWhenBack()};x.send(fl)};
 // find board: the LED blinks a minute (the firmware's /api/swarm/find, as NMMiner's swarm list uses it); again stops it
 $('f-find').onclick=()=>fetch(B+'/api/swarm/find',{method:'POST'}).then(r=>r.json()).then(j=>fade('f-rm',j.findLeft?'the LED blinks for a minute':'stopped')).catch(()=>fade('f-rm','no answer'));
 // the board's log while the Firmware tab is open
