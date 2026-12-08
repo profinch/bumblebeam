@@ -749,6 +749,63 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  console.log('the API itself: its index (/api/), OpenAPI, the 404\'s list, and the MCP server (/mcp)');
+  {
+    const CAT = require('../web/apicat.js');
+    const dir = dataDir(), s = await start(dir);
+    ok(await until(async () => (await s.get('/api/puzzles'))[0] === 200, 8000), 'the puzzles are read');
+    const ix = await s.get('/api/');
+    ok(ix[0] === 200 && ix[1].mcp === 'https://puzzle.bumblebeam.org/mcp' && /openapi\.json$/.test(ix[1].openapi) && ix[1].endpoints.length === CAT.ENDPOINTS.length && ix[1].endpoints.some((e) => e.path === '/api/pool/finds'), '/api/: every endpoint of web/apicat.js (' + ix[1].endpoints.length + '), the OpenAPI, the MCP server', ix[1].endpoints && ix[1].endpoints.length);
+    const oa = await s.get('/api/openapi.json');
+    ok(oa[0] === 200 && oa[1].openapi === '3.1.0' && oa[1].paths['/api/puzzles/{n}'] && oa[1].paths['/api/puzzles/{n}'].get.parameters[0].required === true && oa[1].paths['/api/pool/history'].get.parameters[0].schema.enum.includes('7d'), '/api/openapi.json: OpenAPI 3.1, a path parameter required, an enum kept');
+    const nf = await s.get('/api/no-such');
+    ok(nf[0] === 404 && nf[1].endpoints.length === CAT.ENDPOINTS.length && nf[1].endpoints.includes('/api/knocks') && /\/api\/$/.test(nf[1].see), 'an unknown endpoint: 404 with the whole list (it named 9 before) and where to look');
+    const rpc = async (body) => { const r = await fetch(s.base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return [r.status, r.status === 202 ? null : await r.json(), r.headers.get('access-control-allow-origin')]; };
+    let r = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+    ok(r[0] === 200 && r[1].result.protocolVersion === '2025-06-18' && r[1].result.serverInfo.name === 'bumblebeam-puzzle' && /Bitcoin puzzle/.test(r[1].result.instructions) && r[2] === '*', 'MCP initialize: the protocol asked for, the server\'s name and instructions, CORS *');
+    r = await rpc({ jsonrpc: '2.0', id: 9, method: 'initialize', params: { protocolVersion: '1999-01-01' } });
+    ok(r[1].result.protocolVersion === '2025-06-18', '... a protocol it does not know: its newest');
+    r = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    ok(r[0] === 202, '... a notification: 202, no body');
+    r = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const names = r[1].result.tools.map((t) => t.name);
+    ok(JSON.stringify(names) === JSON.stringify(CAT.TOOLS.map((t) => t.name)) && r[1].result.tools.every((t) => t.annotations.readOnlyHint && t.inputSchema.type === 'object' && t.inputSchema.additionalProperties === false), 'tools/list: the ' + names.length + ' tools of web/apicat.js, read-only, each with its schema', names);
+    const callT = (name, args) => rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args || {} } });
+    r = await callT('puzzle_pool');
+    ok(!r[1].result.isError && r[1].result.structuredContent.puzzle !== undefined && JSON.parse(r[1].result.content[0].text).lease_minutes > 0, 'puzzle_pool: /api/pool\'s answer, as text and structured', r[1].result.content && r[1].result.content[0].text.slice(0, 120));
+    r = await callT('puzzle_get', { n: 71, history_limit: 1 });
+    const g = r[1].result.structuredContent;
+    ok(!r[1].result.isError && g.n === 71 && Array.isArray(g.history) && g.history.length <= 1 && typeof g.history_total === 'number', 'puzzle_get: one puzzle, its history cut to history_limit, with how many there are', { n: g.n, h: g.history && g.history.length, total: g.history_total });
+    const all = (await s.get('/api/puzzles'))[1].puzzles;
+    for (const st of ['open', 'solved']) {
+      r = await callT('puzzle_list', { status: st });
+      const L = r[1].result.structuredContent, want = all.filter((p) => !p.unread && p.status === st).map((p) => p.n);
+      ok(!r[1].result.isError && JSON.stringify(L.puzzles.map((p) => p.n)) === JSON.stringify(want) && L.puzzles.every((p) => p.status === st), 'puzzle_list status ' + st + ': only those (' + want.length + ' of ' + all.length + ' here; the ones not read yet left out)');
+    }
+    r = await callT('puzzle_list', {});
+    ok(r[1].result.structuredContent.puzzles.length === all.length, '... without status: all ' + all.length);
+    r = await callT('puzzle_site');
+    ok(!r[1].result.isError && 'health' in r[1].result.structuredContent && 'version' in r[1].result.structuredContent && 'price' in r[1].result.structuredContent, 'puzzle_site: health, version and price in one');
+    r = await callT('puzzle_get', { n: 999 });
+    ok(r[1].result.isError && /1 to 160/.test(r[1].result.content[0].text), 'a bad argument: the tool answers isError with why');
+    r = await callT('puzzle_searcher', { addr: '"><x' });
+    ok(r[1].result.isError, '... an address that is none: refused before any request');
+    r = await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'nope' } });
+    ok(r[1].error && r[1].error.code === -32602, 'an unknown tool: JSON-RPC error -32602');
+    r = await rpc({ jsonrpc: '2.0', id: 5, method: 'resources/list' });
+    ok(r[1].error && r[1].error.code === -32601, 'a method it has not: -32601');
+    r = await rpc([{ jsonrpc: '2.0', id: 6, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/initialized' }, { jsonrpc: '2.0', id: 7, method: 'tools/list' }]);
+    ok(r[0] === 200 && Array.isArray(r[1]) && r[1].length === 2 && r[1][0].id === 6, 'a batch: an answer for each request, none for the notification');
+    const bad = await fetch(s.base + '/mcp', { method: 'POST', body: '{nope' });
+    ok(bad.status === 400 && (await bad.json()).error.code === -32700, 'not JSON: 400, parse error');
+    const g405 = await fetch(s.base + '/mcp');
+    ok(g405.status === 405 && /POST JSON-RPC/.test((await g405.json()).error), 'GET /mcp: 405, saying to POST JSON-RPC');
+    const big = await fetch(s.base + '/mcp', { method: 'POST', body: 'x'.repeat(70000) });
+    ok(big.status === 413, 'a body over 64 KiB: 413');
+    s.proc.kill('SIGTERM'); await s.exited;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   console.log('/api/version and /api/pool\'s release: puzzle-web\'s /version.json, read every minute; the image\'s own');
   {
     let ver = { version: 'sha-1111111', commit: '1'.repeat(40), built: '2026-12-08T10:00:00.000Z', files: { '/index.html': 'ab', '/pool.js': 'cd' } };

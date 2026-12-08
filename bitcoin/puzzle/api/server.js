@@ -53,6 +53,8 @@ const GPUNAME = load('gpuname.js');
 const TXL = load('tx.js');
 const KIT = load('claimkit.js');
 const RENDER = load('render.js');
+// the public read API, described once (its index, OpenAPI, the 404's list, the MCP server's tools)
+const APICAT = load('apicat.js');
 // the 160 addresses, built in (as the pages have them): the node's copy of the puzzle transaction is checked against
 // them
 load('puzzles.js');
@@ -956,8 +958,14 @@ function startedText(code, target) {
     + (target ? '#' + target : 'not known yet (the first read of the node)');
 }
 
+// the MCP server (/mcp): its tools read this API's own GETs over loopback
+let mcpServer = null;
 async function route(req, res, url) {
   let m0;
+  if (url.pathname === '/mcp') {
+    if (!mcpServer) mcpServer = require('./mcp.js').createMcp({ cat: APICAT, base: 'http://127.0.0.1:' + PORT, version: () => (RELEASE.web ? RELEASE.web.version : null) });
+    return mcpServer.handle(req, res);
+  }
   if (await coordinator.handle(req, res, url, send)) return;
   if (url.pathname === '/api/bench' && req.method === 'POST') return benchPost(req, res);
   if (url.pathname === '/api/bench/challenge' && req.method === 'POST') return benchChallenge(req, res);
@@ -979,6 +987,9 @@ async function route(req, res, url) {
   }
   // what runs: the web's release and commit (each file's sha256 in /version.json: /verify compares them with GitHub's)
   // and this API's own, with the hash of its code
+  // the API itself: every endpoint (web/apicat.js), as an index and as OpenAPI
+  if (url.pathname === '/api/' || url.pathname === '/api') return send(res, 200, APICAT.index(RELEASE.web ? RELEASE.web.version : null), 300);
+  if (url.pathname === '/api/openapi.json') return send(res, 200, APICAT.openapi(RELEASE.web ? RELEASE.web.version : null), 300);
   if (url.pathname === '/api/version') {
     return send(res, 200, { release: RELEASE.web ? RELEASE.web.version : null, web: RELEASE.web, api: RELEASE.api, started_at: Math.floor(started / 1000) }, 30);
   }
@@ -1030,7 +1041,7 @@ async function route(req, res, url) {
     try { return send(res, 200, await fees.p, 30); } catch (e) { return send(res, 502, { error: 'node: ' + e.message }); }
   }
   if (url.pathname === '/api/events') return send(res, 200, { events: state.events.slice(0, 100) }, 20);
-  send(res, 404, { error: 'not found', endpoints: ['/api/puzzles', '/api/puzzles/{n}', '/api/puzzles/{n}/utxos', '/api/events', '/api/bench', '/api/pool', '/api/price', '/api/health', '/api/version'] });
+  send(res, 404, { error: 'not found', see: APICAT.SITE + '/api/', endpoints: APICAT.ENDPOINTS.map((e) => e.path) });
 }
 
 poll();

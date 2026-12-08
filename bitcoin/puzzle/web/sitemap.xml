@@ -9,6 +9,8 @@
   <url><loc>https://puzzle.bumblebeam.org/rules</loc></url>
   <url><loc>https://puzzle.bumblebeam.org/proof</loc></url>
   <url><loc>https://puzzle.bumblebeam.org/send</loc></url>
+  <url><loc>https://puzzle.bumblebeam.org/api</loc></url>
+  <url><loc>https://puzzle.bumblebeam.org/verify</loc></url>
   <!-- the 160 puzzles -->
   <url><loc>https://puzzle.bumblebeam.org/puzzle/1</loc></url>
   <url><loc>https://puzzle.bumblebeam.org/puzzle/2</loc></url>

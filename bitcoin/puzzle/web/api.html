@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en" data-chain="bitcoin">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitcoin Puzzle API and MCP Server: Live Puzzle and Pool Data | BumbleBeam</title>
+<meta name="description" content="The public JSON API and MCP server of the BumbleBeam puzzle: all 160 Bitcoin puzzles live from a Bitcoin node (prizes, statuses, key ranges, solves), the radar, and the pool that searches puzzle #71 in browsers. Read-only, no key.">
+<!-- og:image is drawn by brand/src/og_puzzle.py -->
+<link rel="canonical" href="https://puzzle.bumblebeam.org/api">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="BumbleBeam Puzzle">
+<meta property="og:url" content="https://puzzle.bumblebeam.org/api">
+<meta property="og:title" content="Bitcoin Puzzle API and MCP Server">
+<meta property="og:description" content="The public JSON API and MCP server of the BumbleBeam puzzle: all 160 Bitcoin puzzles live from a Bitcoin node (prizes, statuses, key ranges, solves), the radar, and the pool that searches puzzle #71 in browsers. Read-only, no key.">
+<meta property="og:image" content="https://puzzle.bumblebeam.org/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#042548">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/ui/tokens.css?v=dev">
+<link rel="stylesheet" href="/ui/base.css?v=dev">
+<link rel="stylesheet" href="/ui/components.css?v=dev">
+<link rel="stylesheet" href="/puzzle.css?v=dev">
+<script src="/ui/components/bb.js?v=dev"></script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BumbleBeam Puzzle API","url":"https://puzzle.bumblebeam.org/api","description":"Read-only JSON API and MCP server for the Bitcoin puzzle (the 1000 BTC puzzle): all 160 addresses live from a Bitcoin node, the radar, and the BumbleBeam pool that searches the easiest open puzzle in browsers.","documentation":"https://github.com/profinch/bumblebeam/blob/main/bitcoin/puzzle/API.md","termsOfService":"https://puzzle.bumblebeam.org/rules","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BumbleBeam","url":"https://bumblebeam.org","email":"support@bumblebeam.org"},"potentialAction":{"@type":"ConsumeAction","target":"https://puzzle.bumblebeam.org/api/puzzles"}}</script>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="/" aria-label="BumbleBeam Puzzle, home"><bb-logo></bb-logo><span class="word">Bumble<b>Beam</b> <i class="sub-word">Puzzle</i></span></a>
+    <a class="btn cta-top" href="/pool" data-route="pool">Start puzzle</a>
+    <form class="search" id="search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
+      <kbd title="Press / to search">/</kbd>
+    </form>
+    <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
+    <nav class="main-nav" aria-label="Main">
+      <a href="/">Puzzles</a>
+      <a href="/learn">Learn</a>
+      <a href="/play">Play</a>
+      <a href="/bench">Benchmark</a>
+      <a href="/rules">Rules</a>
+      <a href="/pool">Pool</a>
+      <a href="/" id="nav-my" hidden>My stats</a>
+    </nav>
+  </div>
+</header>
+<script src="/head.js?v=dev"></script>
+<script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
+
+<main>
+  <div class="page-head"><h1 class="page-title">API and MCP server</h1></div>
+  <p class="intro">Everything this site shows comes from a public, read-only JSON API: the 160 puzzles read live from a Bitcoin node, the radar, and the pool. No key, <code class="mark">Access-Control-Allow-Origin: *</code>, about 10 requests a second per network. Base URL <code class="mark">https://puzzle.bumblebeam.org</code>. The same list as JSON is <a href="/api/" target="_blank" rel="noopener">/api/</a>, as OpenAPI <a href="/api/openapi.json" target="_blank" rel="noopener">/api/openapi.json</a>; the full reference is <a href="https://github.com/profinch/bumblebeam/blob/main/bitcoin/puzzle/API.md" target="_blank" rel="noopener">API.md on GitHub</a>. Agents also have the <a href="#mcp">MCP server</a>, <a href="/llms.txt" target="_blank" rel="noopener">llms.txt</a> and a <a href="https://github.com/profinch/bumblebeam/blob/main/skills/bumblebeam-puzzle/SKILL.md" target="_blank" rel="noopener">skill</a>.</p>
+
+<!--gen:api-->
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Puzzles</h2><div class="panel-meta">The puzzle, live from a Bitcoin node</div></div>
+    <div class="table-wrap"><table class="api-table"><thead><tr><th>Endpoint</th><th>What</th><th class="num">Cache</th></tr></thead><tbody>
+      <tr><td><a class="mono" href="/api/puzzles" target="_blank" rel="noopener">GET /api/puzzles</a></td><td>All 160 puzzles, live from a Bitcoin node<div class="api-fields"><code class="mark">updated</code>, <code class="mark">tip</code> (block height), <code class="mark">btc_usd</code>, <code class="mark">target</code> (the pool's puzzle), <code class="mark">open</code>, <code class="mark">open_btc</code>, <code class="mark">solved</code>, <code class="mark">unread</code> (addresses not read yet), <code class="mark">puzzles[]</code>: <code class="mark">n</code>, <code class="mark">address</code>, <code class="mark">range</code> {from, to}, <code class="mark">balance</code> (BTC), <code class="mark">status</code> (open or solved), <code class="mark">solved</code> {time, txid, height, amount}, <code class="mark">exposed</code> (public key on the chain), <code class="mark">claiming</code> (a spend waiting in the mempool), <code class="mark">unread</code></div></td><td class="num dim">20 s</td></tr>
+      <tr><td><a class="mono" href="/api/puzzles/71" target="_blank" rel="noopener">GET /api/puzzles/{n}</a></td><td>One puzzle, with every transaction of its address<div class="api-params"><code class="mark">n</code> the puzzle's number, 1 to 160</div><div class="api-fields">the same as one entry of <code class="mark">/api/puzzles</code>, and <code class="mark">history[]</code>: <code class="mark">txid</code>, <code class="mark">time</code>, <code class="mark">height</code>, <code class="mark">in</code>, <code class="mark">out</code> (BTC), <code class="mark">note</code> (a knock's approved note)</div></td><td class="num dim">20 s</td></tr>
+      <tr><td><a class="mono" href="/api/puzzles/71/utxos" target="_blank" rel="noopener">GET /api/puzzles/{n}/utxos</a></td><td>The unspent outputs of a puzzle's address (asks the node each time)<div class="api-params"><code class="mark">n</code> the puzzle's number, 1 to 160</div><div class="api-fields"><code class="mark">address</code>, <code class="mark">utxos[]</code>: <code class="mark">txid</code>, <code class="mark">vout</code>, <code class="mark">value</code> (sats), <code class="mark">confirmed</code></div></td><td class="num dim">10 s</td></tr>
+      <tr><td><a class="mono" href="/api/events" target="_blank" rel="noopener">GET /api/events</a></td><td>The radar: the last 100 solves, spends waiting in the mempool, public keys revealed, top-ups<div class="api-fields"><code class="mark">events[]</code>: <code class="mark">time</code>, <code class="mark">kind</code> (solved, claiming, exposed, topup, target), <code class="mark">n</code>, and what the kind adds (<code class="mark">txid</code>, <code class="mark">delta</code>, <code class="mark">from</code>, <code class="mark">to</code>)</div></td><td class="num dim">20 s</td></tr>
+      <tr><td><a class="mono" href="/api/knocks?limit=20" target="_blank" rel="noopener">GET /api/knocks?offset=&amp;limit=</a></td><td>Knocks: small payments into open puzzle addresses, with the notes approved to show<div class="api-params"><code class="mark">offset</code> skip this many, newest first (default 0)<br><code class="mark">limit</code> 1 to 1000 (default 1000)</div><div class="api-fields"><code class="mark">total</code>, <code class="mark">offset</code>, <code class="mark">knocks[]</code>: <code class="mark">n</code>, <code class="mark">time</code>, <code class="mark">sats</code>, <code class="mark">txid</code>, <code class="mark">note</code></div></td><td class="num dim">30 s</td></tr>
+    </tbody></table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Pool</h2><div class="panel-meta">The pool that searches it in browsers</div></div>
+    <div class="table-wrap"><table class="api-table"><thead><tr><th>Endpoint</th><th>What</th><th class="num">Cache</th></tr></thead><tbody>
+      <tr><td><a class="mono" href="/api/pool" target="_blank" rel="noopener">GET /api/pool</a></td><td>The pool: the puzzle it searches, keys and pieces done, speed, searchers, the split of a prize<div class="api-fields"><code class="mark">puzzle</code>, <code class="mark">address</code>, <code class="mark">chunk_keys</code>, <code class="mark">chunks_total</code>, <code class="mark">chunks_done</code>, <code class="mark">keys_done</code>, <code class="mark">share_done</code>, <code class="mark">speed</code> (keys/s), <code class="mark">active</code> (browsers searching), <code class="mark">players</code>, <code class="mark">players_week</code>, <code class="mark">found</code>, <code class="mark">shuffle</code>, <code class="mark">prize_btc</code>, <code class="mark">finder_btc</code> (the finder's share), <code class="mark">payout_address</code> (the pool's), <code class="mark">checks_mean</code>, <code class="mark">lease_minutes</code>, <code class="mark">release</code></div></td><td class="num dim">5 s</td></tr>
+      <tr><td><a class="mono" href="/api/pool/top" target="_blank" rel="noopener">GET /api/pool/top</a></td><td>The top 50 searchers by keys checked<div class="api-fields"><code class="mark">players[]</code>: <code class="mark">addr</code>, <code class="mark">chunks</code> (pieces), <code class="mark">keys</code>, <code class="mark">refs</code> (invited), <code class="mark">last</code></div></td><td class="num dim">30 s</td></tr>
+      <tr><td><a class="mono" href="/api/pool/history?range=7d" target="_blank" rel="noopener">GET /api/pool/history?range=</a></td><td>The pool's speed over time, from finished pieces<div class="api-params"><code class="mark">range</code> how far back (default 24h) (24h, 7d, 30d, all)</div><div class="api-fields"><code class="mark">range</code>, <code class="mark">step</code> (s), <code class="mark">points[]</code>: [unix time, keys/s]</div></td><td class="num dim">60 s</td></tr>
+      <tr><td><a class="mono" href="/api/pool/recent" target="_blank" rel="noopener">GET /api/pool/recent</a></td><td>The latest pieces finished or failed and new searchers<div class="api-fields"><code class="mark">events[]</code>: <code class="mark">t</code>, <code class="mark">kind</code>, <code class="mark">addr</code>, <code class="mark">puzzle</code>, <code class="mark">keys</code>, <code class="mark">rate</code></div></td><td class="num dim">10 s</td></tr>
+      <tr><td><a class="mono" href="/api/pool/me?addr=bc1qhwwgk354vlen99kk2dvd708esmz4vlgydzfeku" target="_blank" rel="noopener">GET /api/pool/me?addr=</a></td><td>One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited<div class="api-params"><code class="mark">addr</code> the searcher's Bitcoin payout address</div><div class="api-fields"><code class="mark">rank</code>, <code class="mark">keys</code>, <code class="mark">chunks</code>, <code class="mark">first</code>, <code class="mark">last</code>, <code class="mark">ref</code>, <code class="mark">refs</code>, <code class="mark">ref_keys</code>, <code class="mark">referrals[]</code></div></td><td class="num dim">none</td></tr>
+      <tr><td><a class="mono" href="/api/pool/finds" target="_blank" rel="noopener">GET /api/pool/finds</a></td><td>Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep<div class="api-fields"><code class="mark">finds[]</code>: <code class="mark">puzzle</code>, <code class="mark">address</code>, <code class="mark">payout</code>, <code class="mark">source</code> (pool, play, lucky), <code class="mark">commitment</code>, <code class="mark">created</code>, <code class="mark">status</code>, <code class="mark">ots</code>, and once published <code class="mark">key</code>, <code class="mark">salt</code>, <code class="mark">piece</code>, <code class="mark">coins</code>, <code class="mark">finder_sats</code>, <code class="mark">txids</code>, <code class="mark">spend</code>, <code class="mark">receipt</code></div></td><td class="num dim">30 s</td></tr>
+      <tr><td><span class="mono">GET /api/pool/finds/{commitment}.ots</span></td><td>A find's OpenTimestamps file (binary)<div class="api-params"><code class="mark">commitment</code> the find's commitment, 64 hex digits</div><div class="api-fields">the .ots file</div></td><td class="num dim">30 s</td></tr>
+      <tr><td><span class="mono">GET /api/pool/live</span></td><td>The same as /api/pool, pushed as Server-Sent Events<div class="api-fields">an event stream of /api/pool bodies</div></td><td class="num dim">none</td></tr>
+    </tbody></table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Site</h2><div class="panel-meta">The site and the API itself</div></div>
+    <div class="table-wrap"><table class="api-table"><thead><tr><th>Endpoint</th><th>What</th><th class="num">Cache</th></tr></thead><tbody>
+      <tr><td><a class="mono" href="/api/bench" target="_blank" rel="noopener">GET /api/bench</a></td><td>Benchmark results by device: keys per second, timed by the server<div class="api-fields"><code class="mark">rows[]</code>: <code class="mark">gpu</code>, <code class="mark">kind</code> (gpu or cpu), <code class="mark">runs</code>, <code class="mark">best</code>, <code class="mark">median</code> (keys/s)</div></td><td class="num dim">30 s</td></tr>
+      <tr><td><a class="mono" href="/api/price" target="_blank" rel="noopener">GET /api/price</a></td><td>The price of one bitcoin in US dollars, from the node's price feed<div class="api-fields"><code class="mark">usd</code>, <code class="mark">time</code></div></td><td class="num dim">60 s</td></tr>
+      <tr><td><a class="mono" href="/api/fees" target="_blank" rel="noopener">GET /api/fees</a></td><td>The node's recommended fee rates (sat/vB)<div class="api-fields"><code class="mark">fastestFee</code>, <code class="mark">halfHourFee</code>, <code class="mark">hourFee</code>, <code class="mark">economyFee</code>, <code class="mark">minimumFee</code></div></td><td class="num dim">30 s</td></tr>
+      <tr><td><span class="mono">GET /api/address/{address}</span></td><td>Whether a Bitcoin address has been used (20 lookups a minute per client)<div class="api-params"><code class="mark">address</code> a Bitcoin mainnet address</div><div class="api-fields"><code class="mark">address</code>, <code class="mark">tx_count</code></div></td><td class="num dim">60 s</td></tr>
+      <tr><td><a class="mono" href="/api/health" target="_blank" rel="noopener">GET /api/health</a></td><td>Whether the data is fresh: 200 while the node was read in the last five minutes, else 503<div class="api-fields"><code class="mark">ok</code>, <code class="mark">last_poll</code>, <code class="mark">last_ok</code>, <code class="mark">error</code>, <code class="mark">tip</code></div></td><td class="num dim">none</td></tr>
+      <tr><td><a class="mono" href="/api/version" target="_blank" rel="noopener">GET /api/version</a></td><td>What runs: the site's release and commit (every file checkable on /verify), the API's own<div class="api-fields"><code class="mark">release</code>, <code class="mark">web</code> {version, commit, built, files}, <code class="mark">api</code> {version, commit, code}, <code class="mark">started_at</code></div></td><td class="num dim">30 s</td></tr>
+      <tr><td><a class="mono" href="/api/" target="_blank" rel="noopener">GET /api/</a></td><td>This list, as JSON: every endpoint, the OpenAPI and the MCP server<div class="api-fields"><code class="mark">name</code>, <code class="mark">docs</code>, <code class="mark">openapi</code>, <code class="mark">mcp</code>, <code class="mark">endpoints[]</code></div></td><td class="num dim">300 s</td></tr>
+      <tr><td><a class="mono" href="/api/openapi.json" target="_blank" rel="noopener">GET /api/openapi.json</a></td><td>The API as OpenAPI 3.1<div class="api-fields">OpenAPI</div></td><td class="num dim">300 s</td></tr>
+    </tbody></table></div>
+  </section>
+  <section class="panel" id="mcp">
+    <div class="panel-head"><h2 class="panel-title">MCP server for agents</h2><div class="panel-meta">Streamable HTTP, stateless, read-only</div></div>
+    <div class="code api-cmd"><pre>claude mcp add --transport http bumblebeam-puzzle https://puzzle.bumblebeam.org/mcp</pre><button type="button" class="cp" data-copy="claude mcp add --transport http bumblebeam-puzzle https://puzzle.bumblebeam.org/mcp" title="Copy the command" aria-label="Copy the command"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button></div>
+    <div class="table-wrap"><table class="api-table"><thead><tr><th>Tool</th><th>What it answers</th></tr></thead><tbody>
+      <tr><td class="mono">puzzle_list</td><td>All 160 Bitcoin puzzles (the 1000 BTC puzzle) live from BumbleBeam's Bitcoin node: address, key range, balance in BTC, open or solved (when, in which transaction), whether the public key is on the chain. <code class="mark">status</code> keeps only the open or the solved ones.</td></tr>
+      <tr><td class="mono">puzzle_get</td><td>One Bitcoin puzzle by number (1-160): its address, key range [2^(n-1), 2^n - 1], balance, status, how it was solved, and every transaction of its address (<code class="mark">history</code>, newest first; <code class="mark">history_limit</code> keeps that many).</td></tr>
+      <tr><td class="mono">puzzle_radar</td><td>The latest events of the Bitcoin puzzle: solves, spends waiting in the mempool, public keys revealed, top-ups.</td></tr>
+      <tr><td class="mono">puzzle_knocks</td><td>Knocks: small payments into open puzzle addresses, newest first, with the notes the site shows.</td></tr>
+      <tr><td class="mono">puzzle_pool</td><td>The BumbleBeam pool that searches the easiest open Bitcoin puzzle in visitors' browsers: the puzzle, keys checked, share of the range done, speed in keys/s, browsers searching, searchers, and the split of a prize (<code class="mark">finder_btc</code> of <code class="mark">prize_btc</code> to the finder).</td></tr>
+      <tr><td class="mono">puzzle_pool_top</td><td>The top searchers of the pool by keys checked: payout address, pieces, keys, invited, last seen.</td></tr>
+      <tr><td class="mono">puzzle_pool_history</td><td>The pool's speed over time (keys/s), from finished pieces.</td></tr>
+      <tr><td class="mono">puzzle_pool_recent</td><td>The latest pieces finished or failed in the pool, and new searchers.</td></tr>
+      <tr><td class="mono">puzzle_searcher</td><td>One searcher of the pool by Bitcoin payout address: keys checked, pieces, rank, first and last piece, who invited them and whom they invited.</td></tr>
+      <tr><td class="mono">puzzle_finds</td><td>Every key the pool found once its claim is in a block: the commitment made at the moment of the find (OpenTimestamps), and the key, salt and claim once 6 blocks deep.</td></tr>
+      <tr><td class="mono">puzzle_bench</td><td>Benchmark results by device: how many Bitcoin keys per second graphics cards and processors check in a browser, timed by the server.</td></tr>
+      <tr><td class="mono">puzzle_site</td><td>The site itself: whether its data is fresh (health), the release and commit it runs (checkable file by file on https://puzzle.bumblebeam.org/verify), and the BTC price in USD.</td></tr>
+    </tbody></table></div>
+  </section>
+  <section class="panel about-body api-about">
+    <h2 class="panel-title">Reading the answers</h2>
+    <ul>
+      <li>Amounts are in <b>BTC</b> (<code class="mark">balance</code>, <code class="mark">amount</code>, <code class="mark">open_btc</code>, a transaction's <code class="mark">in</code> and <code class="mark">out</code>), except where a field says sats (<code class="mark">sats</code>, <code class="mark">value</code>, <code class="mark">finder_sats</code>). Times are <b>unix seconds</b>; keys per second are plain numbers.</li>
+      <li>Prizes and statuses change as the chain moves: quote a number with the answer's <code class="mark">updated</code> (or <code class="mark">t</code>, <code class="mark">time</code>) and read it again rather than keep it.</li>
+      <li>A puzzle with <code class="mark">unread: true</code> has not been read from the node since the API started: its status is not known yet (neither open nor solved). <code class="mark">target</code> stays null until every address before the first open puzzle is read.</li>
+      <li><code class="mark">status</code> is <code class="mark">open</code> or <code class="mark">solved</code>; <code class="mark">solved</code> is {time, txid, height, amount} of the spend that took the prize; <code class="mark">claiming</code> is a spend of it waiting in the mempool; <code class="mark">exposed</code> means its public key is on the chain (Pollard's kangaroo then finds the key far faster).</li>
+      <li>The key of puzzle #n is a number in [2^(n-1), 2^n - 1]. The pool searches the easiest open puzzle (<code class="mark">target</code>, <code class="mark">/api/pool</code> <code class="mark">puzzle</code>); a finder gets <code class="mark">finder_btc</code> of <code class="mark">prize_btc</code> (the whole bitcoins of the prize but one).</li>
+      <li><code class="mark">/api/health</code> answers <b>503</b> with the same body when the node has not been read for five minutes: read the body. Every endpoint answers 503 <code class="mark">{ error }</code> while the API starts (the node not read yet), and 429 when a client asks more than about 10 times a second.</li>
+    </ul>
+  </section>
+<!--/gen-->
+</main>
+
+<footer class="foot">
+  <a href="https://explorer.bumblebeam.org" target="_blank" rel="noopener">Explorer</a>
+  <a href="https://pool.bumblebeam.org" target="_blank" rel="noopener">Beam pool</a>
+  <a href="/api">API</a>
+  <a href="mailto:support@bumblebeam.org">Support</a>
+  <span class="pill-status" id="foot-status"><i></i><span id="foot-status-text">connecting…</span></span>
+  <bb-socials only="telegram x reddit youtube instagram substack github"></bb-socials>
+  <p class="foot-copy"><span class="fp">© 2026 <a href="https://bumblebeam.org" target="_blank" rel="noopener">BumbleBeam</a></span><span class="fd d1"> · </span><span class="fp">a community search for the <a href="https://bitcoin.org" target="_blank" rel="noopener">Bitcoin (BTC)</a> puzzle</span><span class="fd d2"> · </span><span class="fp">open source under Apache-2.0 on <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/puzzle" target="_blank" rel="noopener">GitHub</a>, <a href="/verify" id="foot-ver" title="The release of the site you are running. Open it to check every file of this site against the public source code on GitHub.">verify the release</a></span></p>
+</footer>
+
+<script src="/ui/components/tips.js?v=dev"></script>
+<script src="/ui/components/keys.js?v=dev"></script>
+</body>
+</html>
