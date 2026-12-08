@@ -118,6 +118,13 @@ function createDash(o) {
       } catch (e) { console.error('dash searchers:', e); return send(res, 500, '{"error":"internal error"}'); }
       return send(res, 200, cacheS.text);
     }
+    // the pool's speed over a range, as the public /api/pool/history (24h, 7d, 30d, all): the dash's chart switch
+    if (p === '/dash/history') {
+      if (req.method !== 'GET') return send(res, 405, '{"error":"GET only"}', { allow: 'GET' });
+      const r = new URL(req.url, 'http://x').searchParams.get('range') || '24h';
+      if (!['24h', '7d', '30d', 'all'].includes(r)) return send(res, 400, '{"error":"range: 24h, 7d, 30d or all"}');
+      try { return send(res, 200, JSON.stringify(o.pool.history(r))); } catch (e) { console.error('dash history:', e); return send(res, 500, '{"error":"internal error"}'); }
+    }
     if (p !== '/dash/stats') return send(res, 404, '{"error":"not found"}');
     if (req.method !== 'GET') return send(res, 405, '{"error":"GET only"}', { allow: 'GET' });
     try {

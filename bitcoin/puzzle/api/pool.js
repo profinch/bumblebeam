@@ -1230,7 +1230,7 @@ function createPool(o) {
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
   function stop() { stopped = true; timers.forEach(clearInterval); }
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target, dashStats,
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target, dashStats, history,
     // for the tests only: no request reaches these
     _test: { limited, counted, back, dropIdle, beats: () => beats.size } };
 }

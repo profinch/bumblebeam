@@ -698,6 +698,15 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
       '/dash/searchers with the token: 200, the searcher with its keys (one piece of 2^16), pieces 1, first/last seen, no inviter, none invited', sr);
     ok(sr.searchers.every((x) => Object.keys(x).sort().join() === 'addr,first,keys,last,pieces,ref,refs'), '/dash/searchers rows: addr, keys, pieces, first, last, ref, refs only', sr.searchers[0]);
     eq((await ask('/dash/searchers', auth, 'POST')).status, 405, 'POST /dash/searchers: 405 (GET only)');
+    // GET /dash/history?range=: the pool's speed over a range, the dash chart's switch (as the public /api/pool/history)
+    eq((await ask('/dash/history?range=7d')).status, 401, '/dash/history without the token: 401');
+    for (const rg of ['24h', '7d', '30d', 'all']) {
+      r = await ask('/dash/history?range=' + rg, auth);
+      const hj = JSON.parse(r.text);
+      ok(r.status === 200 && hj.range === rg && Array.isArray(hj.points) && hj.points.length > 0 && hj.step > 0, '/dash/history range ' + rg + ': 200, its points (' + (hj.points && hj.points.length) + ', step ' + hj.step + ' s)');
+    }
+    eq((await ask('/dash/history?range=1y', auth)).status, 400, '/dash/history with another range: 400');
+    eq((await ask('/dash/history?range=24h', auth, 'POST')).status, 405, 'POST /dash/history: 405');
     eq((await fetch(s.base + '/dash/searchers', { headers: auth })).status, 404, 'the site\'s listener: /dash/searchers 404');
     const m = await fetch(s.base + '/dash/stats', { headers: auth });
     ok(m.status === 404 && (await s.get('/api/pool'))[0] === 200, 'the site\'s listener: /dash/stats 404 as any unknown path, /api/pool as before');
