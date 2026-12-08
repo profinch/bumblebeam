@@ -28,7 +28,7 @@ const WEB = path.join(__dirname, '..', 'web');
     console.log('the sitemap\'s pages');
     const sm = await get('/sitemap.xml');
     const locs = [...(await sm.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-    ok(sm.status === 200 && locs.length === 168 && locs.filter((l) => /\/puzzle\/\d+$/.test(l)).length === 160, 'sitemap.xml: the 8 pages and the 160 puzzles\' own', locs.length);
+    ok(sm.status === 200 && locs.length === 170 && locs.filter((l) => /\/puzzle\/\d+$/.test(l)).length === 160, 'sitemap.xml: the 10 pages (/api and /verify among them) and the 160 puzzles\' own', locs.length);
     const titles = new Set();
     for (const loc of locs) {
       const p = loc.slice(SITE.length) || '/', r = await get(p), html = await r.text();
@@ -51,7 +51,7 @@ const WEB = path.join(__dirname, '..', 'web');
       const text = html.replace(/<script[\s\S]*?<\/script>/g, '');
       ok(!/<sup>/.test(text), p + ': no <sup> in the text (2⁷⁰, not 2<sup>70</sup>)');
     }
-    eq(titles.size, 168, 'every page has its own title');
+    eq(titles.size, 170, 'every page has its own title');
     const home = await (await get('/')).text();
     ok((home.match(/<tr class="is-(open|solved)/g) || []).length === 160 && home.includes(PZ.address(71)) && home.includes(PZ.address(160)), '/: all 160 puzzles in the HTML, with their addresses');
     ok(/id="t-count">\d+\/160</.test(home) && /id="t-open">[\d.]+ BTC</.test(home), '/: the tiles\' numbers in the HTML, no loader');
