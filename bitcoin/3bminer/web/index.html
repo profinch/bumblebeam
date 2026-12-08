@@ -179,6 +179,8 @@ body.boot .view,body.boot footer{display:none!important}#boot{display:none;paddi
 <div class=p><h2 style="margin-top:0">Device</h2><div class=fg>
 <label><span class=tipped title="The board&#39;s own LED (*GPIO2* on the devkit, the small red one on the ESP32-CAM). *Find board* on the Firmware tab blinks it either way.">Status LED</span><select name=led><option value=0>blink on every share<option value=1>always off</select></label>
 <label>Average on the dashboard<select id=avgsel><option value=1h>last hour<option value=24h>last 24 hours<option value=all>all time</select></label>
+<label id=scr-l hidden><span class=tipped title="Boards with a screen only. The board has no sensor for which way it stands: turn the screen here or hold *BOOT* for two seconds. Applied at once, no restart.">Screen</span><select id=scrrot><option value=0>buttons on the left<option value=1>turned, buttons on the right</select></label>
+<label id=coin-l hidden><span class=tipped title="Boards with a screen only. The coin on the screen&#39;s price page: bitcoin from the mempool explorer, the others from CoinGecko. Applied at once, no restart.">Price on the screen</span><select id=scrcoin></select></label>
 <label>Main currency<select id=curr><option value=USD>US dollar, $<option value=EUR>Euro, €<option value=GBP>Pound, £</select></label></div>
 <div class=fg style="margin-top:12px">
 <label>Time zone<select name=tz id=tzsel></select></label>
@@ -404,6 +406,9 @@ function loadCfg(say){if(cfgBusy)return;cfgBusy=1;fetch(B+'/api/config').then(r=
 $('cf-rl').onclick=()=>loadCfg(1);
 try{$('clk').value=localStorage.getItem('clock')||'24'}catch(e){}$('clk').onchange=e=>{try{localStorage.setItem('clock',e.target.value)}catch(x){}};
 $('avgsel').value=avgSel();$('avgsel').onchange=e=>{try{localStorage.setItem('avg',e.target.value)}catch(x){}tick()};
+/* the screen's turn (display boards answer GET /api/screen; the others 404 and the field stays hidden) */fetch('/api/screen').then(r=>r.ok?r.json():null).then(j=>{if(!j)return;$('scrrot').value=String(j.rot||0);$('scr-l').hidden=false;if(j.coins){const c=$('scrcoin');c.replaceChildren(...j.coins.map((n,i)=>new Option(n,i)));c.value=String(j.coin||0);$('coin-l').hidden=false}}).catch(()=>{});
+$('scrcoin').onchange=e=>fetch('/api/screen?coin='+e.target.value,{method:'POST'}).then(r=>fade('cf-m',r.ok?'the screen shows '+e.target.selectedOptions[0].text+' now':'could not change the coin')).catch(()=>fade('cf-m','could not change the coin'));
+$('scrrot').onchange=e=>fetch('/api/screen?rot='+e.target.value,{method:'POST'}).then(r=>fade('cf-m',r.ok?'screen turned':'could not turn the screen')).catch(()=>fade('cf-m','could not turn the screen'));
 $('curr').value=cur();$('curr').onchange=e=>{try{localStorage.setItem('currency',e.target.value)}catch(x){}prices()};
 $('cf').onsubmit=async e=>{e.preventDefault();const f=$('cf').elements,o={};for(const n of['wallet','worker'])o[n]=f[n].value.trim();for(const n of['ssid','bssid','tz'])o[n]=f[n].value;o.mining=f.mining.checked;if(f.pass.value!=='')o.pass=f.pass.value;
 if(!cfgLoaded){txt('cf-m','the settings are not read from the board yet: Reload');return}

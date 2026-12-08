@@ -131,6 +131,24 @@ Boards
   (`tools/genfont.py`). The network data (`mpool.c`) comes from mempool.bumblebeam.org, mempool.space when it does not
   answer, over one kept TLS connection. `GET /api/screen.bmp` is a screenshot, `POST /api/screen?page=N` turns the page,
   `temps.chip` in the info is the die's temperature.
+- The screen's header (every page with it): right to left the pool's dot (green the main pool, yellow the fallback, red
+  none), the time, the battery (GPIO4 through the board's 1:2 divider; a bolt on USB), Wi-Fi, the TLS lock and the chip's
+  temperature, all on one centre line. Page 1 gains the newest block and the network's difficulty under the hashrate.
+  Page 2 is now the board: the pool, rings for the chip's temperature, Wi-Fi, power and free memory, then uptime, lifetime
+  (across restarts), IP and the firmware as the API names it. The bottom cards are one height on both pages. BOOT held
+  2 s turns the screen by 180 degrees (the buttons then on the right), as does Settings - Device - Screen on the page
+  (shown only where `GET /api/screen` answers); kept across restarts.
+- Page 1: the hashrate midway between the header and one line under it, HASHRATE 1H AVG (the board's count) or, from 50
+  shares, BY SHARES 1H AVG (the pool's view). Page 3 is the chain as on mempool.space: the block being searched for on
+  the left (its height, the fee to get in from the mempool's first projected block, when), the last three found on the
+  right with their median fees (`/v1/blocks` now); the difficulty period as a bar with the blocks and days left, the next
+  halving; cards height, difficulty, price.
+- Page 4, the price, for a coin picked in Settings - Device - Price on the screen (`POST /api/screen?coin=N`, the list in
+  `GET /api/screen`, kept across restarts): BTC from the mempool explorers as before, ETH, SOL, BNB, XRP, DOGE, LTC, TON,
+  XMR and BEAM from CoinGecko's free API (price, change, market cap and price in BTC every 2 min, the hourly chart every
+  30 min). Prices under a dollar keep four significant digits. Cards the same height as the other pages, MCAP
+  first: for bitcoin TX FEE (a ~140 vB transfer at the fastest fee) and BLOCK (in place of the miner's rate), for the
+  others (their chain is not bitcoin's) 24H LOW and 24H HIGH from the hourly chart.
 - ESP32-C3 SuperMini (`c3-supermini`, ESP32-C3, 4 MB flash, worker `c3`): the S3's engine design on RISC-V with one core.
   `hwsha.c` drives it with the S3's pipeline (block 2 covered by the next block-1 writes, the same boot self-test and
   safe-mode fallback), its loop in C: every register access one `lw`/`sw` off one base register, the midstate and
@@ -155,10 +173,10 @@ Boards
   image on the other slot; a stalled upload answered 408 after 15 s and mining went on; an image reset before it confirmed
   itself was rolled back by the bootloader.
 - C3: the hashing chunk is 4096 nonces (was 16384, 36 ms at 450 KH/s): a new job reaches the hasher within ~9 ms. The rare
-  "Job not found" rejects (code 21) are the pool's, not ours: the one seen in the C3's 22 min after the fix was a share
-  sent 2.0 s before the new block's clean notify, on the newest job the board had (oldJobSubmits 0), answered 2.9 s later
-  once solobtc had moved to the new block; the ESP32-CAM got one in the same minute. Same pool, same window: C3 1 in 204,
-  devkit 1 in 862, ESP32-CAM 3 in 893; NMMiner's own firmware had 1.0-1.4% there (HISTORY).
+  "Job not found" rejects (code 21) are the pool's race, not ours: a share for the newest job the board has (oldJobSubmits
+  0) reaches solobtc (~160 ms round trip) after the pool has moved on. Same pool, same hour: ESP32-CAM 2 in 493, devkit 0
+  in 453; NMMiner's own firmware had 1.0-1.4% there (HISTORY). The C3 after the fix: 185 accepted, 0 rejected in 22 min.
+- `/api/bench` on the S3 and C3 says what it is for (the classic ESP32's kernel timings) instead of "software hasher only".
 - The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
 - `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).
 - `tools/build.sh` passes the chip from the board's profile (`CONFIG_IDF_TARGET`); the classic ESP32 options moved into

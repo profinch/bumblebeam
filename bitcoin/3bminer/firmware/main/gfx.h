@@ -26,6 +26,11 @@ void gfx_bar(int x, int y, int w, int h, float frac, uint16_t c, uint16_t back);
 // a line chart of n values in the box, lo..hi bottom to top (lo == hi: from the data), filled below with area (if area_on);
 // returns the last point's y
 float gfx_spark(int x, int y, int w, int h, const float *v, int n, float lo, float hi, uint16_t c, uint16_t area, bool area_on);
+// the page's chart look: the line and an area under it that fades from a (0..255) at the top to nothing at the bottom,
+// both fading out over the outer 12% at either side; returns the last point's y
+float gfx_spark_fade(int x, int y, int w, int h, const float *v, int n, float lo, float hi, uint16_t c, int a);
 void gfx_bee(int x, int y);                       // 20x20
 void gfx_wifi(int x, int y, int rssi, uint16_t on, uint16_t off);   // 4 bars, bottom-left at x,y
 void gfx_lock(int x, int y, uint16_t c);          // 7x9, bottom-left at x,y
+// an arc of radius r (the stroke's centre) and width w from a0 to a1 degrees, clockwise from 3 o'clock, round ends
+void gfx_arc(float cx, float cy, float r, float w, float a0, float a1, uint16_t c);

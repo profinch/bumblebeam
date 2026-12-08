@@ -4,7 +4,6 @@
 #include "miner.h"
 #include "stratum.h"
 #include "job.h"
-#include "swarm.h"   // g_ota_busy
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -208,8 +207,6 @@ static void hashtask(void *arg) {
             en2 = EN2_START(odd); nonce = 0;
             job_build_words(job, sess, en2, sj->w); sw_prep(sj); have = true;
         }
-        // a firmware upload: the core goes to the network and the flash writes (one core on the C3); a restart follows
-        if (g_ota_busy) { *rate = 0; win_t = esp_timer_get_time(); win_h = 0; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         if (!have || !g_stratum.connected || !*enabled || !stratum_job_live(seq)) { have = have && g_stratum.connected && stratum_job_live(seq); if (!*enabled) *rate = 0; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         const uint32_t mask = hit_mask_for(stratum_pool_diff());
         const uint32_t cnt = 0x100000000ull - nonce < eng->chunk ? (uint32_t)(0x100000000ull - nonce) : eng->chunk, end = nonce + cnt;   // end 0 = this extranonce2 done
@@ -247,13 +244,7 @@ void miner_start(void) {
     static engine_t e0 = { 0, sw_scan, 2048 };
 #if HW_MID
     hwsha_init();   // core 1 here, but the engine is one block for both cores; only core 0's task drives it
-    // a chunk is how long a new job can wait for the hasher. One core: 4096 nonces = 9 ms at 450 KH/s (16384 were 36 ms); a
-    // share found on a job the pool has just dropped comes back "Job not found", and that window is ~0.2 s of round trip already
-#if CONFIG_FREERTOS_UNICORE
-    if (hw_selftest() || (hwsha_safe = 1, hw_selftest())) { e0.scan = hw_scan; e0.chunk = 4096; }
-#else
     if (hw_selftest() || (hwsha_safe = 1, hw_selftest())) { e0.scan = hw_scan; e0.chunk = 16384; }
-#endif
 #endif
 #if CONFIG_FREERTOS_UNICORE
     // one core (the C3): the hasher just above the idle task, so Wi-Fi, stratum and the page take the core whenever they

@@ -80,6 +80,20 @@ float gfx_spark(int x, int y, int w, int h, const float *v, int n, float lo, flo
     }
     return prev;
 }
+float gfx_spark_fade(int x, int y, int w, int h, const float *v, int n, float lo, float hi, uint16_t c, int a) {
+    if (n < 2) return y + h - 1;
+    float span = hi - lo > 0 ? hi - lo : 1, prev = 0, edge = w * .12f;
+    for (int X = 0; X < w; X++) {
+        float t = (float)X * (n - 1) / (w - 1); int i = (int)t; if (i >= n - 1) i = n - 2; float f = t - i;
+        float val = v[i] + (v[i + 1] - v[i]) * f, Y = y + h - 1 - (val - lo) / span * (h - 1);
+        float e = fminf(1, fminf((X + .5f) / edge, (w - X - .5f) / edge));   // the side fade
+        for (int yy = (int)ceilf(Y); yy < y + h; yy++) blend(x + X, yy, c, (int)(a * e * (1 - (yy - y + .5f) / h)));   // the area's
+        float lo_ = X ? fminf(prev, Y) : Y, hi_ = X ? fmaxf(prev, Y) : Y; lo_ -= .8f; hi_ += .8f;
+        for (int yy = (int)floorf(lo_); yy <= (int)ceilf(hi_); yy++) { float cov = fminf(yy + 1, hi_) - fmaxf(yy, lo_); if (cov > 0) blend(x + X, yy, c, (int)(fminf(cov, 1) * 255 * e)); }
+        prev = Y;
+    }
+    return prev;
+}
 void gfx_bee(int x, int y) { for (int j = 0; j < 20; j++) for (int i = 0; i < 20; i++) blend(x + i, y + j, bee20_rgb[j * 20 + i], bee20_a[j * 20 + i] * 17); }
 void gfx_wifi(int x, int y, int rssi, uint16_t on, uint16_t off) {
     int lit = rssi > -50 ? 4 : rssi > -60 ? 3 : rssi > -70 ? 2 : rssi > -90 ? 1 : 0;
@@ -88,4 +102,22 @@ void gfx_wifi(int x, int y, int rssi, uint16_t on, uint16_t off) {
 void gfx_lock(int x, int y, uint16_t c) {
     gfx_rect(x, y - 5, 7, 5, c);
     for (int j = -4; j <= 0; j++) for (int i = 0; i < 7; i++) { float dx = i + .5f - 3.5f, dy = j + .5f; float d = sqrtf(dx * dx + dy * dy); if (dy <= .5f && d > 1.8f && d < 3.0f) px(x + i, y - 5 + j, c); }
+}
+void gfx_arc(float cx, float cy, float r, float w, float a0, float a1, uint16_t c) {
+    // one sample a pixel, the edges anti-aliased by distance: across the band from the radius, at the ends from the round caps'
+    // centres (the band's own angular cut stays inside a cap); atan2 only for pixels the band can cover
+    if (a1 <= a0) return;
+    const float d2r = (float)M_PI / 180, h = w / 2, e0x = cx + r * cosf(a0 * d2r), e0y = cy + r * sinf(a0 * d2r), e1x = cx + r * cosf(a1 * d2r), e1y = cy + r * sinf(a1 * d2r);
+    for (int y = (int)floorf(cy - r - h - 1); y <= (int)ceilf(cy + r + h + 1); y++) for (int x = (int)floorf(cx - r - h - 1); x <= (int)ceilf(cx + r + h + 1); x++) {
+        float px_ = x + .5f, py_ = y + .5f, dx = px_ - cx, dy = py_ - cy, band = h + .5f - fabsf(sqrtf(dx * dx + dy * dy) - r);
+        if (band <= 0) continue;
+        float cov = 0;
+        float a = atan2f(dy, dx) / d2r; while (a < a0) a += 360;
+        if (a <= a1) cov = band > 1 ? 1 : band;
+        if (cov < 1) {
+            float ex = px_ - e0x, ey = py_ - e0y, k = h + .5f - sqrtf(ex * ex + ey * ey); if (k > cov) cov = k > 1 ? 1 : k;
+            ex = px_ - e1x; ey = py_ - e1y; k = h + .5f - sqrtf(ex * ex + ey * ey); if (k > cov) cov = k > 1 ? 1 : k;
+        }
+        blend(x, y, c, (int)(cov * 255));
+    }
 }
