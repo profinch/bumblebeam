@@ -951,7 +951,7 @@ scenario('a new release: between two pieces, nobody using the page, it loads its
   ok(await waitFor(page, 'window.__gen === 2 && !!window.BBPool && window.BBPool.running()', 20000), 'the release named is another: the page loaded itself again before its first piece, and searches on');
   await sleep(2500);
   eq(await page.eval('window.__gen'), 2, '... once: the page that came back still says the old release (a cache), and is not loaded again');
-  eq(await page.eval("sessionStorage.getItem('bb-release')"), 'sha-new', '... the release it loaded is kept in sessionStorage');
+  eq(await page.eval("sessionStorage.getItem('bb-release').split('|')[0]"), 'sha-new', '... the release it loaded is kept in sessionStorage (with when)');
   await click(page, 'j-stop');
   ok(!errors.length, 'no script errors', errors);
   await page.close();

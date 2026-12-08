@@ -539,11 +539,16 @@
     if (!on) token = null;
     try { if (on) sessionStorage.setItem('bb-autorun', token); else sessionStorage.removeItem('bb-autorun'); } catch (_) { /* no storage */ }
   }
-  // true when a tab of this browser holds token t's lock ('*': any tab searching or about to); false without Web Locks
-  function taken(t) {
+  // true when a tab of this browser holds token t's lock ('*': any tab searching or about to); false without Web Locks.
+  // Held at every look over 1.5 s: the page this one replaced (a reload) lets its locks go a moment after it is gone
+  function taken(t, n) {
     if (!window.navigator.locks || !t) return Promise.resolve(false);
     var name = t === '*' ? 'bb-searching' : 'bb-search-' + t;
-    return navigator.locks.query().then(function (s) { return (s.held || []).some(function (l) { return l.name === name; }); }, function () { return false; });
+    n = n === undefined ? 4 : n;
+    return navigator.locks.query().then(function (s) { return (s.held || []).some(function (l) { return l.name === name; }); }, function () { return false; }).then(function (h) {
+      if (!h || n <= 1) return h;
+      return new Promise(function (r) { setTimeout(r, 500); }).then(function () { return taken(t, n - 1); });
+    });
   }
   // live: kept while this tab still searches it (KEEP_MS below), so a tab that crashes or is killed loses little
   function keep(live) {
@@ -610,7 +615,7 @@
   // Not while a report is on its way (a load would cut it off), nor while the piece asked for ahead is still coming, nor
   // in a page loaded less than RELEASE_AGE ago (the API reads the release once a minute: just after a deploy it still
   // names the one before). Once per release, again after 5 minutes if the page that came back was still the old one
-  var RELEASE_AGE = window.BBReleaseAgeMs || 180000;
+  var RELEASE_AGE = typeof window.BBReleaseAgeMs === 'number' ? window.BBReleaseAgeMs : 180000;
   function releaseDue() {
     var r = stats && typeof stats.release === 'string' ? stats.release : '';
     if (!r || !myVer || myVer === 'dev' || r === myVer || !canResume() || performance.now() < RELEASE_AGE) return false;
