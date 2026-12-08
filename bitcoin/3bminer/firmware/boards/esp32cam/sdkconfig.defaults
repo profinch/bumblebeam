@@ -1,4 +1,6 @@
 CONFIG_BOARD_ESP32CAM=y
+CONFIG_IDF_TARGET="esp32"
+CONFIG_ESP32_REV_MIN_3=y
 # 4 MB quad PSRAM on the AI-Thinker module: frame buffers and big allocations (BMP, JPEG re-encode) go there; <16 KB stays internal
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y

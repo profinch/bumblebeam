@@ -45,7 +45,7 @@ static void ap_check(void *arg) {
 bool wifi_ap_active(void) { return s_ap; }
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) { if (g_cfg.ssid[0]) esp_wifi_connect(); }
-    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) { if (s_conn) s_down_since = esp_timer_get_time(); s_conn = false; ESP_LOGW(TAG, "disconnected, retry"); if (g_cfg.ssid[0] && !s_ap) esp_wifi_connect(); }   // with the set-up network open, ap_check retries (a scan takes the radio off its channel)
+    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) { if (s_conn) s_down_since = esp_timer_get_time(); s_conn = false; ESP_LOGW(TAG, "disconnected (reason %d), retry", data ? ((wifi_event_sta_disconnected_t *)data)->reason : 0); if (g_cfg.ssid[0] && !s_ap) esp_wifi_connect(); }   // with the set-up network open, ap_check retries (a scan takes the radio off its channel)
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) { ip_event_got_ip_t *e = data; snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&e->ip_info.ip)); s_conn = true; ESP_LOGI(TAG, "got ip %s", s_ip);
         static bool sntp = false; if (!sntp) { esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(2, ESP_SNTP_SERVER_LIST(NTP[0], NTP[1])); c.sync_cb = ntp_synced; esp_netif_sntp_init(&c); sntp = true; } }   // the board's clock (UTC)
 }

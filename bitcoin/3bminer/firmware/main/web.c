@@ -27,7 +27,11 @@ static const char *TAG = "web";
 #include "netcheck.h"
 #include "led.h"
 #include "logbuf.h"
-static void fmt_diff(double d, char *out, int n) {
+#include <math.h>
+#ifdef CONFIG_BOARD_HAS_DISPLAY
+#include "display.h"
+#endif
+void fmt_diff(double d, char *out, int n) {
     static const struct { double v; char u; } U[] = { { 1e12, 'T' }, { 1e9, 'G' }, { 1e6, 'M' }, { 1e3, 'K' } };
     for (size_t i = 0; i < sizeof U / sizeof *U; i++) if (d >= U[i].v) { snprintf(out, n, "%.2f%c", d / U[i].v, U[i].u); return; }
     snprintf(out, n, "%.4g", d);
@@ -128,6 +132,10 @@ static esp_err_t h_swarm_ip(httpd_req_t *r) {
     return httpd_resp_send(r, ok ? "{\"status\":\"ok\"}" : "{\"status\":\"not ready\"}", -1);
 }
 static esp_err_t h_info(httpd_req_t *r) {
+    char chip[12] = "null";   // the die's temperature where the board reads it
+#ifdef CONFIG_BOARD_HAS_DISPLAY
+    if (!isnan(display_temp())) snprintf(chip, sizeof chip, "%.1f", display_temp());
+#endif
     char nd[24], pd[24], ld[24], bs[24], be[24]; if (g_stratum.net_diff > 0) fmt_diff(g_stratum.net_diff, nd, sizeof nd); else strcpy(nd, "-"); fmt_diff(stratum_pool_diff(), pd, sizeof pd); fmt_diff(g_stratum.last_share_diff, ld, sizeof ld); fmt_diff(g_stratum.best_session, bs, sizeof bs); fmt_diff(stratum_best_ever(), be, sizeof be);
     char lr[96]; net_plain(lr, sizeof lr, g_stratum.last_reject);
     uint32_t shn, shs; double shk = stratum_share_hps(&shn, &shs);
@@ -137,13 +145,13 @@ static esp_err_t h_info(httpd_req_t *r) {
     snprintf(b, sizeof b,
         "{\"identity\":{\"hwModel\":\"NMMiner\",\"hostName\":\"%s\",\"fwVersion\":\"%s\",\"rssi\":%d,\"displayName\":\"3BMiner\",\"time\":%lld,\"tz\":\"%s\",\"ntp\":\"%s\",\"ntpSync\":%lld,\"build\":\"%s %s\",\"idf\":\"%s\",\"slot\":\"%s\",\"board\":\"" CONFIG_BOARD_NAME "\",\"boardName\":\"" CONFIG_BOARD_TITLE "\",\"boardId\":\"" CONFIG_BOARD_ID "\",\"camera\":%s,\"mining\":%s,\"setupAp\":%s,\"findLeft\":%u},"
         "\"miner\":{\"hashRate\":%.6f,\"sAccepted\":%u,\"sRejected\":%u,\"uptimeSeconds\":%u,\"uptimeEver\":%u,\"networkDiff\":\"%s\",\"poolDiff\":\"%s\",\"lastDiff\":\"%s\",\"bestDiffSession\":\"%s\",\"bestDiffEver\":\"%s\",\"blkhits\":%u,\"resetReason\":%d,\"resetReasonText\":\"%s\",\"restartWhy\":\"%s\",\"freeHeap\":%u,\"minFreeHeap\":%u,\"freeInternal\":%u,\"kernelCycles\":%u,\"kernel\":%u,\"timing\":\"%u/%u/%u/%u/%u\",\"hashRateEngine\":%.6f,\"hashRateSw\":%.6f,\"candidates\":%u,\"totalHashes\":%llu,\"swHashes\":%llu,\"avg1hKhs\":%.1f,\"avg24hKhs\":%.1f,\"avgAllKhs\":%.1f,\"allSeconds\":%u,\"historyMinutes\":%u,\"shareKhs1h\":%.1f,\"shares1h\":%u,\"sharesWindow\":%u},"
-        "\"stratum\":{\"url\":\"%s\",\"solo\":%s,\"authorized\":%s,\"user\":\"%s\",\"connected\":%s,\"jobs\":%u,\"submitted\":%u,\"candDropped\":%u,\"staleDropped\":%u,\"oldJobSubmits\":%u,\"rejStale\":%u,\"rejDup\":%u,\"rejLowDiff\":%u,\"rejOther\":%u,\"submitLost\":%u,\"lastReject\":\"%s\",\"lastRejectCode\":%s,\"lastRejectMsg\":\"%s\",\"connectedAgo\":%d,\"shareAgo\":%d,\"fallback\":%s,\"height\":%s,\"tls\":%s},\"temps\":{\"vcore\":null,\"asic\":null},\"storage\":{\"fsTotal\":0,\"fsUsed\":0}}",
+        "\"stratum\":{\"url\":\"%s\",\"solo\":%s,\"authorized\":%s,\"user\":\"%s\",\"connected\":%s,\"jobs\":%u,\"submitted\":%u,\"candDropped\":%u,\"staleDropped\":%u,\"oldJobSubmits\":%u,\"rejStale\":%u,\"rejDup\":%u,\"rejLowDiff\":%u,\"rejOther\":%u,\"submitLost\":%u,\"lastReject\":\"%s\",\"lastRejectCode\":%s,\"lastRejectMsg\":\"%s\",\"connectedAgo\":%d,\"shareAgo\":%d,\"fallback\":%s,\"height\":%s,\"tls\":%s},\"temps\":{\"vcore\":null,\"asic\":null,\"chip\":%s},\"storage\":{\"fsTotal\":0,\"fsUsed\":0}}",
         wifi_hostname(), "v" FW_VERSION, wifi_rssi(), (long long)(time(NULL) > 1700000000 ? time(NULL) : 0), g_cfg.tz, g_ntp_server, (long long)g_ntp_sync, esp_app_get_description()->date, esp_app_get_description()->time, esp_app_get_description()->idf_ver, esp_ota_get_running_partition() ? esp_ota_get_running_partition()->label : "?", CONFIG_BOARD_HAS_CAMERA_STR, g_cfg.mining ? "true" : "false", wifi_ap_active() ? "true" : "false", (unsigned)led_find_left(), (g_miner.hashrate + g_miner.sw_hashrate) / 1e9, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, (unsigned)uptime_s(), (unsigned)(history_all_seconds() ? history_all_seconds() : uptime_s()),   // uptimeEver: all running time across restarts, like NMMiner's
         nd, pd, ld, bs, be, (unsigned)g_stratum.blocks, (int)esp_reset_reason(), reset_text(esp_reset_reason()), main_restart_why(),
         (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)g_miner.kernel_cycles, (unsigned)g_kernel, (unsigned)g_timing[0], (unsigned)g_timing[1], (unsigned)g_timing[2], (unsigned)g_timing[3], (unsigned)g_timing[4], g_miner.hashrate / 1e9, g_miner.sw_hashrate / 1e9, (unsigned)g_miner.candidates, (unsigned long long)miner_read64(&g_miner.total_hashes), (unsigned long long)miner_read64(&g_miner.sw_hashes), history_avg_khs(60), history_avg_khs(HISTORY_MINUTES), history_avg_all_khs(), (unsigned)history_all_seconds(), (unsigned)history_count(), shk / 1e3, (unsigned)shn, (unsigned)shs,
         g_stratum.pool_desc, g_stratum.solo < 0 ? "null" : g_stratum.solo ? "true" : "false", g_stratum.authorized < 0 ? "null" : g_stratum.authorized ? "true" : "false", g_stratum.user, g_stratum.connected ? "true" : "false", (unsigned)g_stratum.jobs, (unsigned)g_stratum.submitted,
         (unsigned)g_stratum.cand_dropped, (unsigned)g_stratum.stale_dropped, (unsigned)g_stratum.old_job_submits, (unsigned)g_stratum.rej_stale, (unsigned)g_stratum.rej_dup, (unsigned)g_stratum.rej_lowdiff, (unsigned)g_stratum.rej_other, (unsigned)g_stratum.submit_lost, lr, rc, (const char *)g_stratum.last_reject_msg,
-        ago(g_stratum.connected ? g_stratum.connect_us : 0), ago(g_stratum.share_us), g_stratum.fallback ? "true" : "false", ht, g_stratum.tls ? "true" : "false");
+        ago(g_stratum.connected ? g_stratum.connect_us : 0), ago(g_stratum.share_us), g_stratum.fallback ? "true" : "false", ht, g_stratum.tls ? "true" : "false", chip);
     return web_json(r, b);
 }
 static esp_err_t h_swbench(httpd_req_t *r) {   // GET /api/swbench: software sha256d cost on core 1
@@ -155,6 +163,9 @@ static esp_err_t h_bench(httpd_req_t *r) {   // GET /api/bench?t=W1,W2,W3,L1,L2&
     if (!web_get_allowed(r)) return ESP_OK;
     httpd_resp_set_type(r, "application/json"); web_cors(r);
     if (!g_cfg.mining) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_send(r, "{\"error\":\"mining is off\"}", -1); }
+#if !CONFIG_IDF_TARGET_ESP32
+    httpd_resp_set_status(r, "501 Not Implemented"); return httpd_resp_send(r, "{\"error\":\"no engine kernel on this chip yet: software hasher only\"}", -1);
+#endif
     char q[128] = "", v[48]; httpd_req_get_url_query_str(r, q, sizeof q);
     uint32_t t[5]; for (int i = 0; i < 5; i++) t[i] = g_timing[i];
     if (httpd_query_key_value(q, "t", v, sizeof v) == ESP_OK) sscanf(v, "%u,%u,%u,%u,%u", (unsigned *)&t[0], (unsigned *)&t[1], (unsigned *)&t[2], (unsigned *)&t[3], (unsigned *)&t[4]);
@@ -319,7 +330,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = 1; c.max_uri_handlers = 26 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = 1; c.max_uri_handlers = 28 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 28: the board's routes and the screen's two; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -330,5 +341,9 @@ void web_start(void) {
     camera_register_http(s);
 #ifdef CONFIG_BOARD_HAS_CAMERA
     const httpd_uri_t cp = { .uri = "/camera", .method = HTTP_GET, .handler = h_root }; web_register(s, &cp);   // the page's Camera tab
+#endif
+#ifdef CONFIG_BOARD_HAS_DISPLAY
+    const httpd_uri_t sc[] = { { .uri = "/api/screen.bmp", .method = HTTP_GET, .handler = display_bmp }, { .uri = "/api/screen", .method = HTTP_POST, .handler = display_page } };
+    for (unsigned i = 0; i < 2; i++) if (web_register(s, &sc[i]) != ESP_OK) ESP_LOGE(TAG, "%s not registered", sc[i].uri);
 #endif
 }

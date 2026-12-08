@@ -17,9 +17,13 @@ The page: web/index.html -> `web/build.py [<dir>]` -> web/out/ and firmware/main
   (BIP34), settings that survive firmware with more or fewer fields, refusal pages, rollback of an image that does not start.
 - Later maybe: a pool's own certificate (self-signed) pinned in the settings.
 
-## Display builds (later)
-- Boards: NMMiner 1.54" 240x240 ST7789, LILYGO T-Display-S3 (ESP32-S3: its SHA engine can take a midstate - a separate kernel, likely much faster), ESP32-2432S028R "CYD" 2.8" 320x240 (classic ESP32).
-- Draw on core 1 only; measure the effect on the engine first (SPI DMA / bus contention), refresh ~1 Hz.
+## Display builds
+- Done (2026-12-02): LILYGO T-Display-S3, four pages from the mockups (big number, all stats, block clock, price), KEY turns
+  the page, BOOT steps the backlight, `/api/screen.bmp` and `POST /api/screen?page=`. Drawn on core 1, 1 Hz, no effect on the
+  engine (it runs on core 0, the panel's DMA from internal RAM).
+- Next: the same pages on the NMMiner 1.54" 240x240 (ST7789, SPI) and the CYD 2.8" 320x240 (ILI9341, classic ESP32): a
+  panel driver each, the pages laid out for the size (`screens.c` takes the frame's size).
+- The page: a live mirror of the screen and a page switch on the dashboard; the start page and auto-rotation in Settings.
 
 ## Camera board (ESP32-CAM)
 - Camera tab is in the page (all of camera.html: view, still, stream, every sensor control, save, XCLK and registers). Since 0.7.0 the page is the firmware's page, /camera included; firmware/main/www/camera.html is gone.
@@ -128,8 +132,13 @@ Arrived: Seeed XIAO ESP32-C6, ESP32-C3 SuperMini x2, CYD ESP32-2432S028R (classi
 T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789) and the three above. Next:
 - A board profile in `firmware/boards/` for each, built and flashed like the devkit; mining first, then the screen on the CYD and
   the T-Display-S3 (see Display builds).
-- The S3, C3 and C6 have a different SHA peripheral from the classic ESP32 (no hwmine kernel as is) and the C3/C6 are
-  RISC-V: measure the engine there, the software hasher may be the main path.
+- The S3, C3 and C6 have a different SHA peripheral from the classic ESP32. Done for the S3 (`hwsha.c`, 2026-12-02: ~335 KH/s,
+  2026-12-07: ~361 KH/s at 663 cycles a nonce with the loop in Xtensa and PIE (`hwsha_s3.S`), bus-bound: H written 83
+  cycles, block 1 141, the digest read 105 and written 83, block 2 with the next block-1 words 186, H[7] 18: ~620 is the
+  floor of this order; the DMA mode measured slower, and a second core helping would share the same bus: its accesses
+  slowed the first core's; the software hasher on core 1 ~44 KH/s in generated Xtensa, `sha_s3.S`); the C3 and C6 have the
+  same engine design on RISC-V and one core: the loop needs C again there (the C loop of `hwsha.c` before 2026-12-07), the
+  software hasher then has no second core.
 - Temperature: the S3, C3 and C6 have a supported on-chip sensor (ESP-IDF `driver/temperature_sensor.h`, the die's
   temperature): read it and show it on the dashboard (`temps` in /api/system/info, null where there is none) and in
   the swarm table. The classic ESP32 (devkit, ESP32-CAM, CYD) has no supported sensor: optionally try the old

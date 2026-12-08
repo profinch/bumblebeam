@@ -20,6 +20,9 @@
 #include "swarm.h"
 #include "led.h"
 #include "logbuf.h"
+#ifdef CONFIG_BOARD_HAS_DISPLAY
+#include "display.h"
+#endif
 #include <string.h>
 static const char *TAG = "main";
 // Why the firmware restarted itself, kept in RTC memory across that restart (not across power): shown in /api/system/info
@@ -49,6 +52,9 @@ void app_main(void) {
 #endif
     if (g_cfg.mining) { stratum_start(); miner_start(); history_start(); } else ESP_LOGW(TAG, "mining is off (settings: mining=true to start)");
     swarm_start();
+#ifdef CONFIG_BOARD_HAS_DISPLAY
+    display_start();   // core 1, once a second; the mempool data for its pages too
+#endif
     const esp_partition_t *run = esp_ota_get_running_partition(); ESP_LOGI(TAG, "running from %s", run ? run->label : "?");
     // health, every 30 s: this loop itself under the task watchdog (2 min), Wi-Fi back within 5 min, the web server answering.
     // A board that loses one of them restarts and says why, instead of mining on unreachable until someone pulls the plug.

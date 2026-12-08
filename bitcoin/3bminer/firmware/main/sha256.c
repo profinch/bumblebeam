@@ -1,5 +1,12 @@
 #include "sha256.h"
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+// the S3's sha256d_h7 is sha_s3.S (tools/gen_sha_s3.py), hand-scheduled Xtensa in IRAM: ~5,400 cycles a hash against
+// ~6,900 for the one below in IRAM
+#define CH(e,f,g) (((e)&(f))^(~(e)&(g)))
+#define MAJ(a,b,c) (((a)&(b))^((a)&(c))^((b)&(c)))
 #define ROR(x,n) (((x)>>(n))|((x)<<(32-(n))))
 static const uint32_t KK[64] = {
 0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -14,7 +21,7 @@ const uint32_t SHA256_IV[8]={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e5
 #define S1(x) (ROR(x,6)^ROR(x,11)^ROR(x,25))
 #define s0(x) (ROR(x,7)^ROR(x,18)^((x)>>3))
 #define s1(x) (ROR(x,17)^ROR(x,19)^((x)>>10))
-#define RND(a,b,c,d,e,f,g,h,i) { uint32_t t1 = h + S1(e) + ((e&f)^(~e&g)) + KK[i] + w[i]; d += t1; h = t1 + S0(a) + ((a&b)^(a&c)^(b&c)); }
+#define RND(a,b,c,d,e,f,g,h,i) { uint32_t t1 = h + S1(e) + CH(e,f,g) + KK[i] + w[i]; d += t1; h = t1 + S0(a) + MAJ(a,b,c); }
 #define RND8(i) RND(a,b,c,d,e,f,g,h,i) RND(h,a,b,c,d,e,f,g,i+1) RND(g,h,a,b,c,d,e,f,i+2) RND(f,g,h,a,b,c,d,e,i+3) \
                 RND(e,f,g,h,a,b,c,d,i+4) RND(d,e,f,g,h,a,b,c,i+5) RND(c,d,e,f,g,h,a,b,i+6) RND(b,c,d,e,f,g,h,a,i+7)
 void sha256_compress(uint32_t st[8], const uint32_t w16[16]) {
@@ -42,7 +49,10 @@ void sha256d_prep(sha256d_pre_t *p, const uint32_t mid[8], const uint32_t w3[3])
     p->st3[0]=a;p->st3[1]=b;p->st3[2]=c;p->st3[3]=d;p->st3[4]=e;p->st3[5]=f;p->st3[6]=g;p->st3[7]=h;
     p->w16 = w3[0] + s0(w3[1]);                       // + w9 + s1(w14), both 0
     p->w17 = w3[1] + s0(w3[2]) + s1(640);             // + w10 (0)
+    uint32_t t3 = h + S1(e) + CH(e,f,g) + KK[3];      // round 3 but for its w3, the nonce (sha_s3.S starts from these)
+    p->e3 = d + t3; p->a3 = t3 + S0(a) + MAJ(a,b,c);
 }
+#if !CONFIG_IDF_TARGET_ESP32S3
 uint32_t sha256d_h7(const sha256d_pre_t *p, uint32_t nonce) {
     uint32_t w[64] = { p->w[0], p->w[1], p->w[2], nonce, 0x80000000u, 0,0,0,0,0,0,0,0,0,0, 640 };
     w[16] = p->w16; w[17] = p->w17;
@@ -63,6 +73,7 @@ uint32_t sha256d_h7(const sha256d_pre_t *p, uint32_t nonce) {
     #undef w
     return SHA256_IV[7] + h;
 }
+#endif
 static inline uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3]; }
 void sha256_raw(const uint8_t *data, size_t len, uint8_t out[32]) {
     uint32_t st[8]; memcpy(st, SHA256_IV, 32);

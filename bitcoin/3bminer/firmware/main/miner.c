@@ -1,4 +1,6 @@
-// core 0: drives the SHA engine kernel with interrupts disabled in chunks
+// The classic ESP32: core 0 drives the SHA engine kernel (mine*.S) with interrupts disabled in chunks, core 1 runs the
+// software hasher. Other chips (ESP32-S3: its SHA engine is another design, no kernel for it yet): the software hasher on
+// both cores, core 0 standing in for the engine (hashRate, total hashes) and core 1 as the software side
 #include "miner.h"
 #include "stratum.h"
 #include "job.h"
@@ -7,15 +9,25 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_cpu.h"
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32
+#define HW_ENGINE 1   // the classic ESP32's engine and its kernels (mine*.S)
 #include "esp_private/periph_ctrl.h"
 #include "soc/periph_defs.h"
+#endif
 #include <string.h>
+#include <stdlib.h>
 #include <math.h>
 #include "sha256.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
+#if CONFIG_IDF_TARGET_ESP32S3
+#define HW_MID 1   // an engine that continues from a midstate (hwsha.c)
+#include "hwsha.h"
+#endif
 static const char *TAG = "miner";
 miner_stats_t g_miner;
+#if HW_ENGINE
 extern uint32_t hwmine(uint32_t *tbl, uint32_t nonce_start, uint32_t count, uint32_t E, uint32_t d2);
 // mine2.S (tools/gen_mine2.py): START of block 1 after K header words + deferred hit test; same interface
 extern uint32_t hwmine_k6(uint32_t *, uint32_t, uint32_t, uint32_t, uint32_t);
@@ -28,22 +40,29 @@ bool miner_kernel_ok(uint32_t k) { return k < NKERNELS && s_kernels[k]; }
 // earlier than hwmine, so L2 needs +1); 25/36/23/6/8 = 251.7 bench cycles/nonce, misses at the same ~1 per 4-30M noise level as hwmine.
 // k5/k4 (START after 5 or 4 words) never pass: the stores lose the race against the engine reading W[i].
 volatile uint32_t g_kernel = 3;
+#else
+bool miner_kernel_ok(uint32_t k) { (void)k; return false; }
+volatile uint32_t g_kernel = 0;
+#endif
 volatile uint32_t g_sw_enabled = 1;   // core-1 software hasher on/off (A/B against the engine rate)
 #define ENGINE_E 68
 #define LOAD_D2  8
 #define CHUNK    16384
-static uint32_t DRAM_ATTR s_tbl[32];
+#if HW_ENGINE
+static uint32_t DRAM_ATTR s_tbl[32];   // the kernel's table: header words 0..18, padding 19..22, hit mask 23, hit flag 24, waits 25..29
+#endif
 static const uint8_t genesis[80] = {
     0x01,0x00,0x00,0x00, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0x3b,0xa3,0xed,0xfd,0x7a,0x7b,0x12,0xb2,0x7a,0xc7,0x2c,0x3e,0x67,0x76,0x8f,0x61,0x7f,0xc8,0x1b,0xc3,0x88,0x8a,0x51,0x32,0x3a,0x9f,0xb8,0xaa,0x4b,0x1e,0x5e,0x4a,
     0x29,0xab,0x5f,0x49, 0xff,0xff,0x00,0x1d, 0x1d,0xac,0x2b,0x7c };
 bench_t g_bench;
+volatile uint32_t g_timing[5] = { 24, 35, 22, 4, 8 };   // live waits for g_kernel (hwmine itself: 30/36/23/6/7)
+#if HW_ENGINE
 // live per-stage waits (tbl[25..29]): before CONTINUE, before LOAD H1, before LOAD H2, settle after LOAD H1, after LOAD H2.
 // Swept with /api/bench (fixed header, 8-bit mask, hit set vs a reference run): hard limits 30/35/22/3-4/6;
 // 30/36/23/6/7 gave 0 errors in 64M nonces = 258.4 bench cycles/nonce vs 272.4 for the old uniform E=68/d2=8.
 // 24/35/22/4/8 (0.8.0): over ~100M nonces each against 25/36/23/6/8, as few engine errors (2 to 4) and 5 cycles a nonce
 // less (246.75 against 251.77); 23 for the first wait already gives 10-16 errors in 16M, 7 for the last breaks it
-volatile uint32_t g_timing[5] = { 24, 35, 22, 4, 8 };   // live waits for g_kernel (hwmine itself: 30/36/23/6/7)
 static void set_timing(const volatile uint32_t *t) { for (int i = 0; i < 5; i++) s_tbl[25 + i] = t[i]; }
 static void run_bench(void) {
     // fixed header (genesis words) and an 8-bit mask: ~n/256 hits, each re-verified in software; the hit set must match a reference run
@@ -64,6 +83,7 @@ static void run_bench(void) {
     set_timing(g_timing);
     ESP_LOGI(TAG, "bench k=%u t=%u/%u/%u/%u/%u n=%u: %u.%03u cyc/nonce hits %u bad %u sum %08x", (unsigned)g_bench.k, (unsigned)g_bench.t[0], (unsigned)g_bench.t[1], (unsigned)g_bench.t[2], (unsigned)g_bench.t[3], (unsigned)g_bench.t[4], (unsigned)g_bench.n, (unsigned)(g_bench.cyc_per_kn / 1000), (unsigned)(g_bench.cyc_per_kn % 1000), (unsigned)hits, (unsigned)bad, (unsigned)sum);
 }
+#endif
 // hashes are checked down to this difficulty even when the pool asks for more, so the best difficulty keeps moving on a
 // pool that sets 1 or higher (public-pool); stratum submits only those that reach the pool's (about 1 in 4 s at 1 MH/s)
 #define SEEN_DIFF 0.001
@@ -78,6 +98,7 @@ static uint32_t hit_mask_for(double pool_diff) {
     if (bits <= 8) return 0x000000FFu;
     return __builtin_bswap32(~(0xFFFFFFFFu >> bits));
 }
+#if HW_ENGINE
 static bool selftest(void) {
     for (int i = 0; i < 19; i++) s_tbl[i] = ((uint32_t)genesis[4*i] << 24) | ((uint32_t)genesis[4*i+1] << 16) | ((uint32_t)genesis[4*i+2] << 8) | genesis[4*i+3];
     s_tbl[23] = 0xFFFFFFFFu; const uint32_t tgt = 0x1dac2b7cu; uint32_t hits = 0, hitn = 0, cyc = 0, total = 0;
@@ -129,6 +150,7 @@ static void task(void *arg) {
         if ((g_miner.total_hashes & 0xFFFFF) < done) taskYIELD();   // let core-0 housekeeping run occasionally
     }
 }
+#endif
 // core 1: software sha256d in idle time, own extranonce2 range. A compact rolled SHA-256 (sha256.c, ~1 KB of code) with a
 // midstate per job: it stays in the flash cache whatever the layout of the image. The unrolled nerdSHA256plus (20 KB) did 8.2k
 // cycles a hash in one build and 44k in the next, when other code happened to share its cache lines; this one does ~10k always.
@@ -138,23 +160,63 @@ static void sw_prep(swjob_t *j) {
     memcpy(j->mid, SHA256_IV, 32); sha256_compress(j->mid, j->w); sha256d_prep(&j->pre, j->mid, j->w + 16);
 }
 static inline uint32_t sw_h7(swjob_t *j, uint32_t nonce_word) { return sha256d_h7(&j->pre, nonce_word); }
-static void swtask(void *arg) {
-    static job_t job; static session_t sess; static swjob_t sj; uint32_t seq = 0;
-    uint32_t en2 = 0, nonce = 0; bool have = false; int64_t win_t = esp_timer_get_time(); uint64_t win_h = 0;
+// An engine for hashtask: scan nonces n.. (count of them) and stop at the first hit (*hit) or after the last; the job is
+// the header words, its midstate and the software hasher's precomputed part
+typedef uint32_t (*scan_fn)(swjob_t *j, uint32_t n, uint32_t count, uint32_t mask, bool *hit);
+typedef struct { int odd; scan_fn scan; uint32_t chunk; } engine_t;
+static uint32_t sw_scan(swjob_t *j, uint32_t n, uint32_t count, uint32_t mask, bool *hit) {
+    for (uint32_t end = n + count; n != end; n++) if (!(sw_h7(j, n) & mask)) { *hit = true; return n; }
+    *hit = false; return n;
+}
+#if HW_MID
+static uint32_t hw_scan(swjob_t *j, uint32_t n, uint32_t count, uint32_t mask, bool *hit) { return hwsha_scan(j->mid, j->w + 16, n, count, mask, hit); }
+// the engine against sha256.c: the genesis header's whole digest, its nonce found by a scan, and the speed. False = do not use it
+static bool hw_selftest(void) {
+    static swjob_t j; for (int i = 0; i < 19; i++) j.w[i] = ((uint32_t)genesis[4*i] << 24) | ((uint32_t)genesis[4*i+1] << 16) | ((uint32_t)genesis[4*i+2] << 8) | genesis[4*i+3];
+    sw_prep(&j); const uint32_t tgt = 0x1dac2b7cu;
+    uint32_t E[8], H[8]; hwsha_digest(j.mid, j.w + 16, tgt ^ 1, E); job_hash(j.w, tgt ^ 1, H);
+    bool same = !memcmp(E, H, sizeof E);
+    bool hit; uint32_t c0 = esp_cpu_get_cycle_count(); uint32_t r = hwsha_scan(j.mid, j.w + 16, tgt - 20000, 40000, 0xFFFFFFFFu, &hit); uint32_t cyc = esp_cpu_get_cycle_count() - c0;
+    uint32_t done = r - (tgt - 20000) + 1; bool ok = same && hit && r == tgt;
+    // every hit under an 8-bit mask over 64K nonces, each checked in software
+    { uint32_t hits = 0, bad = 0; for (uint32_t x = 0x50000000u, e = x + 65536; x != e; ) { bool h; uint32_t q = hwsha_scan(j.mid, j.w + 16, x, e - x, 0x000000FFu, &h); if (!h) break; hits++; uint32_t D[8]; job_hash(j.w, q, D); if (D[7] & 0xFF) bad++; x = q + 1; }
+      uint32_t sw = 0; for (uint32_t x = 0x50000000u; x != 0x50000000u + 65536; x++) if (!(sw_h7(&j, x) & 0xFF)) sw++;
+      ESP_LOGI(TAG, "SHA engine 8-bit hits over 64K: %u (software %u), wrong %u", (unsigned)hits, (unsigned)sw, (unsigned)bad); if (bad || hits != sw) ok = false; }
+    ESP_LOGI(TAG, "SHA engine SELFTEST%s %s: digest %s, hit %s at %08x, %.1f cycles/nonce = %.1f KH/s", hwsha_safe ? " (safe)" : "", ok ? "OK" : "WRONG", same ? "same" : "DIFFERENT",
+             hit ? "yes" : "no", (unsigned)r, (double)cyc / done, 240000.0 * done / cyc);
+    if (ok) g_miner.kernel_cycles = cyc / done;
+    return ok;
+}
+#endif
+// one hashing task: arg is its engine_t. odd 1 = the software side (odd extranonce2, sw counters, g_sw_enabled), 0 = the
+// engine side (even extranonce2, the engine counters)
+static void hashtask(void *arg) {
+    const engine_t *const eng = arg; const int odd = eng->odd;
+    // this task's own job copy (a job_t is ~3.9 KB: on the heap, not on the stack nor as a static the engine boards would not use)
+    job_t *const job = malloc(sizeof *job); session_t *const sess = malloc(sizeof *sess); swjob_t *const sj = malloc(sizeof *sj);
+    if (!job || !sess || !sj) { ESP_LOGE(TAG, "hasher %d: no memory", odd); vTaskDelete(NULL); }
+    volatile double *const rate = odd ? &g_miner.sw_hashrate : &g_miner.hashrate;
+    volatile uint64_t *const hashes = odd ? &g_miner.sw_hashes : &g_miner.total_hashes;
+    const volatile uint32_t one = 1; const volatile uint32_t *const enabled = odd ? &g_sw_enabled : &one;
+    uint32_t seq = 0, en2 = 0, nonce = 0; bool have = false; int64_t win_t = esp_timer_get_time(); uint64_t win_h = 0;
     for (;;) {
-        if (stratum_get_job(&job, &sess, &seq)) {
-            en2 = EN2_START(1); nonce = 0;
-            job_build_words(&job, &sess, en2, sj.w); sw_prep(&sj); have = true;
+        if (stratum_get_job(job, sess, &seq)) {
+            en2 = EN2_START(odd); nonce = 0;
+            job_build_words(job, sess, en2, sj->w); sw_prep(sj); have = true;
         }
-        if (!have || !g_stratum.connected || !g_sw_enabled || !stratum_job_live(seq)) { have = have && g_stratum.connected && stratum_job_live(seq); if (!g_sw_enabled) g_miner.sw_hashrate = 0; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
-        uint32_t mask = hit_mask_for(stratum_pool_diff());
-        for (int k = 0; k < 2048; k++, nonce++) {
-            if (!(sw_h7(&sj, nonce) & mask)) { candidate_t c = { .job_seq = seq, .en2 = en2, .nonce_word = nonce }; memcpy(c.w, sj.w, sizeof sj.w); stratum_submit_candidate(&c); }
-            if (nonce == 0xFFFFFFFFu) { en2 += 2; nonce = 0; job_build_words(&job, &sess, en2, sj.w); sw_prep(&sj); break; }
+        if (!have || !g_stratum.connected || !*enabled || !stratum_job_live(seq)) { have = have && g_stratum.connected && stratum_job_live(seq); if (!*enabled) *rate = 0; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        const uint32_t mask = hit_mask_for(stratum_pool_diff());
+        const uint32_t cnt = 0x100000000ull - nonce < eng->chunk ? (uint32_t)(0x100000000ull - nonce) : eng->chunk, end = nonce + cnt;   // end 0 = this extranonce2 done
+        for (uint32_t n = nonce; n != end; ) {
+            bool hit; uint32_t r = eng->scan(sj, n, end - n, mask, &hit);
+            if (!hit) break;
+            candidate_t c = { .job_seq = seq, .en2 = en2, .nonce_word = r }; memcpy(c.w, sj->w, sizeof sj->w); stratum_submit_candidate(&c); if (!odd) g_miner.candidates++;
+            n = r + 1;
         }
-        win_h += 2048; g_miner.sw_hashes += 2048;
+        nonce = end; if (!nonce) { en2 += 2; job_build_words(job, sess, en2, sj->w); sw_prep(sj); }
+        win_h += cnt; *hashes += cnt;
         int64_t now = esp_timer_get_time();
-        if (now - win_t >= 5000000) { g_miner.sw_hashrate = (double)win_h * 1e6 / (now - win_t); win_t = now; win_h = 0; }
+        if (now - win_t >= 5000000) { *rate = (double)win_h * 1e6 / (now - win_t); win_t = now; win_h = 0; }
         taskYIELD();
     }
 }
@@ -169,7 +231,18 @@ uint32_t sw_bench_cycles(int *ok) {
     return c;
 }
 void miner_start(void) {
-    if (xTaskCreatePinnedToCore(task, "miner", 8192, NULL, 10, NULL, 0) != pdPASS) ESP_LOGE(TAG, "miner task not created (internal RAM %u free)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    if (xTaskCreatePinnedToCore(swtask, "swminer", 8192, NULL, 1, NULL, 1) != pdPASS) ESP_LOGE(TAG, "software miner task not created");
+    static engine_t sw1 = { 1, sw_scan, 2048 };
+#if HW_ENGINE
+    if (xTaskCreatePinnedToCore(task, "miner", 8192, NULL, 10, NULL, 0) != pdPASS)
+#else
+    static engine_t e0 = { 0, sw_scan, 2048 };
+#if HW_MID
+    hwsha_init();   // core 1 here, but the engine is one block for both cores; only core 0's task drives it
+    if (hw_selftest() || (hwsha_safe = 1, hw_selftest())) { e0.scan = hw_scan; e0.chunk = 16384; }
+#endif
+    if (xTaskCreatePinnedToCore(hashtask, "miner", 8192, &e0, 10, NULL, 0) != pdPASS)
+#endif
+        ESP_LOGE(TAG, "miner task not created (internal RAM %u free)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    if (xTaskCreatePinnedToCore(hashtask, "swminer", 8192, &sw1, 1, NULL, 1) != pdPASS) ESP_LOGE(TAG, "software miner task not created");
     ESP_LOGI(TAG, "tasks started, internal RAM %u free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
