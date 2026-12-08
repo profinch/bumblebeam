@@ -3,6 +3,7 @@
 //   :81  /stream (MJPEG), its own server so a running stream never blocks the dashboard
 #include "camera.h"
 #include "web.h"
+#include "netcheck.h"
 #include "swarm.h"
 #include "sdkconfig.h"
 #ifdef CONFIG_BOARD_HAS_CAMERA
@@ -290,30 +291,29 @@ static void sd_mount(bool fmt) {   // fmt: a card without FAT gets one (the Form
     if (s_sd_err == ESP_OK) ESP_LOGI(TAG, "SD card %s, %llu MB", s_card->cid.name, (unsigned long long)s_card->csd.capacity * s_card->csd.sector_size >> 20);
     else ESP_LOGW(TAG, "SD card: %s", esp_err_to_name(s_sd_err));
 }
-static esp_err_t json(httpd_req_t *r, const char *b) { httpd_resp_set_type(r, "application/json"); cors(r); return httpd_resp_send(r, b, -1); }
 static esp_err_t h_sd(httpd_req_t *r) {   // GET /api/sd: the card, its size and free space
     char b[256];
-    if (!s_card && s_sd_err == ESP_FAIL) return json(r, "{\"card\":true,\"mounted\":false,\"error\":\"no FAT file system: format it\"}");   // the driver lets go of a card it cannot mount
-    if (!s_card) { snprintf(b, sizeof b, "{\"card\":false,\"error\":\"%s\"}", s_sd_err == ESP_ERR_TIMEOUT || s_sd_err == ESP_ERR_NOT_FOUND || s_sd_err == ESP_ERR_INVALID_RESPONSE ? "no card" : esp_err_to_name(s_sd_err)); return json(r, b); }
+    if (!s_card && s_sd_err == ESP_FAIL) return web_json(r, "{\"card\":true,\"mounted\":false,\"error\":\"no FAT file system: format it\"}");   // the driver lets go of a card it cannot mount
+    if (!s_card) { snprintf(b, sizeof b, "{\"card\":false,\"error\":\"%s\"}", s_sd_err == ESP_ERR_TIMEOUT || s_sd_err == ESP_ERR_NOT_FOUND || s_sd_err == ESP_ERR_INVALID_RESPONSE ? "no card" : esp_err_to_name(s_sd_err)); return web_json(r, b); }
     uint64_t tot = 0, fr = 0; bool fs = s_sd_err == ESP_OK && esp_vfs_fat_info(SD_PATH, &tot, &fr) == ESP_OK;
-    char nm[8]; int k = 0; for (const char *q = s_card->cid.name; *q && k < 7; q++) if (*q >= 32 && *q != '"' && *q != '\\') nm[k++] = *q; nm[k] = 0;
+    char nm[8]; net_plain(nm, sizeof nm, s_card->cid.name);
     snprintf(b, sizeof b, "{\"card\":true,\"name\":\"%s\",\"sizeMB\":%llu,\"mounted\":%s,\"totalMB\":%llu,\"freeMB\":%llu,\"error\":%s%s%s}", nm,
         (unsigned long long)s_card->csd.capacity * s_card->csd.sector_size >> 20, fs ? "true" : "false", (unsigned long long)(tot >> 20), (unsigned long long)(fr >> 20),
         fs ? "" : "\"", fs ? "null" : "not FAT: format it", fs ? "" : "\"");
-    return json(r, b);
+    return web_json(r, b);
 }
 static esp_err_t h_sd_format(httpd_req_t *r) {   // POST /api/sd/format: a new FAT on the whole card
     if (!web_post_allowed(r)) return ESP_OK;
     esp_err_t e; g_web_long++;
-    if (!s_card) { sd_mount(true); e = s_sd_err; if (!s_card) { g_web_long--; return json(r, "{\"status\":\"no card\"}"); } }   // mounting with format makes the FAT
+    if (!s_card) { sd_mount(true); e = s_sd_err; if (!s_card) { g_web_long--; return web_json(r, "{\"status\":\"no card\"}"); } }   // mounting with format makes the FAT
     else { e = esp_vfs_fat_sdcard_format(SD_PATH, s_card); if (e == ESP_OK) s_sd_err = ESP_OK; }
     g_web_long--; ESP_LOGI(TAG, "SD format: %s", esp_err_to_name(e));
-    char b[96]; snprintf(b, sizeof b, "{\"status\":\"%s\"}", e == ESP_OK ? "ok" : esp_err_to_name(e)); return json(r, b);
+    char b[96]; snprintf(b, sizeof b, "{\"status\":\"%s\"}", e == ESP_OK ? "ok" : esp_err_to_name(e)); return web_json(r, b);
 }
 static esp_err_t h_sd_snap(httpd_req_t *r) {   // POST /api/sd/snap: the next frame to the card as /photos/<date>_<time>.jpg
     if (!web_post_allowed(r)) return ESP_OK;
     if (!s_ok) return not_ready(r);
-    if (!s_card || s_sd_err != ESP_OK) return json(r, "{\"status\":\"no card\"}");
+    if (!s_card || s_sd_err != ESP_OK) return web_json(r, "{\"status\":\"no card\"}");
     camera_fb_t *fb = esp_camera_fb_get(); if (fb && !s_streaming) { esp_camera_fb_return(fb); fb = esp_camera_fb_get(); }
     if (!fb) return httpd_resp_send_500(r);
     mkdir(SD_PATH "/photos", 0775);
@@ -322,7 +322,7 @@ static esp_err_t h_sd_snap(httpd_req_t *r) {   // POST /api/sd/snap: the next fr
     struct stat st; snprintf(name, sizeof name, "%s.jpg", base); for (int i = 2; i < 100 && stat(name, &st) == 0; i++) snprintf(name, sizeof name, "%s-%d.jpg", base, i);   // several in one second
     FILE *f = fopen(name, "wb"); size_t w = 0, n = fb->len; if (f) { w = fwrite(fb->buf, 1, n, f); fclose(f); } esp_camera_fb_return(fb);
     char b[128]; snprintf(b, sizeof b, "{\"status\":\"%s\",\"file\":\"%s\",\"bytes\":%u}", f && w == n ? "ok" : "write failed", name + sizeof SD_PATH, (unsigned)w);
-    return json(r, b);
+    return web_json(r, b);
 }
 int camera_http_handler_count(void) { return 13; }
 bool camera_streaming(void) { return s_streaming; }

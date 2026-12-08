@@ -15,6 +15,16 @@ Every board 3BMiner runs on or is meant to run on, under one name each. The id i
 | `xiao-c6` | Seeed Studio XIAO ESP32-C6 | ESP32-C6 (RISC-V, 160 MHz + LP core) | 4 MB flash | none | native USB-C | arrived 2026-12; same as the C3, Wi-Fi 6 |
 | `p4-mini` | ESP32-P4 Mini Core board with ESP32-C6 (USB hub, MIPI DSI, MIPI CSI) | ESP32-P4 (RISC-V, 2 cores, 360-400 MHz) + ESP32-C6 for Wi-Fi | 16 MB flash, 32 MB PSRAM (N16R32) | DSI port (no panel) | USB-C + hub | arrived 2026-12; no Wi-Fi of its own (esp-hosted over the C6), SHA engine to measure |
 
+## Running 3BMiner
+
+Each board has its own image, named after its id; a board refuses an image built for another one (OTA and the page check
+the `3BMINER_BOARD=<id>;` marker).
+
+| Id | Image | What is on the board | Hashrate (engine + software) |
+|---|---|---|---|
+| `devkit` | `3bminer-devkit-<version>.bin` | ESP32-DevKitC type (sold as DOIT DevKit V1): 4 MB flash, CP2102 USB serial, BOOT and EN buttons, LED on GPIO2 | ~1003 KH/s |
+| `esp32cam` | `3bminer-esp32cam-<version>.bin` | OV2640 camera, 4 MB flash, 4 MB PSRAM, microSD (up to 4 GB, 1-bit), flash LED on GPIO4, red LED on GPIO33, no USB (flashed through the ESP32-CAM-MB) | ~1003 KH/s, ~946 KH/s while streaming VGA |
+
 Notes
 - Names follow the maker's own spelling (LILYGO T-Display-S3, Seeed Studio XIAO ESP32-C6, ESP32-2432S028R); generic boards are
   named by the Espressif reference board they copy (DevKitC) and their module.

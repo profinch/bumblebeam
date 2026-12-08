@@ -27,12 +27,12 @@ static volatile bool s_conn = false; static char s_ip[16] = "0.0.0.0";
 // http://192.168.4.1/, while it keeps trying its own. Once it is back on its network and nobody is connected to the set-up
 // one, that closes again
 #define AP_AFTER_US (120LL * 1000000)
-static volatile bool s_ap = false; static int64_t s_down_since; static char s_host[32];
+static volatile bool s_ap = false; static int64_t s_down_since; static char s_ap_name[32], s_host[32];   // set-up network 3BMiner-<MAC tail>; host name: the device name, else the same
 static void ap_set(bool on) {
     if (on == s_ap) return;
     if (on) { wifi_config_t ac = { .ap = { .max_connection = 2, .authmode = WIFI_AUTH_OPEN, .channel = 1 } };
-        int l = snprintf((char *)ac.ap.ssid, sizeof ac.ap.ssid, "%s", s_host); ac.ap.ssid_len = l;
-        esp_wifi_set_mode(WIFI_MODE_APSTA); esp_wifi_set_config(WIFI_IF_AP, &ac); ESP_LOGW(TAG, "set-up network %s open: http://192.168.4.1/", s_host); }
+        int l = snprintf((char *)ac.ap.ssid, sizeof ac.ap.ssid, "%s", s_ap_name); ac.ap.ssid_len = l;
+        esp_wifi_set_mode(WIFI_MODE_APSTA); esp_wifi_set_config(WIFI_IF_AP, &ac); ESP_LOGW(TAG, "set-up network %s open: http://192.168.4.1/", s_ap_name); }
     else { esp_wifi_set_mode(WIFI_MODE_STA); ESP_LOGI(TAG, "set-up network closed"); }
     s_ap = on;
 }
@@ -52,7 +52,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
 void wifi_start(void) {
     esp_netif_init(); esp_event_loop_create_default();
     esp_netif_t *n = esp_netif_create_default_wifi_sta(); esp_netif_create_default_wifi_ap(); uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_STA);
-    snprintf(s_host, sizeof s_host, CONFIG_BOARD_HOST_PREFIX "-%02x%02x%02x", mac[3], mac[4], mac[5]); esp_netif_set_hostname(n, s_host);
+    snprintf(s_ap_name, sizeof s_ap_name, CONFIG_BOARD_HOST_PREFIX "-%02x%02x%02x", mac[3], mac[4], mac[5]);
+    snprintf(s_host, sizeof s_host, "%s", cfg_name_ok(g_cfg.name) ? g_cfg.name : s_ap_name); esp_netif_set_hostname(n, s_host);
     wifi_init_config_t ic = WIFI_INIT_CONFIG_DEFAULT(); esp_wifi_init(&ic);
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
@@ -68,3 +69,4 @@ void wifi_start(void) {
 bool wifi_connected(void) { return s_conn; }
 int wifi_rssi(void) { wifi_ap_record_t r; return esp_wifi_sta_get_ap_info(&r) == ESP_OK ? r.rssi : 0; }
 const char *wifi_ip(void) { return s_ip; }
+const char *wifi_hostname(void) { return s_host; }

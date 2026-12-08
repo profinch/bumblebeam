@@ -34,3 +34,14 @@ double job_diff(const uint32_t H[8]) {
     if (v <= 0) return 1e300;
     return (65535.0 * ldexp(1.0, 208)) / v;
 }
+// coinb1 starts the coinbase transaction: version (4), [segwit marker and flag], 1 input, its outpoint (36), the script's
+// length (a one-byte varint: coinbase scripts are 2..100 bytes) and the script, whose first push is the height (BIP34)
+int job_height(const uint8_t *cb, int len) {
+    int i = 4; if (len > 6 && cb[4] == 0 && cb[5] == 1) i += 2;
+    if (i >= len || cb[i] != 1) return -1;
+    i += 1 + 36;
+    if (i + 2 >= len || cb[i] < 2 || cb[i] > 100) return -1;
+    int n = cb[++i]; i++; if (n < 1 || n > 4 || i + n > len) return -1;
+    uint32_t h = 0; for (int k = n - 1; k >= 0; k--) h = h << 8 | cb[i + k];
+    return h & 0x80000000u ? -1 : (int)h;
+}

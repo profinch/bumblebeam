@@ -8,3 +8,4 @@ extern volatile int64_t g_ntp_sync;      // the board clock's last NTP sync (Uni
 extern const char *volatile g_ntp_server;   // the time server that set the clock last
 int wifi_rssi(void);
 const char *wifi_ip(void);
+const char *wifi_hostname(void);   // the board's name on the network: the device name from the settings, else 3BMiner-<MAC tail>

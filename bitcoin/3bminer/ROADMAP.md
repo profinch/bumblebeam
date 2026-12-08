@@ -1,34 +1,30 @@
-# Web UI / firmware roadmap (from 2026-10-28)
+# 3BMiner roadmap (from 2026-10-28)
 
 The page: web/index.html -> `web/build.py [<dir>]` -> web/out/ and firmware/main/www/index.html.
 
-## Done in the preview (browser side, no firmware change)
+## Done in the page
 - Menu like the BumbleBeam pool header: Dashboard / Swarm / Settings / Firmware; the status pill sits on the right on phones.
 - Dashboard: block odds (expected years, 1 in N per day, best diff vs network diff on a log bar), BTC price, block height + halving countdown, fees, next difficulty adjustment (mempool.bumblebeam.org, mempool.space when it does not answer, fetched by the browser), average hashrate since the page opened, shares/hour.
 - Swarm: the browser scans the subnet (/probe, then /api/system/info), understands NMMiner and AxeOS (Bitaxe/NerdQaxe) answers, sortable table, totals, restart, remembers addresses in localStorage.
-- Settings: Payout / Pool / Wi-Fi / Device; host:port parsing; fields the firmware lacks are marked "next fw".
+- Settings: Payout / Pool / Fallback pool / Wi-Fi / Device; host:port parsing; fields an older firmware lacks are switched off.
 - Firmware: version, kernel, upload with a progress bar, engine check (/api/bench), restart.
 - Display layouts moved out of the web UI into `web/display.html` -> `web/out/display.html`, a review page only: Miner / Network / Clock screens for 240x240, 320x170, 320x240 drawn from a live miner (`?h=<ip>`). The firmware never serves it; it is the spec for TFT builds.
 
-## Needs firmware
-- Stratum over TLS (`stratum+tls://`, `stratum+ssl://`): today plain TCP only, the settings refuse a TLS address. esp-tls with
-  mbedTLS in software (its hardware SHA stays off: the SHA engine is the miner's), certificate check against the IDF bundle;
-  measure the cost on the engine and the heap (a TLS session takes ~40 KB) before turning it on.
-- Fallback pool, pool password, device hostname, status LED (find-me blink on GPIO2). (Time zone: done in 0.7.0.)
-- /alive with an on-device subnet scan (as NMMiner) so Swarm works without a browser scan.
-- (Done in 0.7.0: hashrate history on the device, a value a minute for 24 h, `/api/history`.)
-- Logs page: ring buffer of recent log lines at /api/logs.
-- Block height from the coinbase (BIP34) so it shows without internet access from the browser.
-- Serve favicon/page with ETag (the page is ~24 KB gzip ).
+## Done in the firmware
+- 0.7.0: time zone, hashrate history `/api/history`, `/alive` with the board's own subnet search, the page with an ETag.
+- 1.0: fallback pool, pool passwords, stratum over TLS (esp-tls, mbedTLS in software, the IDF common root bundle; ~11 KB heap,
+  hashrate unchanged), device name, status LED with find board, the log at `/api/logs`, block height from the coinbase
+  (BIP34), settings that survive firmware with more or fewer fields, refusal pages, rollback of an image that does not start.
+- Later maybe: a pool's own certificate (self-signed) pinned in the settings.
 
 ## Display builds (later)
-- Boards: NMMiner 1.54" 240x240 ST7789, LILYGO T-Display S3 (ESP32-S3: its SHA engine can take a midstate - a separate kernel, likely much faster), ESP32-2432S028 "CYD" 2.8" 320x240 (classic ESP32).
+- Boards: NMMiner 1.54" 240x240 ST7789, LILYGO T-Display-S3 (ESP32-S3: its SHA engine can take a midstate - a separate kernel, likely much faster), ESP32-2432S028R "CYD" 2.8" 320x240 (classic ESP32).
 - Draw on core 1 only; measure the effect on the engine first (SPI DMA / bus contention), refresh ~1 Hz.
 
 ## Camera board (ESP32-CAM)
 - Camera tab is in the page (all of camera.html: view, still, stream, every sensor control, save, XCLK and registers). Since 0.7.0 the page is the firmware's page, /camera included; firmware/main/www/camera.html is gone.
-- Optional: the upper 4 MB of the 8 MB PSRAM via himem for a pre-event video buffer (frames kept in 32 KB banks);
-  SD card snapshots (the slot shares GPIO4 with the flash LED, GPIO2/12-15 with the card).
+- Done: microSD in 1-bit mode (GPIO4 stays the flash LED), snapshots to the card, format from the page.
+- Optional: the upper 4 MB of the 8 MB PSRAM via himem for a pre-event video buffer (frames kept in 32 KB banks).
 - microSD: video recording (MJPEG AVI, by schedule or on motion), a file list with download and delete on the Camera tab.
 ## Access modes and tokens (planned with the configurator, 2026-11-01)
 Two modes in Settings, picked when the board is set up:
@@ -42,14 +38,44 @@ Two modes in Settings, picked when the board is set up:
   (over USB too, for a board nobody can reach any more). Several named tokens later (the configurator, Home Assistant).
 - The token work waits for the configurator below: it is where tokens are made, stored and handed to other programs.
 
-## Configurator (a separate program, planned 2026-11-01)
-A desktop/CLI program that finds every supported board and sets it up:
-- Finds boards on the LAN (the Swarm protocol: /probe, /api/system/info, /alive; NMMiner and AxeOS too) and over USB (serial
-  ports: chip, MAC, which firmware answers).
-- Flashes over USB (bootloader, partitions, image; esptool underneath, the CH340 fix built in) and over the air (/update),
-  the right image per board id, with checksums from the releases.
-- Sets Wi-Fi, pool, address, worker over USB (no set-up network needed) or the API; access mode and tokens (above).
-- Fleet view: versions, hashrate, rejects, restarts across all boards; updates many at once.
+## Configurator: one program for every board (planned 2026-11-01, widened 2026-12-01)
+The goal: plug a board in by USB (or have it on the network), open one program, and everything is done from there: find it,
+flash it, set it up, watch it. No set-up network, no esptool command lines, no page per board.
+
+What it does
+- **Find**: boards on USB (serial ports: the chip, its MAC, which firmware answers, the board id) and on the LAN (the Swarm
+  protocol: /probe, /api/system/info, /alive; NMMiner, NerdMiner and AxeOS boards too, read-only).
+- **Flash**: over USB (bootloader, partition table, image; esptool underneath, the CH340 quirk handled) and over the air
+  (/update); the right image for the board id from the GitHub releases, checksums checked, the previous version kept.
+  A board that is not 3BMiner yet (stock, NMMiner, NerdMiner) gets a full flash after a backup of its whole flash.
+- **Set up**: Wi-Fi (the networks the board sees), pool and fallback pool, address, worker, device name, time zone, LED;
+  over USB a newly flashed board is set up before it ever joins Wi-Fi (needs the serial set-up commands below).
+- **Watch**: a fleet table (version, hashrate, shares, rejects, restarts, temperature, last seen), the log of any board
+  (/api/logs, or the serial port), find-me, restart, update many at once.
+- Later: access modes and tokens (above), a board's backups and restores, display and camera settings.
+
+Platforms and form (to decide before starting)
+- Windows, macOS, Linux; one code base. Two ways, both possible:
+  - a **desktop app** (Tauri: Rust + the 3BMiner page's look from ui/, a small installer): USB, LAN scanning and
+    flashing all work; the one that covers everything;
+  - a **web app** on bumblebeam.org (Web Serial + esptool-js, Chrome/Edge only): flashing and set-up over USB with nothing
+    to install; it cannot scan the LAN (an https page may not call http boards), so no fleet view.
+  Likely both: the web one as the quick start (flash and set up a new board), the desktop one for the fleet.
+- Android later (USB OTG serial works there); iOS has no USB serial.
+
+Firmware side
+- Serial set-up commands: JSON lines on the USB serial port (`{"get":"info"}`, `{"set":{...}}` with the same checks as
+  POST /api/config, `{"wifi":"scan"}`, `{"restart":true}`), answered on the same port; the log keeps printing between them.
+- Release images named and listed for the program (a manifest with board id, version, size, SHA-256).
+
+## 3BMiner's own site and API (later; for now the pool serves it)
+- Today the page asks the pool for the makers of nearby access points (`pool.bumblebeam.org/api/3bminer/oui`, only the first
+  3 bytes of each MAC) and links to the pool's site from the footer.
+- Later: a site of its own (e.g. 3bminer.bumblebeam.org): what 3BMiner is, the boards, downloads of the release images with
+  their checksums, the web flasher and set-up (the configurator's web form, below), the docs; and its own API there
+  (`/api/oui`, the release manifest the configurator and the boards read, later the relay for remote access), so the miner
+  page no longer depends on the pool's server. On the bumblebeam server as another vhost and image, with its own CI like the
+  pool's and the explorer's.
 
 ## Remote access (since 0.7.0 the board answers LAN and localhost pages only)
 - Options, roughly from the least firmware work:
@@ -61,24 +87,45 @@ A desktop/CLI program that finds every supported board and sets it up:
     speaks plain HTTP, so through a port forward the token travels in clear: only behind a TLS proxy or a tunnel.
   - A relay through the pool: the board keeps one outbound connection to pool.bumblebeam.org, which serves its dashboard behind
     a login (no port forward, works behind NAT); the biggest change, on both sides.
-- A proper refusal: instead of the bare "cross-site request refused", a short page in the site's style saying the board is
-  reachable from its own network only and how to get remote access (the chosen option above).
-## Tests (cover what can be covered; today the checks are manual: the boot self-test, /api/bench, /api/swbench, curl runs)
+- Done in 1.0: a refusal page (421 for another host name, 403 for another site) saying the board answers on its own
+  network only and how to reach it from elsewhere.
+## Tests
 - Host unit tests (plain C on the PC, or ESP-IDF's `linux` target with Unity) for the code that needs no hardware:
   `job.c` (hex2bin strictness, the merkle root and header words against a known mainnet block), `sha256.c` (`sha256d_h7`
   and `sha256_compress` against reference vectors and random headers), `addr.c` (bech32, bech32m, P2PKH, P2SH programs,
   bad checksums), `stratum.c` parsing (notify, set_difficulty, set_extranonce, subscribe answers, malformed and hostile
   messages from fixtures), `history.c` averages, the settings validation of `POST /api/config`, the OTA board marker scan.
-- The page's helpers in node (fx, pd, sp, hm, vv, rejMsg, rejCode, okIP, mapInfo for 3BMiner, NMMiner and AxeOS answers).
-- A board test script (`tools/boardtest.py <ip>`): every endpoint, CORS and the cross-site refusals, settings
-  validation, an OTA image for another board refused, the engine check and the software hasher correct, the Swarm scan.
+- The page's helpers in node (fx, pd, sp, hm, rejMsg, rejCode, okIP, mapInfo for 3BMiner, NMMiner and AxeOS answers).
+- Done: host tests `tests/run.sh` (addresses, coinbase parsing, request checks, hex, the genesis hash, the settings blob,
+  BIP34 height, device names) and the board test `tools/boardtest.py <ip> [--find] [--bench] [--ota]` (every endpoint,
+  CORS and cross-site refusals, settings validation, OTA images for another board refused, the engine check).
 - CI (GitHub Actions): both board builds, the host tests, terser on the page; the board script stays manual (needs boards).
+
+## Before the next boards (from the code review of 2026-12-01)
+Changes at the right depth, left out of 1.0 so that its first run on hardware is the code that was reviewed and tested:
+- **One mining engine interface** (init, hash a nonce range, bench, describe itself as JSON), one file per chip family picked by
+  the target; today miner.c and mine*.S are the classic ESP32's (engine address, Xtensa kernels, 240 MHz, five waits) and the
+  page's kernel rows, `/api/bench` and the "240,000 / cycles" tip assume it.
+- **Cores named once** (`MINE_CORE`, `AUX_CORE` from the chip's core count): six places pin tasks to core 0 or 1, which the
+  single-core C3 and C6 do not have.
+- **Board facts in `firmware/boards/<id>/sdkconfig.defaults`**: Kconfig only declares the options (id, names, worker, LED,
+  camera, SD and LED pins); today a board touches seven `default X if BOARD_Y` blocks. Camera pins too, for the next camera boards.
+- **One JSON writer** that escapes strings properly, in place of hand-made format strings and the rule that refuses quotes and
+  backslashes in every setting (then an SSID or pool password with a quote can be saved).
+- **Access policy in the route table**: read / changes-by-GET / POST per route, checked and CORS-ed once in `guard()`, instead of
+  each handler calling `web_get_allowed`/`web_post_allowed` itself.
+- **Features from the firmware**: `identity.features` (camera, led, log, fallback, screen, temperature) instead of the page
+  guessing from field names; `temps` filled by a board hook.
+- Page: `BB.dropdown` and the tips from `ui/` in place of its own copies (with the ui/ components migration).
+- RAM, to measure first with stack high-water marks on a board: the stratum task's 24 KB stack, four copies of the ~3.9 KB job,
+  the 4 KB coinbase buffer on each miner stack, a 12 KB receive buffer; `/api/history?from=` and `/api/logs?since=` so the page
+  fetches only what is new.
 
 ## New boards (ordered 2026-10-29, arrived 2026-12) and temperature
 The full list with ids and specs: [docs/boards.md](docs/boards.md). Arrived beyond the first order: ESP32-DevKitC 38-pin (WROOM-32D),
 ESP32-WROVER DevKit, ESP32-P4 Mini Core board with ESP32-C6.
-Ordered: Seeed XIAO ESP32-C6, ESP32-C3 SuperMini (two listings, one with an expansion board), CYD ESP32-2432S028R
-(classic ESP32, 2.8" 240x320 ILI9341), LILYGO T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789). When they arrive:
+Arrived: Seeed XIAO ESP32-C6, ESP32-C3 SuperMini x2, CYD ESP32-2432S028R (classic ESP32, 2.8" 240x320 ILI9341), LILYGO
+T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789) and the three above. Next:
 - A board profile in `firmware/boards/` for each, built and flashed like the devkit; mining first, then the screen on the CYD and
   the T-Display-S3 (see Display builds).
 - The S3, C3 and C6 have a different SHA peripheral from the classic ESP32 (no hwmine kernel as is) and the C3/C6 are

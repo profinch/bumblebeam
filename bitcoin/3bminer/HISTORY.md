@@ -24,6 +24,7 @@ the tags on GitHub); their images are not kept. From 0.6.0 on `tools/build.sh` p
 | 0.9.0 | 2026-10-29 | devkit 884,640 B, esp32cam 1,093,152 B | 246-248 | 971 + 32 = ~1003 KH/s on both boards | best difficulty on high-difficulty pools (candidates down to 0.001), share wait on the dashboard, connectedAgo/shareAgo, page reloads after a restart |
 | 0.10.0 | 2026-10-29 | devkit 887,312 B, esp32cam 1,095,808 B | 246-248 | ~1003 KH/s on both boards | hashrate by accepted shares, uptimeEver across restarts, dashboard and swarm polish (two-line values, tips), Firmware page in two columns with Supported boards, mining switch |
 | 0.10.1 | 2026-10-29 | devkit 888,544 B, esp32cam 1,097,056 B | 246-249 | ~1002 KH/s on both boards | dashboard, settings, swarm and firmware page polish (copy buttons, stratum+tcp:// addresses, by-shares line kept in place) |
+| 1.0.1 | 2026-12-01 | devkit 992,592 B, esp32cam 1,192,656 B | 246-249 | ~1003 KH/s (devkit; TLS to the pool: unchanged) | the audit's fixes, settings blob, fallback pool, TLS, LED, log; 1.0.0 was a test build of the same day; ESP32-CAM on 1.0.1 since 2026-12-02 |
 
 ## Boards
 
@@ -57,6 +58,10 @@ the tags on GitHub); their images are not kept. From 0.6.0 on `tools/build.sh` p
 | 2026-10-29 09:00 | devkit, ESP32-CAM | 0.9.0 | OTA; then pool.nerdminers.org (ckpool) for the next run: it answers 3BMiner's subscribe with "Only allowed user agents may subscribe" and closes (a user-agent allow-list set by its operator; NMMiner got in), so the run went to solobtc.nmminer.com instead; workers now devkit / devcam / nmminer |
 | 2026-10-29 17:09-17:11 | devkit, ESP32-CAM | 0.10.0 | OTA after the 2026-10-29 solobtc run; uptimeEver 72,054 s (all-time), 248 cycles/nonce; then pool.solomining.de:3333 (public-pool fork): our boards in, NMMiner dropped at subscribe like on public-pool.io (it went back to solobtc); a run started like that was stopped |
 | 2026-10-29 18:55-19:39 | devkit, ESP32-CAM | 0.10.1 | OTA (last build 19:39), on solobtc; copy buttons tested on the board's own plain-http page (not a secure context, the execCommand fallback copied the host and the address) |
+| 2026-12-01 12:00 | devkit | 1.0.0 test build | USB (the 1.0 bootloader with rollback, partition table, otadata, app; the 0.10.1 settings kept) |
+| 2026-12-01 12:05-12:31 | devkit | 1.0.0, then 1.0.1 test builds | OTA; one rollback to 1.0.0 seen and fixed (settings saved before the new image was kept) |
+| 2026-12-02 17:48 | ESP32-CAM | 1.0.1 (after 27.6 h of the devkit on it: no restart, 0.75% stale rejects, heap flat) | USB (the 1.0 bootloader with rollback, partition table, otadata, app; the 0.10.1 settings kept); boardtest 34/34, first share in 43 s, camera answers |
+
 
 ## Comparisons
 

@@ -18,7 +18,8 @@
 #include "esp_attr.h"
 #include "lwip/sockets.h"
 #include "swarm.h"
-#include "web.h"
+#include "led.h"
+#include "logbuf.h"
 #include <string.h>
 static const char *TAG = "main";
 // Why the firmware restarted itself, kept in RTC memory across that restart (not across power): shown in /api/system/info
@@ -36,12 +37,13 @@ static bool web_alive(void) {
     close(s); return ok;
 }
 void app_main(void) {
+    logbuf_start();   // from the first line: /api/logs shows the start too
     if (s_why_magic == 0x3B3B3B3B) { memcpy(s_last_why, s_why, sizeof s_last_why); s_last_why[sizeof s_last_why - 1] = 0; ESP_LOGW(TAG, "restarted itself: %s", s_last_why); } s_why_magic = 0;
     esp_err_t e = nvs_flash_init(); if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
     config_load();
     setenv("TZ", g_cfg.tz[0] ? g_cfg.tz : "UTC0", 1); tzset();   // the board's clock (NTP) in the chosen time zone
     ESP_LOGI(TAG, "3BMiner %s on %s: pool %s:%u wallet %s", FW_VERSION, CONFIG_BOARD_ID, g_cfg.pool, g_cfg.port, g_cfg.wallet);
-    wifi_start(); web_start();
+    led_start(); wifi_start(); web_start();
 #ifdef CONFIG_BOARD_HAS_CAMERA
     camera_start();   // core 1 (main task affinity): its grab task and ISR stay off the mining core
 #endif
@@ -51,7 +53,7 @@ void app_main(void) {
     // health, every 30 s: this loop itself under the task watchdog (2 min), Wi-Fi back within 5 min, the web server answering.
     // A board that loses one of them restarts and says why, instead of mining on unreachable until someone pulls the plug.
     esp_task_wdt_add(NULL); int64_t wifi_ok = esp_timer_get_time(); int web_miss = 0; bool valid = false;
-    for (;;) { vTaskDelay(pdMS_TO_TICKS(30000)); esp_task_wdt_reset(); history_save();
+    for (int first = 1;; first = 0) { vTaskDelay(pdMS_TO_TICKS(first ? 5000 : 30000)); esp_task_wdt_reset(); history_save();   // the first look early: a new image is kept within seconds
         int64_t now = esp_timer_get_time();
         // with the set-up network open the board waits for its own (and for whoever is setting it up), no restarts
         if (wifi_connected() || wifi_ap_active()) wifi_ok = now; else if (now - wifi_ok > 300LL * 1000000) restart_because("wifi down 5 min");

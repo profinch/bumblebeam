@@ -24,3 +24,5 @@ void job_build_words(const job_t *j, const session_t *s, uint32_t en2, uint32_t 
 void job_hash(const uint32_t w[19], uint32_t nonce_word, uint32_t H[8]);
 // share difficulty of digest H (diff1 / hash)
 double job_diff(const uint32_t H[8]);
+// the height of the block a job builds (BIP34: the first push of the coinbase input script), from coinb1; -1 if it cannot be read
+int job_height(const uint8_t *coinb1, int len);

@@ -2,10 +2,11 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.0.0 (unreleased)
-A full audit (2026-11-01) went through the firmware, the page and the build; this is what came out of it, with the
-changes planned for 0.10.2. Major version: the settings move to a new format, images carry no Wi-Fi defaults, OTA and
-the bootloader change, and the source tree is laid out anew.
+## 1.0.1 (unreleased)
+The first 1.x release (1.0.0 was a test build only). It starts from a full audit of the firmware, the page and the build
+(2026-11-01) and adds what was left before the release (2026-12-01). Major version: the settings move to a new format,
+images carry no Wi-Fi defaults, OTA and the bootloader change (the new bootloader once over USB), and the source tree is
+laid out anew.
 
 Layout
 - `firmware/` (the ESP-IDF project: main/, boards/, sdkconfig.defaults, partitions), `web/` (was web-next/: index.html,
@@ -21,28 +22,43 @@ Security
   the camera's, the stream on :81) answers only when Host is an IP address or a LAN-only name (bare name, .local, .lan,
   .home.arpa, .internal); anything else, or a Host too long to check, gets 421.
 - GETs that do something (Wi-Fi scan, software hasher check, a still that lights the flash, as the engine check and camera
-  controls already did) refuse
-  other sites; a browser without Sec-Fetch-Site is judged by its Referer.
+  controls already did) refuse other sites; a browser without Sec-Fetch-Site is judged by its Referer.
+- Refusals are a short page (421 for another host name, 403 for another site) saying the board answers on its own network
+  only and how to reach it from elsewhere.
 - JSON nested deeper than a few levels is refused before parsing, from the page (/api/config) and from the pool: cJSON
   recurses per level and a line of a thousand '[' overflowed the stack (a boot loop when the pool sends it).
 - OTA takes only 3BMiner images for this board (an image without the marker was accepted: any ESP32 app, then USB only);
   an upload has 3 minutes (a client trickling bytes held the server for good); the camera is freed only after the stream
   has let go of its frame (else the upload is refused), no more use-after-free.
-- The bootloader rolls back an image that never gets its web server up (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE; main.c
-  marks a working image valid). Needs this bootloader once over USB.
-- Images no longer carry Wi-Fi or payout defaults (secrets.h is gone; the old dist/ images have the Wi-Fi password in them).
+- Rollback: the bootloader goes back to the previous image when a new one never gets its web server up
+  (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE; needs this bootloader once over USB). A new image is kept once its page answers
+  (the first check 5 s after the start) and before any restart asked for from the page.
+- Images carry no Wi-Fi or payout defaults (secrets.h is gone; images built before 1.0 have the Wi-Fi password in them).
 - Swarm add/scan take LAN addresses only (no scans of internet addresses). A request body is read for at most 10 s.
 - Camera: framesize is range-checked (a large value read past the driver's table and crashed the board), quality and
   gain ceiling too.
 
-Wi-Fi and settings
+Settings
 - Set-up network: with no Wi-Fi saved, or 2 minutes without its network, the board opens 3BMiner-xxxxxx (open, page at
   http://192.168.4.1/) and keeps trying its own; no more restart loops that only USB could end.
-- Every board is named 3BMiner-<last 3 bytes of its MAC> (host name, set-up network); the camera board was 3BMiner-Cam-....
-- Settings are checked before they are taken: empty Wi-Fi name, a password under 8 characters, a malformed BSSID, an empty
-  pool and a Bitcoin address with a wrong checksum or length (bech32/bech32m/base58check) are refused.
-- Settings are stored as one NVS blob: a power cut or a full NVS leaves the old settings or the new ones, never a mix (each
-  key used to be written on its own). Settings saved by 0.x keep working: they are read from the old keys until the next save.
+- Stored as one NVS blob that says how many bytes of settings it holds: a power cut or a full NVS leaves the old settings or
+  the new ones, never a mix, and a firmware takes what the blob has and keeps its defaults for the rest. New settings are
+  only ever added at the end, so an update keeps a board's Wi-Fi, address and pool, in both directions (host-tested; tried
+  on a board 1.0.0 -> 1.0.1 -> 1.0.0). Settings saved by 0.x are read from their old keys until the next save.
+- Checked before they are taken: empty Wi-Fi name, a password under 8 characters, a malformed BSSID, an empty pool, a port
+  outside 1..65535, a Bitcoin address with a wrong checksum or length (bech32/bech32m/base58check), a bad device name.
+- Pool password (`ppass`, sent with mining.authorize, "x" when empty).
+- Fallback pool (`pool2`, `port2`, `ppass2`, `suggest2`, `wallet2`): after 3 attempts in a row that bring no work from the
+  main pool (no connection, or a session without a job) the board mines on the fallback, checks the main one every 10
+  minutes and goes back when it answers. A connection gives up after 10 s, so a dead main pool reaches the fallback in ~45 s.
+- Stratum over TLS (`tls`, `tls2`; `stratum+tls://` or `stratum+ssl://` in the page): the pool's certificate is checked
+  against ESP-IDF's common root bundle (Let's Encrypt and the big CAs) and its name. Tried on pool.solomining.de:4333: 1.9 s
+  handshake (ECDHE-ECDSA, AES-128-GCM), ~11 KB of heap while connected, the hashrate unchanged.
+- Device name (`name`): the board's host name on the network and in the Swarm (small letters, digits, dashes); empty means
+  3BMiner-<last 3 bytes of its MAC>, which every board is now called (the camera board was 3BMiner-Cam-...) and which the
+  set-up network keeps.
+- Status LED (`led`; GPIO2 on the devkit, the red LED on GPIO33 on the ESP32-CAM): a short blink on every accepted share,
+  or off. Find board: `POST /api/swarm/find` (NMMiner's endpoint, was a no-op) blinks it fast for a minute, again stops it.
 
 Mining
 - A hash that is a whole block is always submitted: before, a clean notify arriving between the find and the submit (or
@@ -58,35 +74,48 @@ Mining
 - Solo detection reads the coinbase's outputs: solo when 95%+ of the reward goes to the configured address (it used to
   find the address bytes anywhere in the coinbase, an OP_RETURN would do).
 - Pool difficulty, best difficulties and the hash counters are read without tearing across cores.
-- set_difficulty: a higher difficulty is taken at once, a lower one from the next job (shares for the job in hand at the
-  lower one were refused as "low difficulty" by pools that still scored that job at the old one); an accepted share counts
-  at the difficulty it was sent at, not the one in force when the answer came.
+- set_difficulty: each session starts from the stratum default 1; the session's first set_difficulty and any higher one are
+  taken at once, a later lower one from the next job (shares for the job in hand at the lower one were refused as "low
+  difficulty" by pools that still scored that job at the old one); an accepted share counts at the difficulty it was sent at.
+- Block height from the job's coinbase (BIP34).
 
 Page
-- Versions shown as the device gives them (no "v" of its own); the firmware gives its own as v1.0.0, like NMMiner.
-- XSS: another device's numbers (Swarm totals) and mempool.space prices went into the page as markup; every number from
+- Design: the shared BumbleBeam design library (ui/ at the repository root) with Bitcoin's orange accent instead of its own
+  palette (web/build.py inlines only the tokens the page uses); the header as the BumbleBeam sites' (the shared logo,
+  BumbleBeam 3BMiner, a BTC price chip, two rows when the menu does not fit) and their page width.
+- Network data (price, height, fees, the next difficulty adjustment) from mempool.bumblebeam.org, mempool.space when it does
+  not answer; the last block from the board's job when neither does.
+- Settings: pool password, fallback pool, TLS addresses, device name and LED (switched off for a board whose firmware lacks
+  them; a TLS address is refused for one older than 1.0.1); leaving the tab with changes not saved asks first (Drop changes
+  / Cancel) and then reads the board's settings again.
+- Firmware tab: the board's log (the last ~60 lines, refreshed every 5 s, Copy) and Find board; the Supported boards table
+  moved to docs/boards.md.
+- Dashboard: the pool card says "(TLS)" and "(fallback)" and links to the pool's site; the Uptime card shows the total
+  running time across restarts, then the last reset in words.
+- Values shown as the device sends them (docs/device-values.md): no "AxeOS" or "rev" of its own in Swarm; the board name,
+  the reset reason in words and the pool's error code and message come from the firmware (read from the raw values of
+  firmware before 1.0). Versions as the device gives them; the firmware gives its own with a "v", like NMMiner.
+- XSS: another device's numbers (Swarm totals) and the explorer's prices went into the page as markup; every number from
   outside is made a number now. Swarm row buttons carry the address as data, not inside script text.
 - Only the maker part (first 3 bytes) of nearby access points' addresses goes to the pool for the vendor lookup.
 - Firmware upload: the file is checked in the browser first (a 3BMiner image for this board), 5 minutes timeout.
-- Settings: port range checked, the board's error text shown as it comes. Out-of-order answers no longer overwrite newer ones.
-- Design: the page takes the shared BumbleBeam design library (ui/tokens.css at the repository root) with Bitcoin's
-  orange accent instead of its own copy of the palette; web/build.py folds the Bitcoin values in and inlines only the
-  tokens the page uses (14). The logo, the sparkline, the chevrons (a mask now, as a data: image cannot read a variable),
-  switches and the display previews follow the accent.
-- Page work: an element is written only when its text changes (the dashboard rewrote ~40 every 3 s), the board clock
-  stops while the tab is hidden, CSS is minified by the build.
-- Pool card: a link to the pool's site (https:// and its host) next to the copy button; the worker has one underline.
-- The page shows devices' values as they send them (docs/device-values.md): no "AxeOS" or "rev" of its own in Swarm; the
-  board name, the reset reason in words and the pool's error code and message now come from the firmware, not from tables
-  in the page (older firmware: its raw values).
+- Out-of-order answers no longer overwrite newer ones; an element is written only when its text changes (the dashboard
+  rewrote ~40 every 3 s); clocks tick only on their tab and not while it is hidden; CSS and script minified by the build.
 
 API
-- `/api/system/info`: `identity.setupAp` (the set-up network is open), `identity.boardName` (e.g. ESP32-WROOM-32),
-  `miner.resetReasonText`, `stratum.submitLost`, `stratum.lastRejectCode` (number or null) and `stratum.lastRejectMsg`;
-  `fwVersion` / `/probe` `ver` with a "v".
+- `/api/system/info`: `identity.setupAp`, `identity.boardName` (e.g. ESP32-WROOM-32), `identity.findLeft`,
+  `miner.resetReasonText`, `stratum.submitLost`, `stratum.lastRejectCode` (number or null), `stratum.lastRejectMsg`,
+  `stratum.fallback`, `stratum.tls`, `stratum.height` (the block being mined); `fwVersion` / `/probe` `ver` with a "v".
 - `miner.blkhits` counts for real (was always 0): blocks found and sent to the pool, all time, kept in NVS like the best
-  share (survives restarts and OTA). No reset: a found block stays found. The dashboard shows it under the best share
-  once it is above 0.
+  share. No reset: a found block stays found. The dashboard shows it under the best share once it is above 0.
+- `GET /api/logs`: the last ~60 log lines as text (what the USB serial console shows; no colour codes any more).
+- `/api/config`: the settings above.
+
+Tools and tests
+- `tools/boardtest.py <ip> [--find] [--bench] [--ota]`: checks a live board (endpoints, who may read and change, bad settings
+  refused, images for another board refused); changes nothing without the flags, settings checks only on 1.0 and later.
+- Host tests (`tests/run.sh`): also the settings blob both ways, BIP34 height, device names, the JSON-safe string filter.
+- `tools/ch340.py`: the CH340 workaround shared by serlog.py and esptool_ch340fix.py.
 
 ## 0.10.1 (2026-10-29)
 - Dashboard, hashrate by shares: the tip on "by shares" only, the figures white (yellow when work is lost), the window grey;
@@ -103,8 +132,6 @@ API
 - Firmware: the restart message beside the Restart button; Supported boards: DOIT DevKit V1 type for the devkit, the
   ESP32-CAM row from Ai-Thinker's spec (4 MB PSRAM, microSD up to 4 GB).
 - Footer: Bitcoin links to bitcoin.org. More terms in yellow in tips. Phones: a little room above the header.
-- Swarm: offline miners always at the end of the table, whatever it is sorted by; Seen keeps its time in a
-  3-character box, so "offline" stands at one place for 30s and 9h.
 - Swarm: Scan network shows the address the board is at again (`/alive` gives `scanAt` while it scans; the page asks
   twice a second), as the browser scan did; offline miners always at the end of the table, whatever it is sorted by;
   Seen keeps its time in a 3-character box, so "offline" stands at one place for 30s and 9h.

@@ -100,7 +100,7 @@ static void task(void *arg) {
     s_tbl[19] = 0x80000000u; s_tbl[20] = 640; s_tbl[21] = 256; s_tbl[22] = 1; s_tbl[23] = 0xFFFFFFFFu; set_timing(g_timing);
     selftest();
     static job_t job; static session_t sess; uint32_t seq = 0; static uint32_t w[19]; uint32_t en2 = 0; uint64_t next = 0; bool have = false;
-    int64_t win_t = esp_timer_get_time(); uint64_t win_h = 0; g_miner.start_us = win_t;
+    int64_t win_t = esp_timer_get_time(); uint64_t win_h = 0;
     s_tbl[19] = 0x80000000u; s_tbl[20] = 640; s_tbl[21] = 256; s_tbl[22] = 1; s_tbl[23] = 0xFFFFFFFFu;
     for (;;) {
         if (g_bench.req) { g_bench.req = 0; run_bench(); g_bench.done = 1; }
@@ -109,7 +109,7 @@ static void task(void *arg) {
             next = 0; job_build_words(&job, &sess, en2, w); memcpy(s_tbl, w, 19 * 4); have = true;
             ESP_LOGI(TAG, "new job seq %u en2 %08x", (unsigned)seq, (unsigned)en2);
         }
-        if (!have || !g_stratum.connected || !stratum_job_live(seq)) { have = have && g_stratum.connected && stratum_job_live(seq); vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        if (!have || !g_stratum.connected || !stratum_job_live(seq)) { have = false; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         // all 2^32 nonces of an extranonce2, then the next one of this hasher
         if (next > 0xFFFFFFFFull) { en2 += 2; next = 0; job_build_words(&job, &sess, en2, w); memcpy(s_tbl, w, 19 * 4); continue; }
         s_tbl[23] = hit_mask_for(stratum_pool_diff());

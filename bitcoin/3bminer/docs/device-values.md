@@ -1,16 +1,16 @@
 # What the page adds to device values
 
-Audit of 2026-10-31: places where the web UI (web/index.html, then web-next/index.src.html) shows something other than
-what the device reports.
+Audit of 2026-10-31: places where the web UI (web/index.html; web-next/index.src.html at the time) shows something other
+than what the device reports.
 
 ## The rule (agreed 2026-11-02)
 The page shows what a device sends and only formats numbers. When a value needs words or a nicer name, our own firmware
 sends them in the API; other devices' values are shown as they come.
 
-## Done in 1.0.0
+## Done in 1.0
 | # | What | Now |
 |---|---|---|
-| - | "v" before versions (vv()) | gone; the firmware sends its own version as v1.0.0 |
+| - | "v" before versions (vv()) | gone; the firmware sends its own version as v<version> |
 | 2 | the word `AxeOS ` before a Bitaxe's version | gone: its `version` as sent |
 | 3 | `rev ` before a Bitaxe's board version | gone: `ASICModel, boardVersion` as sent |
 | 4 | board ids renamed and upper-cased in the page (BN table) | the firmware sends `identity.boardName` (ESP32-WROOM-32, ESP32-CAM); older firmware: its `board` id as sent |

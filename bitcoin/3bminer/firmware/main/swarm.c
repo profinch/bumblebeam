@@ -100,15 +100,13 @@ static int pass(uint32_t net, uint32_t self) {
             if (connect(s, (struct sockaddr *)&sa, sizeof sa) != 0 && errno != EINPROGRESS) { close(s); continue; }
             fd[k] = s; ip[k] = a; k++; FD_SET(s, &w); if (s > mx) mx = s;
         }
-        int64_t end = esp_timer_get_time() + 800000; uint32_t open[PAR]; int no = 0; bool done[PAR] = {0};
-        while (no + 0 < k) {   // until every socket answered or the 0.8 s are up
+        int64_t end = esp_timer_get_time() + 800000; uint32_t open[PAR]; int no = 0, pend = k; bool done[PAR] = {0};
+        while (pend > 0) {   // until every socket answered or the 0.8 s are up
             int64_t left = end - esp_timer_get_time(); if (left <= 0) break;
             fd_set ww = w; struct timeval tv = { .tv_sec = 0, .tv_usec = left };
             if (select(mx + 1, NULL, &ww, NULL, &tv) <= 0) break;
-            int ready = 0;
-            for (int i = 0; i < k; i++) if (!done[i] && FD_ISSET(fd[i], &ww)) { done[i] = true; FD_CLR(fd[i], &w); ready++;
+            for (int i = 0; i < k; i++) if (!done[i] && FD_ISSET(fd[i], &ww)) { done[i] = true; FD_CLR(fd[i], &w); pend--;
                 int e = 0; socklen_t el = sizeof e; if (getsockopt(fd[i], SOL_SOCKET, SO_ERROR, &e, &el) == 0 && e == 0) open[no++] = ip[i]; }
-            bool all = true; for (int i = 0; i < k; i++) if (!done[i]) all = false; if (all) break;
         }
         for (int i = 0; i < k; i++) close(fd[i]);
         for (int i = 0; i < no; i++) if (is_miner(open[i])) { found++; ch |= add(open[i]); }

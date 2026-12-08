@@ -2,7 +2,7 @@
 
 Open firmware for ESP32 boards that mines Bitcoin solo (a lottery: an ESP32 will not find a block in
 any human lifetime) and keeps whatever else the board was bought for, a camera for a start. ESP-IDF
-5.3, no Arduino. It speaks the NMMiner HTTP API, so NMMiner's monitor and swarm pages see it as one of
+5.3, no Arduino. Stratum over plain TCP or TLS, a fallback pool, settings and updates from its own web page. It speaks the NMMiner HTTP API, so NMMiner's monitor and swarm pages see it as one of
 theirs.
 
 The SHA-256 engine of the classic ESP32 is driven by a cycle-scheduled Xtensa kernel on core 0 with
@@ -11,8 +11,11 @@ interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software ha
 
 | Board | Profile | What it does | Measured |
 |---|---|---|---|
-| ESP32-WROOM-32 devkit (ESP32-D0WD-V3) | [`firmware/boards/devkit`](firmware/boards/devkit) | miner | ~951 KH/s engine + ~31 KH/s software = **~983 KH/s**, 251 cycles/nonce |
-| AI-Thinker ESP32-CAM + ESP32-CAM-MB (OV2640, 8 MB PSRAM of which the ESP32 maps 4) | [`firmware/boards/esp32cam`](firmware/boards/esp32cam) | camera (everything Espressif's CameraWebServer does) and, when switched on, the miner | stream (quality 10 / 4) 50 / 33 fps at 400x296, 25 / 25 at 640x480, 12.5 / 5.6 at 1280x720, 3.5 / 3.0 at 1600x1200 (the sensor's limit there); mining ~951 KH/s engine + ~31 software = **~983 KH/s**, ~930 while streaming; microSD for photos |
+| ESP32-WROOM-32 devkit (ESP32-D0WD-V3) | [`firmware/boards/devkit`](firmware/boards/devkit) | miner | ~971 KH/s engine + ~32 KH/s software = **~1003 KH/s**, ~247 cycles/nonce |
+| AI-Thinker ESP32-CAM + ESP32-CAM-MB (OV2640, 8 MB PSRAM of which the ESP32 maps 4) | [`firmware/boards/esp32cam`](firmware/boards/esp32cam) | camera (everything Espressif's CameraWebServer does) and, when switched on, the miner | stream (quality 10 / 4) 50 / 33 fps at 400x296, 25 / 25 at 640x480, 12.5 / 5.6 at 1280x720, 3.5 / 3.0 at 1600x1200 (the sensor's limit there); mining ~971 KH/s engine + ~32 software = **~1003 KH/s**, ~946 while streaming VGA; microSD for photos |
+
+Every board 3BMiner runs on or is being brought up on (ids, chips, memory, screens, images, measured hashrates):
+[docs/boards.md](docs/boards.md).
 
 For scale: NerdMiner v2 does ~350 KH/s on the same chip, NMMiner (closed, paid license on boards
 other than its own) ~1.03 MH/s. Over 7.6 h side by side on one pool (fw 0.5.2 against NMMiner
@@ -35,12 +38,14 @@ tools/build.sh esp32cam      # -> dist/3bminer-esp32cam-<version>.bin
 
 `build/<board>/` holds each board's sdkconfig; `dist/` gets the app, the bootloader, the partition
 table and `ota_data_initial.bin`. No Wi-Fi or payout defaults are compiled in, so an image can be handed to anyone.
-Host tests (addresses, coinbase parsing, request checks, the header hash): `tests/run.sh`.
+Host tests (addresses, coinbase parsing, request checks, the header hash, the settings blob, BIP34 height): `tests/run.sh`.
+A live board: `tools/boardtest.py <ip> [--find] [--bench] [--ota]` (changes nothing without the flags).
 
 ```
 firmware/   the ESP-IDF project: main/ (C, the kernels, www/ = the built page), boards/<id>/, sdkconfig.defaults, partitions.csv
 web/        the page: index.html (served by the board), display.html (screen layouts, a review page), build.py -> web/out/
-tools/      build.sh, gen_mine2.py (kernel generator), compare.py + benchreport.py (runs against NMMiner), serial helpers
+tools/      build.sh, boardtest.py (checks a live board), gen_mine2.py (kernel generator), compare.py + benchreport.py
+            (runs against NMMiner), gzip_www.py (used by the build), serlog.py + esptool_ch340fix.py + ch340.py (serial on Windows)
 tests/      host tests (gcc), run.sh
 bench/      measured runs; docs/ notes
 ```
@@ -58,15 +63,16 @@ an empty network name, a password of under 8 characters or a Bitcoin address wit
 First time, over USB:
 
 ```sh
-esptool.py --port <port> --baud 460800 write-flash 0x1000 dist/bootloader-<board>.bin 0x8000 dist/partition-table.bin \
+esptool.py --port <port> --baud 460800 write_flash 0x1000 dist/bootloader-<board>.bin 0x8000 dist/partition-table.bin \
     0xe000 dist/ota_data_initial.bin 0x10000 dist/3bminer-<board>-<version>.bin
 ```
 
 Afterwards over Wi-Fi from the Firmware page or `curl -X POST --data-binary @dist/3bminer-<board>-<version>.bin http://<ip>/update`.
 `partitions.csv` has two 1.875 MB app slots, so the previous version stays on the board. Only 3BMiner images for the
-same board are taken (the page checks the file first, the board checks it again). Since 1.0.0 the bootloader goes back
-to the previous image when a new one never gets its web server up; that needs the 1.0.0 bootloader, written once over USB
-(boards updated over the air keep their old bootloader and simply have no rollback).
+same board are taken (the page checks the file first, the board checks it again). Since 1.0 the bootloader goes back
+to the previous image when a new one never gets its web server up (a new image is kept once its page answers, 5 s after
+the start); that needs the 1.0 bootloader, written once over USB (boards updated over the air keep their old bootloader
+and simply have no rollback). Settings stay across updates both ways (docs: `firmware/main/config.h`).
 
 The CH340 on some ESP32-CAM-MB adapters works with the Windows driver for exactly one port
 reconfiguration after the port is opened (error 31 "device not functioning" after that), which
@@ -77,13 +83,16 @@ the later errors: `py -3 tools/esptool_ch340fix.py --port COM7 --baud 115200 <es
 
 | Path | What |
 |---|---|
-| `/`, `/swarm`, `/settings`, `/firmware` | the web UI (one page, built from `web/`); `/camera` on camera boards |
-| `/probe`, `/alive`, `/api/system/info`, `/api/system/restart`, `/api/swarm/find` | NMMiner-compatible; `info` adds the engine/software split, kernel cycles, reject reasons, reset reason and why the firmware restarted itself, board id; `/alive` lists the miners the board found on its subnet (background search) with `lastScanAgo` |
+| `/`, `/swarm`, `/settings`, `/firmware` | the web UI (one page, built from `web/`); `/camera` on camera boards; `/favicon.svg` |
+| `/probe`, `/alive`, `/api/system/info`, `/api/system/restart` | NMMiner-compatible; `info` adds the engine/software split, kernel cycles, reject reasons, reset reason and why the firmware restarted itself, board id; `/alive` lists the miners the board found on its subnet (background search) with `lastScanAgo` |
 | `POST /api/swarm/add`, `/forget`, `/scan` | `{"ip":"a.b.c.d"}`: a miner the board keeps in its list (another subnet, say), drops, or a /24 it scans now (`a.b.c.0`) |
 | `GET /api/history` | the board's hashrate, a value a minute for the last 24 h; `info` has the 1 h and 24 h averages and `stratum.solo` (the coinbase pays the configured address) |
-| `GET/POST /api/config` | Wi-Fi (with an optional BSSID lock), pool, address, worker, start difficulty, `mining` on/off |
+| `GET/POST /api/config` | `ssid`, `pass` (written, never read back), `bssid` (lock to one access point), `pool`, `port`, `ppass`, `tls`, `wallet`, `worker`, `suggest` (start difficulty), `mining`, `tz`; the fallback pool `pool2`, `port2`, `ppass2`, `tls2`, `suggest2`, `wallet2`; device `name`, status `led` (0 blink on share, 1 off). A POST names only what it changes; the board checks all of it, saves and restarts |
+| `GET /api/wifi/scan` | the access points the board hears, strongest first (the settings' access point lock) |
+| `POST /api/swarm/find` | find board: the LED blinks for a minute (again stops it) |
+| `GET /api/logs` | the board's last ~60 log lines as text |
 | `POST /update` | raw image, written to the spare slot; refused without this board's marker |
-| `/api/bench?k=&t=&n=` | engine check on the board: a fixed header, every hit re-checked in software (mining pauses for it) |
+| `/api/bench?k=&t=&n=&sw=&apply=` | engine check on the board: a fixed header, every hit re-checked in software (mining pauses for it; 409 when mining is off); `/api/swbench` the software hasher's cost |
 | `/capture`, `/bmp`, `/status`, `/control?var=&val=`, `/xclk`, `/reg`, `/greg`, `/pll`, `/resolution`, `:81/stream` | camera boards: the CameraWebServer API, same names and parameters |
 | `POST /api/camera/save` | keep the camera settings across restarts |
 | `GET /api/sd`, `POST /api/sd/format`, `POST /api/sd/snap` | camera boards: the microSD card (1-bit SDMMC, FAT), a photo to `photos/` |
@@ -94,16 +103,19 @@ A page from the internet can neither read the answers nor change anything (Origi
 to check counts as foreign), and the board answers only to an IP address or a LAN-only name in Host (DNS rebinding).
 Programs (curl, Home Assistant) send no Origin and are not affected. There is no password yet: anything on the LAN can
 change the settings; remote access and tokens are planned in [ROADMAP.md](ROADMAP.md).
+
 ## Layout
 
 - `firmware/main/mine.S`, `firmware/main/mine2.S` the kernels; `mine2.S` is generated by `tools/gen_mine2.py` (START of
   block 1 after K header words, the hit test of nonce N-1 inside the engine wait of nonce N). Only K=6
   is built, waits 24/35/22/4/8 (`firmware/main/miner.c`, kernel 3); `hwmine` (kernel 0) stays as the reference.
 - `firmware/main/miner.c` core-0 mining task, genesis self-test at boot, on-board bench, core-1 software task.
-- `firmware/main/stratum.c` stratum v1: keeps the last jobs so a share for a job replaced without `clean` still
-  goes out, sorts rejects by the pool's error code.
+- `firmware/main/stratum.c` stratum v1 over TCP or TLS (esp-tls, the IDF root bundle), the main and the fallback pool: keeps
+  the last jobs so a share for a job replaced without `clean` still goes out, sorts rejects by the pool's error code.
+- `firmware/main/config.c`, `cfgblob.c` the settings blob (fields only added at the end of `miner_cfg_t`);
+  `led.c` the status LED and find board; `logbuf.c` the log kept for `/api/logs`.
 - `firmware/main/camera.c` camera boards: esp32-camera, flash LED, the CameraWebServer API, settings in NVS.
-- `firmware/main/web.c`, `firmware/main/www/` web server and the page (gzipped by the build, ~23 KB in the image).
+- `firmware/main/web.c`, `firmware/main/www/` web server and the page (gzipped by the build, ~31 KB in the image).
 - `web/` the web UI source (menu like the pool's, swarm scan, settings, firmware, camera, display previews);
   `web/build.py` minifies it into `firmware/main/www/index.html` (and stops when terser fails); `build.py <dir>` also copies it
   there for a preview: `python3 -m http.server 8765` in that folder, then `http://localhost:8765/?h=<board ip>` (the board
