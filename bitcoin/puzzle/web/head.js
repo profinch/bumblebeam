@@ -184,8 +184,10 @@
   if (won) { var top = document.querySelector('.top .cta-top'); if (top) top.textContent = '★ Your key'; }
 
   // the footer's link to /verify names this page's release: its scripts' ?v= (puzzle-web's build writes it there)
-  var fv = $('foot-ver'), me = document.querySelector('script[src*="/head.js"]'), rv = me && /[?&]v=([^&]+)/.exec(me.getAttribute('src') || '');
-  if (fv && rv && rv[1] !== 'dev') fv.textContent = 'release ' + decodeURIComponent(rv[1]);
+  // (once the footer is there: this runs in the header)
+  var me = document.querySelector('script[src*="/head.js"]'), rv = me && /[?&]v=([^&]+)/.exec(me.getAttribute('src') || '');
+  function footVer() { var fv = $('foot-ver'); if (fv && rv && rv[1] !== 'dev') fv.textContent = 'release ' + decodeURIComponent(rv[1]); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', footVer); else footVer();
 
   load();
   every(load, 60000);

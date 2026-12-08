@@ -18,8 +18,13 @@ const REPO = path.join(__dirname, '..', '..', '..');
 const LIVE = [['/', '/index.html'], ['/pool', '/pool.html'], ['/proof', '/proof.html'], ['/bench', '/bench.html'], ['/puzzle/71', '/puzzle.html']];
 const sha = (alg, b) => crypto.createHash(alg).update(b).digest();
 
-async function get(p) {
-  const r = await fetch(SITE + p, { headers: { 'cache-control': 'no-cache' } });
+// a network error is tried again twice (git show runs synchronously, and a connection idle meanwhile may be gone)
+async function get(p, tries = 3) {
+  let r;
+  try { r = await fetch(SITE + p, { headers: { 'cache-control': 'no-cache' } }); } catch (e) {
+    if (tries > 1) { await new Promise((ok) => setTimeout(ok, 300)); return get(p, tries - 1); }
+    throw new Error(`${p}: ${e.cause && e.cause.code || e.message}`);
+  }
   if (!r.ok) throw new Error(`${p}: the site answered ${r.status}`);
   return Buffer.from(await r.arrayBuffer());
 }
