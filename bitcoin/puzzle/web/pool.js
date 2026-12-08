@@ -115,7 +115,7 @@
     }).catch(function (err) {
       if (a !== pageAddr) return;
       // too many requests (nginx's zone for a network's reads: a farm's tabs): the numbers shown stay, asked again
-      // soon; else the API is down: dashes, not loaders
+      // soon; else the API is down: empty, not loaders
       if (busy(err)) later('me', me); else if (window.BBNoData) window.BBNoData($('me-tiles'));
     });
   }

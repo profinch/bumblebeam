@@ -84,11 +84,11 @@
     var v = null, api = null;
     try { api = await fetch('/api/version', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }); } catch (_) { api = null; }
     if (api && api.api) {
-      put('v-api', api.api.version || '—');
+      put('v-api', api.api.version || '\u00a0');
       $('v-api-s').textContent = 'code ' + (api.api.code || 'unknown') + (api.api.commit ? ', commit ' + api.api.commit.slice(0, 7) : '');
     } else put('v-api', 'no answer');
     try { v = await fetch('/version.json', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('answered ' + r.status); return r.json(); }); } catch (e) {
-      put('v-rel', 'none'); put('v-commit', '—'); put('v-match', '—');
+      put('v-rel', 'none'); put('v-commit', '\u00a0'); put('v-match', '\u00a0');
       verdict(true, 'This copy of the site has no release file (' + code('/version.json') + ' ' + esc(e.message) + '). It is a local build, with nothing to compare.', 'No release to check');
       return;
     }
@@ -127,7 +127,7 @@
       step(n);
       if (gone || !row) return;
       row.classList.remove('v-now');
-      cell(row.children[1], ours ? size(ours.length) : '—');
+      cell(row.children[1], ours ? size(ours.length) : '');
       cell(row.children[2], mine); cell(row.children[3], theirs);
       put('v-match', good + ' of ' + all.length);
       $('v-match-s').textContent = bad ? bad + ' not matching' : ' ';
@@ -179,7 +179,7 @@
         if (!pol) { c3 = badge(false, 'not compared', 'the server configuration of the commit could not be had from GitHub'); fine = false; }
         else if (got === pol) c3 = badge(true, 'the commit\'s', got);
         else { c3 = badge(false, 'differs', 'sent: ' + (got || 'none') + '\n' + CONF + ' of the commit: ' + pol); fine = false; }
-      } catch (e) { c1 = badge(false, 'not fetched', e.message); c2 = c3 = '—'; fine = false; }
+      } catch (e) { c1 = badge(false, 'not fetched', e.message); c2 = c3 = ''; fine = false; }
       if (!fine) bad.push(r.url);
       step(r.url);
       if (row && !gone) { row.classList.remove('v-now'); cell(row.children[1], c1); cell(row.children[2], c2); cell(row.children[3], c3); }

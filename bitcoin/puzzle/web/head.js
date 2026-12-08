@@ -157,11 +157,12 @@
   // reserve the home table's height before its rows come: the open-puzzle count this browser saw last (puzzle.css)
   try { var rows = Number(localStorage.getItem('bb-open-rows')); if (rows > 0 && rows <= 160) document.documentElement.style.setProperty('--open-rows', String(rows)); } catch (_) { /* no storage */ }
 
-  // the API did not answer: every loader still turning in `root` becomes a dash, so nothing waits for ever
+  // the API did not answer: every loader still turning in `root` stops and leaves the place empty (its height kept), so
+  // nothing waits for ever; no dash where there is no number
   window.BBNoData = function (root, why) {
     Array.prototype.forEach.call((root || document.querySelector('main') || document).querySelectorAll('.bb-wait'), function (w) {
       var el = w.parentNode;
-      el.textContent = '\u2014';
+      el.textContent = '\u00a0';
       el.title = why || 'Not available right now: the server of the site is not answering';
     });
   };

@@ -175,8 +175,8 @@ scenario('a puzzle whose address is not read yet (unread): "not read yet", not s
   ok(/badge dimmed">solved/.test(R.rows(d0)) && !/not read yet/.test(R.rows(d0)), 'no `unread`: the row as before (solved)');
   const u = Object.assign({}, base, { unread: true }), du = { puzzles: [u], open: 0, solved: 1, unread: 1, target: null };
   const row = R.rows(du), pz = R.puzzle(u, du), home = R.home(du, [], [], null, {});
-  ok(/is-unread/.test(row) && /badge info[^"]*"[^>]*>not read yet/.test(row) && />—</.test(row) && !/solved|0 BTC/.test(row.replace(/title="[^"]*"/g, '')), 'unread: the row says "not read yet", the prize "—", nothing solved', row);
-  ok(pz.text['pz-status'] === 'not read yet' && pz.text['pz-prize'] === '—' && /—<\/a>/.test(pz.html['pz-bal']) && !/solved/.test((pz.html['pz-intro'] + pz.head.title + pz.head.description).replace(/open or solved/g, '')), 'its own page: "not read yet", prize and balance "—", never "solved"', [pz.text['pz-status'], pz.text['pz-prize'], pz.head.title]);
+  ok(/is-unread/.test(row) && /badge info[^"]*"[^>]*>not read yet/.test(row) && /<td class="num dim"><\/td>/.test(row) && !/—/.test(row) && !/solved|0 BTC/.test(row.replace(/title="[^"]*"/g, '')), 'unread: the row says "not read yet", the prize empty (no dash), nothing solved', row);
+  ok(pz.text['pz-status'] === 'not read yet' && pz.text['pz-prize'] === '\u00a0' && /\u00a0<\/a>/.test(pz.html['pz-bal']) && !/—/.test(pz.html['pz-bal']) && !/solved/.test((pz.html['pz-intro'] + pz.head.title + pz.head.description).replace(/open or solved/g, '')), 'its own page: "not read yet", prize and balance empty (no dash), never "solved"', [pz.text['pz-status'], pz.text['pz-prize'], pz.head.title]);
   ok(home.text['t-count-s'] === '0 solved, 1 not read yet', 'the count: not counted as solved', home.text['t-count-s']);
   // in the browser: #20 marked unread in the API's answers
   const UNREAD = `(function(){ var f = window.fetch; window.fetch = function (u) { return f.apply(this, arguments).then(function (r) {
@@ -187,11 +187,11 @@ scenario('a puzzle whose address is not read yet (unread): "not read yet", not s
   const cell = "(function(){ var a = document.querySelector('#rows a[href=\"/puzzle/20\"]'); var tr = a && a.closest('tr'); return tr ? { cls: tr.className, text: tr.textContent, shown: tr.offsetParent !== null } : null; })()";
   ok(await waitFor(page, cell + ' && /not read yet/.test(' + cell + '.text)', 15000), 'home: #20\'s row says "not read yet"', await page.eval(cell));
   const c = await page.eval(cell);
-  ok(/is-unread/.test(c.cls) && !/is-solved/.test(c.cls) && c.shown && /—/.test(c.text) && !/solved/i.test(c.text), '... "—" for its prize, not solved, shown among the open ones (it may be one)', c);
+  ok(/is-unread/.test(c.cls) && !/is-solved/.test(c.cls) && c.shown && !/—/.test(c.text) && !/BTC/.test(c.text) && !/solved/i.test(c.text), '... no prize (empty, no dash), not solved, shown among the open ones (it may be one)', c);
   ok(/not read yet/.test(await page.eval("document.getElementById('t-count-s').textContent")), '... the count says one is not read yet');
   await page.go(st.base + '/puzzle/20');
   ok(await waitFor(page, "document.getElementById('pz-status').textContent === 'not read yet'", 15000), '/puzzle/20: status "not read yet"');
-  ok(await page.eval("document.getElementById('pz-prize').textContent === '—' && !/solved/.test(document.getElementById('pz-intro').textContent.replace(/open or solved/g, ''))"), '... prize "—", its text says nothing solved');
+  ok(await page.eval("document.getElementById('pz-prize').textContent.trim() === '' && !/solved/.test(document.getElementById('pz-intro').textContent.replace(/open or solved/g, ''))"), '... prize empty (no dash), its text says nothing solved');
   ok(!errors.length, 'no script errors', errors);
   await page.close();
 });

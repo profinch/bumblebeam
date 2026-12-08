@@ -191,7 +191,7 @@
     var s = STR;
     return d.puzzles.map(function (p) {
       // not read yet: shown with the open ones (it may be one), neither open nor solved, no prize
-      if (p.unread) return '<tr class="is-unread' + (p.n === d.target ? ' is-target' : '') + '"><td class="name">' + puzzleLink(p.n, p) + '</td><td>' + pzAddrLink(p.n, p.address) + '</td><td class="mono dim">' + (p.n > 1 ? hexStart(p.n) : '0x1') + '</td><td class="num dim">—</td><td><span class="badge info tipped" title="' + esc(s.unreadTip) + '">' + esc(s.sUnread) + '</span></td><td></td><td class="dim"></td></tr>';
+      if (p.unread) return '<tr class="is-unread' + (p.n === d.target ? ' is-target' : '') + '"><td class="name">' + puzzleLink(p.n, p) + '</td><td>' + pzAddrLink(p.n, p.address) + '</td><td class="mono dim">' + (p.n > 1 ? hexStart(p.n) : '0x1') + '</td><td class="num dim"></td><td><span class="badge info tipped" title="' + esc(s.unreadTip) + '">' + esc(s.sUnread) + '</span></td><td></td><td class="dim"></td></tr>';
       var st = p.claiming ? '<span class="badge bad">' + esc(s.sClaiming) + '</span>' : p.status === 'open' ? '<span class="badge ok">' + esc(s.sOpen) + '</span>' : '<span class="badge dimmed">' + esc(s.sSolved) + '</span>';
       var pk = p.exposed ? '<span class="badge solo tipped" title="' + esc(s.pkKnownTip(date(p.exposed.time))) + '">' + esc(s.pkKnown) + '</span>' : (p.status === 'open' ? '<span class="dim">' + esc(s.pkHidden) + '</span>' : '');
       var prize = p.status === 'open' ? fmtBtc(p.balance) : (p.solved ? '<span class="dim">' + fmtBtc(p.solved.amount) + '</span>' : '');
@@ -321,10 +321,10 @@
     }
     html['pz-intro'] = intro;
     text['pz-title'] = 'Bitcoin Puzzle #' + n;
-    text['pz-prize'] = unread ? '—' : (open ? fmtBtc(p.balance) : fmtBtc((p.solved && p.solved.amount) || p.peak || 0)) + ' BTC';
+    text['pz-prize'] = unread ? '\u00a0' : (open ? fmtBtc(p.balance) : fmtBtc((p.solved && p.solved.amount) || p.peak || 0)) + ' BTC';
     text['pz-prize-s'] = unread ? STR.sUnread : open ? (usd ? '≈ $' + fmtInt(p.balance * usd) : '\u00a0') : p.solved ? 'taken ' + date(p.solved.time) : 'taken';
     // the explorer's balance is linked only from a puzzle's own page; every other puzzle link leads here
-    html['pz-bal'] = '<a href="/api/go/address/' + esc(p.address) + '" target="_blank" rel="noopener" title="' + esc(p.address) + ' on the block explorer">' + (unread ? '—' : exact(p.balance || 0) + ' BTC') + '</a>';
+    html['pz-bal'] = '<a href="/api/go/address/' + esc(p.address) + '" target="_blank" rel="noopener" title="' + esc(p.address) + ' on the block explorer">' + (unread ? '\u00a0' : exact(p.balance || 0) + ' BTC') + '</a>';
     text['pz-bal-s'] = 'on the block explorer';
     text['pz-status'] = unread ? STR.sUnread : open ? (p.claiming ? 'being claimed' : 'open') : 'solved';
     text['pz-status-s'] = unread ? 'from the Bitcoin node' : open ? (isTarget ? 'next in line' : p.exposed ? 'public key known' : 'public key hidden') : (p.exposed ? 'by kangaroo' : 'by brute force');
