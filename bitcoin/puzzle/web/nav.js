@@ -4,8 +4,8 @@
 (function () {
   'use strict';
   if (window.BBNav) return;
-  var PAGE = /^\/(app|video|play|learn|bench|pool|pooldash|proof|puzzle|send)\.js$/; // page scripts: run again on every visit
-  var ROUTE = /^\/(|pool|pool\/[A-Za-z0-9]{25,90}|puzzle\/\d{1,3}|play|learn|bench|rules|proof|send)$/;
+  var PAGE = /^\/(app|video|play|learn|bench|pool|pooldash|proof|puzzle|send|verify)\.js$/; // page scripts: run again on every visit
+  var ROUTE = /^\/(|pool|pool\/[A-Za-z0-9]{25,90}|puzzle\/\d{1,3}|play|learn|bench|rules|proof|send|verify)$/;
   // read the loaded scripts at move time, not now (this runs in the header, before the page's libraries exist),
   // or a move would run every library a second time beside the search
   var loaded = {};
@@ -20,10 +20,12 @@
   function active() { return !!(window.BBPool && window.BBPool.running()) || !!(window.BBKeep && window.BBKeep.pending()); }
   function same(u) { return u.origin === location.origin && ROUTE.test(u.pathname); }
 
-  function load(src) {
+  // integ: the page's integrity="sha384-…" for it (release.js pins every script of a release), kept on the new tag
+  function load(src, integ) {
     Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (o) { if (PAGE.test(path(o.src)) && path(o.src) === path(src)) o.remove(); });
     return new Promise(function (ok, no) {
       var s = document.createElement('script');
+      if (integ) s.integrity = integ;
       s.src = src; s.onload = ok; s.onerror = no;
       document.body.appendChild(s);
     });
@@ -76,14 +78,15 @@
     shownAt = location.pathname + location.search;
     // missing libraries in order, then the page script; a newer move stops this (wrong page's elements)
     scan();
-    var srcs = Array.prototype.map.call(doc.querySelectorAll('body script[src]'), function (s) { return s.getAttribute('src'); });
+    var tags = Array.prototype.slice.call(doc.querySelectorAll('body script[src]'));
+    var srcs = tags.map(function (s) { return s.getAttribute('src'); });
     for (var i = 0; i < srcs.length; i++) {
       if (n !== busy) return;
       var p = path(srcs[i]);
       // a library with another ?v= than the one running: a full load, never a mix of releases
       if (!PAGE.test(p) && loaded[p] && loadedV[p] !== undefined && loadedV[p] !== ver(srcs[i])) { location.href = url; return; }
-      if (PAGE.test(p)) await load(srcs[i]);
-      else if (!loaded[p]) { loaded[p] = true; loadedV[p] = ver(srcs[i]); await load(srcs[i]); }
+      if (PAGE.test(p)) await load(srcs[i], tags[i].getAttribute('integrity'));
+      else if (!loaded[p]) { loaded[p] = true; loadedV[p] = ver(srcs[i]); await load(srcs[i], tags[i].getAttribute('integrity')); }
     }
   }
   // A move that failed: a full load, unless a search runs or a find is not yet with our server, and the page could
@@ -137,5 +140,32 @@
     } else location.reload();
   });
 
-  window.BBNav = { go: go };
+  // A tab that was searching and is loaded afresh on a page without the search (a reload there, a link this script
+  // could not keep because a new release is out, the browser restoring the tab): pool.js holds sessionStorage
+  // bb-autorun while it searches; the search's scripts are loaded here, those this page lacks, in searcher.html's
+  // order (nav.test.js holds the two lists equal), and pool.js goes on by itself (its flag()). Same release as this page
+  var SEARCH = ['/ui/components/bb.js', '/head.js', '/nav.js', '/keep.js', '/ui/components/tips.js', '/ui/components/keys.js',
+    '/ui/components/qr.js', '/ui/components/confetti.js', '/sharecard.js', '/engine/secp.js', '/engine/tx.js', '/engine/puzzles.js',
+    '/engine/seal.js', '/engine/gpu.js', '/ui/charts/charts.js', '/engine/gpuname.js', '/common.js', '/pool.js'];
+  async function resume() {
+    var t = null;
+    try { t = sessionStorage.getItem('bb-autorun'); } catch (_) { return; }
+    if (!t || window.BBPool || !navigator.gpu) return;
+    var mine = document.querySelector('script[src*="/nav.js"]'), v = mine ? ver(mine.getAttribute('src')) : '';
+    var have = {};
+    Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (s) { have[path(s.src)] = true; });
+    try {
+      for (var i = 0; i < SEARCH.length; i++) {
+        if (have[SEARCH[i]]) continue;
+        await new Promise(function (ok, no) {
+          var s = document.createElement('script');
+          s.src = SEARCH[i] + (v ? '?v=' + encodeURIComponent(v) : ''); s.onload = ok; s.onerror = no;
+          document.body.appendChild(s);
+        });
+      }
+    } catch (_) { /* a script that did not load: the search stays stopped, as before */ }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', resume); else resume();
+
+  window.BBNav = { go: go, resume: resume, SEARCH: SEARCH };
 })();

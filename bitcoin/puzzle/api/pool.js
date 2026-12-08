@@ -915,7 +915,7 @@ function createPool(o) {
   function stats() {
     const tc = Date.now();
     if (statsCache && tc - statsCache.t < 1000) return statsCache.v;
-    statsCache = { t: tc, v: statsNow() };
+    statsCache = { t: tc, v: Object.assign(statsNow(), o.release ? { release: o.release() } : {}) };
     return statsCache.v;
   }
   let playersCache = null;

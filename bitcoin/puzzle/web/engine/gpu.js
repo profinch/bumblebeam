@@ -815,6 +815,44 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
     return true;
   };
 
+  // ---------- a lighter load (search opts.load) ----------
+  // The card rests between dispatches so it searches at about a share of its full speed. Measured on an RTX 3090
+  // (Chrome on Vulkan, nvidia-smi): any idle gap drops an NVIDIA card to a low clock (~800 MHz, memory at half), so
+  // working 95% of the time gives half the speed at half the power with as many keys per joule (6.2 vs 6.4 M/J);
+  // working less loses some of that (a quarter of the speed at 37% of the power), as the card's floor stays. Hence the
+  // share asked for is one of the speed, not of the time: the governor sets the working share from the speed it gets
+  // against the card's full speed (the engine's fullRate: learnt while searching at full, or in a first window at full).
+  // A card that keeps its clock in the gaps just works that share of the time. duty: the share of time at work
+  function Governor(want, duty) { this.want = want; this.duty = duty || (want >= 0.45 ? 0.95 : 0.5); }
+  // got: the share of the full speed the last window gave
+  Governor.prototype.adjust = function (got) {
+    if (!(got > 0) || !isFinite(got)) return;
+    this.duty = Math.max(0.03, Math.min(0.97, this.duty * Math.pow(this.want / got, 0.7)));
+  };
+  // the speed window (ms) the governor and fullRate learn from
+  var LOAD_WIN = 2500;
+  // A rest of `ms`: timed in a worker (engine/rest.js), as a hidden tab's own timers are held back (to a second, after
+  // five minutes to a minute) and a search in the background (pool.js "Keep searching in the background") would all
+  // but stop; plain setTimeout where there is no worker. Never longer than ms + 2 s whatever the worker does
+  var restW = null, restN = 0, restWait = {};
+  var restURL = (function () { var c = root.document && root.document.currentScript; return c && c.src ? c.src.replace(/gpu\.js(\?[^#]*)?$/, 'rest.js$1') : ''; })();
+  function rest(ms) {
+    if (!(ms > 0)) return Promise.resolve();
+    if (restW === null) {
+      try {
+        restW = restURL && root.Worker ? new Worker(restURL) : false;
+        if (restW) {
+          restW.onmessage = function (e) { var f = restWait[e.data]; if (f) { delete restWait[e.data]; f(); } };
+          restW.onerror = function () { restW = false; Object.keys(restWait).forEach(function (k) { var f = restWait[k]; delete restWait[k]; f(); }); };
+        }
+      } catch (_) { restW = false; }
+    }
+    return new Promise(function (ok) {
+      var id = ++restN, t = 0, end = function () { if (restWait[id]) delete restWait[id]; clearTimeout(t); ok(); };
+      if (restW) { restWait[id] = end; restW.postMessage({ id: id, ms: ms }); t = setTimeout(end, ms + 2000); } else t = setTimeout(end, ms);
+    });
+  }
+
   // Steps per dispatch so one dispatch takes about `ms` (paceMs): longer ones freeze the browser or the desktop
   // where the same GPU draws the screen. stepMs: the last measured step time in this shape, to start from.
   function Pacer(ms, stepMs) { this.ms = ms || 60; this.s = 0; this.t = 0; this.steps = stepMs ? Math.max(1, Math.min(256, Math.round(this.ms / stepMs))) : 1; }
@@ -929,6 +967,8 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (checked < 0n) checked = 0n;
       }
       var checked0 = checked; // the rate counts only this run's keys
+      // the load asked for (opts.load(): the share of the full speed, 1 at full) and its speed window; gov: the governor
+      var ld = { want: 1, t: 0, k: 0, gov: null, workT: 0 };
       // a hit's key: this, less K, plus its offset
       var centreAt = function (t, step) { return chunk + K + BigInt(t) * seg + BigInt(step) * B; };
       self.targets(list);
@@ -1073,14 +1113,40 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
           var live = fix ? fix.jobs.length : self.npts;
           lane = 0; rot = Math.floor(Math.random() * live); planted = 0; missed = []; wrongHits = [];
           // time from here: init and check time is not a late readback (it would grow the depth and shrink the pace)
-          self.clearOut(); used = 0; lastT = performance.now();
+          self.clearOut(); used = 0; lastT = performance.now(); ld.workT = lastT;
           for (done = lo; done < hi && !stopped && found === null;) {
             if (opts.isPaused && opts.isPaused()) {
               if (pend) { handle1(await pend.p, pend); pend = null; }
               var p0t = performance.now();
               while (opts.isPaused() && !stopped) await new Promise(function (r) { setTimeout(r, 250); });
               t0 += performance.now() - p0t; lastT = performance.now();
+              ld.t = 0; // a paused time is no speed
               if (stopped || found !== null) break;
+            }
+            // A lighter load: the speed over each LOAD_WIN window teaches fullRate (at full) or the governor (below full,
+            // once fullRate is known: until then this runs at full); after each pace's worth of work the queue is
+            // drained and the card rests for its share. The pace does not learn the rest (lastT); the rate counts it
+            if (opts.load) {
+              var lw = Number(opts.load());
+              if (!(lw > 0 && lw < 1)) lw = 1;
+              var tn = performance.now(), kn = Number(checked);
+              if (lw !== ld.want || !ld.t) {
+                if (lw !== ld.want) ld.gov = lw < 1 ? new Governor(lw, self.govDuty && self.govDuty[lw]) : null;
+                ld.want = lw; ld.t = tn; ld.k = kn; ld.workT = tn;
+              } else if (tn - ld.t >= LOAD_WIN) {
+                var lr = (kn - ld.k) / ((tn - ld.t) / 1000);
+                if (lw === 1) self.fullRate = self.fullRate ? 0.6 * self.fullRate + 0.4 * lr : lr;
+                else if (!self.fullRate) self.fullRate = lr;
+                else { ld.gov.adjust(lr / self.fullRate); (self.govDuty = self.govDuty || {})[lw] = ld.gov.duty; }
+                ld.t = tn; ld.k = kn;
+              }
+              if (ld.gov && self.fullRate && tn - ld.workT >= pace.ms) {
+                if (pend) { handle1(await pend.p, pend); pend = null; }
+                var worked = performance.now() - ld.workT;
+                await rest(worked * (1 - ld.gov.duty) / ld.gov.duty);
+                ld.workT = performance.now(); lastT = ld.workT;
+                if (stopped || found !== null) break;
+              }
             }
             // A hidden tab gets readbacks about once a second (Chrome throttles timers): queue ~2 s of dispatches
             // per readback and keep the pace learned while visible (it would read slow readbacks as a slow GPU).
@@ -1268,5 +1334,5 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
   // layout: the buffers' places, a hash's bucket and a walk's end, for tests/checks.test.js (an emulated card)
   var layout = { OVF: OVF, BW: BW, BANK: BANK, NSENT: NSENT, BAND: BAND, AGAIN: AGAIN, RING: RING, CHK_AT: CHK_AT, MAXBAD: MAXBAD, walkEnd: walkEnd,
     SIEVE_AT: SIEVE_AT, SIEVE_WORDS: SIEVE_WORDS, SIEVE_MASK: SIEVE_MASK, INI_PROBE: INI_PROBE, INI_T: INI_T, bucketOf: bucketOf };
-  root.BBGpu = { create: create, maxTargets: MAXTARGETS, wgsl: wgsl, field: { progs: PROGS, limbs: fe13, padP: padP }, Pacer: Pacer, layout: layout, ladder: LADDER };
+  root.BBGpu = { create: create, maxTargets: MAXTARGETS, wgsl: wgsl, field: { progs: PROGS, limbs: fe13, padP: padP }, Pacer: Pacer, Governor: Governor, layout: layout, ladder: LADDER };
 })(typeof self !== 'undefined' ? self : globalThis);

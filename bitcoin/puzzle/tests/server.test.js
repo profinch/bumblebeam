@@ -749,6 +749,33 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  console.log('/api/version and /api/pool\'s release: puzzle-web\'s /version.json, read every minute; the image\'s own');
+  {
+    let ver = { version: 'sha-1111111', commit: '1'.repeat(40), built: '2026-12-08T10:00:00.000Z', files: { '/index.html': 'ab', '/pool.js': 'cd' } };
+    const web = http.createServer((req, res) => {
+      if (req.url === '/_tpl/version.json' && ver) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(typeof ver === 'string' ? ver : JSON.stringify(ver)); return; }
+      res.writeHead(404); res.end();
+    });
+    await new Promise((r) => web.listen(0, '127.0.0.1', r));
+    const dir = dataDir(), s = await start(dir, { PUZZLE_WEB_URL: 'http://127.0.0.1:' + web.address().port, PUZZLE_VERSION: 'sha-2222222', PUZZLE_COMMIT: '2'.repeat(40) });
+    ok(await until(async () => (await s.get('/api/version'))[1].release === 'sha-1111111', 5000), '/api/version names the web\'s release, read from puzzle-web');
+    const v = (await s.get('/api/version'))[1];
+    ok(v.web.commit === '1'.repeat(40) && v.web.files === 2 && v.web.built === '2026-12-08T10:00:00.000Z' && v.api.version === 'sha-2222222' && v.api.commit === '2'.repeat(40) && /^[0-9a-f]{8}$/.test(v.api.code) && v.started_at > 0,
+      '... with its commit, when built and how many files it lists; the API\'s own release, commit and code hash', v);
+    const p = await s.get('/api/pool');
+    eq(p[1].release, 'sha-1111111', '/api/pool carries the release (an open searching page reloads into it between two pieces)');
+    s.proc.kill('SIGTERM'); await s.exited;
+    // a version.json that is not one (a proxy's page, a hostile value): not taken
+    ver = '{"version":"x\\"><script>","files":{}}';
+    const s2 = await start(dir, { PUZZLE_WEB_URL: 'http://127.0.0.1:' + web.address().port });
+    await sleep(800);
+    const v2 = (await s2.get('/api/version'))[1];
+    ok(v2.release === null && v2.web === null && v2.api.version === 'dev' && v2.api.commit === null, 'a release name that is not a plain word is not taken (nothing to reload into); no image args: dev', v2);
+    s2.proc.kill('SIGTERM'); await s2.exited;
+    web.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   for (const r of stalled) r.destroy();
   nodeSrv.close(); tgSrv.close();
   done();

@@ -8,6 +8,10 @@ COPY bitcoin/puzzle/api/server.js bitcoin/puzzle/api/pool.js bitcoin/puzzle/api/
 # the browser engine's reference and address checks, the 160 puzzle addresses, the claim's split and checks, and the
 # benchmark's card names, shared with the site
 COPY bitcoin/puzzle/web/engine/secp.js bitcoin/puzzle/web/engine/puzzles.js bitcoin/puzzle/web/engine/tx.js bitcoin/puzzle/web/engine/claimkit.js bitcoin/puzzle/web/engine/seal.js bitcoin/puzzle/web/engine/gpuname.js bitcoin/puzzle/web/render.js /app/
+# the release and commit this image was built from (the CI's build args), for /api/version
+ARG VERSION=dev
+ARG COMMIT=
+ENV PUZZLE_VERSION=${VERSION} PUZZLE_COMMIT=${COMMIT}
 USER node
 WORKDIR /app
 # 8095: the dash stats (DASH_PORT), only when set

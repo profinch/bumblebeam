@@ -31,7 +31,7 @@ function serve(port, apiPort, host) {
     // one address per page, as nginx: /learn/ is /learn
     if (/^\/.+\/$/.test(u)) { s.writeHead(301, { location: u.slice(0, -1) + q.url.slice(u.length) }); s.end(); return; }
     // a searcher's page is kept out of search results (nginx: X-Robots-Tag from the $puzzle_robots map)
-    const robots = /^\/(pool|_tpl)\//.test(u) ? { 'x-robots-tag': 'noindex' } : {};
+    const robots = /^\/(pool|_tpl|_raw)\//.test(u) ? { 'x-robots-tag': 'noindex' } : {};
     // the pages with live numbers, as nginx: written in by the API (/api/page/...), the page as it is when it cannot
     // (an unknown puzzle: the 404; a puzzle without the API: its page with a 503)
     let m;
@@ -54,15 +54,15 @@ function serve(port, apiPort, host) {
     if (u === '/puzzle.html') { s.writeHead(301, { location: '/' }); s.end(); return; }
     let f;
     if (u.startsWith('/ui/')) f = path.join(ROOT, u);
-    else if (u.startsWith('/_tpl/')) f = path.join(WEB, u.slice(5));
+    else if (u.startsWith('/_tpl/') || u.startsWith('/_raw/')) f = path.join(WEB, u.slice(5));
     else if (u === '/') f = path.join(WEB, 'index.html');
-    else if (/^\/(pool|play|learn|bench|rules|proof|send)$/.test(u)) f = path.join(WEB, u + '.html');
+    else if (/^\/(pool|play|learn|bench|rules|proof|send|verify)$/.test(u)) f = path.join(WEB, u + '.html');
     else if (/^\/pool\/[A-Za-z0-9]{25,90}$/.test(u)) f = path.join(WEB, 'searcher.html');
     else f = path.join(WEB, u);
     if (!f.startsWith(ROOT)) { s.writeHead(403); s.end(); return; }
     fs.readFile(f, (e, b) => {
       if (e) return fs.readFile(path.join(WEB, '404.html'), (e2, b2) => { s.writeHead(404, Object.assign({ 'content-type': 'text/html' }, HEADERS)); s.end(b2 || 'not found'); });
-      s.writeHead(200, Object.assign({ 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' }, HEADERS, robots));
+      s.writeHead(200, Object.assign({ 'content-type': u.startsWith('/_raw/') ? 'text/plain' : TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' }, HEADERS, robots));
       s.end(b);
     });
   });

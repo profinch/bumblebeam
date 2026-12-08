@@ -60,9 +60,10 @@ async function launch(o) {
   function send(method, params, sessionId) {
     return new Promise((ok, no) => { const i = ++id; pend.set(i, { ok, no }); ws.send(JSON.stringify(Object.assign({ id: i, method, params: params || {} }, sessionId ? { sessionId } : {}))); });
   }
-  // a fresh page in its own browser context (its own storage): { send, on, eval, close }
-  async function page(width) {
-    const { browserContextId } = await send('Target.createBrowserContext');
+  // a fresh page in its own browser context (its own storage): { send, on, eval, close, context }; beside: another
+  // page, to open this one as a second tab of its context (its storage, BroadcastChannel), closed on its own
+  async function page(width, beside) {
+    const { browserContextId } = beside ? { browserContextId: beside.context } : await send('Target.createBrowserContext');
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const s = (m, p) => send(m, p, sessionId);
@@ -79,7 +80,8 @@ async function launch(o) {
         return r.result.value;
       },
       async go(url) { await s('Page.navigate', { url }); },
-      close: () => send('Target.disposeBrowserContext', { browserContextId }),
+      context: browserContextId,
+      close: () => (beside ? send('Target.closeTarget', { targetId }) : send('Target.disposeBrowserContext', { browserContextId })),
     };
   }
   // resolves once the browser has exited and its profile is removed

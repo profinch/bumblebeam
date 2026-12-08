@@ -22,8 +22,8 @@
 // - a report sent again after the server credited it (409 "this lease is done") is a success;
 // - the front of the API unreachable 25 minutes, then back: the finished piece's report is kept and sent until the
 //   server's bound (its end + grace + the server's outage hold), and credited;
-// - a lease refused 429 is waited out (too many requests 10-15 s, too many open 30 s), 426 stops and asks for a
-//   reload; the page names 256 slots;
+// - a lease refused 429 is waited out (too many requests 10-15 s, too many open 30 s); a 426 reloads the page, which
+//   searches on (a second within 10 minutes stops and asks for a reload); the page names 256 slots;
 // - a lease at its cap held past its end by an outage is still the page's after its first ping (the answer says its
 //   new end), and credited;
 // - a search that ends while another page of the site is shown leaves nothing "busy";
@@ -46,8 +46,9 @@ const { DatabaseSync } = require('node:sqlite');
 const only = process.argv[2] || '';
 const GPU = !!process.env.GPU;
 async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < end) { const v = f(); if (v) return v; await sleep(100); } return f(); }
-async function open(b, st, scripts) {
-  const page = await b.page();
+// beside: an open() page, to open this one as another tab of its browser context (shared storage)
+async function open(b, st, scripts, beside) {
+  const page = await b.page(undefined, beside && beside.page);
   const out = outside(page, []);
   await out.start();
   for (const s of scripts || []) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: s });
@@ -487,10 +488,10 @@ scenario('a report with no answer is kept in bb-pieces at once with the outage b
 // The lease's refusals as the API gives them (its JSON): window.__lease { status, error } answers every lease, the
 // requests counted in window.__leases (with the slots each named), window.__lease.html: nginx's own 429 page. A 429
 // "too many requests" (the API's leases a minute, or nginx's zone: a refusal counts toward neither) is waited out
-// 10-15 s at random (no lease asked again meanwhile, no tight loop), "too many pieces open" 30 s; a 426 (a page older
-// than the pool) stops the search and says to reload
+// 10-15 s at random (no lease asked again meanwhile, no tight loop), "too many pieces open" 30 s (a 426: its own
+// scenario below)
 const LEASEANS = `(function(){ var f = window.fetch; window.__leases = []; window.fetch = function (u, o) { if (String(u).indexOf('/api/pool/lease') < 0 || !window.__lease) return f.apply(this, arguments); window.__leases.push(JSON.parse(o.body).slots); return Promise.resolve(window.__lease.html ? new Response('<html><body><h1>429 Too Many Requests</h1></body></html>', { status: 429, headers: { 'content-type': 'text/html' } }) : new Response(JSON.stringify({ error: window.__lease.error }), { status: window.__lease.status, headers: { 'content-type': 'application/json' } })); }; })();`;
-scenario('the lease refused: a 429 is waited out 10-15 s (no tight loop), too many open 30 s, a 426 stops the search and asks for a reload; the page names 256 slots', async (b, st) => {
+scenario('the lease refused: a 429 is waited out 10-15 s (no tight loop), too many open 30 s; the page names 256 slots', async (b, st) => {
   const { page, errors } = await open(b, st, [ENG, LEASEANS, ADDR, "window.__lease = { status: 429, error: 'too many requests, please slow down' };"]);
   await page.go(st.base + '/pool/' + FINDER);
   ok(await ready(page), 'the searcher page is ready');
@@ -518,11 +519,22 @@ scenario('the lease refused: a 429 is waited out 10-15 s (no tight loop), too ma
   ok(await waitFor(page, "/Trying again in 30 s/.test(document.getElementById('r-log').innerText)", 10000), 'too many pieces open: the page waits 30 s as before');
   ok((await page.eval('window.__leases.length')) === 1 && (await page.eval('window.BBPool.running()')), '... asked once, still on');
   await click(page, 'j-stop'); await sleep(300);
-  await page.eval("window.__lease = { status: 426, error: 'this page is out of date: reload it to go on searching' }; window.__leases = []; 1");
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+});
+
+// 426 (the page's engine older than the pool's): the page loads the new one itself and searches on; a second 426
+// within 10 minutes (the new page still old: a cache) stops it and asks for a reload. GEN counts the page's loads
+const GEN = `(function(){ try { var g = Number(sessionStorage.getItem('__gen') || 0) + 1; sessionStorage.setItem('__gen', String(g)); window.__gen = g; } catch (_) {} })();`;
+scenario('426: the page loads itself again and searches on; a second 426 within 10 minutes stops it and asks for a reload', async (b, st) => {
+  const { page, errors } = await open(b, st, [ENG, LEASEANS, ADDR, GEN, "window.__lease = { status: 426, error: 'this page is out of date: reload it to go on searching' };"]);
+  await page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(page), 'the searcher page is ready');
   await click(page, 'j-start');
-  ok(await waitFor(page, "/✗ this page is out of date: reload it/.test(document.getElementById('r-log').innerText)", 10000), '426: the log says to reload');
+  ok(await waitFor(page, 'window.__gen === 2 && !!window.BBPool', 15000), 'the first 426: the page loaded itself again');
+  ok(await waitFor(page, "/✗ this page is out of date: reload it/.test(document.getElementById('r-log').innerText) && !window.BBPool.running()", 15000), '... it searched on by itself, and the second 426 stopped it, saying to reload');
   await sleep(1500);
-  ok(!(await page.eval('window.BBPool.running()')) && (await page.eval('window.__leases.length')) === 1, '... the search stopped, the lease not asked again');
+  ok((await page.eval('window.__gen')) === 2 && (await page.eval('window.__leases.length')) === 1, '... no third load, no lease asked again', await page.eval('[window.__gen, window.__leases.length]'));
   ok(!errors.length, 'no script errors', errors);
   await page.close();
 });
@@ -663,10 +675,10 @@ scenario('at its cap: a lease held past its end by an outage is still the page\'
   } finally { clearInterval(pinger); }
 }, { POOL_CHUNK_BITS: '12', POOL_LEASE_MINUTES: '1', POOL_SWEEP_MS: '2000' }, ['--require', require('path').join(__dirname, 'clock.js')]);
 
-// The search goes on while another page of the site is shown (nav.js swaps the page); when it ends there (here a 426
-// for the next lease), "a GPU search runs" (bb-gpu-busy on <html>: nothing animates, the home page's lucky key draws
+// The search goes on while another page of the site is shown (nav.js swaps the page); when it ends there (here the
+// API's refusal of the next lease for good, a 400), "a GPU search runs" (bb-gpu-busy on <html>: nothing animates, the home page's lucky key draws
 // nothing) must be cleared too, not only by the pool page's own paint
-const LEASE426 = `(function(){ var f = window.fetch; window.fetch = function (u) { if (window.__l426 && String(u).indexOf('/api/pool/lease') >= 0) return Promise.resolve(new Response(JSON.stringify({ error: 'this page is out of date: reload it to go on searching' }), { status: 426, headers: { 'content-type': 'application/json' } })); return f.apply(this, arguments); }; })();`;
+const LEASE426 = `(function(){ var f = window.fetch; window.fetch = function (u) { if (window.__l426 && String(u).indexOf('/api/pool/lease') >= 0) return Promise.resolve(new Response(JSON.stringify({ error: 'not a Bitcoin mainnet address' }), { status: 400, headers: { 'content-type': 'application/json' } })); return f.apply(this, arguments); }; })();`;
 scenario('a search that ends while another page of the site is shown leaves nothing "busy": the home page\'s lucky key draws again', async (b, st) => {
   const { page, errors } = await open(b, st, [STUB, ADDR, FIN, LEASE426]);
   await page.go(st.base + '/pool/' + FINDER);
@@ -680,7 +692,7 @@ scenario('a search that ends while another page of the site is shown leaves noth
   ok(await waitFor(page, "location.pathname === '/' && !document.getElementById('j-start') && window.BBPool.running() && " + busy, 15000), 'the home page shown, the search going on: busy');
   const step = 1n << 12n, from = (1n << 19n) + BigInt(L.chunk) * step;
   await page.eval(`window.__l426 = true; window.__keys = ${JSON.stringify(JSON.parse(L.checks).map((w) => '0x' + (from + BigInt('0x' + w)).toString(16)))}; window.__fin = true; 1`);
-  ok(await waitFor(page, '!window.BBPool.running()', 30000), 'the piece done, the next lease refused for good (426): the search ends, on the home page');
+  ok(await waitFor(page, '!window.BBPool.running()', 30000), 'the piece done, the next lease refused for good (400): the search ends, on the home page');
   ok(!(await page.eval(busy)), '... and the page is no longer "busy" (it stayed so: the lucky key stood still until a reload)');
   ok(!errors.length, 'no script errors', errors);
   await page.close();
@@ -752,7 +764,7 @@ scenario('a full load of the page mid-search continues the kept piece by itself 
   const before = leases(st);
   await page.go(st.base + '/pool/' + FINDER);
   ok(await ready(page), 'loaded again');
-  ok(await waitFor(page, "window.BBPool.running() && window.__searches.length === 1 && !!window.__searches[0].resume && /You left mid-search: continuing/.test(document.getElementById('r-log').innerText)", 15000), '... it searches again by itself, from where it was ("You left mid-search: continuing.")');
+  ok(await waitFor(page, "window.BBPool.running() && window.__searches.length === 1 && !!window.__searches[0].resume && /This tab was searching: the search goes on/.test(document.getElementById('r-log').innerText)", 15000), '... it searches again by itself, from where it was ("This tab was searching: the search goes on.")');
   eq(leases(st).length, before.length, '... the same piece (no new lease)');
   await click(page, 'j-stop');
   ok(!errors.length, 'no script errors', errors);
@@ -864,6 +876,153 @@ scenario('the card lost mid-piece on the pool page: a fault counted, started aga
   ok(!!s2.resume && s2.resume.done === 7 && leases(st).length === 1, '... the same piece, from its place (pos done 7)', { s2, leases: leases(st).length });
   ok((await page.eval('window.__calls')).filter((c) => c === 'test').length >= 1, '... the card tested before it searched again');
   await click(page, 'j-stop');
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+});
+
+// A searching tab loaded afresh on another page of the site (as nav.js's full load when a new release is out, or a
+// reload there): nav.js loads the search's scripts there and pool.js goes on with its kept piece; after a Stop, a load
+// starts nothing
+scenario('a searching tab loaded afresh on another page (/learn) searches on there with its kept piece; after a Stop nothing starts', async (b, st) => {
+  const { page, errors } = await open(b, st, [ENG, ADDR, "window.__mode = 'half'; window.__keys = [];"]);
+  await page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(page), 'the searcher page is ready');
+  await click(page, 'j-start');
+  ok(await waitFor(page, 'window.__searches.length === 1 && window.BBPool.running()', 15000), 'searching, half its piece walked');
+  await sleep(500);
+  const before = leases(st).length;
+  await page.go(st.base + '/learn');
+  ok(await waitFor(page, '!!window.BBPool && window.BBPool.running() && window.__searches.length === 1 && !!window.__searches[0].resume', 20000), 'loaded afresh on /learn: the search goes on there by itself, from where it was');
+  eq(leases(st).length, before, '... the same piece (no new lease)');
+  ok(await waitFor(page, "document.querySelector('.top .cta-top').textContent === 'Searching'", 5000), '... the header says Searching');
+  await page.eval("window.BBNav.go('/pool/" + FINDER + "'); 1");
+  ok(await ready(page), 'an in-page move to the searcher page');
+  await click(page, 'j-stop');
+  await sleep(300);
+  await page.go(st.base + '/learn');
+  await sleep(2500);
+  ok(!(await page.eval('!!window.BBPool && window.BBPool.running()')), 'after a Stop, a load of another page starts nothing');
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+});
+
+// A duplicated tab copies sessionStorage (the search's token): it asks first, and the tab that still searches under it
+// answers; once that tab is gone, a tab with the token goes on with its piece
+scenario('a duplicated tab does not search beside the tab still searching; with that tab closed, it goes on with its piece', async (b, st) => {
+  // one browser context (its storage, BroadcastChannel): a blank tab holds it, the others are tabs beside it
+  const hold = await open(b, st, []);
+  const a = await open(b, st, [ENG, ADDR, "window.__mode = 'half'; window.__keys = [];"], hold);
+  await a.page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(a.page), 'the searcher page is ready');
+  await click(a.page, 'j-start');
+  ok(await waitFor(a.page, 'window.__searches.length === 1 && window.BBPool.running()', 15000), 'searching');
+  const tok = await a.page.eval("sessionStorage.getItem('bb-autorun')");
+  ok(/^[0-9a-f]{16}$/.test(tok || ''), 'the searching tab holds its token in sessionStorage', tok);
+  const DUP = "window.__mode = 'half'; window.__keys = []; try { if (!sessionStorage.getItem('__dup')) { sessionStorage.setItem('__dup', '1'); sessionStorage.setItem('bb-autorun', '" + tok + "'); } } catch (_) {}";
+  const c = await open(b, st, [ENG, ADDR, DUP], hold);
+  await c.page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(c.page), 'the copy is ready');
+  await sleep(2500);
+  ok(!(await c.page.eval('window.BBPool.running()')) && (await c.page.eval("sessionStorage.getItem('bb-autorun')")) === null, 'the copy asked and the original answered: the copy does not search, and drops the token');
+  ok(await a.page.eval('window.BBPool.running()'), '... the original searches on');
+  await a.page.close();
+  await sleep(500);
+  const d = await open(b, st, [ENG, ADDR, DUP], hold);
+  await d.page.go(st.base + '/pool/' + FINDER);
+  ok(await waitFor(d.page, '!!window.BBPool && window.BBPool.running() && window.__searches.length === 1 && !!window.__searches[0].resume', 15000), 'the original closed: a tab with its token goes on with its kept piece');
+  await click(d.page, 'j-stop');
+  ok(!a.errors.length && !c.errors.length && !d.errors.length, 'no script errors', a.errors.concat(c.errors, d.errors));
+  await hold.page.close();
+});
+
+// A new release served (/api/pool `release`, put in here; the page's own: window.BBVerTest): between two pieces with
+// nobody using the page it loads itself again and searches on, once per release; with someone using it, it waits
+const REL = (idle) => `(function(){ window.BBVerTest = 'sha-old'; window.BBIdleMs = ${idle}; var f = window.fetch; window.fetch = function (u, o) {
+  var p = f.apply(this, arguments);
+  if (String(u).split('?')[0] !== '/api/pool') return p;
+  return p.then(function (r) { return r.clone().json().then(function (j) { j.release = 'sha-new'; return new Response(JSON.stringify(j), { status: r.status, headers: { 'content-type': 'application/json' } }); }, function () { return r; }); });
+}; })();`;
+scenario('a new release: between two pieces, nobody using the page, it loads itself again and searches on, once per release', async (b, st) => {
+  const { page, errors } = await open(b, st, [ENG, ADDR, GEN, REL(300), "window.__mode = 'half'; window.__keys = [];"]);
+  await page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(page), 'the searcher page is ready');
+  await sleep(1000);
+  await click(page, 'j-start');
+  ok(await waitFor(page, 'window.__gen === 2 && !!window.BBPool && window.BBPool.running()', 20000), 'the release named is another: the page loaded itself again before its first piece, and searches on');
+  await sleep(2500);
+  eq(await page.eval('window.__gen'), 2, '... once: the page that came back still says the old release (a cache), and is not loaded again');
+  eq(await page.eval("sessionStorage.getItem('bb-release')"), 'sha-new', '... the release it loaded is kept in sessionStorage');
+  await click(page, 'j-stop');
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+});
+scenario('a new release while someone uses the page (no minute without a click or key): it is not loaded under them', async (b, st) => {
+  const u = await open(b, st, [ENG, ADDR, GEN, REL(600000), "window.__mode = 'half'; window.__keys = [];"]);
+  await u.page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(u.page), 'the searcher page is ready, someone using it (no minute without a click yet)');
+  await sleep(1000);
+  await click(u.page, 'j-start');
+  ok(await waitFor(u.page, 'window.BBPool.running() && window.__searches.length === 1', 15000), '... it searches', await u.page.eval("[window.__gen, document.visibilityState, window.__searches.length, document.getElementById('r-log').innerText.slice(-600)]"));
+  await sleep(2500);
+  eq(await u.page.eval('window.__gen'), 1, '... and is not loaded again under the user');
+  await click(u.page, 'j-stop');
+  ok(!u.errors.length, 'no script errors', u.errors);
+  await u.page.close();
+});
+
+// "Start by itself when this page opens" (bb-auto): off by default; on, one's own page opened afresh starts the search;
+// not while another tab of this browser searches
+scenario('"Start by itself": off by default; on, one\'s own page opened afresh starts searching; not beside another searching tab', async (b, st) => {
+  const S = [ENG, ADDR, "window.__mode = 'half'; window.__keys = [];"];
+  // one browser context (one browser's storage): a blank tab holds it, the others are tabs beside it
+  const hold = await open(b, st, []);
+  const a = await open(b, st, S, hold);
+  await a.page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(a.page), 'the searcher page is ready');
+  await sleep(2000);
+  ok(!(await a.page.eval('window.BBPool.running()')) && !(await a.page.eval("document.querySelector('input[data-auto]').checked")), 'off by default: nothing starts without a click, the box unticked');
+  await a.page.eval("document.querySelector('input[data-auto]').click(); 1");
+  eq(await a.page.eval("localStorage.getItem('bb-auto')"), '1', 'the box ticked: kept in this browser');
+  await a.page.close();
+  const c = await open(b, st, S, hold);
+  await c.page.go(st.base + '/pool/' + FINDER);
+  ok(await waitFor(c.page, "!!window.BBPool && window.BBPool.running() && /Starting by itself/.test(document.getElementById('r-log').innerText)", 15000), 'one\'s own page opened afresh: it starts by itself, and says so');
+  ok(await c.page.eval("document.querySelector('input[data-auto]').checked"), '... the box shows ticked');
+  const d = await open(b, st, S, hold);
+  await d.page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(d.page), 'a second tab of one\'s own page');
+  await sleep(2500);
+  ok(!(await d.page.eval('window.BBPool.running()')) && /Another tab of this browser is searching already/.test(await logText(d.page)), '... another tab searches already: this one does not start by itself, and says why');
+  await click(c.page, 'j-stop');
+  await c.page.eval("localStorage.setItem('bb-auto', '0'); 1");
+  ok(!a.errors.length && !c.errors.length && !d.errors.length, 'no script errors', a.errors.concat(c.errors, d.errors));
+  await hold.page.close();
+});
+
+// The graphics card's load: Full by default; Eco and Quiet reach the search at once (gpu.js opts.load), kept in the
+// browser, shown on the next visit
+const LOADW = `window.__search = function (from, to, targets, onP, opts) {
+  var stopped = false, h = { stop: function () { stopped = true; } };
+  h.done = (async function () { while (!stopped) { window.__load = opts.load ? opts.load() : null; await new Promise(function (r) { setTimeout(r, 100); }); } return null; })();
+  return h;
+};`;
+scenario('the graphics card\'s load: Full by default, Eco and Quiet reach the running search at once, kept for the next visit', async (b, st) => {
+  const { page, errors } = await open(b, st, [STUB, ADDR, LOADW]);
+  await page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(page), 'the searcher page is ready');
+  ok(await waitFor(page, "document.querySelector('#j-load button.on') && document.querySelector('#j-load button.on').textContent === 'Full'", 5000), 'Full is chosen by default');
+  await click(page, 'j-start');
+  ok(await waitFor(page, 'window.__load === 1', 15000), 'the search runs at load 1');
+  await page.eval("document.querySelector('#j-load button[data-load=\"0.5\"]').click(); 1");
+  ok(await waitFor(page, 'window.__load === 0.5', 3000), 'Eco pressed while searching: the search gets 0.5 at once');
+  ok(/Graphics card load: Eco/.test(await logText(page)) && (await page.eval("document.querySelector('#j-load button.on').textContent")) === 'Eco', '... said in the log, the button lit');
+  await page.eval("document.querySelector('#j-load button[data-load=\"0.25\"]').click(); 1");
+  ok(await waitFor(page, 'window.__load === 0.25', 3000), 'Quiet: 0.25');
+  await click(page, 'j-stop');
+  await page.go(st.base + '/pool/' + FINDER);
+  ok(await ready(page), 'loaded again');
+  ok(await waitFor(page, "document.querySelector('#j-load button.on') && document.querySelector('#j-load button.on').textContent === 'Quiet'", 5000) && (await page.eval("localStorage.getItem('bb-load')")) === '0.25', '... Quiet is still chosen (bb-load)');
+  await page.eval("localStorage.removeItem('bb-load'); 1");
   ok(!errors.length, 'no script errors', errors);
   await page.close();
 });

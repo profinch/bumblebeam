@@ -72,4 +72,43 @@ async function unreachable() {
     else ok(location.loaded === 'https://puzzle.bumblebeam.org/puzzle/71' && !notes.length, why + ': a full load, as before', { loaded: location.loaded });
   }
 }
-unreachable().then(() => done());
+// resume(): a tab that was searching (sessionStorage bb-autorun), loaded afresh on a page without the search, gets the
+// search's scripts it lacks, in searcher.html's order and this page's release; nothing without the flag, with the search
+// already here, or without WebGPU
+const searcherScripts = [...fs.readFileSync(path.join(__dirname, '..', 'web', 'searcher.html'), 'utf8').matchAll(/<script src="([^"?]+)\?v=dev"><\/script>/g)].map((m) => m[1]);
+async function resumes() {
+  const noop = () => {};
+  function run(o) {
+    const have = o.have.map((p) => ({ src: 'https://puzzle.bumblebeam.org' + p + '?v=sha-abc1234', getAttribute: () => p + '?v=sha-abc1234' }));
+    const added = [];
+    const doc = {
+      readyState: 'complete', addEventListener: noop,
+      querySelectorAll: (q) => (q === 'script[src]' ? have : []),
+      querySelector: (q) => (q === 'script[src*="/nav.js"]' ? have.find((h) => h.src.includes('/nav.js')) || null : null),
+      getElementById: () => null,
+      createElement: () => ({}),
+      body: { appendChild: (s) => { added.push(s.src); setTimeout(() => (o.fail && s.src.startsWith(o.fail) ? s.onerror() : s.onload()), 0); } },
+    };
+    const win = { addEventListener: noop, dispatchEvent: noop, BBPool: o.pool ? { running: () => false } : undefined };
+    const ctx = { window: win, location: { href: 'https://puzzle.bumblebeam.org/learn' }, history: {}, URL, Event: function () {}, console, document: doc, encodeURIComponent,
+      navigator: o.gpu === false ? {} : { gpu: {} },
+      sessionStorage: { getItem: (k) => (k === 'bb-autorun' ? o.flag || null : null) } };
+    vm.runInNewContext(src, ctx);
+    return new Promise((r) => setTimeout(() => r({ added, nav: win.BBNav }), 50));
+  }
+  const learn = ['/ui/components/bb.js', '/head.js', '/nav.js', '/keep.js', '/ui/components/tips.js', '/ui/components/keys.js', '/engine/secp.js', '/engine/puzzles.js', '/ui/components/dd.js', '/ui/components/stepper.js', '/common.js', '/learn.js'];
+  let r = await run({ have: learn, flag: 'a1b2c3d4e5f60718' });
+  ok(JSON.stringify(r.nav.SEARCH) === JSON.stringify(searcherScripts), 'nav.js\'s list of the search\'s scripts is searcher.html\'s, in its order (' + searcherScripts.length + ')', { nav: r.nav.SEARCH, page: searcherScripts });
+  const want = searcherScripts.filter((p) => !learn.includes(p)).map((p) => p + '?v=sha-abc1234');
+  ok(JSON.stringify(r.added) === JSON.stringify(want), 'a searching tab loaded afresh on /learn: the ' + want.length + ' scripts /learn lacks, in order, ending with pool.js, of this page\'s release', r.added);
+  r = await run({ have: learn });
+  ok(r.added.length === 0, 'no flag (the tab was not searching): nothing loaded', r.added);
+  r = await run({ have: learn, flag: 'a1b2c3d4e5f60718', pool: true });
+  ok(r.added.length === 0, 'the search already on the page (searcher.html, or kept by an in-page move): nothing loaded', r.added);
+  r = await run({ have: learn, flag: 'a1b2c3d4e5f60718', gpu: false });
+  ok(r.added.length === 0, 'no WebGPU here: nothing loaded', r.added);
+  r = await run({ have: learn, flag: 'a1b2c3d4e5f60718', fail: '/engine/gpu.js' });
+  ok(r.added[r.added.length - 1].startsWith('/engine/gpu.js') && !r.added.some((a) => a.startsWith('/pool.js')), 'a script that fails to load: the rest is not loaded (no pool.js without its engine)', r.added);
+}
+
+unreachable().then(resumes).then(() => done());

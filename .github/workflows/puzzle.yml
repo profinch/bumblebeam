@@ -47,6 +47,13 @@ jobs:
     needs: tests
     # main or a release tag, never the puzzle branch
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/puzzle-v')
+    # id-token and attestations: the signed build records (Build provenance below), checked with
+    # `gh attestation verify oci://ghcr.io/profinch/<image>:<tag> --owner profinch`
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -82,10 +89,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
         with:
           context: .
           file: ${{ matrix.file }}
-          build-args: VERSION=${{ steps.tags.outputs.version }}
+          # the release in the pages' ?v= and /version.json (puzzle-web), in /api/version (puzzle-api); the commit in both
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+            COMMIT=${{ github.sha }}
           push: true
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
@@ -94,3 +105,10 @@ jobs:
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      # a signed record that this workflow built this image (by its digest) from this commit, kept with the image
+      - name: Build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true

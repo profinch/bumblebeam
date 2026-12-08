@@ -81,6 +81,25 @@ const CODE_ID = (() => {
   } catch (_) { return 'unknown'; }
 })();
 
+// ---------- the release served ----------
+// puzzle-web's version.json (written at its build by web/release.js: the release, the commit, a sha256 of every file
+// it serves), read every minute; this process's own from its image (PUZZLE_VERSION, PUZZLE_COMMIT: the CI's build args)
+// and the hash of its code. /api/version tells them all, /api/pool the web's release (pool.js reloads an open searching
+// page between two pieces once it is another). Locally (tests/serve.js has no version.json): null, nothing reloads
+const RELEASE = { web: null, api: { version: process.env.PUZZLE_VERSION || 'dev', commit: process.env.PUZZLE_COMMIT || null, code: CODE_ID } };
+async function readRelease() {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 3000);
+  try {
+    const r = await fetch(WEB_URL + '/_tpl/version.json', { signal: ctl.signal });
+    const j = r.ok ? await r.json() : null;
+    if (j && typeof j.version === 'string' && /^[\w.-]{1,40}$/.test(j.version)) {
+      RELEASE.web = { version: j.version, commit: typeof j.commit === 'string' ? j.commit : null, built: typeof j.built === 'string' ? j.built : null,
+        files: j.files && typeof j.files === 'object' ? Object.keys(j.files).length : 0 };
+    } else if (r.status === 404) RELEASE.web = null;
+  } catch (_) { /* puzzle-web not answering: the last one read stays */ } finally { clearTimeout(t); }
+}
+
 // ---------- node ----------
 async function node(p, timeoutMs = NODE_TIMEOUT_MS) {
   const ctl = new AbortController();
@@ -781,6 +800,8 @@ try {
     notify: (text, level) => { console.log('owner notice: ' + text); return telegram(text, 'owner', level); },
     // the fault counters' card names, made as for /bench (gpuname.js)
     gpuName: (raw, ua) => GPUNAME.of(raw, ua),
+    // the web's release, for open pages to load it (/api/pool `release`)
+    release: () => (RELEASE.web ? RELEASE.web.version : null),
   });
 } catch (e) {
   // a setting the pool can't work with (a key, the vault's key): said once, plainly
@@ -955,6 +976,11 @@ async function route(req, res, url) {
     const sec = (t) => (t ? Math.floor(t / 1000) : null);
     return send(res, ok ? 200 : 503, { ok, last_poll: sec(live.lastPoll), last_ok: sec(live.lastOk), error: !!live.lastError, tip: live.tip });
   }
+  // what runs: the web's release and commit (each file's sha256 in /version.json: /verify compares them with GitHub's)
+  // and this API's own, with the hash of its code
+  if (url.pathname === '/api/version') {
+    return send(res, 200, { release: RELEASE.web ? RELEASE.web.version : null, web: RELEASE.web, api: RELEASE.api, started_at: Math.floor(started / 1000) }, 30);
+  }
   if (!live.ready) return send(res, 503, { error: 'starting: reading the puzzle addresses from the node' });
   if (await pages.handle(req, res, url)) return;
   if (url.pathname === '/api/puzzles') return send(res, 200, prev || snapshot(), 20);
@@ -1003,8 +1029,10 @@ async function route(req, res, url) {
     try { return send(res, 200, await fees.p, 30); } catch (e) { return send(res, 502, { error: 'node: ' + e.message }); }
   }
   if (url.pathname === '/api/events') return send(res, 200, { events: state.events.slice(0, 100) }, 20);
-  send(res, 404, { error: 'not found', endpoints: ['/api/puzzles', '/api/puzzles/{n}', '/api/puzzles/{n}/utxos', '/api/events', '/api/bench', '/api/pool', '/api/price', '/api/health'] });
+  send(res, 404, { error: 'not found', endpoints: ['/api/puzzles', '/api/puzzles/{n}', '/api/puzzles/{n}/utxos', '/api/events', '/api/bench', '/api/pool', '/api/price', '/api/health', '/api/version'] });
 }
 
 poll();
 setInterval(poll, POLL_MS);
+readRelease();
+setInterval(readRelease, 60000).unref();

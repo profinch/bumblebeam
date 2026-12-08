@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" data-chain="bitcoin">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verify the Release: Every File of the Site Against GitHub | BumbleBeam</title>
+<meta name="description" content="Check that puzzle.bumblebeam.org runs exactly the public source code: the release and commit served, and every file of the site compared byte for byte with GitHub, in your browser or from a command line.">
+<!-- og:image is drawn by brand/src/og_puzzle.py -->
+<link rel="canonical" href="https://puzzle.bumblebeam.org/verify">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="BumbleBeam Puzzle">
+<meta property="og:url" content="https://puzzle.bumblebeam.org/verify">
+<meta property="og:title" content="Verify the Release: Every File Against GitHub">
+<meta property="og:description" content="Check that puzzle.bumblebeam.org runs exactly the public source code: the release and commit served, and every file of the site compared byte for byte with GitHub, in your browser or from a command line.">
+<meta property="og:image" content="https://puzzle.bumblebeam.org/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#042548">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/ui/tokens.css?v=dev">
+<link rel="stylesheet" href="/ui/base.css?v=dev">
+<link rel="stylesheet" href="/ui/components.css?v=dev">
+<link rel="stylesheet" href="/puzzle.css?v=dev">
+<script src="/ui/components/bb.js?v=dev"></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="/" aria-label="BumbleBeam Puzzle, home"><bb-logo></bb-logo><span class="word">Bumble<b>Beam</b> <i class="sub-word">Puzzle</i></span></a>
+    <a class="btn cta-top" href="/pool" data-route="pool">Start puzzle</a>
+    <form class="search" id="search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
+      <kbd title="Press / to search">/</kbd>
+    </form>
+    <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
+    <nav class="main-nav" aria-label="Main">
+      <a href="/">Puzzles</a>
+      <a href="/learn">Learn</a>
+      <a href="/play">Play</a>
+      <a href="/bench">Benchmark</a>
+      <a href="/rules">Rules</a>
+      <a href="/pool">Pool</a>
+      <a href="/" id="nav-my" hidden>My stats</a>
+    </nav>
+  </div>
+</header>
+<script src="/head.js?v=dev"></script>
+<script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
+
+<main>
+  <div class="page-head"><h1 class="page-title">Verify this release</h1></div>
+  <p class="intro">Everything your browser runs on this site is the public source code on GitHub. This page names the release served, then fetches every file of it from this site and from GitHub at the same commit and compares them byte for byte. The pages pin their scripts (<span class="mono">integrity="sha384-…"</span>), so the browser itself refuses a script that differs.</p>
+
+  <div class="tiles v-tiles">
+    <div class="tile"><div class="k"><span class="tipped" title="The release of the site served now, as its own /version.json names it. Every script URL carries it (?v=).">Release</span></div><div class="v mono" id="v-rel"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="v-rel-s">&nbsp;</div></div>
+    <div class="tile"><div class="k"><span class="tipped" title="The commit of the public repository this release was built from, by GitHub Actions.">Commit</span></div><div class="v mono" id="v-commit"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="v-commit-s">&nbsp;</div></div>
+    <div class="tile"><div class="k"><span class="tipped" title="Files of the site that match GitHub's at that commit, of all the text files the release lists (code, styles, pages).">Files matching</span></div><div class="v" id="v-match"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="v-match-s">&nbsp;</div></div>
+    <div class="tile"><div class="k"><span class="tipped" title="The release, commit and code hash our server says it runs. Its code cannot be checked from outside: only what it does can.">Server</span></div><div class="v mono" id="v-api"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="v-api-s">&nbsp;</div></div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Every file against GitHub</h2><div class="panel-meta" id="v-meta"></div></div>
+    <div class="note" id="v-sum">Checking…</div>
+    <div class="table-wrap"><table class="v-table"><thead><tr><th>File</th><th class="num">Size</th><th>This site</th><th>GitHub</th></tr></thead><tbody id="v-rows"></tbody></table></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Pages with live numbers</h2></div>
+    <p class="dim v-p">Some pages are filled with live numbers by our server before they are sent. Their scripts must still be the release's, with the same pins: each is compared with its file above.</p>
+    <div class="table-wrap"><table class="v-table"><thead><tr><th>Page</th><th>Scripts and styles</th></tr></thead><tbody id="v-live"></tbody></table></div>
+  </section>
+
+  <section class="panel about-body">
+    <h2 class="panel-title">What this proves, and what it cannot</h2>
+    <ul>
+      <li>It proves that the files this site serves now are those of the commit named above, which anyone can read on GitHub. The key of a puzzle appears only in your browser, so this is the code that matters.</li>
+      <li>This page came from our server too. To check without trusting anything of ours, run the same comparison from a copy of the repository: <span class="mono">node bitcoin/puzzle/tools/verify.js</span>.</li>
+      <li>The images are built by GitHub Actions from that commit, with a signed record of it: <span class="mono">gh attestation verify oci://ghcr.io/profinch/bumblebeam-puzzle-web:&lt;release&gt; --owner profinch</span>.</li>
+      <li>The code of our server (the API) cannot be checked from outside: it says which release it runs, and what it does is open to check (every piece, find and payment is public on the Proof page and in the Bitcoin chain).</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">
+  <a href="https://explorer.bumblebeam.org" target="_blank" rel="noopener">Explorer</a>
+  <a href="https://pool.bumblebeam.org" target="_blank" rel="noopener">Beam pool</a>
+  <a href="mailto:support@bumblebeam.org">Support</a>
+  <span class="pill-status" id="foot-status"><i></i><span id="foot-status-text">connecting…</span></span>
+  <bb-socials only="telegram x reddit youtube instagram substack github"></bb-socials>
+  <p class="foot-copy"><span class="fp">© 2026 <a href="https://bumblebeam.org" target="_blank" rel="noopener">BumbleBeam</a></span><span class="fd d1"> · </span><span class="fp">a community search for the <a href="https://bitcoin.org" target="_blank" rel="noopener">Bitcoin (BTC)</a> puzzle</span><span class="fd d2"> · </span><span class="fp">open source under Apache-2.0 on <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/puzzle" target="_blank" rel="noopener">GitHub</a>, <a href="/verify" id="foot-ver" title="The release of the site you are running. Open it to check every file of this site against the public source code on GitHub.">verify the release</a></span></p>
+</footer>
+
+<script src="/ui/components/tips.js?v=dev"></script>
+<script src="/ui/components/keys.js?v=dev"></script>
+<script src="/release.js?v=dev"></script>
+<script src="/verify.js?v=dev"></script>
+</body>
+</html>

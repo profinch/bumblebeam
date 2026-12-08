@@ -49,13 +49,16 @@ localStorage (`head.js:60 store()` never throws; without storage the values live
 | `bb-gpu-cfg` | `common.js:148-151` | the tuned shape `{ v:3, K, threads, gpu, t }`, valid 7 days for the same card |
 | `bb-gpu-rate` | `play.js:164`, `bench.js` | last GPU rate (play's lottery sizing) |
 | `bb-bg` | `common.js:123-130` | "keep searching in the background" |
+| `bb-auto` | `pool.js auto()` | "Start by itself when this page opens" (off by default) |
+| `bb-load` | `pool.js gpuLoad()` | the graphics card's load: `1` Full, `0.5` Eco, `0.25` Quiet (3.11) |
 | `bb-win`, `bb-play-win`, `bb-lucky-win` | `keep.js:25` | a find record per source (no key) |
 | `bb-find-<commitment[0..32]>` | `keep.js:92 aside()` | an older find kept aside |
 | `bb-warned-<addr>`, `bb-open-rows`, `bb-pool-range`, `bb-test` | pooldash/head | UI conveniences |
 
 sessionStorage: `bb-tab` (this tab's id, kept only over a reload: `pool.js:472-481`), `bb-gpu-pause` (this tab's pause
-end, `common.js:225`), `bb-start` (a Start pressed on /pool, `pooldash.js:151`), `bb-autorun` (a full page load left
-mid-search, `pool.js:769`). Memory only: the key while `hold()` seals it (`keep.js:213`), `secret[commit]` (the find's
+end, `common.js:225`), `bb-start` (a Start pressed on /pool, `pooldash.js:151`), `bb-autorun` (this tab searches: the run's
+token, held from Start to a Stop, a find or a refusal, `pool.js flag()`), `bb-release` (the release this tab last
+loaded itself into, `pool.js releaseDue()`), `bb-426` (when it last reloaded on a 426). Memory only: the key while `hold()` seals it (`keep.js:213`), `secret[commit]` (the find's
 plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the server.
 
 ### 1.3 Server data (`DATA_DIR`, files 0600 / dirs 0700, `server.js:36-44`)
@@ -250,7 +253,9 @@ card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wr
 2. `/pool/<addr>` (`searcher.html` by nginx, `default.conf:291`): `whose()` (862) decides `own` (the saved address or
    the running one: `head.js:136 poolMode`) or `other`; only `own` searches. `attach()` (878) wires the buttons, reads
    `/api/pool/me` and `/api/pool`, starts if `bb-start` (or `BB.startAt` without storage) names this path, or resumes
-   a pause; `bb-autorun` continues after a full load that left mid-search (950-954); `resend()` sends reports an
+   a pause; with `bb-auto` on, one's own page opened afresh starts by itself unless another tab of this browser
+   answers on the BroadcastChannel `bb-search` that it searches (`taken('*')`); `bb-autorun` continues after a full
+   load that left mid-search (3.1a); `resend()` sends reports an
    earlier page left (955). Its reads of `/api/pool/me` and `/api/pool` answered 429 are asked again in 10-15 s
    (`later`), and after each credited piece they are read at most once in 5 s (`reread`, `READ_GAP`). T: pages.js "a
    puzzle's own address is no payout address: /pool's Start and 'this address is mine' refuse it"; poolfault
@@ -260,6 +265,18 @@ card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wr
    a page that cannot be fetched keeps the current page with a note (`failed` 92). T: nav.test.js "…: the page stays
    (no load that would end the search), a note says why"; pages.js "nav.js moves: what a page started does not
    outlive it".
+3a. (3.1a) A tab loaded afresh mid-search goes on searching on whatever page of the site it opens: pool.js holds
+   `bb-autorun` while it searches; on a page without the search `nav.js resume()` loads the scripts of
+   `searcher.html` that page lacks (`SEARCH`, held equal to the page by nav.test.js), same release, and pool.js's
+   reader asks `bb-search` whether a tab still searches under that token (a duplicated tab copies sessionStorage):
+   if not, it goes on (`go()`, its kept piece by `kept()`), not while the card's faults pause it (the pause ends by
+   itself, `resumeLater`) nor while a find holds Start. Off a searcher's page the payout address is the browser's own
+   (`ownAddr()`: `BB.addr`, a valid address, not a puzzle's). A new release: `/api/pool` names the release served
+   (`release`, from puzzle-web's `/version.json`); between two pieces, with the tab hidden or no click or key for a
+   minute (`IDLE_MS`), a page of another release reloads itself (`reloadNow`), once per release (`bb-release`). T:
+   nav.test.js "a searching tab loaded afresh on /learn…"; poolfault "a searching tab loaded afresh on another page
+   (/learn)…", "a duplicated tab does not search beside the tab still searching…", "a new release: between two
+   pieces…", "\"Start by itself\"…".
 4. `head.js BBLive`: polling and the SSE stream only while the tab is visible. T: pages.js "a hidden tab asks the
    server nothing and holds no stream open".
 5. SSR: nginx proxies `/`, `/pool`, `/bench`, `/proof`, `/puzzle/<n>` to `/api/page/…` (1 s connect, 4 s read); on
@@ -300,7 +317,8 @@ a 429 is waited out 10-15 s…", "a lease for another address than the puzzle's 
 search stops…", "a kept piece within 2 minutes of its end goes back to the pool at Start…", "the piece asked for ahead
 with under 10 minutes left is given back, a fresh one searched".
 
-Page reaction to a failed lease (578-593): `err.refused` (API JSON 4xx other than 403/408/429) or 426 → stop with the
+Page reaction to a failed lease (578-593): 426 → the page reloads itself and searches on (`reloadNow`, `bb-426`),
+a second 426 within 10 minutes → stop; `err.refused` (API JSON 4xx other than 403/408/429) → stop with the
 reason; 429 "given back" → 15 min; 429 "pieces open" → 30 s; other 429 → 10-15 s random; anything else (5xx, no
 answer in 30 s, non-API page) → 30 s. T: poolfault (as above); pages.js "a lease the API refuses for good stops the
 loop; a request with no answer is given up after a while, then asked again".
@@ -368,7 +386,7 @@ that is not our server's…) is kept, and sent on the next visit". Report answer
   `bb-pieces` and pinged `idle`; one with no pos released only once its search has ended without a key
   (`releaseAfter` 686). T: found-e2e "Stop in the first second of a piece: the lease is not given back while a
   readback can still bring the key", "no key in flight: the lease goes back once the search has ended".
-- Close / full load (`pagehide` 767): `bb-autorun` if running; the piece asked ahead released by beacon; the current
+- Close / full load (`pagehide` 767): `bb-autorun` held (it is from Start on); the piece asked ahead released by beacon; the current
   one kept (`keep()`) + idle beacon; one with no pos whose search has not ended is not released (it goes back by
   silence or expiry). T: poolfault "closing the tab with a piece kept gives back the piece asked for ahead…",
   "a tab closed after a Stop, before its search has ended, does not give the piece back", "a full load of the page
@@ -446,6 +464,21 @@ second time", "... the API restarts, its next ping: the outage not counted a sec
 beat … dropped once its lease is not open"); poolfault "the front unreachable 25 minutes…", "at its cap…".
 
 ---
+
+### 3.11 A lighter load (`gpu.js` `Governor`, `rest()`; `pool.js gpuLoad()`)
+
+The searcher page's Full / Eco / Quiet (`bb-load`: 1, 0.5, 0.25) is passed as `opts.load()`, read before every
+batch, so a change reaches the running search at once. Below 1 the engine rests between batches: after a pace's worth
+of work (`pace.ms`) it drains the queue and waits `worked × (1 − duty) / duty` (in `engine/rest.js`, a worker, since a
+hidden tab's timers are held back; never more than `ms + 2 s`). The Governor aims at a share of the card's full
+speed, not of the time: over each `LOAD_WIN` (2.5 s) window it compares the speed with `fullRate` (learnt in windows
+at full; a search started below full runs its first window at full) and moves `duty` by `(want / got)^0.7` within
+3%..97%; the duty learnt is kept per load on the engine (`govDuty`) for the next piece. Eco starts at 95% work:
+measured on an RTX 3090, any gap drops an NVIDIA card to ~800 MHz, so 95% work = half the speed at half the power,
+as many keys per joule. The pace learns nothing from a rest (`lastT`); the rate shown counts it. A card too slow at a
+lighter load stops as at full (`tooSlow`, with its load: the reason says to choose Full; a heavier load clears it).
+T: pacer.test.js "the governor of a lighter load"; gpu.js "a lighter load (opts.load)…"; poolfault "the graphics
+card's load…".
 
 ## 4. Find flows
 
@@ -691,6 +724,24 @@ stats … are never reached through puzzle-web".
 
 ---
 
+### 5.5 Release and /verify (`web/release.js`, `verify.js`, `tools/verify.js`, `server.js readRelease`)
+
+puzzle-web's image is built in two stages: a Node stage runs `release.js <site> <version> <commit>` on web/ + ui/ (the
+CI's build args: `sha-<7>` or the tag's version, and the commit): every page's `?v=dev` becomes the release and each
+`<script src>` / `<link rel="stylesheet">` gets `integrity="sha384-…"` of its file (the browser refuses a script whose
+bytes differ; nav.js copies the pin on in-page moves); then `/version.json` lists the release, the commit, the build
+time and the sha256 of every text file served. The API reads it every minute from puzzle-web (`/_tpl/version.json`)
+and tells it in `/api/version` (with its own release, commit and code hash from `PUZZLE_VERSION`, `PUZZLE_COMMIT`,
+`CODE_ID`) and as `release` in `/api/pool` (3.1a); a value that is not a plain word is not taken. `/verify` (and the
+footer's link, which names the page's release) fetches each listed file from the site (pages as their files,
+as plain text from `/_raw/`, which Cloudflare's e-mail obfuscation does not rewrite) and GitHub's at the commit, builds GitHub's pages the way the build does, and compares the sha256; the
+pages filled with live numbers must pin the same tags as their files (Cloudflare's own e-mail script, which it adds to
+pages with an address, is named; any other unpinned script fails). `tools/verify.js` does it from a copy of the
+repository (`git show <commit>:<path>`), trusting nothing of the site. The CI signs a build record of each image
+(`actions/attest-build-provenance`): `gh attestation verify oci://ghcr.io/profinch/<image>:<tag> --owner profinch`.
+The API's code cannot be checked from outside. T: release.test.js; server.test.js "/api/version and /api/pool's
+release…".
+
 ## 6. Limits
 
 | Limit | Where | Value | Test |
@@ -735,6 +786,7 @@ stats … are never reached through puzzle-web".
 | `GET /api/pool/finds` | – | 200 visible finds | /proof, `reveal` fallback |
 | `GET /api/pool/finds/<c>.ots` | – | 200 file / 404 | /proof link |
 | `GET /api/pool` | – | 200 stats (5 s cache) | Start/odds/split, `dropSolved`, `lucky_hours`; a 429 asked again in 10-15 s |
+| `GET /api/version` | – | 200 `{release, web: {version, commit, built, files}, api: {version, commit, code}, started_at}` (also while starting) | /verify, tools/verify.js; `/api/pool`'s `release` reloads a searching page between pieces |
 | `GET /api/pool/live` | SSE | 200 stream (`retry: 5000`) / 503 too many | /pool tiles; on 503 polls |
 | `GET /api/pool/top`, `/history?range`, `/recent`, `/me?addr` | – | 200; `/me` 400 bad address | dashboards; the searcher page's `/me` answered 429 asked again in 10-15 s |
 | `GET /api/pool/<other>` | – | 404 with endpoint list | – |

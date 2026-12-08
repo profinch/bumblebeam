@@ -53,6 +53,19 @@ window.T = {
     ok(r.ended && r.all && r.n === r.of, `every planted key found (${r.n} of ${r.of}: the range's ends, the segments' edges, the middle), the range ends with no main key`);
     ok(r.checked === r.total, 'the progress ends at the whole range (' + r.total + ' keys)');
 
+    console.log('a lighter load (opts.load): the card rests between dispatches, every planted key still found');
+    // the full speed set from a run at full (a window of LOAD_WIN at full would teach it too); Quiet starts at half the
+    // time at work, so the same range takes about twice as long, and nothing is skipped
+    r = await ev(`const e = window.A, from = (1n << 40n) + (1n << 26n), to = from + (1n << 21n) - 1n;
+      const keys = [from + 3n, T.at(e, from, to, 100, 5), (from + to) / 2n, to - 7n];
+      let t = performance.now(); const a = await T.run(e, from, to, keys); const full = performance.now() - t;
+      e.fullRate = Number(to - from + 1n) / (full / 1000);
+      const f2 = from + (1n << 22n), t2 = f2 + (1n << 21n) - 1n, keys2 = [f2 + 3n, T.at(e, f2, t2, 100, 5), (f2 + t2) / 2n, t2 - 7n];
+      t = performance.now(); const b = await T.run(e, f2, t2, keys2, { engine: { load: () => 0.25 } }); const lite = performance.now() - t;
+      return { allA: keys.every((k) => a.got.includes(k)), allB: keys2.every((k) => b.got.includes(k)), endedB: b.r === null && b.checked === b.total, full: Math.round(full), lite: Math.round(lite) };`);
+    ok(r.allA && r.allB && r.endedB, 'every planted key found at full and at Quiet, the whole range walked at Quiet');
+    ok(r.lite > 1.5 * r.full, 'Quiet took longer: ' + r.lite + ' ms against ' + r.full + ' ms at full');
+
     console.log('32 targets in one range: the hit list holds them all');
     r = await ev(`const e = window.A, from = (1n << 40n) + (1n << 22n), to = from + (1n << 21n) - 1n;
       const keys = []; for (let i = 0; i < 31; i++) keys.push(from + BigInt(i) * 66000n + 7n);

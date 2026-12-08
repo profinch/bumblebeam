@@ -183,6 +183,10 @@
   try { won = localStorage.getItem('bb-win'); } catch (_) { /* no storage */ }
   if (won) { var top = document.querySelector('.top .cta-top'); if (top) top.textContent = '★ Your key'; }
 
+  // the footer's link to /verify names this page's release: its scripts' ?v= (puzzle-web's build writes it there)
+  var fv = $('foot-ver'), me = document.querySelector('script[src*="/head.js"]'), rv = me && /[?&]v=([^&]+)/.exec(me.getAttribute('src') || '');
+  if (fv && rv && rv[1] !== 'dev') fv.textContent = 'release ' + decodeURIComponent(rv[1]);
+
   load();
   every(load, 60000);
   every(showStatus, 15000);
