@@ -15,8 +15,12 @@
 // and five Bitcoin ones at each size.
 //
 //   BB.qr(el, text, size)            draws into el (size x size px; el gets that size)
-//   BB.qrSave(text, name, at)        downloads it as a png, 1024 px (in the colours at element at)
-//   BB.qrBlob(text, at)              the same png as a Promise of a Blob (to share it: navigator.share)
+//   BB.qrSave(text, name, at, o)     downloads it as a png, 1024 px (in the colours at element at)
+//   BB.qrBlob(text, at, o)           the same png as a Promise of a Blob (to share it: navigator.share)
+//                                    opt-in o.ground: true (the ground the code is seen on at `at`: BB.qrGround) or a
+//                                    colour; the png then has that ground under it, at the same size. Without: clear
+//   BB.qrGround(at)                  that ground as one colour: the see-through backgrounds of at and its parents over
+//                                    the page's gradient at its middle stop (on a panel of a Bitcoin page: #0e4261)
 //   BB.qrSizes                       { s: 180, m: 220, l: 260 }
 //
 // Needs ui/vendor/qr-code-styling.js, and ui/components/bb.js for the logo.
@@ -48,12 +52,32 @@
     g.closePath();
   }
 
+  // the ground a code is seen on at element at, as one colour: the page's gradient (--page-gradient, fixed to the
+  // window) at its middle stop, or --bg, under the see-through backgrounds of at and its parents (a panel's 4% white)
+  const rgba = (s) => { const m = /rgba?\(([^)]+)\)/.exec(s || ''); if (!m) return null; const p = m[1].split(',').map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
+  const hexRgb = (h) => { const m = /^#([0-9a-f]{6})$/i.exec(h || ''); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null; };
+  const qrGround = (at) => {
+    const grad = css(at, '--page-gradient', ''), stops = [...grad.matchAll(/(#[0-9a-f]{6})\s+(\d+(?:\.\d+)?)%/gi)];
+    const mid = stops.find((s) => +s[2] > 0 && +s[2] < 100) || stops[0];
+    let base = (mid && hexRgb(mid[1])) || hexRgb(css(at, '--bg', '#042548')) || [4, 37, 72];
+    const layers = [];
+    for (let el = at; el && el.nodeType === 1; el = el.parentElement) {
+      const c = rgba(getComputedStyle(el).backgroundColor);
+      if (!c || !c[3]) continue;
+      if (c[3] >= 1) { base = c.slice(0, 3); break; }
+      layers.push(c);
+    }
+    for (let i = layers.length - 1; i >= 0; i--) { const [r, g, b, a] = layers[i]; base = [r * a + base[0] * (1 - a), g * a + base[1] * (1 - a), b * a + base[2] * (1 - a)]; }
+    return '#' + base.map((v) => ('0' + Math.round(v).toString(16)).slice(-2)).join('');
+  };
+
   // draws the code (without the logo) on a canvas of n * cell device pixels; the modules within holeR (in
-  // modules, from the centre) are left out
-  function paint(text, cell, at, holeR) {
+  // modules, from the centre) are left out; ground: a colour under it all (else clear)
+  function paint(text, cell, at, holeR, ground) {
     const { n, dark } = matrix(text);
     const c = document.createElement('canvas'); c.width = c.height = n * cell;
     const g = c.getContext('2d');
+    if (ground) { g.fillStyle = ground; g.fillRect(0, 0, c.width, c.height); }
     const mid = (n - 1) / 2;
     const out = (r, k) => holeR > 0 && Math.hypot(r - mid, k - mid) <= holeR;
     const on = (r, k) => dark(r, k) && !inEye(r, k, n) && !out(r, k);
@@ -108,10 +132,11 @@
   };
 
   // a png of 1024 px: the code as on screen at size M, its logo drawn in (a Promise of the Blob, to share it)
-  const qrBlob = (text, at) => new Promise((ok, no) => {
+  const qrBlob = (text, at, o) => new Promise((ok, no) => {
     if (!window.QRCodeStyling) { no(new Error('no QR library')); return; }
     const { n } = matrix(text), size = SIZES.m, cell = Math.ceil(1024 / n), holeR = HOLE / (size / n);
-    const { c } = paint(text, cell, at, holeR);
+    const ground = o && o.ground ? (o.ground === true ? qrGround(at) : o.ground) : null;
+    const { c } = paint(text, cell, at, holeR, ground);
     const img = new Image();
     img.onload = () => {
       const g = c.getContext('2d'), w = c.width * (LOGO / size);
@@ -122,9 +147,10 @@
     img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(logoSvg(at, 256).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '))));
   });
   // the same png, downloaded
-  const qrSave = (text, name = 'qr', at, at2) => {
-    if (typeof at === 'string') at = at2;              // the older (text, name, 'png', at): always a png now
-    return qrBlob(text, at).then((b) => {
+  const qrSave = (text, name = 'qr', at, at2, o2) => {
+    let o = at2 && at2.nodeType !== 1 ? at2 : undefined;
+    if (typeof at === 'string') { at = at2; o = o2; }   // the older (text, name, 'png', at): always a png now
+    return qrBlob(text, at, o).then((b) => {
       const a = document.createElement('a'), url = URL.createObjectURL(b);
       a.download = `${name}.png`; a.href = url; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
@@ -135,5 +161,6 @@
   window.BB.qr = qr;
   window.BB.qrSave = qrSave;
   window.BB.qrBlob = qrBlob;
+  window.BB.qrGround = qrGround;
   window.BB.qrSizes = SIZES;
 })();

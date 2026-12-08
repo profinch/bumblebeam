@@ -52,7 +52,7 @@
 
 <main>
   <div class="page-head"><h1 class="page-title">Verify this release</h1></div>
-  <p class="intro">The code of this site is public on GitHub. This page names the release served, then fetches every code and text file it lists (scripts, styles, pages) from this site and from GitHub at the same commit, and compares them byte for byte. Each page pins the scripts and styles it names (<span class="mono">integrity="sha384-…"</span>), so the browser itself refuses one of those that differs.</p>
+  <p class="intro">The code of this site is public on GitHub. This page names the release served, then fetches every code and text file it lists (scripts, styles, pages) from this site and from GitHub at the same commit, and compares them byte for byte. Each page pins the scripts and styles it names (<code class="mark">integrity="sha384-…"</code>), so the browser itself refuses one of those that differs.</p>
 
   <div class="tiles v-tiles">
     <div class="tile"><div class="k"><span class="tipped" title="The release of the site served now, as its own /version.json names it. Every script URL carries it (?v=).">Release</span></div><div class="v mono" id="v-rel"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="v-rel-s">&nbsp;</div></div>
@@ -61,26 +61,35 @@
     <div class="tile"><div class="k"><span class="tipped" title="The release, commit and code hash our server says it runs. Its code cannot be checked from outside: only what it does can.">Server</span></div><div class="v mono" id="v-api"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="v-api-s">&nbsp;</div></div>
   </div>
 
+  <!-- the check as it goes (verify.js): what it compares now, how far; then its verdict -->
+  <section class="panel v-scan" id="v-scan">
+    <div class="v-scan-head"><span class="live-k"><i class="live-dot on" id="v-dot"></i><span id="v-scan-t">Comparing with GitHub</span></span><span class="v-scan-n mono" id="v-scan-n">&nbsp;</span></div>
+    <div class="bar accent v-bar"><i id="v-bar" style="width:0%"></i></div>
+    <div class="v-scan-now mono" id="v-scan-now">reading the release…</div>
+    <aside class="tile key-info v-sum" id="v-sum" hidden><span class="key-info-badge" aria-hidden="true">i</span><span id="v-sum-t"></span></aside>
+  </section>
+
   <section class="panel">
-    <div class="panel-head"><h2 class="panel-title">Every file against GitHub</h2><div class="panel-meta" id="v-meta"></div></div>
-    <div class="note" id="v-sum">Checking…</div>
+    <div class="panel-head"><h2 class="panel-title">Every file against GitHub</h2></div>
     <div class="table-wrap"><table class="v-table"><thead><tr><th>File</th><th class="num">Size</th><th>This site</th><th>GitHub</th></tr></thead><tbody id="v-rows"></tbody></table></div>
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2 class="panel-title">Every page at its address</h2><div class="panel-meta" id="v-routes-meta"></div></div>
-    <p class="dim v-p">Each page as your browser loads it: the bytes of its file as the release builds it (the pages our server fills with live numbers: the same pinned scripts and styles), no script it does not pin, and the security policy the server configuration of that commit sends.</p>
+    <div class="panel-head"><h2 class="panel-title">Every page at its address</h2></div>
+    <aside class="tile key-info v-info"><span class="key-info-badge" aria-hidden="true">i</span>Each page as your browser loads it: the bytes of its file as the release builds it (the pages our server fills with live numbers: the same pinned scripts and styles), no script it does not pin, and the security policy the server configuration of that commit sends.</aside>
     <div class="table-wrap"><table class="v-table"><thead><tr><th>Page</th><th>Content</th><th>Other scripts</th><th>Policy</th></tr></thead><tbody id="v-live"></tbody></table></div>
   </section>
 
-  <section class="panel about-body">
+  <section class="panel about-body v-about">
     <h2 class="panel-title">What this proves, and what it cannot</h2>
     <ul>
       <li>It shows that the code and text files this site serves now are exactly those of the commit named above (the list too: none missing, none added), which anyone can read on GitHub, and that every page at its address is the release's, runs no other script and sends that commit's security policy. The key of a puzzle appears only in your browser, so this is the code that matters.</li>
-      <li>This page itself came from our server, so a server that lied could also lie here. The check that trusts nothing of ours is the same comparison run from your own copy of the repository: <span class="mono">node bitcoin/puzzle/tools/verify.js</span>.</li>
-      <li>Scripts a page loads later by itself (the search's engine when a tab goes on searching on another page, the find's card, the QR code library, the engine's rest worker) carry no pin; they are among the files compared above.</li>
-      <li>The images are built by GitHub Actions from that commit, with a signed record of it: <span class="mono">gh attestation verify oci://ghcr.io/profinch/bumblebeam-puzzle-web:&lt;release&gt; --owner profinch</span>.</li>
-      <li>The code of our server (the API) cannot be checked from outside: it says which release it runs, and what it does is open to check (every piece, find and payment is public on the Proof page and in the Bitcoin chain).</li>
+      <li>This page itself came from our server, so a server that lied could also lie here. The check that trusts nothing of ours is the same comparison run from your own copy of the repository:
+        <div class="code v-cmd"><pre>node bitcoin/puzzle/tools/verify.js</pre><button type="button" class="cp" data-copy="node bitcoin/puzzle/tools/verify.js" title="Copy the command" aria-label="Copy the command"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button></div></li>
+      <li>The images are built by GitHub Actions from that commit, with a signed record of it:
+        <div class="code v-cmd"><pre>gh attestation verify oci://ghcr.io/profinch/bumblebeam-puzzle-web:&lt;release&gt; --owner profinch</pre><button type="button" class="cp" data-copy="gh attestation verify oci://ghcr.io/profinch/bumblebeam-puzzle-web:&lt;release&gt; --owner profinch" title="Copy the command" aria-label="Copy the command"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button></div></li>
+      <li>Scripts a page loads later by itself (the search's engine when a tab goes on searching on another page, the find's card, the QR code library, the engine's rest worker) are among the files compared above; the ones for the search carry the pins of <code class="mark">searcher.html</code>.</li>
+      <li>The code of our server (the API) cannot be checked from outside: it says which release it runs, and what it does is open to check (every piece, find and payment is public on the <a href="/proof">Proof</a> page and in the Bitcoin chain).</li>
     </ul>
   </section>
 </main>

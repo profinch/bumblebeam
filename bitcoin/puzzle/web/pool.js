@@ -1033,6 +1033,8 @@
     });
     // Share: the png and link where files can be shared, else the words, else copied (navigator.share needs https)
     $('inv-png').addEventListener('click', function () { var a = addr(); if (a && window.BB && BB.qrSave) BB.qrSave(inviteLink(a), 'bumblebeam-puzzle-invite', $('inv-qr')); });
+    // the same code on the ground it has here (ui qr.js o.ground), the same size
+    $('inv-png-bg').addEventListener('click', function () { var a = addr(); if (a && window.BB && BB.qrSave) BB.qrSave(inviteLink(a), 'bumblebeam-puzzle-invite-bg', $('inv-qr'), { ground: true }); });
     $('inv-share').addEventListener('click', function () {
       var b = this, a = addr(); if (!a) return;
       var link = inviteLink(a), title = 'Search Bitcoin Puzzle #' + ((stats && stats.puzzle) || 71) + ' together', text = 'Join me in the search for the next key of the Bitcoin puzzle, right in your browser';
