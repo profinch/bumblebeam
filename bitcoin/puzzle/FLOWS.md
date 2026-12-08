@@ -253,8 +253,9 @@ card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wr
 2. `/pool/<addr>` (`searcher.html` by nginx, `default.conf:291`): `whose()` (862) decides `own` (the saved address or
    the running one: `head.js:136 poolMode`) or `other`; only `own` searches. `attach()` (878) wires the buttons, reads
    `/api/pool/me` and `/api/pool`, starts if `bb-start` (or `BB.startAt` without storage) names this path, or resumes
-   a pause; with `bb-auto` on, one's own page opened afresh starts by itself unless another tab of this browser
-   answers on the BroadcastChannel `bb-search` that it searches (`taken('*')`); `bb-autorun` continues after a full
+   a pause; with `bb-auto` on, one's own page opened afresh starts by itself unless a tab of this browser holds the shared
+   Web Lock `bb-searching` (searching, starting, paused or lost: `taken('*')`, asked after 3 s so tabs restored at the
+   same time take theirs first); `bb-autorun` continues after a full
    load that left mid-search (3.1a); `resend()` sends reports an
    earlier page left (955). Its reads of `/api/pool/me` and `/api/pool` answered 429 are asked again in 10-15 s
    (`later`), and after each credited piece they are read at most once in 5 s (`reread`, `READ_GAP`). T: pages.js "a
@@ -268,12 +269,15 @@ card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wr
 3a. (3.1a) A tab loaded afresh mid-search goes on searching on whatever page of the site it opens: pool.js holds
    `bb-autorun` while it searches; on a page without the search `nav.js resume()` loads the scripts of
    `searcher.html` that page lacks (`SEARCH`, held equal to the page by nav.test.js), same release, and pool.js's
-   reader asks `bb-search` whether a tab still searches under that token (a duplicated tab copies sessionStorage):
-   if not, it goes on (`go()`, its kept piece by `kept()`), not while the card's faults pause it (the pause ends by
+   reader asks whether a tab holds that token's Web Lock `bb-search-<token>` (held while it searches, also frozen: a
+   duplicated tab copies sessionStorage): if not, it takes the token, its lock and its old `bb-tab` id back and goes on (`go()`, its kept piece by `kept()`), not while the card's faults pause it (the pause ends by
    itself, `resumeLater`) nor while a find holds Start. Off a searcher's page the payout address is the browser's own
    (`ownAddr()`: `BB.addr`, a valid address, not a puzzle's). A new release: `/api/pool` names the release served
    (`release`, from puzzle-web's `/version.json`); between two pieces, with the tab hidden or no click or key for a
-   minute (`IDLE_MS`), a page of another release reloads itself (`reloadNow`), once per release (`bb-release`). T:
+   minute (`IDLE_MS`), no report on its way, the piece asked ahead settled (it goes back by beacon) and the page at
+   least 3 minutes old (the API reads the release once a minute), a page of another release reloads itself
+   (`reloadNow`), once per release, again after 5 minutes if the old page came back (`bb-release` = release|time); the
+   API reads its page templates afresh when the release changes (`pages.fresh()`). T:
    nav.test.js "a searching tab loaded afresh on /learn…"; poolfault "a searching tab loaded afresh on another page
    (/learn)…", "a duplicated tab does not search beside the tab still searching…", "a new release: between two
    pieces…", "\"Start by itself\"…".
@@ -470,10 +474,13 @@ beat … dropped once its lease is not open"); poolfault "the front unreachable 
 The searcher page's Full / Eco / Quiet (`bb-load`: 1, 0.5, 0.25) is passed as `opts.load()`, read before every
 batch, so a change reaches the running search at once. Below 1 the engine rests between batches: after a pace's worth
 of work (`pace.ms`) it drains the queue and waits `worked × (1 − duty) / duty` (in `engine/rest.js`, a worker, since a
-hidden tab's timers are held back; never more than `ms + 2 s`). The Governor aims at a share of the card's full
-speed, not of the time: over each `LOAD_WIN` (2.5 s) window it compares the speed with `fullRate` (learnt in windows
-at full; a search started below full runs its first window at full) and moves `duty` by `(want / got)^0.7` within
-3%..97%; the duty learnt is kept per load on the engine (`govDuty`) for the next piece. Eco starts at 95% work:
+hidden tab's timers are held back; never more than `ms + 2 s`; the work counted at most `WORK_MAX` 4.5 s, a rest at
+most `REST_MAX` 15 s; a Stop ends it at once). The Governor aims at a share of the card's full speed, not of the time:
+at the drains (when the keys counted are the keys done), over windows of at least `LOAD_WIN` (2.5 s), it compares the
+speed with `fullRate` and moves `duty` by `(want / got)^0.7` within 3%..97%. `fullRate` is learnt in windows at full
+while the tab is seen (a search started below full runs at full until it has one), never from a window with a repeat
+walk or a repair pass in it, never more than 20% lower at once; `stepMs` (walk lengths) is not learnt under a lighter
+load; the duty learnt is kept per load on the engine (`govDuty`) for the next piece. Eco starts at 95% work:
 measured on an RTX 3090, any gap drops an NVIDIA card to ~800 MHz, so 95% work = half the speed at half the power,
 as many keys per joule. The pace learns nothing from a rest (`lastT`); the rate shown counts it. A card too slow at a
 lighter load stops as at full (`tooSlow`, with its load: the reason says to choose Full; a heavier load clears it).

@@ -94,6 +94,7 @@ async function readRelease() {
     const r = await fetch(WEB_URL + '/_tpl/version.json', { signal: ctl.signal });
     const j = r.ok ? await r.json() : null;
     if (j && typeof j.version === 'string' && /^[\w.-]{1,40}$/.test(j.version)) {
+      if (RELEASE.web && RELEASE.web.version !== j.version) pages.fresh();
       RELEASE.web = { version: j.version, commit: typeof j.commit === 'string' ? j.commit : null, built: typeof j.built === 'string' ? j.built : null,
         files: j.files && typeof j.files === 'object' ? Object.keys(j.files).length : 0 };
     } else if (r.status === 404) RELEASE.web = null;

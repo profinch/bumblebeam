@@ -49,7 +49,7 @@
     return a && T.isAddress(a) && !isPuzzle(a) ? a : null;
   }
   // may this page search by itself (a pause over, the card back after a reset)? On a searcher's page only on one's own
-  function ownHere() { return onPool() ? mode === 'own' : !!ownAddr(); }
+  function ownHere() { return !!(addr() || ownAddr()); }
 
   // ---------- invite ----------
   var invBlob = null;
@@ -176,7 +176,7 @@
   var tooSlow = null;
   function holdS() { return 4 * ((stats && stats.lease_minutes) || 90) * 60; }
   function slowWhy() {
-    if (tooSlow.load < 1) return 'At the ' + loadOf(tooSlow.load)[1] + ' load this graphics card searches about ' + P.rate(tooSlow.rate).trim() + ': a piece of the pool (' + P.words(tooSlow.keys) + ' keys) would take it ' + P.dur(tooSlow.keys / tooSlow.rate) + ', longer than the ' + P.dur(holdS()) + ' the pool holds a piece for. Choose a heavier load (Full) to search.';
+    if (tooSlow.load < 1) return 'At the ' + loadOf(tooSlow.load)[1] + ' load this graphics card searches about ' + P.rate(tooSlow.rate).trim() + ': a piece of the pool (' + P.words(tooSlow.keys) + ' keys) would take it ' + P.dur(tooSlow.keys / tooSlow.rate) + ', longer than the ' + P.dur(holdS()) + ' the pool holds a piece for. Choose a heavier load to search.';
     return 'This graphics card searches about ' + P.rate(tooSlow.rate).trim() + ': a piece of the pool (' + P.words(tooSlow.keys) + ' keys) would take it ' + P.dur(tooSlow.keys / tooSlow.rate) + ', longer than the ' + P.dur(holdS()) + ' the pool holds a piece for, so it would never be finished. A faster device can search; if another program was using the graphics card (a game, video), close it and reload this page to try again.';
   }
   // the card's pause, while it lasts (once over, Start runs the test the automatic try would)
@@ -501,42 +501,49 @@
   // this tab's id (sessionStorage): kept over a reload of the tab, so a tab that crashed continues its own live piece
   // at once. Only a reload keeps it: a duplicated tab copies sessionStorage, and must not take the live piece of the
   // tab it was copied from
+  // prevTab: the id this tab had before this load (the resume below takes it back once the tab is shown to be the
+  // same one, not a copy: a tab the browser discarded and brought back is not a reload)
+  var prevTab = null;
   var TAB = (function () {
     var id = null, nav = null;
     try { nav = performance.getEntriesByType('navigation')[0]; } catch (_) { nav = null; }
     try { id = sessionStorage.getItem('bb-tab'); } catch (_) { id = null; }
+    prevTab = /^[0-9a-f]{16}$/.test(id || '') ? id : null;
     if (!/^[0-9a-f]{16}$/.test(id || '') || !nav || nav.type !== 'reload') {
       id = S.toHex(crypto.getRandomValues(new Uint8Array(8)));
       try { sessionStorage.setItem('bb-tab', id); } catch (_) { /* no storage: this page's own */ }
     }
     return id;
   })();
-  // "This tab searches": sessionStorage bb-autorun, held while a search runs here (set at Start; cleared by a Stop, a
-  // find, a refusal), so a tab loaded afresh mid-search (a reload, a link nav.js could not keep because a new release
-  // is out, the browser restoring its tabs or bringing back one it discarded to save memory) goes on searching on
-  // whatever page of the site it opens (nav.js's resume() loads this script there). Its value is this run's token: a
-  // duplicated tab copies sessionStorage, so it first asks (BroadcastChannel) whether a tab still searches under it
-  var token = null, chan = null;
-  try {
-    chan = new BroadcastChannel('bb-search');
-    chan.addEventListener('message', function (e) { var d = e.data || {}; if (d.q && running && (d.q === token || d.q === '*')) chan.postMessage({ a: d.q }); });
-  } catch (_) { chan = null; }
+  // "This tab searches": sessionStorage bb-autorun, held while a search runs here or is about to again (set at Start;
+  // cleared by a Stop, a find, a refusal; kept through a pause of the card or a card lost), so a tab loaded afresh
+  // mid-search (a reload, a link nav.js could not keep because a new release is out, the browser restoring its tabs or
+  // bringing back one it discarded to save memory) goes on searching on whatever page of the site it opens (nav.js's
+  // resume() loads this script there). Its value is the run's token. Meanwhile the tab holds two Web Locks: its
+  // token's ('bb-search-<token>', exclusive) and 'bb-searching' (shared). A duplicated tab copies sessionStorage: its
+  // token's lock held means the tab it was copied from is still there (even frozen), and it does not search beside it.
+  // "Start by itself" does not start while any tab holds 'bb-searching'
+  var token = null, held = null;
+  function lockOn(t) {
+    if (!window.navigator.locks || (held && held.t === t)) return;
+    lockOff();
+    var done, p = new Promise(function (r) { done = r; });
+    held = { t: t, done: done };
+    navigator.locks.request('bb-search-' + t, function () { return p; }).catch(function () { /* none */ });
+    navigator.locks.request('bb-searching', { mode: 'shared' }, function () { return p; }).catch(function () { /* none */ });
+  }
+  function lockOff() { if (held) { held.done(); held = null; } }
   function flag(on) {
     if (on && !token) token = S.toHex(crypto.getRandomValues(new Uint8Array(8)));
+    if (on) lockOn(token); else lockOff();
     if (!on) token = null;
     try { if (on) sessionStorage.setItem('bb-autorun', token); else sessionStorage.removeItem('bb-autorun'); } catch (_) { /* no storage */ }
   }
-  // true when another tab of this browser still searches under token t ('*': any search; it answers within 400 ms)
+  // true when a tab of this browser holds token t's lock ('*': any tab searching or about to); false without Web Locks
   function taken(t) {
-    return new Promise(function (ok) {
-      if (!chan || !t) { ok(false); return; }
-      var done = false;
-      function end(v) { if (done) return; done = true; chan.removeEventListener('message', h); ok(v); }
-      function h(e) { if (e.data && e.data.a === t) end(true); }
-      chan.addEventListener('message', h);
-      chan.postMessage({ q: t });
-      setTimeout(function () { end(false); }, 400);
-    });
+    if (!window.navigator.locks || !t) return Promise.resolve(false);
+    var name = t === '*' ? 'bb-searching' : 'bb-search-' + t;
+    return navigator.locks.query().then(function (s) { return (s.held || []).some(function (l) { return l.name === name; }); }, function () { return false; });
   }
   // live: kept while this tab still searches it (KEEP_MS below), so a tab that crashes or is killed loses little
   function keep(live) {
@@ -600,9 +607,16 @@
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (t) { window.addEventListener(t, function () { lastInput = Date.now(); }, { passive: true, capture: true }); });
   function session1(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); return v; } catch (_) { return null; } }
   function canResume() { try { sessionStorage.setItem('bb-test', '1'); var ok = sessionStorage.getItem('bb-test') === '1'; sessionStorage.removeItem('bb-test'); return ok; } catch (_) { return false; } }
+  // Not while a report is on its way (a load would cut it off), nor while the piece asked for ahead is still coming, nor
+  // in a page loaded less than RELEASE_AGE ago (the API reads the release once a minute: just after a deploy it still
+  // names the one before). Once per release, again after 5 minutes if the page that came back was still the old one
+  var RELEASE_AGE = window.BBReleaseAgeMs || 180000;
   function releaseDue() {
     var r = stats && typeof stats.release === 'string' ? stats.release : '';
-    if (!r || !myVer || myVer === 'dev' || r === myVer || session1('bb-release') === r || !canResume()) return false;
+    if (!r || !myVer || myVer === 'dev' || r === myVer || !canResume() || performance.now() < RELEASE_AGE) return false;
+    var was = String(session1('bb-release') || '').split('|');
+    if (was[0] === r && Date.now() - Number(was[1] || 0) < 300000) return false;
+    if (Object.keys(sending).length || (next && !next.L && !next.err)) return false;
     if (window.BBKeep.pending && window.BBKeep.pending()) return false;
     return document.visibilityState === 'hidden' || Date.now() - lastInput >= IDLE_MS;
   }
@@ -610,9 +624,13 @@
   function reloadNow(why, mark, val) {
     session1(mark, val);
     log(why);
-    dropNext();
+    // the piece asked for ahead goes back by beacon (a plain request would be cut off by the load)
+    if (next && next.L) release(next.L.lease, true);
+    next = null;
     flag(true);
     location.reload();
+    // a load that did not happen (a dialog held it): the search goes on here
+    setTimeout(function () { if (running && !current) { running = false; go(); } }, 10000);
   }
 
   var runAddr = null; // fixed at Start
@@ -620,11 +638,12 @@
     if (running) return;
     var my = ++runId;
     function stale() { return !running || my !== runId; }
-    if (onPool() && mode === 'other') { running = false; return; }
-    runAddr = onPool() ? addr() : ownAddr();
+    // one's own page: its address; elsewhere (another page of the site, someone else's: a search going on after a load
+    // there) this browser's own
+    runAddr = onPool() && mode === 'own' ? addr() : ownAddr();
     // no search without a payout address: it goes into the commitment the moment a key is found
-    if (!runAddr) { running = false; log('✗ Searching needs your payout address: enter it on the Pool page and press Start there.'); return; }
-    if (!P.hasGpu()) { log('✗ No WebGPU here, and the pool searches on the graphics card (on a CPU one piece would take hours). ' + P.noGpuWhy()); return; }
+    if (!runAddr) { running = false; flag(false); log('✗ Searching needs your payout address: enter it on the Pool page and press Start there.'); return; }
+    if (!P.hasGpu()) { flag(false); log('✗ No WebGPU here, and the pool searches on the graphics card (on a CPU one piece would take hours). ' + P.noGpuWhy()); return; }
     if (findBlocks() || testingNow || tooSlow) { paint(); return; }
     running = true; ctaPct = -1;
     flag(true);
@@ -652,7 +671,7 @@
       if (stale() || !(await recover(e, fw)) || stale()) return;
       await dropSolved();
       if (stale()) return;
-      if (releaseDue()) { reloadNow('A new release of the site is out (' + stats.release + '): this page loads it now, and the search goes on by itself.', 'bb-release', stats.release); return; }
+      if (releaseDue()) { reloadNow('A new release of the site is out (' + stats.release + '): this page loads it now, and the search goes on by itself.', 'bb-release', stats.release + '|' + Date.now()); return; }
       var got, resume = kept(), ask = null, nx = next;
       next = null;
       // a piece asked for ahead that is near its end (a long pause): back to the pool, a fresh one instead
@@ -931,7 +950,7 @@
     engine = null;
     if (CARD.fault()) { log('The graphics card was lost (' + why + ').'); pauseCard(); return; }
     log('The graphics card was lost (' + why + '): starting it again in 5 s (tested in full first), your piece continues.');
-    setTimeout(function () { if (!running && !findBlocks() && ownHere()) go(); }, 5000);
+    setTimeout(function () { if (!running && !findBlocks() && ownHere()) go(); else if (!running) flag(false); }, 5000);
   }
 
   // one log line on return, not one per switch
@@ -1046,7 +1065,8 @@
     // search with no click, unless another tab of this browser searches already. Only as the page loads: not again
     // after a Stop and an in-site move back here
     else if (first && auto() && mode === 'own' && !running && !findBlocks() && !pausedNow() && !tooSlow && P.hasGpu()) {
-      taken('*').then(function (busy) {
+      // after a moment: tabs the browser restores at the same time take their locks as their scripts load
+      new Promise(function (r) { setTimeout(r, window.BBAutoWaitMs || 3000); }).then(function () { return taken('*'); }).then(function (busy) {
         if (busy) { log('Another tab of this browser is searching already, so this one does not start by itself.'); return; }
         if (!running && !findBlocks() && !pausedNow() && !tooSlow && mode === 'own' && onPool()) { log('Starting by itself ("Start by itself when this page opens" is on).'); go(); }
       });
@@ -1072,8 +1092,11 @@
     if (!t || running || !P.hasGpu()) return;
     taken(t).then(function (busy) {
       if (busy) { try { sessionStorage.removeItem('bb-autorun'); } catch (_) { /* no storage */ } return; }
-      if (running || findBlocks() || tooSlow || (onPool() && mode === 'other')) return;
-      if (pausedNow()) { if (ownHere()) resumeLater(); return; }
+      // the same tab (no tab holds its token): its token, its lock and its id again (its live piece is its own)
+      token = t; lockOn(t);
+      if (prevTab && prevTab !== TAB) { TAB = prevTab; try { sessionStorage.setItem('bb-tab', TAB); } catch (_) { /* no storage */ } }
+      if (running || findBlocks() || tooSlow || !ownHere()) { if (!running) flag(false); return; }
+      if (pausedNow()) { resumeLater(); return; }
       log(document.wasDiscarded ? 'The browser had unloaded this tab to save memory: the search goes on. To keep it from happening, add this site to the sites the browser always keeps active (Chrome: Settings, Performance).' : 'This tab was searching: the search goes on.');
       go();
     });

@@ -52,7 +52,7 @@
 
 <main>
   <div class="page-head"><h1 class="page-title">Verify this release</h1></div>
-  <p class="intro">Everything your browser runs on this site is the public source code on GitHub. This page names the release served, then fetches every file of it from this site and from GitHub at the same commit and compares them byte for byte. The pages pin their scripts (<span class="mono">integrity="sha384-…"</span>), so the browser itself refuses a script that differs.</p>
+  <p class="intro">The code of this site is public on GitHub. This page names the release served, then fetches every code and text file it lists (scripts, styles, pages) from this site and from GitHub at the same commit, and compares them byte for byte. Each page pins the scripts and styles it names (<span class="mono">integrity="sha384-…"</span>), so the browser itself refuses one of those that differs.</p>
 
   <div class="tiles v-tiles">
     <div class="tile"><div class="k"><span class="tipped" title="The release of the site served now, as its own /version.json names it. Every script URL carries it (?v=).">Release</span></div><div class="v mono" id="v-rel"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="v-rel-s">&nbsp;</div></div>
@@ -76,8 +76,9 @@
   <section class="panel about-body">
     <h2 class="panel-title">What this proves, and what it cannot</h2>
     <ul>
-      <li>It proves that the files this site serves now are those of the commit named above, which anyone can read on GitHub. The key of a puzzle appears only in your browser, so this is the code that matters.</li>
-      <li>This page came from our server too. To check without trusting anything of ours, run the same comparison from a copy of the repository: <span class="mono">node bitcoin/puzzle/tools/verify.js</span>.</li>
+      <li>It shows that the code and text files this site serves now are those of the commit named above, which anyone can read on GitHub. The key of a puzzle appears only in your browser, so this is the code that matters. Pages are compared as their files; the routes (<span class="mono">/play</span>, <span class="mono">/pool/&lt;address&gt;</span>, …) serve those files, and the pages with live numbers are checked for the same pins.</li>
+      <li>This page itself came from our server, so a server that lied could also lie here. The check that trusts nothing of ours is the same comparison run from your own copy of the repository: <span class="mono">node bitcoin/puzzle/tools/verify.js</span>.</li>
+      <li>Scripts a page loads later by itself (the search's engine when a tab goes on searching on another page, the find's card, the QR code library, the engine's rest worker) carry no pin; they are among the files compared above.</li>
       <li>The images are built by GitHub Actions from that commit, with a signed record of it: <span class="mono">gh attestation verify oci://ghcr.io/profinch/bumblebeam-puzzle-web:&lt;release&gt; --owner profinch</span>.</li>
       <li>The code of our server (the API) cannot be checked from outside: it says which release it runs, and what it does is open to check (every piece, find and payment is public on the Proof page and in the Bitcoin chain).</li>
     </ul>

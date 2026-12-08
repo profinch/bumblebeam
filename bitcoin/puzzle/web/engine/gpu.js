@@ -829,14 +829,16 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!(got > 0) || !isFinite(got)) return;
     this.duty = Math.max(0.03, Math.min(0.97, this.duty * Math.pow(this.want / got, 0.7)));
   };
-  // the speed window (ms) the governor and fullRate learn from
-  var LOAD_WIN = 2500;
+  // the speed window (ms) the governor and fullRate learn from; the most work counted for one rest (a hidden tab's
+  // batch is ~2 s; a computer asleep or a frozen page must not earn an hour's rest) and the longest rest
+  var LOAD_WIN = 2500, WORK_MAX = 4500, REST_MAX = 15000;
   // A rest of `ms`: timed in a worker (engine/rest.js), as a hidden tab's own timers are held back (to a second, after
   // five minutes to a minute) and a search in the background (pool.js "Keep searching in the background") would all
   // but stop; plain setTimeout where there is no worker. Never longer than ms + 2 s whatever the worker does
   var restW = null, restN = 0, restWait = {};
   var restURL = (function () { var c = root.document && root.document.currentScript; return c && c.src ? c.src.replace(/gpu\.js(\?[^#]*)?$/, 'rest.js$1') : ''; })();
-  function rest(ms) {
+  // hook(end): given the function that ends this rest at once (a Stop)
+  function rest(ms, hook) {
     if (!(ms > 0)) return Promise.resolve();
     if (restW === null) {
       try {
@@ -849,6 +851,7 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     return new Promise(function (ok) {
       var id = ++restN, t = 0, end = function () { if (restWait[id]) delete restWait[id]; clearTimeout(t); ok(); };
+      if (hook) hook(end);
       if (restW) { restWait[id] = end; restW.postMessage({ id: id, ms: ms }); t = setTimeout(end, ms + 2000); } else t = setTimeout(end, ms);
     });
   }
@@ -945,7 +948,8 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
   Engine.prototype.search = function (from, to, targets, onProgress, opts) {
     var self = this; opts = opts || {};
     var list = (Array.isArray(targets) ? targets : [targets]).map(function (t) { return String(t).toLowerCase(); });
-    var stopped = false, handle = { stop: function () { stopped = true; } };
+    // wake: ends the rest under way (a lighter load), so a Stop never waits for it
+    var stopped = false, wake = null, handle = { stop: function () { stopped = true; if (wake) wake(); } };
     from = BigInt(from); to = BigInt(to);
     var seen = {}, chain = opts.chain !== false, total, n, B, K, seg, segSteps, pace, depth, shape;
     this.busy = (this.busy || 0) + 1;
@@ -1023,7 +1027,8 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
           // the depth learns from visible readbacks only
           if (o.gpuMs || at.visible) {
             learn(pace, at.visible ? depth : null, o, at.steps, ms, at.batch, quiet);
-            if (!quiet) self.stepMs = pace.stepTime();
+            // (not under a lighter load: the card's clock is down then, and stepMs is its speed at full: walks, tune)
+            if (!quiet && !ld.gov) self.stepMs = pace.stepTime();
             if (o.gpuMs && at.visible) self.depth = depth.d;
           }
           // hidden: grow only while the pace is a guess; a measured step beats times from a throttled tab's readbacks
@@ -1123,27 +1128,38 @@ fn init(@builtin(global_invocation_id) gid: vec3<u32>) {
               ld.t = 0; // a paused time is no speed
               if (stopped || found !== null) break;
             }
-            // A lighter load: the speed over each LOAD_WIN window teaches fullRate (at full) or the governor (below full,
-            // once fullRate is known: until then this runs at full); after each pace's worth of work the queue is
-            // drained and the card rests for its share. The pace does not learn the rest (lastT); the rate counts it
+            // A lighter load. fullRate is learnt over LOAD_WIN windows at full while the tab is seen (a hidden tab's
+            // batches queue keys seconds before they are done), never from a window with a repeat walk or a repair pass
+            // in it (`quiet`: no keys counted), never more than 20% lower at once. Below full (once fullRate is known:
+            // until then this learns it at full), after a pace's worth of work the queue is drained, which is when the
+            // keys counted are the keys done: the governor learns there, from windows of at least LOAD_WIN, then the card
+            // rests for its share. The pace does not learn the rest (lastT); the rate counts it
             if (opts.load) {
               var lw = Number(opts.load());
               if (!(lw > 0 && lw < 1)) lw = 1;
-              var tn = performance.now(), kn = Number(checked);
+              var tn = performance.now();
               if (lw !== ld.want || !ld.t) {
                 if (lw !== ld.want) ld.gov = lw < 1 ? new Governor(lw, self.govDuty && self.govDuty[lw]) : null;
-                ld.want = lw; ld.t = tn; ld.k = kn; ld.workT = tn;
-              } else if (tn - ld.t >= LOAD_WIN) {
-                var lr = (kn - ld.k) / ((tn - ld.t) / 1000);
-                if (lw === 1) self.fullRate = self.fullRate ? 0.6 * self.fullRate + 0.4 * lr : lr;
-                else if (!self.fullRate) self.fullRate = lr;
-                else { ld.gov.adjust(lr / self.fullRate); (self.govDuty = self.govDuty || {})[lw] = ld.gov.duty; }
-                ld.t = tn; ld.k = kn;
+                ld.want = lw; ld.t = tn; ld.k = Number(checked); ld.workT = tn; ld.q = quiet;
               }
-              if (ld.gov && self.fullRate && tn - ld.workT >= pace.ms) {
+              if (quiet) ld.q = true;
+              if ((lw === 1 || !self.fullRate) && tn - ld.t >= LOAD_WIN) {
+                var kn = Number(checked);
+                if (!ld.q && kn > ld.k && document.visibilityState !== 'hidden') {
+                  var lr = (kn - ld.k) / ((tn - ld.t) / 1000);
+                  self.fullRate = self.fullRate ? Math.max(0.8 * self.fullRate, 0.6 * self.fullRate + 0.4 * lr) : lr;
+                }
+                ld.t = tn; ld.k = kn; ld.q = quiet;
+              } else if (ld.gov && self.fullRate && tn - ld.workT >= pace.ms) {
                 if (pend) { handle1(await pend.p, pend); pend = null; }
-                var worked = performance.now() - ld.workT;
-                await rest(worked * (1 - ld.gov.duty) / ld.gov.duty);
+                var td = performance.now(), kd = Number(checked);
+                if (td - ld.t >= LOAD_WIN && kd > ld.k) {
+                  if (!ld.q) { ld.gov.adjust((kd - ld.k) / ((td - ld.t) / 1000) / self.fullRate); (self.govDuty = self.govDuty || {})[lw] = ld.gov.duty; }
+                  ld.t = td; ld.k = kd; ld.q = quiet;
+                }
+                var worked = Math.min(WORK_MAX, td - ld.workT);
+                await rest(Math.min(REST_MAX, worked * (1 - ld.gov.duty) / ld.gov.duty), function (end) { wake = end; });
+                wake = null;
                 ld.workT = performance.now(); lastT = ld.workT;
                 if (stopped || found !== null) break;
               }

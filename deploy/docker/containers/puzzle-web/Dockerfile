@@ -14,6 +14,8 @@ COPY ui/ /site/ui/
 RUN node /site/release.js /site "${VERSION}" "${COMMIT}"
 
 FROM nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+# only the release's files (not nginx's own index.html and 50x.html, which /version.json does not list)
+RUN rm -rf /usr/share/nginx/html/*
 COPY --from=release /site/ /usr/share/nginx/html/
 # each text file kept gzipped at level 9 beside itself, sent as is (gzip_static): 12% fewer bytes than nginx's gzip
 # at level 1, and no compressing per request

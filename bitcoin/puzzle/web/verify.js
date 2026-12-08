@@ -36,7 +36,7 @@
   async function made(commit, version, served) {
     var b = await ghFile(commit, served);
     if (!/\.html$/.test(served)) return b;
-    var text = new TextDecoder().decode(b), pins = {};
+    var text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(b), pins = {};
     await Promise.all(R.refs(text).map(function (p) {
       return ghFile(commit, p).then(function (x) { return sha('SHA-384', x); }).then(function (h) { pins[p] = 'sha384-' + b64(h); }, function () { pins[p] = null; });
     }));
@@ -77,7 +77,7 @@
     if (api && api.release && api.release !== v.version) $('v-api-s').textContent += ' (the site is ' + v.version + ')';
     var names = Object.keys(v.files || {}).sort(), rows = $('v-rows'), sum = $('v-sum');
     $('v-meta').textContent = names.length + ' files';
-    rows.innerHTML = names.map(function (n, i) { return '<tr id="vr-' + i + '"><td class="mono"><a href="' + esc(n) + '" target="_blank" rel="noopener">' + esc(n) + '</a></td><td class="num dim">…</td><td>…</td><td>…</td></tr>'; }).join('');
+    rows.innerHTML = names.map(function (n, i) { return '<tr id="vr-' + i + '"><td class="mono"><a href="' + esc('/' + String(n).replace(/^\/+/, '')) + '" target="_blank" rel="noopener">' + esc(n) + '</a></td><td class="num dim">…</td><td>…</td><td>…</td></tr>'; }).join('');
     if (!v.commit || !/^[0-9a-f]{40}$/.test(v.commit)) return;
     var good = 0, bad = 0, i = 0, failed = [];
     async function one(k) {

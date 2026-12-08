@@ -66,7 +66,10 @@ function createPages(o) {
   }
   // a knock note approved or hidden (server.js decideKnock): every page filled in again at its next request
   function forget() { pages.clear(); }
-  return { handle, page, fill, forget };
+  // a new release of the site (server.js readRelease): its templates read afresh too, so a page that reloads itself into
+  // the release named in /api/pool gets that release's page, not one kept from before
+  function fresh() { pages.clear(); tpls.clear(); }
+  return { handle, page, fill, forget, fresh };
 }
 
 module.exports = { createPages };

@@ -937,7 +937,7 @@ scenario('a duplicated tab does not search beside the tab still searching; with 
 
 // A new release served (/api/pool `release`, put in here; the page's own: window.BBVerTest): between two pieces with
 // nobody using the page it loads itself again and searches on, once per release; with someone using it, it waits
-const REL = (idle) => `(function(){ window.BBVerTest = 'sha-old'; window.BBIdleMs = ${idle}; var f = window.fetch; window.fetch = function (u, o) {
+const REL = (idle) => `(function(){ window.BBVerTest = 'sha-old'; window.BBIdleMs = ${idle}; window.BBReleaseAgeMs = 0; var f = window.fetch; window.fetch = function (u, o) {
   var p = f.apply(this, arguments);
   if (String(u).split('?')[0] !== '/api/pool') return p;
   return p.then(function (r) { return r.clone().json().then(function (j) { j.release = 'sha-new'; return new Response(JSON.stringify(j), { status: r.status, headers: { 'content-type': 'application/json' } }); }, function () { return r; }); });
@@ -991,7 +991,7 @@ scenario('"Start by itself": off by default; on, one\'s own page opened afresh s
   const d = await open(b, st, S, hold);
   await d.page.go(st.base + '/pool/' + FINDER);
   ok(await ready(d.page), 'a second tab of one\'s own page');
-  await sleep(2500);
+  await sleep(5000);
   ok(!(await d.page.eval('window.BBPool.running()')) && /Another tab of this browser is searching already/.test(await logText(d.page)), '... another tab searches already: this one does not start by itself, and says why');
   await click(c.page, 'j-stop');
   await c.page.eval("localStorage.setItem('bb-auto', '0'); 1");
