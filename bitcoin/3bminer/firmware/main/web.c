@@ -28,6 +28,7 @@ static const char *TAG = "web";
 #include "netcheck.h"
 #include "led.h"
 #include "logbuf.h"
+#include "chiptemp.h"
 #include <math.h>
 #ifdef CONFIG_BOARD_HAS_DISPLAY
 #include "display.h"
@@ -134,9 +135,7 @@ static esp_err_t h_swarm_ip(httpd_req_t *r) {
 }
 static esp_err_t h_info(httpd_req_t *r) {
     char chip[12] = "null";   // the die's temperature where the board reads it
-#ifdef CONFIG_BOARD_HAS_DISPLAY
-    if (!isnan(display_temp())) snprintf(chip, sizeof chip, "%.1f", display_temp());
-#endif
+    { float t = chip_temp(); if (!isnan(t)) snprintf(chip, sizeof chip, "%.1f", t); }
     char nd[24], pd[24], ld[24], bs[24], be[24]; if (g_stratum.net_diff > 0) fmt_diff(g_stratum.net_diff, nd, sizeof nd); else strcpy(nd, "-"); fmt_diff(stratum_pool_diff(), pd, sizeof pd); fmt_diff(g_stratum.last_share_diff, ld, sizeof ld); fmt_diff(g_stratum.best_session, bs, sizeof bs); fmt_diff(stratum_best_ever(), be, sizeof be);
     char lr[96]; net_plain(lr, sizeof lr, g_stratum.last_reject);
     uint32_t shn, shs; double shk = stratum_share_hps(&shn, &shs);

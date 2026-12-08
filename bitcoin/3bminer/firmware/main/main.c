@@ -20,6 +20,8 @@
 #include "swarm.h"
 #include "led.h"
 #include "logbuf.h"
+#include "chiptemp.h"
+#include <math.h>
 #ifdef CONFIG_BOARD_HAS_DISPLAY
 #include "display.h"
 #endif
@@ -74,5 +76,6 @@ void app_main(void) {
         // it never gets here): Wi-Fi and the web server are what the next update needs. The page alone answered over loopback
         // with no network at all. A board with no network saved is reached on its set-up network only
         if (trial && web_miss == 0 && (wifi_connected() || !g_cfg.ssid[0]) && web_alive()) { trial = false; esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid"); }
-        ESP_LOGI(TAG, "hashrate %.1f KH/s (engine) + %.1f KH/s (sw core1), shares %u/%u, best %.4g, jobs %u, kernel %u cyc/nonce, heap %u", g_miner.hashrate / 1e3, g_miner.sw_hashrate / 1e3, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, g_stratum.best_session, (unsigned)g_stratum.jobs, (unsigned)g_miner.kernel_cycles, (unsigned)esp_get_free_heap_size()); }
+        chip_temp_update(); float tc = chip_temp(); char ts[16] = ""; if (!isnan(tc)) snprintf(ts, sizeof ts, ", %.1f C", tc);
+        ESP_LOGI(TAG, "hashrate %.1f KH/s (engine) + %.1f KH/s (sw core1), shares %u/%u, best %.4g, jobs %u, kernel %u cyc/nonce, heap %u, rssi %d%s", g_miner.hashrate / 1e3, g_miner.sw_hashrate / 1e3, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, g_stratum.best_session, (unsigned)g_stratum.jobs, (unsigned)g_miner.kernel_cycles, (unsigned)esp_get_free_heap_size(), wifi_rssi(), ts); }
 }

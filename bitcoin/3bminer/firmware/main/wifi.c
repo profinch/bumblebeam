@@ -11,6 +11,7 @@
 #include "esp_netif_sntp.h"
 #include <sys/time.h>
 #include "esp_timer.h"
+#include "driver/gpio.h"
 static const char *TAG = "wifi";
 volatile int64_t g_ntp_sync = 0;   // Unix time of the last NTP sync, 0 = never
 // two time servers: the second answers when the first does not; g_ntp_server is the one that set the clock last
@@ -49,7 +50,18 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) { ip_event_got_ip_t *e = data; snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&e->ip_info.ip)); s_conn = true; ESP_LOGI(TAG, "got ip %s", s_ip);
         static bool sntp = false; if (!sntp) { esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(2, ESP_SNTP_SERVER_LIST(NTP[0], NTP[1])); c.sync_cb = ntp_synced; esp_netif_sntp_init(&c); sntp = true; } }   // the board's clock (UTC)
 }
+// the XIAO ESP32-C6's antenna switch: powered from a GPIO (low = on), another selects the ceramic antenna on the board (low)
+// or the U.FL socket (high). Left floating the radio hears and is heard badly or not at all (Seeed's wiki)
+static void rf_switch(void) {
+#if CONFIG_BOARD_RF_SWITCH_EN_GPIO >= 0
+    gpio_reset_pin(CONFIG_BOARD_RF_SWITCH_EN_GPIO); gpio_set_direction(CONFIG_BOARD_RF_SWITCH_EN_GPIO, GPIO_MODE_OUTPUT); gpio_set_level(CONFIG_BOARD_RF_SWITCH_EN_GPIO, 0);
+#endif
+#if CONFIG_BOARD_RF_ANT_GPIO >= 0
+    gpio_reset_pin(CONFIG_BOARD_RF_ANT_GPIO); gpio_set_direction(CONFIG_BOARD_RF_ANT_GPIO, GPIO_MODE_OUTPUT); gpio_set_level(CONFIG_BOARD_RF_ANT_GPIO, 0);
+#endif
+}
 void wifi_start(void) {
+    rf_switch();
     esp_netif_init(); esp_event_loop_create_default();
     esp_netif_t *n = esp_netif_create_default_wifi_sta(); esp_netif_create_default_wifi_ap(); uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(s_ap_name, sizeof s_ap_name, CONFIG_BOARD_HOST_PREFIX "-%02x%02x%02x", mac[3], mac[4], mac[5]);
@@ -67,6 +79,8 @@ void wifi_start(void) {
     // hour on end) while 8.5 dBm connects at once - the board's antenna and supply, a known trait of these boards
     esp_err_t pe = esp_wifi_set_max_tx_power(CONFIG_BOARD_WIFI_MAX_TX_QDBM); int8_t pw = 0; esp_wifi_get_max_tx_power(&pw);
     ESP_LOGI(TAG, "transmit power capped at %.2f dBm (%s)", pw / 4.0, esp_err_to_name(pe));
+#else
+    { int8_t pw = 0; esp_wifi_get_max_tx_power(&pw); ESP_LOGI(TAG, "transmit power %.2f dBm", pw / 4.0); }
 #endif
     s_down_since = esp_timer_get_time(); ap_check(NULL);
     const esp_timer_create_args_t a = { .callback = ap_check, .name = "wifi-ap" }; esp_timer_handle_t t;

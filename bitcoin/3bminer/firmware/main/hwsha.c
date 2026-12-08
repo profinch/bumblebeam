@@ -5,6 +5,10 @@
 #include "esp_attr.h"
 #include "esp_cpu.h"
 #include "sdkconfig.h"
+#ifndef SHA_H_BASE   // the C6: IDF 5.3 names the same registers SHA_H_MEM / SHA_M_MEM (soc/sha_reg.h)
+#define SHA_H_BASE SHA_H_MEM
+#define SHA_TEXT_BASE SHA_M_MEM
+#endif
 // The engine takes a block as bytes: TEXT word i is the little-endian load of bytes 4i..4i+3, i.e. a byte-swapped
 // big-endian word value; H holds the state the same way. So a digest read from H goes into TEXT as it is (no swap).
 // Words 9..14 are zero in both blocks of a nonce and are written once per call; each nonce writes the rest.
@@ -41,7 +45,7 @@ uint32_t IRAM_ATTR hwsha_scan(const uint32_t mid[8], const uint32_t w3[3], uint3
     *hit = r != end; return r;
 }
 #else
-// The C3 (RISC-V, one core, 160 MHz): the loop in C, each register access one lw or sw off one base register (the empty
+// The C3 and C6 (RISC-V, one core, 160 MHz): the loop in C, each register access one lw or sw off one base register (the empty
 // asm hides the base's value, else GCC builds every register's address in a register of its own and spills them), the H
 // words and constants in registers. RV32IMC has no byte swap: the nonce goes into TEXT[3] as a byte-swapped counter, +1 in
 // its top byte, swapped in full only when its low byte wraps. Measured on the C3 SuperMini: every SHA register access
@@ -55,7 +59,19 @@ uint32_t IRAM_ATTR hwsha_scan(const uint32_t mid[8], const uint32_t w3[3], uint3
 // hwsha_safe (the self-test failed without it) polls both blocks. 387 cycles a nonce (first C loop) -> 368 (rotated,
 // copy loads one ahead) -> ~352 (block 1 timed): ~455 KH/s. Not tried: the SHA DMA mode (slower on the S3), a RISC-V asm
 // loop (the C loop is the bus's floor but for a few ALU cycles).
+// The C6 (XIAO ESP32-C6, 160 MHz) runs the same loop, at ~961 cycles a nonce (~166 KH/s): its SHA registers sit behind a
+// 40 MHz bus, so a register access costs ~25-30 cycles (measured: a store in a row of stores 27-30, a load 28, against
+// ~8 on the C3), and the loop's 39 accesses are the whole of it. Block 1 is done 72 cycles after its CONTINUE store
+// (70: 7 of 200 wrong), START to idle 66, CONTINUE to idle 126 (H written just before); its wait is covered by the two
+// TEXT stores and the H[7] test, so HWSHA_W1 changes nothing there (66..90 all right and the same speed). Measured and
+// dropped on the C6: the SHA DMA mode (one block from RAM by GDMA: right, but 383 cycles from the out-link store to idle,
+// against ~480 a block now and still 17 H accesses a nonce: slower), the AHB divider at 2 instead of 4 (no effect).
+// The software hasher there is 7123 cycles a hash (22.5 KH/s): not worth taking turns with the engine.
+#if CONFIG_IDF_TARGET_ESP32C6
+#define HWSHA_W1 76
+#else
 #define HWSHA_W1 70
+#endif
 volatile uint32_t hwsha_safe;
 #define OH(i) (0x40 + 4 * (i))
 #define OT(i) (0x80 + 4 * (i))

@@ -196,6 +196,25 @@ Boards
   sent 2.0 s before the new block's clean notify, on the newest job the board had (oldJobSubmits 0), answered 2.9 s later
   once solobtc had moved to the new block; the ESP32-CAM got one in the same minute. Same pool, same window: C3 1 in 204,
   devkit 1 in 862, ESP32-CAM 3 in 893; NMMiner's own firmware had 1.0-1.4% there (HISTORY).
+- Seeed Studio XIAO ESP32-C6 (`xiao-c6`, ESP32-C6FH4, 4 MB flash in the chip, worker `c6`): the C3's engine loop in
+  `hwsha.c` (the C6's SHA registers are the same at the same offsets; IDF 5.3 names them `SHA_H_MEM`/`SHA_M_MEM`). Measured
+  on the board: a SHA register access costs ~25-30 cycles there (a store in a row of stores 27-30, a load 28, against ~8
+  on the C3: the registers sit behind a 40 MHz bus), block 1 is done 72 cycles after its CONTINUE store, so the loop's 39
+  accesses are the whole of it: ~961 cycles a nonce, ~166 KH/s at 160 MHz, ~165 KH/s live. Measured and dropped: the SHA
+  DMA mode (a block from RAM by GDMA is right but takes 383 cycles from the out-link store to idle, and a nonce still
+  needs 17 H accesses), the AHB divider at 2 (no effect), the software hasher (7123 cycles a hash, 22.5 KH/s). Block 1's
+  wait is 76 cycles on the C6 (`HWSHA_W1`; 66..90 all right at the same speed: the stores cover it). One hashing task
+  above the idle priority, no software side task, as on the C3. The board's RF switch is set before Wi-Fi starts
+  (`CONFIG_BOARD_RF_SWITCH_EN_GPIO` 3 driven low powers it, `CONFIG_BOARD_RF_ANT_GPIO` 14 low picks the ceramic antenna
+  on the board; Seeed: without it the radio is weak or dead); the radio at the chip's full 20 dBm (the C3 SuperMini's
+  cap is not needed). User LED on GPIO15 (active low, share blinks and find-me), USB Serial/JTAG console, TLS on the
+  C6's AES and big-number units. Checked: 16M nonces of 8-bit hits against the host reference, 64,920 each, the hit
+  nonces in the same order (FNV-1a the same), 0 wrong, in 101.8 s with Wi-Fi up; boardtest 38/38; 15 min live: 114
+  shares accepted, 3 rejected ("Job not found", each within a minute of a new block: the pool's, as on the C3); 3 OTA uploads in a row over Wi-Fi (~8 s each, kept ~11 s later), a stalled upload answered 408 after 15 s with
+  mining going on; held the USB port open or not, the rate is the same (the C3's halving does not show here).
+- The chip's temperature on the boards without a screen whose chip has the sensor (C3, C6; `chiptemp.c`): `temps.chip` in
+  `/api/system/info` (was null there) and the 30 s log line, which also gives the RSSI. The Wi-Fi log gives the radio's
+  transmit power on every board, not only where it is capped.
 - `/api/bench` on the S3 and C3 says what it is for (the classic ESP32's kernel timings) instead of "software hasher only".
 - The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
 - `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).

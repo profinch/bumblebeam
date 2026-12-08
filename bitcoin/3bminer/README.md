@@ -15,6 +15,7 @@ interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software ha
 | AI-Thinker ESP32-CAM + ESP32-CAM-MB (OV2640, 8 MB PSRAM of which the ESP32 maps 4) | [`firmware/boards/esp32cam`](firmware/boards/esp32cam) | camera (everything Espressif's CameraWebServer does) and, when switched on, the miner | stream (quality 10 / 4) 50 / 33 fps at 400x296, 25 / 25 at 640x480, 12.5 / 5.6 at 1280x720, 3.5 / 3.0 at 1600x1200 (the sensor's limit there); mining ~971 KH/s engine + ~32 software = **~1003 KH/s**, ~946 while streaming VGA; microSD for photos |
 | LILYGO T-Display-S3 (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, 1.9" 170x320 screen) | [`firmware/boards/tdisplay-s3`](firmware/boards/tdisplay-s3) | miner with a screen: four pages (big number, all stats, block clock with halving, BTC price with a 24 h chart), KEY turns the page, BOOT the backlight | ~361 KH/s engine (`hwsha_s3.S`, 663 cycles/nonce) + ~44 software (`sha_s3.S`) = **~405 KH/s**, the same with the screen on (a frame: 8 ms drawn, 12 ms sent) |
 | ESP32-C3 SuperMini (ESP32-C3, 4 MB flash) | [`firmware/boards/c3-supermini`](firmware/boards/c3-supermini) | miner | ~455 KH/s engine (`hwsha.c`, loop in C, ~350 cycles/nonce at 160 MHz), one core, no software side task: **~450 KH/s** live |
+| Seeed Studio XIAO ESP32-C6 (ESP32-C6, 4 MB flash) | [`firmware/boards/xiao-c6`](firmware/boards/xiao-c6) | miner | the C3's loop, ~961 cycles/nonce (the C6's SHA registers sit behind a 40 MHz bus): **~165 KH/s** live |
 
 Every board 3BMiner runs on or is being brought up on (ids, chips, memory, screens, images, measured hashrates):
 [docs/boards.md](docs/boards.md).
@@ -38,6 +39,7 @@ tools/build.sh devkit        # -> dist/3bminer-devkit-<version>.bin
 tools/build.sh esp32cam      # -> dist/3bminer-esp32cam-<version>.bin
 tools/build.sh tdisplay-s3   # -> dist/3bminer-tdisplay-s3-<version>.bin (ESP32-S3: the chip comes from the profile)
 tools/build.sh c3-supermini  # -> dist/3bminer-c3-supermini-<version>.bin (ESP32-C3)
+tools/build.sh xiao-c6       # -> dist/3bminer-xiao-c6-<version>.bin (ESP32-C6)
 ```
 
 `build/<board>/` holds each board's sdkconfig; `dist/` gets the app, the bootloader, the partition
@@ -71,9 +73,11 @@ esptool.py --port <port> --baud 460800 write_flash 0x1000 dist/bootloader-<board
     0xe000 dist/ota_data_initial.bin 0x10000 dist/3bminer-<board>-<version>.bin
 ```
 
-The ESP32-S3 (`tdisplay-s3`) and the ESP32-C3 (`c3-supermini`) take their bootloader at 0x0 instead of 0x1000
-(`--chip esp32s3` / `--chip esp32c3`, the rest the same); their USB-C port is the chip's own USB, so no driver and no
-BOOT button are needed (a C3 that does not show up: hold BOOT while plugging it in).
+The ESP32-S3 (`tdisplay-s3`), the ESP32-C3 (`c3-supermini`) and the ESP32-C6 (`xiao-c6`) take their bootloader at 0x0
+instead of 0x1000 (`--chip esp32s3` / `--chip esp32c3` / `--chip esp32c6`, the rest the same); their USB-C port is the
+chip's own USB, so no driver and no BOOT button are needed (a C3 that does not show up: hold BOOT while plugging it in;
+the XIAO C6 seen on Windows: put it in download mode with BOOT held and RESET tapped, and power-cycle it after flashing,
+since esptool's reset over USB left it in the ROM loader; behind a cheap USB 2.0 hub it kept dropping off the bus).
 
 Afterwards over Wi-Fi from the Firmware page or `curl -X POST --data-binary @dist/3bminer-<board>-<version>.bin http://<ip>/update`.
 `partitions.csv` has two 1.875 MB app slots, so the previous version stays on the board. Only 3BMiner images for the

@@ -3,6 +3,7 @@ choice MINER_BOARD
     prompt "Board"
     default BOARD_TDISPLAY_S3 if IDF_TARGET_ESP32S3
     default BOARD_C3_SUPERMINI if IDF_TARGET_ESP32C3
+    default BOARD_XIAO_C6 if IDF_TARGET_ESP32C6
     default BOARD_DEVKIT
 config BOARD_DEVKIT
     bool "ESP32-WROOM-32 devkit (no peripherals)"
@@ -18,6 +19,9 @@ config BOARD_TDISPLAY_S3
 config BOARD_C3_SUPERMINI
     bool "ESP32-C3 SuperMini (4 MB flash, LED on GPIO8, BOOT on GPIO9)"
     depends on IDF_TARGET_ESP32C3
+config BOARD_XIAO_C6
+    bool "Seeed Studio XIAO ESP32-C6 (4 MB flash, LED on GPIO15, RF switch on GPIO3/14)"
+    depends on IDF_TARGET_ESP32C6
 endchoice
 config BOARD_HAS_DISPLAY   # a screen (display.c); its backlight is the find-me light, shares do not blink it
     bool
@@ -29,18 +33,21 @@ config BOARD_ID
     default "esp32cam" if BOARD_ESP32CAM
     default "tdisplay-s3" if BOARD_TDISPLAY_S3
     default "c3-supermini" if BOARD_C3_SUPERMINI
+    default "xiao-c6" if BOARD_XIAO_C6
 config BOARD_NAME
     string
     default "esp32-wroom-32" if BOARD_DEVKIT
     default "esp32-cam" if BOARD_ESP32CAM
     default "lilygo-t-display-s3" if BOARD_TDISPLAY_S3
     default "esp32-c3-supermini" if BOARD_C3_SUPERMINI
+    default "seeed-xiao-esp32c6" if BOARD_XIAO_C6
 config BOARD_TITLE
     string
     default "ESP32-WROOM-32" if BOARD_DEVKIT
     default "ESP32-CAM" if BOARD_ESP32CAM
     default "T-Display-S3" if BOARD_TDISPLAY_S3
     default "ESP32-C3 SuperMini" if BOARD_C3_SUPERMINI
+    default "XIAO ESP32-C6" if BOARD_XIAO_C6
 config BOARD_HOST_PREFIX
     string
     default "3BMiner"
@@ -50,24 +57,36 @@ config BOARD_DEFAULT_WORKER
     default "esp32cam" if BOARD_ESP32CAM
     default "tdisplay" if BOARD_TDISPLAY_S3
     default "c3" if BOARD_C3_SUPERMINI
+    default "c6" if BOARD_XIAO_C6
 config BOARD_LED_GPIO
     int
     default 2 if BOARD_DEVKIT
     default 33 if BOARD_ESP32CAM
     default 38 if BOARD_TDISPLAY_S3
     default 8 if BOARD_C3_SUPERMINI
+    default 15 if BOARD_XIAO_C6
 config BOARD_LED_ACTIVE_LOW
     bool
     default y if BOARD_ESP32CAM
     default y if BOARD_C3_SUPERMINI
+    default y if BOARD_XIAO_C6
 config BOARD_MINING_DEFAULT
     bool "Mine by default (until changed in the settings)"
     default y if BOARD_DEVKIT
     default n if BOARD_ESP32CAM
     default y if BOARD_TDISPLAY_S3
     default y if BOARD_C3_SUPERMINI
+    default y if BOARD_XIAO_C6
 config BOARD_WIFI_MAX_TX_QDBM   # the radio's transmit power cap in 0.25 dBm (esp_wifi_set_max_tx_power), 0 = the chip's default
     int
     default 34 if BOARD_C3_SUPERMINI
     default 0
+config BOARD_RF_SWITCH_EN_GPIO   # the antenna switch's power, driven low before Wi-Fi starts (-1 = none)
+    int
+    default 3 if BOARD_XIAO_C6
+    default -1
+config BOARD_RF_ANT_GPIO         # the antenna switch's select: low = the board's own ceramic antenna, high = the U.FL one (-1 = none)
+    int
+    default 14 if BOARD_XIAO_C6
+    default -1
 endmenu

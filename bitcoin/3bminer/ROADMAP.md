@@ -141,12 +141,16 @@ T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789) and the three above. Next:
   `hwsha.c`'s loop in C; measured a SHA register store 7.95 cycles, a load 7.34 (they stall the core, nothing overlaps),
   a block ~66 cycles, so 40 accesses a nonce (~310 cycles) plus block 1's uncovered wait (~45) is the floor: RISC-V asm
   could win only the loop's few ALU cycles, and the DMA mode still needs the H writes and reads. The hasher just above
-  the idle priority (at the idle priority: half the rate), no software side task. C6: the same register offsets (0x40
-  H, 0x80 TEXT, START 0x10, CONTINUE 0x14, BUSY 0x18) at another base, but IDF 5.3 names them `SHA_H_MEM`/`SHA_M_MEM` in `soc/sha_reg.h`, not
-  `SHA_H_BASE`/`SHA_TEXT_BASE` in `hwcrypto_reg.h`: a two-line alias in `hwsha.c`, then its own profile, the `esp32c6`
-  target in `CMakeLists.txt` and `HW_MID`; its timings to measure on the XIAO (the C3's block-1 wait, `HWSHA_W1`, is a
-  measured number: sweep it again there, the self-test and the 16M check decide).
-- Temperature: the S3, C3 and C6 have a supported on-chip sensor (ESP-IDF `driver/temperature_sensor.h`, the die's
+  the idle priority (at the idle priority: half the rate), no software side task. C6 done (`xiao-c6`, 2026-12-08): the same
+  loop, ~166 KH/s at ~961 cycles a nonce: its SHA registers sit behind a 40 MHz bus, ~25-30 cycles an access (the C3's ~8),
+  so the 39 accesses a nonce are the whole loop; the DMA mode (383 cycles a block, still 17 H accesses a nonce), a faster
+  AHB divider (no effect) and the software hasher (7123 cycles a hash) measured and dropped, and so is weaving software SHA
+  rounds between the engine's accesses: every SHA register load and store stalls the core for its whole ~28 cycles (a
+  store followed by 20 ALU ops takes 48 cycles, followed by 8 RAM loads 44), so there is no idle time to fill.
+- Temperature (done in the firmware, 2026-12-08: `chiptemp.c`, `temps.chip` and the 30 s log line on the C3 and C6, the
+  T-Display-S3 gives its screen's reading; **the page does not show it yet**: next, a "Chip temp" row in the dashboard's
+  device card, yellow from 70 C and red from 80 C like the S3's screen, hidden where `temps.chip` is null, and a column in
+  the swarm table): the S3, C3 and C6 have a supported on-chip sensor (ESP-IDF `driver/temperature_sensor.h`, the die's
   temperature): read it and show it on the dashboard (`temps` in /api/system/info, null where there is none) and in
   the swarm table. The classic ESP32 (devkit, ESP32-CAM, CYD) has no supported sensor: optionally try the old
   undocumented reading on one test build (known to return 128 or noise on recent chips) and show it only if it looks
