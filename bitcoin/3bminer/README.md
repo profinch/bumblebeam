@@ -7,7 +7,7 @@ theirs.
 
 The SHA-256 engine of the classic ESP32 is driven by a cycle-scheduled Xtensa kernel on core 0 with
 interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software hasher
-(a compact SHA-256 with a midstate) for its idle time.
+(straight-line Xtensa from a midstate, `sha_s3.S`, run from flash) for its idle time.
 
 | Board | Profile | What it does | Measured |
 |---|---|---|---|

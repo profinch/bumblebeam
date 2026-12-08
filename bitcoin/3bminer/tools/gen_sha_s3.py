@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# generates firmware/main/sha_s3.S: the ESP32-S3's software hasher, sha256d_h7 (sha256.h) as straight-line Xtensa.
+# generates firmware/main/sha_s3.S: the software hasher of the ESP32-S3 and the classic ESP32 (base Xtensa only), sha256d_h7 (sha256.h) as straight-line Xtensa.
 # Why by hand: the compiler's version (sha256.c) runs ~6,750 instructions a hash, ~1,000 of them spills and address
 # arithmetic (8 state words, temporaries and pointers do not fit its 16 registers); this one runs 5,218, measured
 # ~5,400 cycles against ~6,900 on the board. Every round is 31 instructions (S1, Ch, the K+W adds, S0, and Maj as
@@ -212,7 +212,10 @@ def emit():
          '// uint32_t sha256d_h7(const sha256d_pre_t *p, uint32_t nonce): see the generator for how and why', '',
          '    .section .dram1.sha_s3_k, "aw"', '    .align 4', 'sha_s3_k:']
     for n in range(0, len(cs), 8): s.append('    .word ' + ', '.join('0x%08x' % v for v in cs[n:n + 8]))
-    s += ['', '    .section .iram1.sha_s3, "ax"', '    .align 4', f'    .global {NAME}', f'    .type {NAME}, @function', f'{NAME}:']
+    # the S3 runs it from IRAM; the classic ESP32 from flash through the cache: there IRAM is the engine kernel's bank on
+    # core 0, and core 1 fetching this code from it too cut the engine from ~966 to ~664 KH/s (from flash: ~965 kept)
+    s += ['', '#include "sdkconfig.h"', '#if CONFIG_IDF_TARGET_ESP32', '    .section .text.sha256d_h7, "ax"', '#else',
+          '    .section .iram1.sha_s3, "ax"', '#endif', '    .align 4', f'    .global {NAME}', f'    .type {NAME}, @function', f'{NAME}:']
     s += body
     s += [f'    .size {NAME}, . - {NAME}', '']
     return '\n'.join(s), body, cs

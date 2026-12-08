@@ -16,7 +16,12 @@ sha_s3_k:
     .word 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0xd16e48e2, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b
     .word 0x5807aa98, 0xc19bf274, 0x5be0cd19
 
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32
+    .section .text.sha256d_h7, "ax"
+#else
     .section .iram1.sha_s3, "ax"
+#endif
     .align 4
     .global sha256d_h7
     .type sha256d_h7, @function

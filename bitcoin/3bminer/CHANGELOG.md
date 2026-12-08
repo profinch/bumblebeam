@@ -215,6 +215,14 @@ Boards
 - The chip's temperature on the boards without a screen whose chip has the sensor (C3, C6; `chiptemp.c`): `temps.chip` in
   `/api/system/info` (was null there) and the 30 s log line, which also gives the RSSI. The Wi-Fi log gives the radio's
   transmit power on every board, not only where it is capped.
+- The classic ESP32's software hasher (core 1) is now `sha_s3.S`, the S3's straight-line Xtensa (base instructions only),
+  run from flash through the cache: on the WROVER ~5,500 cycles a hash and ~43.7 KH/s live against ~7,700-8,700 and
+  ~31.7 for `sha256d_h7` in C, the engine unchanged (968.5 against 971 KH/s): ~1012 KH/s in all against ~1003. Measured
+  and dropped: the same code in IRAM, where the engine kernel runs on core 0: core 1 fetching from the same memory cut the
+  engine to ~664 KH/s (back to 966 with the software side off). `tools/gen_sha_s3.py` emits the section by target.
+  Engine check (16M nonces of 8-bit hits against the host reference, 4 runs each with the software side on): the C hasher
+  1, 0, 1, 1 engine errors, this one 1, 0, 3, 2 (missed or false hits, ~0.003% of hits; false ones never reach the pool),
+  and 0 with the software side off; 247.4 bench cycles a nonce against 246.7.
 - `/api/bench` on the S3 and C3 says what it is for (the classic ESP32's kernel timings) instead of "software hasher only".
 - The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
 - `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).

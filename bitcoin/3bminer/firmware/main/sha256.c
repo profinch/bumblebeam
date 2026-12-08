@@ -3,8 +3,8 @@
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
-// the S3's sha256d_h7 is sha_s3.S (tools/gen_sha_s3.py), hand-scheduled Xtensa in IRAM: ~5,400 cycles a hash against
-// ~6,900 for the one below in IRAM
+// the S3's and the classic ESP32's sha256d_h7 is sha_s3.S (tools/gen_sha_s3.py), hand-scheduled Xtensa: on the S3 in IRAM
+// ~5,400 cycles a hash against ~6,900 for the one below in IRAM; on the ESP32 from flash ~6,000 against ~7,700-8,700
 #define CH(e,f,g) (((e)&(f))^(~(e)&(g)))
 #define MAJ(a,b,c) (((a)&(b))^((a)&(c))^((b)&(c)))
 #define ROR(x,n) (((x)>>(n))|((x)<<(32-(n))))
@@ -52,7 +52,7 @@ void sha256d_prep(sha256d_pre_t *p, const uint32_t mid[8], const uint32_t w3[3])
     uint32_t t3 = h + S1(e) + CH(e,f,g) + KK[3];      // round 3 but for its w3, the nonce (sha_s3.S starts from these)
     p->e3 = d + t3; p->a3 = t3 + S0(a) + MAJ(a,b,c);
 }
-#if !CONFIG_IDF_TARGET_ESP32S3
+#if !CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_IDF_TARGET_ESP32
 uint32_t sha256d_h7(const sha256d_pre_t *p, uint32_t nonce) {
     uint32_t w[64] = { p->w[0], p->w[1], p->w[2], nonce, 0x80000000u, 0,0,0,0,0,0,0,0,0,0, 640 };
     w[16] = p->w16; w[17] = p->w17;
