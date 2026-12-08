@@ -139,10 +139,10 @@
     if (gone) return;
     all.filter(function (n) { return !R.plain(n); }).forEach(function (n) { bad++; failed.push(JSON.stringify(n)); });
     var probs = [], n = function (k, one, many) { return k + ' ' + (k === 1 ? one : many); };
-    if (bad) probs.push(bad + ' of ' + all.length + ' files differ from GitHub\'s: ' + codes(failed, 5) + '.');
+    if (bad) probs.push(bad + ' of ' + all.length + ' files ' + (bad === 1 ? 'differs' : 'differ') + ' from GitHub\'s: ' + codes(failed, 5) + '.');
     if (L.missing.length) probs.push('The release does not list ' + n(L.missing.length, 'file', 'files') + ' of the commit: ' + codes(L.missing, 3) + '.');
     if (L.extra.length) probs.push('It lists ' + n(L.extra.length, 'file', 'files') + ' the commit does not have: ' + codes(L.extra, 3) + '.');
-    if (P.bad.length) probs.push(P.bad.length + ' of ' + R.ROUTES.length + ' pages at their addresses are not as they should be: ' + codes(P.bad, 4) + '.');
+    if (P.bad.length) probs.push(P.bad.length + ' of ' + R.ROUTES.length + ' pages at their addresses ' + (P.bad.length === 1 ? 'is' : 'are') + ' not as they should be: ' + codes(P.bad, 4) + '.');
     if (!probs.length) verdict(false, 'All ' + all.length + ' files are those of commit ' + code(v.commit.slice(0, 7)) + ' on GitHub, built as the release builds them. ' + (L.checked ? 'The release lists exactly the commit\'s files. ' : 'The commit\'s list of files could not be had from GitHub just now, so it was not compared. ') + 'All ' + R.ROUTES.length + ' pages at their addresses are the release\'s, with no other script and that commit\'s security policy.');
     else verdict(true, probs.join(' ') + ' A proxy or a browser extension that changes pages on the way can cause this. If it stays, please write to <a href="mailto:support@bumblebeam.org">support@bumblebeam.org</a>.', 'This site does not match GitHub');
   }
