@@ -2,6 +2,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#if __has_include("sdkconfig.h")   // not in the host tests
+#include "sdkconfig.h"
+#endif
+// the core for the network, the page and the rest: core 1 on the two-core chips (core 0 hashes), the only one on the C3
+#if CONFIG_FREERTOS_UNICORE
+#define APP_CORE 0
+#else
+#define APP_CORE 1
+#endif
 // The settings, saved as one NVS blob (config.c). The blob says how many bytes of this struct it holds, and a firmware reads
 // what is there and keeps its defaults for the rest. So a field is only ever ADDED, just above cfg_end, never moved,
 // resized or removed: a change like that needs a new CFG_VER with its own conversion in cfg_from_blob()

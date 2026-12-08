@@ -4,6 +4,7 @@
 #include "miner.h"
 #include "stratum.h"
 #include "job.h"
+#include "swarm.h"   // g_ota_busy
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -21,7 +22,7 @@
 #include "sha256.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3
 #define HW_MID 1   // an engine that continues from a midstate (hwsha.c)
 #include "hwsha.h"
 #endif
@@ -183,7 +184,7 @@ static bool hw_selftest(void) {
       uint32_t sw = 0; for (uint32_t x = 0x50000000u; x != 0x50000000u + 65536; x++) if (!(sw_h7(&j, x) & 0xFF)) sw++;
       ESP_LOGI(TAG, "SHA engine 8-bit hits over 64K: %u (software %u), wrong %u", (unsigned)hits, (unsigned)sw, (unsigned)bad); if (bad || hits != sw) ok = false; }
     ESP_LOGI(TAG, "SHA engine SELFTEST%s %s: digest %s, hit %s at %08x, %.1f cycles/nonce = %.1f KH/s", hwsha_safe ? " (safe)" : "", ok ? "OK" : "WRONG", same ? "same" : "DIFFERENT",
-             hit ? "yes" : "no", (unsigned)r, (double)cyc / done, 240000.0 * done / cyc);
+             hit ? "yes" : "no", (unsigned)r, (double)cyc / done, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000.0 * done / cyc);
     if (ok) g_miner.kernel_cycles = cyc / done;
     return ok;
 }
@@ -199,11 +200,16 @@ static void hashtask(void *arg) {
     volatile uint64_t *const hashes = odd ? &g_miner.sw_hashes : &g_miner.total_hashes;
     const volatile uint32_t one = 1; const volatile uint32_t *const enabled = odd ? &g_sw_enabled : &one;
     uint32_t seq = 0, en2 = 0, nonce = 0; bool have = false; int64_t win_t = esp_timer_get_time(); uint64_t win_h = 0;
+#if CONFIG_FREERTOS_UNICORE
+    int64_t idle_t = win_t;
+#endif
     for (;;) {
         if (stratum_get_job(job, sess, &seq)) {
             en2 = EN2_START(odd); nonce = 0;
             job_build_words(job, sess, en2, sj->w); sw_prep(sj); have = true;
         }
+        // a firmware upload: the core goes to the network and the flash writes (one core on the C3); a restart follows
+        if (g_ota_busy) { *rate = 0; win_t = esp_timer_get_time(); win_h = 0; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         if (!have || !g_stratum.connected || !*enabled || !stratum_job_live(seq)) { have = have && g_stratum.connected && stratum_job_live(seq); if (!*enabled) *rate = 0; vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         const uint32_t mask = hit_mask_for(stratum_pool_diff());
         const uint32_t cnt = 0x100000000ull - nonce < eng->chunk ? (uint32_t)(0x100000000ull - nonce) : eng->chunk, end = nonce + cnt;   // end 0 = this extranonce2 done
@@ -217,6 +223,9 @@ static void hashtask(void *arg) {
         win_h += cnt; *hashes += cnt;
         int64_t now = esp_timer_get_time();
         if (now - win_t >= 5000000) { *rate = (double)win_h * 1e6 / (now - win_t); win_t = now; win_h = 0; }
+#if CONFIG_FREERTOS_UNICORE
+        if (now - idle_t >= 1000000) { idle_t = now; vTaskDelay(1); continue; }   // the idle task's tick (deleted tasks' memory, its hooks)
+#endif
         taskYIELD();
     }
 }
@@ -238,11 +247,27 @@ void miner_start(void) {
     static engine_t e0 = { 0, sw_scan, 2048 };
 #if HW_MID
     hwsha_init();   // core 1 here, but the engine is one block for both cores; only core 0's task drives it
+    // a chunk is how long a new job can wait for the hasher. One core: 4096 nonces = 9 ms at 450 KH/s (16384 were 36 ms); a
+    // share found on a job the pool has just dropped comes back "Job not found", and that window is ~0.2 s of round trip already
+#if CONFIG_FREERTOS_UNICORE
+    if (hw_selftest() || (hwsha_safe = 1, hw_selftest())) { e0.scan = hw_scan; e0.chunk = 4096; }
+#else
     if (hw_selftest() || (hwsha_safe = 1, hw_selftest())) { e0.scan = hw_scan; e0.chunk = 16384; }
 #endif
+#endif
+#if CONFIG_FREERTOS_UNICORE
+    // one core (the C3): the hasher just above the idle task, so Wi-Fi, stratum and the page take the core whenever they
+    // have work and it hashes in all the rest (at the idle priority itself it took turns with the idle task: half the
+    // rate); hashtask lets the idle task run a tick a second. No software side task (it would only take turns with the engine)
+    (void)sw1;
+    if (xTaskCreatePinnedToCore(hashtask, "miner", 8192, &e0, tskIDLE_PRIORITY + 1, NULL, 0) != pdPASS)
+#else
     if (xTaskCreatePinnedToCore(hashtask, "miner", 8192, &e0, 10, NULL, 0) != pdPASS)
 #endif
+#endif
         ESP_LOGE(TAG, "miner task not created (internal RAM %u free)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+#if !CONFIG_FREERTOS_UNICORE
     if (xTaskCreatePinnedToCore(hashtask, "swminer", 8192, &sw1, 1, NULL, 1) != pdPASS) ESP_LOGE(TAG, "software miner task not created");
+#endif
     ESP_LOGI(TAG, "tasks started, internal RAM %u free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }

@@ -131,6 +131,36 @@ Boards
   (`tools/genfont.py`). The network data (`mpool.c`) comes from mempool.bumblebeam.org, mempool.space when it does not
   answer, over one kept TLS connection. `GET /api/screen.bmp` is a screenshot, `POST /api/screen?page=N` turns the page,
   `temps.chip` in the info is the die's temperature.
+- ESP32-C3 SuperMini (`c3-supermini`, ESP32-C3, 4 MB flash, worker `c3`): the S3's engine design on RISC-V with one core.
+  `hwsha.c` drives it with the S3's pipeline (block 2 covered by the next block-1 writes, the same boot self-test and
+  safe-mode fallback), its loop in C: every register access one `lw`/`sw` off one base register, the midstate and
+  constants in registers, the nonce kept byte-swapped (RV32IMC has no byte swap). Measured on the board: every SHA
+  register access costs ~8 cycles and stalls the core, a block ~66 cycles, so the loop is bus-bound (40 accesses a nonce
+  plus block 1's wait). Block 1 is waited for by the cycle counter (70 cycles from its CONTINUE store; 66 is the first
+  always right), the previous nonce's hit test and the loop count run while it does, and the digest copy loads one word
+  ahead of its store: 387 -> ~350 cycles a nonce, ~455 KH/s at 160 MHz, ~450 KH/s live. One hashing task just above the
+  idle priority (at the idle priority it took turns with the idle task: half the rate), giving the idle task a tick a
+  second, so Wi-Fi, stratum and the page take the core whenever they have work; no software side task (on one core it
+  would only take turns with the engine). Tasks that went to core 1 go to `APP_CORE` (core 1, or 0 on a one-core chip).
+  USB Serial/JTAG console, LED on GPIO8 (active low), TLS on the C3's AES and big-number units. Checked: 16M nonces of
+  8-bit hits against the host reference, 65,571 each, 0 missed, 0 wrong; boardtest 38/38.
+- C3 SuperMini Wi-Fi: the radio capped at 8.5 dBm (`CONFIG_BOARD_WIFI_MAX_TX_QDBM`, 34 for this board, the chip's
+  default elsewhere). At the full 20 dBm the board was found off the network 52 min after its start, every attempt
+  ending in auth expired (reason 2), and a reset did not help (a minute of the same); capped, it connects in 0.5 s at
+  -43 dBm. The OTA uploads that timed out or came back empty were this link going away mid-upload.
+- OTA: an upload whose sender has gone quiet ends after 15 s without a byte (it held the server's only task, and every
+  page with it, for the full 180 s: the board looked dead but kept its uptime). The hashing tasks pause while an image is
+  written. A new image that has not confirmed itself yet (its first ~10 s) answers an upload with 503 and "try again in
+  15 s" instead of "ota begin failed". Checked on the C3: 6 uploads in a row over Wi-Fi, ~8.6 s each, each booting the new
+  image on the other slot; a stalled upload answered 408 after 15 s and mining went on; an image reset before it confirmed
+  itself was rolled back by the bootloader.
+- C3: the hashing chunk is 4096 nonces (was 16384, 36 ms at 450 KH/s): a new job reaches the hasher within ~9 ms. The rare
+  "Job not found" rejects (code 21) are the pool's, not ours: the one seen in the C3's 22 min after the fix was a share
+  sent 2.0 s before the new block's clean notify, on the newest job the board had (oldJobSubmits 0), answered 2.9 s later
+  once solobtc had moved to the new block; the ESP32-CAM got one in the same minute. Same pool, same window: C3 1 in 204,
+  devkit 1 in 862, ESP32-CAM 3 in 893; NMMiner's own firmware had 1.0-1.4% there (HISTORY).
+- The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
+- `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).
 - `tools/build.sh` passes the chip from the board's profile (`CONFIG_IDF_TARGET`); the classic ESP32 options moved into
   the devkit and esp32cam profiles.
 - The Wi-Fi log names why a connection dropped (`disconnected (reason N)`: 201 = the network was not found).

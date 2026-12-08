@@ -156,7 +156,7 @@ static esp_err_t h_info(httpd_req_t *r) {
 }
 static esp_err_t h_swbench(httpd_req_t *r) {   // GET /api/swbench: software sha256d cost on core 1
     if (!web_get_allowed(r)) return ESP_OK;
-    int ok = 0; uint32_t c = sw_bench_cycles(&ok); char b[128]; snprintf(b, sizeof b, "{\"cyclesPerHash\":%u,\"khsOneCore\":%.1f,\"correct\":%s}", (unsigned)c, 240000.0 / c, ok ? "true" : "false");
+    int ok = 0; uint32_t c = sw_bench_cycles(&ok); char b[128]; snprintf(b, sizeof b, "{\"cyclesPerHash\":%u,\"khsOneCore\":%.1f,\"correct\":%s}", (unsigned)c, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1000.0 / c, ok ? "true" : "false");
     return web_json(r, b);
 }
 static esp_err_t h_bench(httpd_req_t *r) {   // GET /api/bench?t=W1,W2,W3,L1,L2&n=NONCES[&apply=1]
@@ -164,7 +164,9 @@ static esp_err_t h_bench(httpd_req_t *r) {   // GET /api/bench?t=W1,W2,W3,L1,L2&
     httpd_resp_set_type(r, "application/json"); web_cors(r);
     if (!g_cfg.mining) { httpd_resp_set_status(r, "409 Conflict"); return httpd_resp_send(r, "{\"error\":\"mining is off\"}", -1); }
 #if !CONFIG_IDF_TARGET_ESP32
-    httpd_resp_set_status(r, "501 Not Implemented"); return httpd_resp_send(r, "{\"error\":\"no engine kernel on this chip yet: software hasher only\"}", -1);
+    // the timing sweep is for the classic ESP32's kernels (mine*.S); the S3 and C3 mine with the SHA engine from a midstate
+    // (hwsha.c), whose rate and self-test are in /api/system/info (hashRateEngine, kernelCycles) and the boot log
+    httpd_resp_set_status(r, "501 Not Implemented"); return httpd_resp_send(r, "{\"error\":\"the timing bench is for the classic ESP32's engine kernels; this chip mines with its SHA engine from a midstate (hwsha.c): see hashRateEngine and kernelCycles in /api/system/info\"}", -1);
 #endif
     char q[128] = "", v[48]; httpd_req_get_url_query_str(r, q, sizeof q);
     uint32_t t[5]; for (int i = 0; i < 5; i++) t[i] = g_timing[i];
@@ -294,6 +296,10 @@ static esp_err_t h_update(httpd_req_t *r) {   // POST raw firmware image
     if (!web_post_allowed(r)) return ESP_OK;
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL); if (!part) return httpd_resp_send_500(r);
     if (r->content_len < 65536 || r->content_len > part->size) return bad(r, "400 Bad Request", "no image or larger than the slot");
+    // a new image runs unconfirmed for its first ~10 s (main.c marks it valid once its page answers): the slot it came from
+    // is its way back, and esp_ota_begin refuses to write over it until then
+    esp_ota_img_states_t st; const esp_partition_t *run = esp_ota_get_running_partition();
+    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) return bad(r, "503 Service Unavailable", "this firmware has just started and is not confirmed yet: try again in 15 s");
     char *buf = malloc(CHUNK + 96 + CHUNK); if (!buf) return httpd_resp_send_500(r);   // a chunk, then the marker window
     g_ota_busy = true;
     // on a camera board the image is written with the sensor off (a restart follows anyway); a viewer that does not let go of
@@ -302,11 +308,14 @@ static esp_err_t h_update(httpd_req_t *r) {   // POST raw firmware image
     // erased sector by sector as the image arrives: no seconds-long erase up front with the cache off and Wi-Fi waiting
     esp_ota_handle_t h; if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h) != ESP_OK) return ota_fail(r, NULL, buf, "500 Internal Server Error", "ota begin failed");
     int remaining = r->content_len, total = 0; char tail[96]; int tl = 0, mk = 0;
-    int64_t end = esp_timer_get_time() + 180000000;   // an image takes seconds; a client trickling it must not hold the server
+    // an image takes ~9 s over Wi-Fi. The server has one task: an upload whose sender went away (Wi-Fi dropped, client
+    // gone) held it, and every page with it, for the whole 180 s; now 15 s without a byte end it, 180 s in all still do
+    int64_t now = esp_timer_get_time(), end = now + 180000000, last = now;
     ESP_LOGI(TAG, "OTA start, %d bytes -> %s", remaining, part->label);
-    while (remaining > 0) { int n = httpd_req_recv(r, buf, remaining > CHUNK ? CHUNK : remaining);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && esp_timer_get_time() < end) continue;
-        if (n <= 0 || esp_timer_get_time() > end) return ota_fail(r, &h, buf, "408 Request Timeout", "the upload stopped");
+    while (remaining > 0) { int n = httpd_req_recv(r, buf, remaining > CHUNK ? CHUNK : remaining); now = esp_timer_get_time();
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && now < end && now - last < 15000000) continue;
+        if (n <= 0 || now > end) { ESP_LOGW(TAG, "OTA stopped at %d of %d bytes (%s)", total, r->content_len, n == HTTPD_SOCK_ERR_TIMEOUT ? "nothing for 15 s" : n <= 0 ? "connection closed" : "180 s"); return ota_fail(r, &h, buf, "408 Request Timeout", "the upload stopped"); }
+        last = now;
         if (mk == 0 || mk == 1) { int m = marker_scan(buf + CHUNK, buf, n, tail, &tl); if (m) mk = m; }
         if (mk < 0) return ota_fail(r, &h, buf, "409 Conflict", "image is for another board (this is " CONFIG_BOARD_ID ")");
         if (esp_ota_write(h, buf, n) != ESP_OK) return ota_fail(r, &h, buf, "500 Internal Server Error", "ota write failed");
@@ -330,7 +339,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = 1; c.max_uri_handlers = 28 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 28: the board's routes and the screen's two; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 28 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 28: the board's routes and the screen's two; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },

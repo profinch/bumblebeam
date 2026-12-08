@@ -11,7 +11,7 @@ Every board 3BMiner runs on or is meant to run on, under one name each. The id i
 | `wrover` | ESP32-WROVER DevKit (ESP32-WROVER-E) | ESP32 | 4 MB flash, 8 MB PSRAM (check the module marking) | none | check | arrived 2026-12; `devkit` engine, PSRAM like `esp32cam` |
 | `cyd` | ESP32-2432S028R "Cheap Yellow Display" | ESP32-WROOM-32 | 4 MB flash | 2.8" 240x320 ILI9341, resistive touch (XPT2046) | CH340, micro-USB | arrived 2026-12; `devkit` engine + screen |
 | `tdisplay-s3` | LILYGO T-Display-S3 | ESP32-S3R8 (Xtensa LX7, 2 cores) | 16 MB flash, 8 MB PSRAM (octal) | 1.9" 170x320 ST7789, 8-bit parallel | native USB-C | arrived 2026-12; new SHA kernel (S3 engine), screen |
-| `c3-supermini` | ESP32-C3 SuperMini (x2) | ESP32-C3 (RISC-V, 1 core, 160 MHz) | 4 MB flash | none | native USB-C | arrived 2026-12; S3-style SHA engine on RISC-V, one core |
+| `c3-supermini` | ESP32-C3 SuperMini (x2) | ESP32-C3 (RISC-V, 1 core, 160 MHz) | 4 MB flash | none | native USB-C | arrived 2026-12; mining, profile done (S3-style SHA engine, loop in C, one core) |
 | `xiao-c6` | Seeed Studio XIAO ESP32-C6 | ESP32-C6 (RISC-V, 160 MHz + LP core) | 4 MB flash | none | native USB-C | arrived 2026-12; same as the C3, Wi-Fi 6 |
 | `p4-mini` | ESP32-P4 Mini Core board with ESP32-C6 (USB hub, MIPI DSI, MIPI CSI) | ESP32-P4 (RISC-V, 2 cores, 360-400 MHz) + ESP32-C6 for Wi-Fi | 16 MB flash, 32 MB PSRAM (N16R32) | DSI port (no panel) | USB-C + hub | arrived 2026-12; no Wi-Fi of its own (esp-hosted over the C6), SHA engine to measure |
 
@@ -24,6 +24,7 @@ the `3BMINER_BOARD=<id>;` marker).
 |---|---|---|---|
 | `devkit` | `3bminer-devkit-<version>.bin` | ESP32-DevKitC type (sold as DOIT DevKit V1): 4 MB flash, CP2102 USB serial, BOOT and EN buttons, LED on GPIO2 | ~1003 KH/s |
 | `esp32cam` | `3bminer-esp32cam-<version>.bin` | OV2640 camera, 4 MB flash, 4 MB PSRAM, microSD (up to 4 GB, 1-bit), flash LED on GPIO4, red LED on GPIO33, no USB (flashed through the ESP32-CAM-MB) | ~1003 KH/s, ~946 KH/s while streaming VGA |
+| `c3-supermini` | `3bminer-c3-supermini-<version>.bin` | ESP32-C3 SuperMini: ESP32-C3 (RISC-V, 1 core, 160 MHz), 4 MB flash, LED on GPIO8 (active low), BOOT on GPIO9, native USB-C (USB Serial/JTAG) | ~455 KH/s (SHA engine via `hwsha.c`, loop in C, ~350 cycles/nonce), ~450 KH/s live; one core, no software side task; the radio capped at 8.5 dBm (at 20 dBm it stops getting through the AP's authentication) |
 | `tdisplay-s3` | `3bminer-tdisplay-s3-<version>.bin` | LILYGO T-Display-S3: ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, 1.9" ST7789 (backlight GPIO38, used for find-me), BOOT and KEY buttons, native USB-C | ~405 KH/s (S3 engine ~361 + software ~44), the screen on: four pages, KEY turns, BOOT dims |
 
 Notes

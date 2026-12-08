@@ -291,8 +291,8 @@ void stratum_start(void) {
     s_lock = xSemaphoreCreateMutex(); s_cands = xQueueCreate(32, sizeof(candidate_t)); stratum_set_pool_diff(1.0); g_stratum.solo = -1; g_stratum.last_reject_code = STRATUM_NO_CODE;
 #ifdef CONFIG_SPIRAM
     // PSRAM boards: the camera's DMA buffers leave little internal RAM, and this task never touches flash, so its stack can live in PSRAM
-    xTaskCreatePinnedToCoreWithCaps(task, "stratum", 24576, NULL, 5, NULL, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    xTaskCreatePinnedToCoreWithCaps(task, "stratum", 24576, NULL, 5, NULL, APP_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #else
-    xTaskCreatePinnedToCore(task, "stratum", 24576, NULL, 5, NULL, 1);
+    xTaskCreatePinnedToCore(task, "stratum", 24576, NULL, 5, NULL, APP_CORE);
 #endif
 }

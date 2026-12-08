@@ -110,8 +110,8 @@ Changes at the right depth, left out of 1.0 so that its first run on hardware is
 - **One mining engine interface** (init, hash a nonce range, bench, describe itself as JSON), one file per chip family picked by
   the target; today miner.c and mine*.S are the classic ESP32's (engine address, Xtensa kernels, 240 MHz, five waits) and the
   page's kernel rows, `/api/bench` and the "240,000 / cycles" tip assume it.
-- **Cores named once** (`MINE_CORE`, `AUX_CORE` from the chip's core count): six places pin tasks to core 0 or 1, which the
-  single-core C3 and C6 do not have.
+- **Cores named once**: `APP_CORE` (config.h, 2026-12-07: core 1, or 0 on a one-core chip) for the tasks that went to
+  core 1; the miner's own pinning to core 0 and the camera's to core 1 are still spelled out.
 - **Board facts in `firmware/boards/<id>/sdkconfig.defaults`**: Kconfig only declares the options (id, names, worker, LED,
   camera, SD and LED pins); today a board touches seven `default X if BOARD_Y` blocks. Camera pins too, for the next camera boards.
 - **One JSON writer** that escapes strings properly, in place of hand-made format strings and the rule that refuses quotes and
@@ -137,8 +137,15 @@ T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789) and the three above. Next:
   cycles, block 1 141, the digest read 105 and written 83, block 2 with the next block-1 words 186, H[7] 18: ~620 is the
   floor of this order; the DMA mode measured slower, and a second core helping would share the same bus: its accesses
   slowed the first core's; the software hasher on core 1 ~44 KH/s in generated Xtensa, `sha_s3.S`); the C3 and C6 have the
-  same engine design on RISC-V and one core: the loop needs C again there (the C loop of `hwsha.c` before 2026-12-07), the
-  software hasher then has no second core.
+  same engine design on RISC-V and one core. C3 done (`c3-supermini`, 2026-12-07): ~455 KH/s at ~350 cycles a nonce,
+  `hwsha.c`'s loop in C; measured a SHA register store 7.95 cycles, a load 7.34 (they stall the core, nothing overlaps),
+  a block ~66 cycles, so 40 accesses a nonce (~310 cycles) plus block 1's uncovered wait (~45) is the floor: RISC-V asm
+  could win only the loop's few ALU cycles, and the DMA mode still needs the H writes and reads. The hasher just above
+  the idle priority (at the idle priority: half the rate), no software side task. C6: the same register offsets (0x40
+  H, 0x80 TEXT, START 0x10, CONTINUE 0x14, BUSY 0x18) at another base, but IDF 5.3 names them `SHA_H_MEM`/`SHA_M_MEM` in `soc/sha_reg.h`, not
+  `SHA_H_BASE`/`SHA_TEXT_BASE` in `hwcrypto_reg.h`: a two-line alias in `hwsha.c`, then its own profile, the `esp32c6`
+  target in `CMakeLists.txt` and `HW_MID`; its timings to measure on the XIAO (the C3's block-1 wait, `HWSHA_W1`, is a
+  measured number: sweep it again there, the self-test and the 16M check decide).
 - Temperature: the S3, C3 and C6 have a supported on-chip sensor (ESP-IDF `driver/temperature_sensor.h`, the die's
   temperature): read it and show it on the dashboard (`temps` in /api/system/info, null where there is none) and in
   the swarm table. The classic ESP32 (devkit, ESP32-CAM, CYD) has no supported sensor: optionally try the old

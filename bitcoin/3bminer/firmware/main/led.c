@@ -31,7 +31,7 @@ void led_start(void) {
 #ifndef CONFIG_BOARD_HAS_DISPLAY
     gpio_reset_pin(CONFIG_BOARD_LED_GPIO); gpio_set_direction(CONFIG_BOARD_LED_GPIO, GPIO_MODE_OUTPUT); set(0);
 #endif
-    xTaskCreatePinnedToCore(task, "led", 2048, NULL, 2, &s_task, 1);
+    xTaskCreatePinnedToCore(task, "led", 2048, NULL, 2, &s_task, APP_CORE);
 }
 void led_share(void) {
 #ifndef CONFIG_BOARD_HAS_DISPLAY

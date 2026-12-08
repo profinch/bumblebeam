@@ -3,6 +3,7 @@
 // A full pass every 30 minutes (the first a minute after Wi-Fi is up), the known ones re-checked every 2 minutes; it waits
 // while an OTA or a camera stream runs. The list (also miners added by hand, e.g. on another subnet) is kept in NVS.
 #include "swarm.h"
+#include "config.h"
 #include "wifi.h"
 #include "camera.h"
 #include "esp_netif.h"
@@ -139,7 +140,7 @@ static void task(void *arg) {
         for (int i = 0; i < 50 && !s_req_net; i++) vTaskDelay(pdMS_TO_TICKS(100));   // 5 s, or at once when a scan is asked for
     }
 }
-void swarm_start(void) { xTaskCreatePinnedToCore(task, "swarm", 4096, NULL, 2, NULL, 1); }
+void swarm_start(void) { xTaskCreatePinnedToCore(task, "swarm", 4096, NULL, 2, NULL, APP_CORE); }
 bool swarm_scan(uint32_t net) { if (!s_lock || !net) return false; s_req_net = net & htonl(0xFFFFFF00); s_scanning = true; return true; }
 bool swarm_forget(uint32_t ip) {
     if (!s_lock) return false;
