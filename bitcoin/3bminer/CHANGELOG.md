@@ -2,11 +2,12 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.0.1 (unreleased)
-The first 1.x release (1.0.0 was a test build only). It starts from a full audit of the firmware, the page and the build
-(2026-11-01) and adds what was left before the release (2026-12-01). Major version: the settings move to a new format,
-images carry no Wi-Fi defaults, OTA and the bootloader change (the new bootloader once over USB), and the source tree is
-laid out anew.
+## 1.1.0 (2026-12-08)
+The first 1.x release: 1.0.0 and 1.0.1 were test builds on our own boards only, so their changes are all here. It starts
+from a full audit of the firmware, the page and the build (2026-11-01), then brings five new boards on three new chips
+(ESP32-S3, ESP32-C3, ESP32-C6), a faster software hasher for the classic ESP32 (~1003 -> ~1012 KH/s), the T-Display-S3's
+screen and an audited firmware upload. The settings move to a new format, images carry no Wi-Fi defaults, OTA and the
+bootloader change (the new bootloader once over USB) and the source tree is laid out anew.
 
 Layout
 - `firmware/` (the ESP-IDF project: main/, boards/, sdkconfig.defaults, partitions), `web/` (was web-next/: index.html,
@@ -78,6 +79,41 @@ Mining
   taken at once, a later lower one from the next job (shares for the job in hand at the lower one were refused as "low
   difficulty" by pools that still scored that job at the old one); an accepted share counts at the difficulty it was sent at.
 - Block height from the job's coinbase (BIP34).
+- The classic ESP32's software hasher (core 1) is now `sha_s3.S`, the S3's straight-line Xtensa (base instructions only),
+  run from flash through the cache: on the WROVER ~5,500 cycles a hash and ~43.7 KH/s live against ~7,700-8,700 and
+  ~31.7 for `sha256d_h7` in C, the engine unchanged (968.5 against 971 KH/s): ~1012 KH/s in all against ~1003. Measured
+  and dropped: the same code in IRAM, where the engine kernel runs on core 0: core 1 fetching from the same memory cut the
+  engine to ~664 KH/s (back to 966 with the software side off). `tools/gen_sha_s3.py` emits the section by target.
+  Engine check (16M nonces of 8-bit hits against the host reference, 4 runs each with the software side on): the C hasher
+  1, 0, 1, 1 engine errors, this one 1, 0, 3, 2 (missed or false hits, ~0.003% of hits; false ones never reach the pool),
+  and 0 with the software side off; 247.4 bench cycles a nonce against 246.7.
+
+Firmware upload (OTA)
+- OTA: an upload whose sender has gone quiet ends after 15 s without a byte (it held the server's only task, and every
+  page with it, for the full 180 s: the board looked dead but kept its uptime). The hashing tasks pause while an image is
+  written. A new image that has not confirmed itself yet (its first ~10 s) answers an upload with 503 and "try again in
+  15 s" instead of "ota begin failed". Checked on the C3: 6 uploads in a row over Wi-Fi, ~8.6 s each, each booting the new
+  image on the other slot; a stalled upload answered 408 after 15 s and mining went on; an image reset before it confirmed
+  itself was rolled back by the bootloader.
+- OTA rollback: a new image is kept only once it is on the network and its page answers (it was kept as soon as its page
+  answered over loopback, with no network at all). One that cannot reach the saved network restarts after 5 min and the
+  bootloader takes the previous image back (with the set-up network open it used to wait there for good). The main task
+  is under the task watchdog from its first line: an image that hangs while starting restarts and is rolled back instead
+  of hanging unconfirmed.
+- OTA: a second upload sent together with the first (the server takes them one at a time) came in once the first had
+  been written, in the 0.6 s before the restart, and started erasing the slot just written: now 503 "restarting". The
+  image's length is erased up front in 64 KB blocks instead of 4 KB sectors as it arrives, which was most of an upload on
+  the classic ESP32: devkit 22 -> 12 s, ESP32-CAM 40 -> 16.5 s, C3 7.6 -> 4.6 s. A file that is not an ESP image at all
+  gets 400 "not a firmware image" (was "ota write failed"); the upload buffer is taken after the camera has given its
+  RAM back; the log says how long the erase and the upload took.
+- ESP32-CAM: 32 Wi-Fi RX buffers (were 16; PSRAM, taken as needed). A second upload queued behind the first held up to
+  its 16 KB receive window of them unread, and the first one stalled until its 15 s timeout.
+- Page: an upload whose answer is lost after the whole image went out (the board restarting) waits for the board and
+  reloads instead of saying "upload failed"; a connection cut midway says the board keeps its firmware.
+- Checked over Wi-Fi with mining on, on the devkit, the ESP32-CAM and the C3 SuperMini: uploads in a row, two at once,
+  one killed midway, one stalled (408 after 15 s), another board's image (409), random bytes (400), random bytes behind
+  an image header (409), a cut image and one with a damaged tail (500, the slot untouched); each board back on the other
+  slot, its image confirmed and mining. The devkit also through the page (headless Chromium). The T-Display-S3 builds.
 
 Page
 - Design: the shared BumbleBeam design library (ui/ at the repository root) with Bitcoin's orange accent instead of its own
@@ -111,7 +147,7 @@ API
 - `GET /api/logs`: the last ~60 log lines as text (what the USB serial console shows; no colour codes any more).
 - `/api/config`: the settings above.
 
-Boards
+New boards
 - LILYGO T-Display-S3 (`tdisplay-s3`, ESP32-S3R8): the first board on another chip, ~405 KH/s. The classic ESP32's engine
   kernels are built for that chip only; elsewhere each core runs one hashing task with a pluggable scan: the software
   hasher, or on the S3 its SHA engine (`hwsha.c`): the header's second block continued from the job's midstate written
@@ -123,6 +159,57 @@ Boards
   8-bit hit over 64K nonces): a second try polls both blocks, a failing engine is left for the software hasher.
   The 8 MB octal PSRAM holds the big allocations, the log goes out over the chip's own USB, TLS uses the S3's AES and
   big-number units (not its SHA, which mines). `/api/bench` answers 501 there.
+- ESP32-C3 SuperMini (`c3-supermini`, ESP32-C3, 4 MB flash, worker `c3`): the S3's engine design on RISC-V with one core.
+  `hwsha.c` drives it with the S3's pipeline (block 2 covered by the next block-1 writes, the same boot self-test and
+  safe-mode fallback), its loop in C: every register access one `lw`/`sw` off one base register, the midstate and
+  constants in registers, the nonce kept byte-swapped (RV32IMC has no byte swap). Measured on the board: every SHA
+  register access costs ~8 cycles and stalls the core, a block ~66 cycles, so the loop is bus-bound (40 accesses a nonce
+  plus block 1's wait). Block 1 is waited for by the cycle counter (70 cycles from its CONTINUE store; 66 is the first
+  always right), the previous nonce's hit test and the loop count run while it does, and the digest copy loads one word
+  ahead of its store: 387 -> ~350 cycles a nonce, ~455 KH/s at 160 MHz, ~450 KH/s live. One hashing task just above the
+  idle priority (at the idle priority it took turns with the idle task: half the rate), giving the idle task a tick a
+  second, so Wi-Fi, stratum and the page take the core whenever they have work; no software side task (on one core it
+  would only take turns with the engine). Tasks that went to core 1 go to `APP_CORE` (core 1, or 0 on a one-core chip).
+  USB Serial/JTAG console, LED on GPIO8 (active low), TLS on the C3's AES and big-number units. Checked: 16M nonces of
+  8-bit hits against the host reference, 65,571 each, 0 missed, 0 wrong; boardtest 38/38.
+- C3 SuperMini Wi-Fi: the radio capped at 8.5 dBm (`CONFIG_BOARD_WIFI_MAX_TX_QDBM`, 34 for this board, the chip's
+  default elsewhere). At the full 20 dBm the board was found off the network 52 min after its start, every attempt
+  ending in auth expired (reason 2), and a reset did not help (a minute of the same); capped, it connects in 0.5 s at
+  -43 dBm. The OTA uploads that timed out or came back empty were this link going away mid-upload.
+- C3: the hashing chunk is 4096 nonces (was 16384, 36 ms at 450 KH/s): a new job reaches the hasher within ~9 ms. The rare
+  "Job not found" rejects (code 21) are the pool's, not ours: the one seen in the C3's 22 min after the fix was a share
+  sent 2.0 s before the new block's clean notify, on the newest job the board had (oldJobSubmits 0), answered 2.9 s later
+  once solobtc had moved to the new block; the ESP32-CAM got one in the same minute. Same pool, same window: C3 1 in 204,
+  devkit 1 in 862, ESP32-CAM 3 in 893; NMMiner's own firmware had 1.0-1.4% there (HISTORY).
+- Seeed Studio XIAO ESP32-C6 (`xiao-c6`, ESP32-C6FH4, 4 MB flash in the chip, worker `c6`): the C3's engine loop in
+  `hwsha.c` (the C6's SHA registers are the same at the same offsets; IDF 5.3 names them `SHA_H_MEM`/`SHA_M_MEM`). Measured
+  on the board: a SHA register access costs ~25-30 cycles there (a store in a row of stores 27-30, a load 28, against ~8
+  on the C3: the registers sit behind a 40 MHz bus), block 1 is done 72 cycles after its CONTINUE store, so the loop's 39
+  accesses are the whole of it: ~961 cycles a nonce, ~166 KH/s at 160 MHz, ~165 KH/s live. Measured and dropped: the SHA
+  DMA mode (a block from RAM by GDMA is right but takes 383 cycles from the out-link store to idle, and a nonce still
+  needs 17 H accesses), the AHB divider at 2 (no effect), the software hasher (7123 cycles a hash, 22.5 KH/s). Block 1's
+  wait is 76 cycles on the C6 (`HWSHA_W1`; 66..90 all right at the same speed: the stores cover it). One hashing task
+  above the idle priority, no software side task, as on the C3. The board's RF switch is set before Wi-Fi starts
+  (`CONFIG_BOARD_RF_SWITCH_EN_GPIO` 3 driven low powers it, `CONFIG_BOARD_RF_ANT_GPIO` 14 low picks the ceramic antenna
+  on the board; Seeed: without it the radio is weak or dead); the radio at the chip's full 20 dBm (the C3 SuperMini's
+  cap is not needed). User LED on GPIO15 (active low, share blinks and find-me), USB Serial/JTAG console, TLS on the
+  C6's AES and big-number units. Checked: 16M nonces of 8-bit hits against the host reference, 64,920 each, the hit
+  nonces in the same order (FNV-1a the same), 0 wrong, in 101.8 s with Wi-Fi up; boardtest 38/38; 15 min live: 114
+  shares accepted, 3 rejected ("Job not found", each within a minute of a new block: the pool's, as on the C3); 3 OTA uploads in a row over Wi-Fi (~8 s each, kept ~11 s later), a stalled upload answered 408 after 15 s with
+  mining going on; held the USB port open or not, the rate is the same (the C3's halving does not show here).
+- The chip's temperature on the boards without a screen whose chip has the sensor (C3, C6; `chiptemp.c`): `temps.chip` in
+  `/api/system/info` (was null there) and the 30 s log line, which also gives the RSSI. The Wi-Fi log gives the radio's
+  transmit power on every board, not only where it is capped.
+- ESP32-WROVER-E devkit (`wrover`, ESP32-D0WD-V3 rev v3.1, 16 MB flash, worker `wrover`): the `devkit` engine and timings
+  (24/35/22/4/8 hold on this chip too: one less on any wait breaks the 16M check), ~1012 KH/s. Its 8 MB PSRAM is left off:
+  with it the flash cache is shared and the board mined ~1005 KH/s (the C hasher: ~995 against ~1003), and nothing here
+  needs it. The status LED is one WS2812 pixel on GPIO27 (`CONFIG_BOARD_LED_WS2812`: 24 bits through the RMT, dim amber;
+  the pin read from the maker's test firmware and confirmed by eye); GPIO2 has no LED on this board.
+- ESP32-DevKitC 38-pin (`devkit32d`) runs the `devkit` image as it is: ~968 + ~44 = ~1013 KH/s at home on Wi-Fi. Its chip
+  is an ESP32-D0WD-V3 rev v3.1, so the module is a WROOM-32E whatever the listing says; it has no user LED (every free
+  GPIO was lit in turn and none showed).
+
+The T-Display-S3's screen
 - The screen (T-Display-S3, `display.c`, `screens.c`, `gfx.c`): four pages after the mockups chosen on 2026-12-02 - the big
   number, all stats in a grid, a block clock (the next block, the last three, the time, the halving) and the BTC price with
   its 24 h change and chart, sats per dollar and market cap. KEY turns the page, BOOT steps the backlight (full, dim, off),
@@ -149,85 +236,8 @@ Boards
   30 min). Prices under a dollar keep four significant digits. Cards the same height as the other pages, MCAP
   first: for bitcoin TX FEE (a ~140 vB transfer at the fastest fee) and BLOCK (in place of the miner's rate), for the
   others (their chain is not bitcoin's) 24H LOW and 24H HIGH from the hourly chart.
-- ESP32-C3 SuperMini (`c3-supermini`, ESP32-C3, 4 MB flash, worker `c3`): the S3's engine design on RISC-V with one core.
-  `hwsha.c` drives it with the S3's pipeline (block 2 covered by the next block-1 writes, the same boot self-test and
-  safe-mode fallback), its loop in C: every register access one `lw`/`sw` off one base register, the midstate and
-  constants in registers, the nonce kept byte-swapped (RV32IMC has no byte swap). Measured on the board: every SHA
-  register access costs ~8 cycles and stalls the core, a block ~66 cycles, so the loop is bus-bound (40 accesses a nonce
-  plus block 1's wait). Block 1 is waited for by the cycle counter (70 cycles from its CONTINUE store; 66 is the first
-  always right), the previous nonce's hit test and the loop count run while it does, and the digest copy loads one word
-  ahead of its store: 387 -> ~350 cycles a nonce, ~455 KH/s at 160 MHz, ~450 KH/s live. One hashing task just above the
-  idle priority (at the idle priority it took turns with the idle task: half the rate), giving the idle task a tick a
-  second, so Wi-Fi, stratum and the page take the core whenever they have work; no software side task (on one core it
-  would only take turns with the engine). Tasks that went to core 1 go to `APP_CORE` (core 1, or 0 on a one-core chip).
-  USB Serial/JTAG console, LED on GPIO8 (active low), TLS on the C3's AES and big-number units. Checked: 16M nonces of
-  8-bit hits against the host reference, 65,571 each, 0 missed, 0 wrong; boardtest 38/38.
-- C3 SuperMini Wi-Fi: the radio capped at 8.5 dBm (`CONFIG_BOARD_WIFI_MAX_TX_QDBM`, 34 for this board, the chip's
-  default elsewhere). At the full 20 dBm the board was found off the network 52 min after its start, every attempt
-  ending in auth expired (reason 2), and a reset did not help (a minute of the same); capped, it connects in 0.5 s at
-  -43 dBm. The OTA uploads that timed out or came back empty were this link going away mid-upload.
-- OTA: an upload whose sender has gone quiet ends after 15 s without a byte (it held the server's only task, and every
-  page with it, for the full 180 s: the board looked dead but kept its uptime). The hashing tasks pause while an image is
-  written. A new image that has not confirmed itself yet (its first ~10 s) answers an upload with 503 and "try again in
-  15 s" instead of "ota begin failed". Checked on the C3: 6 uploads in a row over Wi-Fi, ~8.6 s each, each booting the new
-  image on the other slot; a stalled upload answered 408 after 15 s and mining went on; an image reset before it confirmed
-  itself was rolled back by the bootloader.
-- OTA rollback: a new image is kept only once it is on the network and its page answers (it was kept as soon as its page
-  answered over loopback, with no network at all). One that cannot reach the saved network restarts after 5 min and the
-  bootloader takes the previous image back (with the set-up network open it used to wait there for good). The main task
-  is under the task watchdog from its first line: an image that hangs while starting restarts and is rolled back instead
-  of hanging unconfirmed.
-- OTA: a second upload sent together with the first (the server takes them one at a time) came in once the first had
-  been written, in the 0.6 s before the restart, and started erasing the slot just written: now 503 "restarting". The
-  image's length is erased up front in 64 KB blocks instead of 4 KB sectors as it arrives, which was most of an upload on
-  the classic ESP32: devkit 22 -> 12 s, ESP32-CAM 40 -> 16.5 s, C3 7.6 -> 4.6 s. A file that is not an ESP image at all
-  gets 400 "not a firmware image" (was "ota write failed"); the upload buffer is taken after the camera has given its
-  RAM back; the log says how long the erase and the upload took.
-- ESP32-CAM: 32 Wi-Fi RX buffers (were 16; PSRAM, taken as needed). A second upload queued behind the first held up to
-  its 16 KB receive window of them unread, and the first one stalled until its 15 s timeout.
-- Page: an upload whose answer is lost after the whole image went out (the board restarting) waits for the board and
-  reloads instead of saying "upload failed"; a connection cut midway says the board keeps its firmware.
-- Checked over Wi-Fi with mining on, on the devkit, the ESP32-CAM and the C3 SuperMini: uploads in a row, two at once,
-  one killed midway, one stalled (408 after 15 s), another board's image (409), random bytes (400), random bytes behind
-  an image header (409), a cut image and one with a damaged tail (500, the slot untouched); each board back on the other
-  slot, its image confirmed and mining. The devkit also through the page (headless Chromium). The T-Display-S3 builds.
-- C3: the hashing chunk is 4096 nonces (was 16384, 36 ms at 450 KH/s): a new job reaches the hasher within ~9 ms. The rare
-  "Job not found" rejects (code 21) are the pool's, not ours: the one seen in the C3's 22 min after the fix was a share
-  sent 2.0 s before the new block's clean notify, on the newest job the board had (oldJobSubmits 0), answered 2.9 s later
-  once solobtc had moved to the new block; the ESP32-CAM got one in the same minute. Same pool, same window: C3 1 in 204,
-  devkit 1 in 862, ESP32-CAM 3 in 893; NMMiner's own firmware had 1.0-1.4% there (HISTORY).
-- Seeed Studio XIAO ESP32-C6 (`xiao-c6`, ESP32-C6FH4, 4 MB flash in the chip, worker `c6`): the C3's engine loop in
-  `hwsha.c` (the C6's SHA registers are the same at the same offsets; IDF 5.3 names them `SHA_H_MEM`/`SHA_M_MEM`). Measured
-  on the board: a SHA register access costs ~25-30 cycles there (a store in a row of stores 27-30, a load 28, against ~8
-  on the C3: the registers sit behind a 40 MHz bus), block 1 is done 72 cycles after its CONTINUE store, so the loop's 39
-  accesses are the whole of it: ~961 cycles a nonce, ~166 KH/s at 160 MHz, ~165 KH/s live. Measured and dropped: the SHA
-  DMA mode (a block from RAM by GDMA is right but takes 383 cycles from the out-link store to idle, and a nonce still
-  needs 17 H accesses), the AHB divider at 2 (no effect), the software hasher (7123 cycles a hash, 22.5 KH/s). Block 1's
-  wait is 76 cycles on the C6 (`HWSHA_W1`; 66..90 all right at the same speed: the stores cover it). One hashing task
-  above the idle priority, no software side task, as on the C3. The board's RF switch is set before Wi-Fi starts
-  (`CONFIG_BOARD_RF_SWITCH_EN_GPIO` 3 driven low powers it, `CONFIG_BOARD_RF_ANT_GPIO` 14 low picks the ceramic antenna
-  on the board; Seeed: without it the radio is weak or dead); the radio at the chip's full 20 dBm (the C3 SuperMini's
-  cap is not needed). User LED on GPIO15 (active low, share blinks and find-me), USB Serial/JTAG console, TLS on the
-  C6's AES and big-number units. Checked: 16M nonces of 8-bit hits against the host reference, 64,920 each, the hit
-  nonces in the same order (FNV-1a the same), 0 wrong, in 101.8 s with Wi-Fi up; boardtest 38/38; 15 min live: 114
-  shares accepted, 3 rejected ("Job not found", each within a minute of a new block: the pool's, as on the C3); 3 OTA uploads in a row over Wi-Fi (~8 s each, kept ~11 s later), a stalled upload answered 408 after 15 s with
-  mining going on; held the USB port open or not, the rate is the same (the C3's halving does not show here).
-- The chip's temperature on the boards without a screen whose chip has the sensor (C3, C6; `chiptemp.c`): `temps.chip` in
-  `/api/system/info` (was null there) and the 30 s log line, which also gives the RSSI. The Wi-Fi log gives the radio's
-  transmit power on every board, not only where it is capped.
-- The classic ESP32's software hasher (core 1) is now `sha_s3.S`, the S3's straight-line Xtensa (base instructions only),
-  run from flash through the cache: on the WROVER ~5,500 cycles a hash and ~43.7 KH/s live against ~7,700-8,700 and
-  ~31.7 for `sha256d_h7` in C, the engine unchanged (968.5 against 971 KH/s): ~1012 KH/s in all against ~1003. Measured
-  and dropped: the same code in IRAM, where the engine kernel runs on core 0: core 1 fetching from the same memory cut the
-  engine to ~664 KH/s (back to 966 with the software side off). `tools/gen_sha_s3.py` emits the section by target.
-  Engine check (16M nonces of 8-bit hits against the host reference, 4 runs each with the software side on): the C hasher
-  1, 0, 1, 1 engine errors, this one 1, 0, 3, 2 (missed or false hits, ~0.003% of hits; false ones never reach the pool),
-  and 0 with the software side off; 247.4 bench cycles a nonce against 246.7.
-- ESP32-WROVER-E devkit (`wrover`, ESP32-D0WD-V3 rev v3.1, 16 MB flash, worker `wrover`): the `devkit` engine and timings
-  (24/35/22/4/8 hold on this chip too: one less on any wait breaks the 16M check), ~1012 KH/s. Its 8 MB PSRAM is left off:
-  with it the flash cache is shared and the board mined ~1005 KH/s (the C hasher: ~995 against ~1003), and nothing here
-  needs it. The status LED is one WS2812 pixel on GPIO27 (`CONFIG_BOARD_LED_WS2812`: 24 bits through the RMT, dim amber;
-  the pin read from the maker's test firmware and confirmed by eye); GPIO2 has no LED on this board.
+
+Fixes
 - `/api/bench` on the S3 and C3 says what it is for (the classic ESP32's kernel timings) instead of "software hasher only".
 - The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
 - `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).
