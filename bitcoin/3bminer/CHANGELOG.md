@@ -223,6 +223,11 @@ Boards
   Engine check (16M nonces of 8-bit hits against the host reference, 4 runs each with the software side on): the C hasher
   1, 0, 1, 1 engine errors, this one 1, 0, 3, 2 (missed or false hits, ~0.003% of hits; false ones never reach the pool),
   and 0 with the software side off; 247.4 bench cycles a nonce against 246.7.
+- ESP32-WROVER-E devkit (`wrover`, ESP32-D0WD-V3 rev v3.1, 16 MB flash, worker `wrover`): the `devkit` engine and timings
+  (24/35/22/4/8 hold on this chip too: one less on any wait breaks the 16M check), ~1012 KH/s. Its 8 MB PSRAM is left off:
+  with it the flash cache is shared and the board mined ~1005 KH/s (the C hasher: ~995 against ~1003), and nothing here
+  needs it. The status LED is one WS2812 pixel on GPIO27 (`CONFIG_BOARD_LED_WS2812`: 24 bits through the RMT, dim amber;
+  the pin read from the maker's test firmware and confirmed by eye); GPIO2 has no LED on this board.
 - `/api/bench` on the S3 and C3 says what it is for (the classic ESP32's kernel timings) instead of "software hasher only".
 - The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
 - `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).

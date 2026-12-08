@@ -16,6 +16,7 @@ interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software ha
 | LILYGO T-Display-S3 (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, 1.9" 170x320 screen) | [`firmware/boards/tdisplay-s3`](firmware/boards/tdisplay-s3) | miner with a screen: four pages (big number, all stats, block clock with halving, BTC price with a 24 h chart), KEY turns the page, BOOT the backlight | ~361 KH/s engine (`hwsha_s3.S`, 663 cycles/nonce) + ~44 software (`sha_s3.S`) = **~405 KH/s**, the same with the screen on (a frame: 8 ms drawn, 12 ms sent) |
 | ESP32-C3 SuperMini (ESP32-C3, 4 MB flash) | [`firmware/boards/c3-supermini`](firmware/boards/c3-supermini) | miner | ~455 KH/s engine (`hwsha.c`, loop in C, ~350 cycles/nonce at 160 MHz), one core, no software side task: **~450 KH/s** live |
 | Seeed Studio XIAO ESP32-C6 (ESP32-C6, 4 MB flash) | [`firmware/boards/xiao-c6`](firmware/boards/xiao-c6) | miner | the C3's loop, ~961 cycles/nonce (the C6's SHA registers sit behind a 40 MHz bus): **~165 KH/s** live |
+| ESP32-WROVER-E devkit (ESP32-D0WD-V3, 16 MB flash, 8 MB PSRAM left off) | [`firmware/boards/wrover`](firmware/boards/wrover) | miner | ~968 KH/s engine + ~44 software (`sha_s3.S` from flash) = **~1012 KH/s** |
 
 Every board 3BMiner runs on or is being brought up on (ids, chips, memory, screens, images, measured hashrates):
 [docs/boards.md](docs/boards.md).
@@ -37,6 +38,7 @@ another board.
 . ~/esp/esp-idf/export.sh
 tools/build.sh devkit        # -> dist/3bminer-devkit-<version>.bin
 tools/build.sh esp32cam      # -> dist/3bminer-esp32cam-<version>.bin
+tools/build.sh wrover        # -> dist/3bminer-wrover-<version>.bin
 tools/build.sh tdisplay-s3   # -> dist/3bminer-tdisplay-s3-<version>.bin (ESP32-S3: the chip comes from the profile)
 tools/build.sh c3-supermini  # -> dist/3bminer-c3-supermini-<version>.bin (ESP32-C3)
 tools/build.sh xiao-c6       # -> dist/3bminer-xiao-c6-<version>.bin (ESP32-C6)
