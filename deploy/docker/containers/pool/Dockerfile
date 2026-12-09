@@ -1,4 +1,4 @@
-# bumblebeam-pool, built by CI (.github/workflows/images.yml) from the repository root:
+# bumblebeam-pool, built by CI (.github/workflows/pool.yml) from the repository root:
 #   docker build -f deploy/docker/containers/pool/Dockerfile .
 # The oracle (C++) is compiled into the binary by build.rs, hence g++.
 FROM rust:1-slim-trixie AS build

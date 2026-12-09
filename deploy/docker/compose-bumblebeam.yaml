@@ -5,7 +5,7 @@
 #   pool/      pool.toml, database.url, tls/   (mounted at /etc/bumblebeam)
 #   postgres/  database files;  secrets/postgres.pass
 #   letsencrypt/  certificates (certbot, Cloudflare DNS-01);  logs/
-# Every image comes from CI (ghcr.io/profinch/, .github/workflows/images.yml), named per service in .env:
+# Every image comes from CI (ghcr.io/profinch/; .github/workflows/pool.yml, explorer.yml, puzzle.yml, images.yml), named per service in .env:
 #   docker compose -f compose-bumblebeam.yaml pull <service> && docker compose -f compose-bumblebeam.yaml up -d --no-deps <service>
 
 services:
@@ -279,7 +279,7 @@ services:
   # and changes rarely; pool-app (API, admin, payouts, maturity) takes most releases without dropping a miner.
   # Both read the same pool.toml; the app reaches the stratum process's control interface on pool-stratum:8081.
   # The host's journal keeps their logs across rebuilds: journalctl CONTAINER_NAME=bumblebeam-pool-stratum (or -app).
-  # Images come from CI (.github/workflows/images.yml, ghcr.io/profinch/...): POOL_IMAGE for pool-app, STRATUM_IMAGE
+  # Images come from CI (.github/workflows/pool.yml, ghcr.io/profinch/...): POOL_IMAGE for pool-app, STRATUM_IMAGE
   # for pool-stratum (the same image, moved on its own: a stratum restart drops every miner). A release or a rollback
   # is the image in .env plus `up -d <service>`; always name the services.
   pool-stratum:

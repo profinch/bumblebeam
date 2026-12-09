@@ -1,5 +1,11 @@
 name: oracle
-on: [push, pull_request]
+# the BeamHash III oracle (beam/oracle) built and tested on Linux and macOS, with and without sanitizers: only when the
+# oracle, its vectors or the build around it change
+on:
+  push:
+    paths: ['beam/oracle/**', 'beam/vectors/**', 'CMakeLists.txt', '.github/workflows/oracle.yml']
+  pull_request:
+    paths: ['beam/oracle/**', 'beam/vectors/**', 'CMakeLists.txt', '.github/workflows/oracle.yml']
 jobs:
   test:
     strategy:

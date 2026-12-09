@@ -62,7 +62,7 @@ No build tool of its own: each site takes `ui/` the way it already ships.
 
 | Site ships as | How it takes `ui/` | Sites |
 |---|---|---|
-| a Docker image built by CI from the repo root | `COPY ui/ /usr/share/nginx/html/ui/` in its Dockerfile; links carry `?v=dev`, which the Dockerfile's existing `sed` turns into the release version. Also `!ui` in the root `.dockerignore` (a whitelist) and `ui/**` in `.github/workflows/images.yml` paths, so a ui change rebuilds the images | pool, explorer, puzzle |
+| a Docker image built by CI from the repo root | `COPY ui/ /usr/share/nginx/html/ui/` in its Dockerfile; links carry `?v=dev`, which the Dockerfile's existing `sed` turns into the release version. Also `!ui` in the root `.dockerignore` (a whitelist) and `ui/**` in the paths of each site's own workflow (`.github/workflows/pool.yml`, `explorer.yml`, `puzzle.yml`), so a ui change rebuilds every site that serves it | pool, explorer, puzzle |
 | files copied to a box | its install script copies `ui/` next to the page | thermo |
 | one gzipped page in firmware | its own `web/build.py` reads the `ui/` files into the page, as it already does with `{{LOGO}}` | 3BMiner |
 | an extension or desktop bundle | the `ui/` files copied into the bundle at packaging | wallet, desktop miner |

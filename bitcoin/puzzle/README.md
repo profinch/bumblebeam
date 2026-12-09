@@ -202,7 +202,7 @@ real time; poolfault.js's outage scenarios).
 
 Images `bumblebeam-puzzle-web` and `bumblebeam-puzzle-api` from the puzzle's own pipeline (`.github/workflows/puzzle.yml`:
 the Node unit tests above, then the images, only if they pass; a push to the `puzzle` branch runs the tests only; a
-`puzzle-v*` tag builds only for a commit on main, `PUZZLE_RELEASE_BRANCHES` there). `images.yml` builds the other
+`puzzle-v*` tag builds only for a commit on main, `PUZZLE_RELEASE_BRANCHES` there). `pool.yml`, `explorer.yml` and `images.yml` build the other
 services' images. Each image gets a signed build record (`actions/attest-build-provenance`; `gh attestation verify
 oci://ghcr.io/profinch/bumblebeam-puzzle-web:<tag> --owner profinch`). After a deploy, `node bitcoin/puzzle/tools/verify.js`
 checks every file the site serves against the commit it names. Open searching pages load the new release by themselves

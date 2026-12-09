@@ -1,0 +1,106 @@
+name: explorer
+# explorer.bumblebeam.org's own pipeline: a check of its scripts, then its two images, pushed to ghcr.io/profinch/<image>
+# (deploy/docker/.env: EXPLORER_WEB_IMAGE, EXPLORER_API_IMAGE). Runs only for the explorer's own code, ui/ (the site
+# serves it) and the pool's favicon and 404 picture it borrows; the pool, the puzzle and the infrastructure images have
+# their own pipelines (pool.yml, puzzle.yml, images.yml).
+#   push to main            -> the check, then :sha-<7 chars> and :main of both images (a candidate, not a release)
+#   tag web-vX.Y.Z          -> the check, then bumblebeam-explorer-web:X.Y.Z (pool.yml builds pool-web from the same tag)
+#   tag api-vX.Y.Z          -> the check, then bumblebeam-explorer-api:X.Y.Z
+# No image is built unless the check passes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'beam/explorer/web/**'
+      - 'beam/explorer/api/**'
+      - 'beam/pool/web/favicon.svg'               # explorer-web copies these two from the pool's site
+      - 'beam/pool/web/404.svg'
+      - 'ui/**'                                   # explorer-web serves ui/
+      - 'deploy/docker/containers/explorer-web/**'
+      - 'deploy/docker/containers/explorer-api/**'
+      - '.dockerignore'
+      - '.github/workflows/explorer.yml'
+    tags: ['web-v*', 'api-v*']
+  pull_request:
+    paths: ['beam/explorer/web/**', 'beam/explorer/api/**', 'ui/**', '.github/workflows/explorer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  # the API is one Node file without dependencies: it has to parse; the site's scripts too
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Scripts parse
+        run: for f in beam/explorer/api/*.js beam/explorer/web/*.js; do echo "$f"; node --check "$f"; done
+  image:
+    needs: check
+    if: github.event_name != 'pull_request'
+    # id-token and attestations: the signed build records (Build provenance below)
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: bumblebeam-explorer-web, file: deploy/docker/containers/explorer-web/Dockerfile, tag: web-v }
+          - { name: bumblebeam-explorer-api, file: deploy/docker/containers/explorer-api/Dockerfile, tag: api-v }
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Which images this push builds
+        id: want
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/${{ matrix.tag }}*) echo "build=1" >> "$GITHUB_OUTPUT"; echo "version=${GITHUB_REF_NAME#${{ matrix.tag }}}" >> "$GITHUB_OUTPUT" ;;
+            refs/tags/*) echo "build=0" >> "$GITHUB_OUTPUT" ;;
+            *) echo "build=1" >> "$GITHUB_OUTPUT"; echo "version=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.want.outputs.build == '1'
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.want.outputs.build == '1'
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        if: steps.want.outputs.build == '1'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags
+        id: tags
+        if: steps.want.outputs.build == '1'
+        run: |
+          I=ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then T="$I:${{ steps.want.outputs.version }}"
+          else T="$I:sha-${GITHUB_SHA::7},$I:main"; fi
+          echo "tags=$T" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        if: steps.want.outputs.build == '1'
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          build-args: VERSION=${{ steps.want.outputs.version }}
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.want.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      # a signed record that this workflow built this image (by its digest) from this commit, kept with the image
+      - name: Build provenance
+        if: steps.want.outputs.build == '1'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true

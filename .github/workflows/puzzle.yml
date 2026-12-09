@@ -1,6 +1,6 @@
 name: puzzle
 # puzzle.bumblebeam.org's own pipeline: the Node unit tests, then the two images, pushed to ghcr.io/profinch/<image>
-# (deploy/docker/.env: PUZZLE_WEB_IMAGE, PUZZLE_API_IMAGE). The other images are images.yml's.
+# (deploy/docker/.env: PUZZLE_WEB_IMAGE, PUZZLE_API_IMAGE). The pool and the explorer have pool.yml and explorer.yml, the infrastructure images images.yml.
 #   push to puzzle          -> the tests only
 #   push to main            -> the tests, then :sha-<7 chars> and :main of both images (a candidate, not a release)
 #   tag puzzle-vX.Y.Z       -> the tests, then bumblebeam-puzzle-web:X.Y.Z and bumblebeam-puzzle-api:X.Y.Z, only for a
