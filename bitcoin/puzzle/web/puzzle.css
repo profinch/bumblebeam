@@ -765,8 +765,10 @@ html.bb-gpu-busy #target-try:not(.found) i.o { opacity: 0.45; }
 .g-note { margin-top: auto; padding-top: 10px; line-height: 16px; min-height: 42px; } /* at the card's foot, two lines kept */
 /* which state shows is set before the page is drawn (head.js: html[data-pool-st]) */
 html[data-pool-st="new"] .g-back, html:not([data-pool-st="new"]) .g-new { display: none; }
-.g-found, html[data-pool-st="found"] .g-back { display: none; }
-html[data-pool-st="found"] .g-found { display: flex; flex-direction: column; flex: 1; }
+html[data-pool-st="found"] .g-back { display: none; }
+/* the find's block: its hidden attribute alone (pooldash.js setSt), so without JS its words are not in the page */
+.g-found { display: flex; flex-direction: column; flex: 1; }
+.g-found[hidden] { display: none; }
 .g-found .av { font-size: 20px; }
 .g-found-p { margin: 14px 0 0; }
 .g-who { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid rgba(var(--accent-rgb), 0.35); background: rgba(var(--accent-rgb), 0.06); border-radius: 10px; }

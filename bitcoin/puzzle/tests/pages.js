@@ -820,6 +820,31 @@ scenario('a find record in this browser is forgotten a week after its key was pu
   }
 });
 
+// /pool's "key found" block: hidden in the HTML (a crawler must not read "the key is found" as news), shown only while
+// the API announces a find whose claim is in a block, hidden again by "Search #N"
+const FOUND = `window.EventSource = undefined;
+  var f0 = window.fetch; window.fetch = function (u) { var p = String(u);
+    if (/\\/api\\/pool$/.test(p)) return f0.apply(this, arguments).then(function (r) { return r.json().then(function (d) { d.found = { puzzle: d.puzzle, since: Math.floor(Date.now() / 1000) - 3600 }; d.puzzle = d.puzzle + 1; return new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } }); }); });
+    return f0.apply(this, arguments); };`;
+scenario('/pool: the "key found" block is hidden in the HTML and shown only for a find announced by the API', async (b, st) => {
+  const html = await (await fetch(st.base + '/pool')).text();
+  ok(/<div class="g-found" id="g-found" hidden>/.test(html), 'the served HTML: the block carries hidden');
+  const seen = "(function(){ var e = document.getElementById('g-found'); return !e.hidden && e.offsetHeight > 0; })()";
+  let { page, errors } = await open(b, st, '/pool');
+  ok(await waitFor(page, "!!document.getElementById('g-addr') && document.readyState === 'complete'", 15000), '/pool is ready');
+  await sleep(500);
+  ok(!(await page.eval(seen)) && (await page.eval("document.documentElement.getAttribute('data-pool-st')")) === 'new', 'no find: the block stays hidden, the way in shows');
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+  ({ page, errors } = await open(b, st, '/pool', [FOUND]));
+  ok(await waitFor(page, seen, 10000), 'a find announced: the block shows', await page.eval("document.documentElement.getAttribute('data-pool-st')"));
+  ok(/key is found/.test(await page.eval("document.getElementById('g-found').innerText")) && (await page.eval("document.querySelector('.g-new').offsetHeight + document.querySelector('.g-back').offsetHeight")) === 0, '... with its words, the other states hidden');
+  await page.eval("document.getElementById('g-found-go').click(); 1");
+  ok(await waitFor(page, "document.getElementById('g-found').hidden && document.documentElement.getAttribute('data-pool-st') === 'new'", 5000), '"Search #N": hidden again, the way in back');
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+});
+
 (async () => {
   const b = await launch();
   for (const sc of scenarios) {

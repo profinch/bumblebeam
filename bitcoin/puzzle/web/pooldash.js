@@ -79,7 +79,7 @@
   // a mined claim is shown until its key is published, or until "Search #N" is pressed on this page
   var foundSeen = null;
   function foundShown() { return !!(stats && stats.found) && foundSeen !== stats.found.puzzle; }
-  function setSt(v) { st = v; document.documentElement.setAttribute('data-pool-st', v); }
+  function setSt(v) { st = v; document.documentElement.setAttribute('data-pool-st', v); $('g-found').hidden = v !== 'found'; }
   // write only on change: join() runs every second while a search runs
   function prop(id, k, v) { var el = $(id); if (k === 'href' ? el.getAttribute('href') !== v : el[k] !== v) { if (k === 'href') el.setAttribute('href', v); else el[k] = v; } }
   function join() {

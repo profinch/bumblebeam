@@ -83,8 +83,9 @@
         <button class="btn solid g-go" type="button" id="g-start">Start searching</button>
         <div class="dim mono sub g-note" id="g-addr-note">Needed to search: your share of a prize goes to it.</div>
       </div>
-      <!-- a find whose claim is in a block: the key was found, the pool has moved on -->
-      <div class="g-found">
+      <!-- a find whose claim is in a block: the key was found, the pool has moved on. Hidden in the HTML, so a crawler
+           never reads "the key is found" as news; pooldash.js shows it only when the API announces a find -->
+      <div class="g-found" id="g-found" hidden>
         <div class="g-who"><div class="av">★</div><div class="g-who-t"><div class="k">Key found</div><div class="g-a">Puzzle #<span id="g-found-n">71</span>’s key is found</div><div class="g-s mono" id="g-found-s">&nbsp;</div></div></div>
         <p class="g-pitch g-found-p">A searcher on this site found the key, and its claim is in a block. <span id="g-found-next">The pool has moved on to #<span class="g-n">72</span></span>; the key and the proof follow once the claim is 6 blocks deep.</p>
         <button class="btn solid g-go" type="button" id="g-found-go">Search #<span class="g-n">72</span></button>

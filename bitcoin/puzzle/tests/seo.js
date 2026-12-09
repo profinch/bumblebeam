@@ -74,6 +74,7 @@ const WEB = path.join(__dirname, '..', 'web');
     r = await get('/pool/?ref=' + FINDER);
     ok(r.status === 301 && r.headers.get('location') === '/pool?ref=' + FINDER, '... the query kept');
     eq((await get('/pool')).headers.get('x-robots-tag'), null, '/pool itself: indexable');
+    ok(/<div class="g-found" id="g-found" hidden>/.test(await (await get('/pool')).text()), '/pool: the "key found" block is hidden in the HTML (no false news in a snippet)');
 
     console.log('the link preview\'s picture, llms.txt');
     const jpg = fs.readFileSync(path.join(WEB, 'og.jpg'));
