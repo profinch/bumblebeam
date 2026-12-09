@@ -1,3 +1,13 @@
 dependencies:
   # only linked into boards with CONFIG_BOARD_HAS_CAMERA (unused code is dropped by the linker)
   espressif/esp32-camera: "^2.1.8"
+  # the ESP32-P4 has no radio: Wi-Fi from a co-processor (the board's ESP32-C6) running the ESP-Hosted slave
+  espressif/esp_wifi_remote:
+    version: "^1.6.5"
+    rules:
+      - if: "target in [esp32p4]"
+  # the host side matched to the slave firmware the board's ESP32-C6 ships with (2.12): a newer host warns of RPC timeouts
+  espressif/esp_hosted:
+    version: "~2.12.0"
+    rules:
+      - if: "target in [esp32p4]"

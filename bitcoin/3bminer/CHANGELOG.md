@@ -2,6 +2,25 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.2.0 (unreleased)
+A new chip: the ESP32-P4, on the ESP32-P4 Mini (`p4-mini`), the first board without a radio of its own.
+
+Boards
+- `p4-mini`: ESP32-P4 rev v1.3 at 360 MHz, 32 MB flash, 32 MB PSRAM, WS2812 on GPIO10. Wi-Fi is the ESP32-C6 on the
+  board, running the ESP-Hosted slave it ships with, over 4-bit SDIO; the firmware talks to it through `esp_hosted`
+  (2.12, the slave's version) and `esp_wifi_remote` from the component registry, linked into this board only. The SHA
+  engine runs the C3's loop (`hwsha.c`) on core 0, ~984 cycles a nonce (~366 KH/s: a SHA register access costs ~24
+  cycles behind the 90 MHz APB), `sha256.c` hashes on core 1 (~51 KH/s): ~418 KH/s. 16M nonces against the host
+  reference: 0 wrong. Measured and not taken: the SHA DMA mode, the PIE vector unit (its 32-bit adds saturate) and Zbb
+  rotates (not on this core).
+- esp_hosted's buffer pool goes to PSRAM: it starts before the scheduler, when only ~107 KB of internal RAM is in the heap,
+  and took so much of it that the idle task's stack landed where a stack may not be (an assert at start) or the main
+  task's in LP RAM (the self-test's software side ~15x slower).
+
+Firmware
+- The board's name (3BMiner-xxxxxx) comes from the radio's station MAC read after `esp_wifi_init`, not from
+  `esp_read_mac`: the same on every other board, and on the P4 the co-processor's MAC (the P4 has no Wi-Fi MAC).
+
 ## 1.1.0 (2026-12-08)
 The first 1.x release: 1.0.0 and 1.0.1 were test builds on our own boards only, so their changes are all here. It starts
 from a full audit of the firmware, the page and the build (2026-11-01), then brings five new boards on three new chips

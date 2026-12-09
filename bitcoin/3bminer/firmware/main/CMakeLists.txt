@@ -3,8 +3,8 @@ if(IDF_TARGET STREQUAL "esp32")
     list(APPEND srcs "mine.S" "mine2.S" "sha_s3.S")   # the classic ESP32's SHA engine kernels; the software hasher (from flash here)
 elseif(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND srcs "hwsha.c" "hwsha_s3.S" "sha_s3.S")   # the S3's engine, continued from a midstate; its software hasher
-elseif(IDF_TARGET STREQUAL "esp32c3" OR IDF_TARGET STREQUAL "esp32c6")
-    list(APPEND srcs "hwsha.c")   # the same engine design on the C3 and C6, its loop in C
+elseif(IDF_TARGET STREQUAL "esp32c3" OR IDF_TARGET STREQUAL "esp32c6" OR IDF_TARGET STREQUAL "esp32p4")
+    list(APPEND srcs "hwsha.c")   # the same engine design on the C3, C6 and P4, its loop in C
 endif()
 if(CONFIG_BOARD_HAS_DISPLAY)
     list(APPEND srcs "display.c" "screens.c" "gfx.c" "fonts.c" "bee.c" "mpool.c")   # the screen and the mempool data it shows

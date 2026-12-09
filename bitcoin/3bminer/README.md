@@ -17,6 +17,7 @@ interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software ha
 | ESP32-C3 SuperMini (ESP32-C3, 4 MB flash) | [`firmware/boards/c3-supermini`](firmware/boards/c3-supermini) | miner | ~455 KH/s engine (`hwsha.c`, loop in C, ~350 cycles/nonce at 160 MHz), one core, no software side task: **~450 KH/s** live |
 | Seeed Studio XIAO ESP32-C6 (ESP32-C6, 4 MB flash) | [`firmware/boards/xiao-c6`](firmware/boards/xiao-c6) | miner | the C3's loop, ~961 cycles/nonce (the C6's SHA registers sit behind a 40 MHz bus): **~165 KH/s** live |
 | ESP32-WROVER-E devkit (ESP32-D0WD-V3, 16 MB flash, 8 MB PSRAM left off) | [`firmware/boards/wrover`](firmware/boards/wrover) | miner | ~968 KH/s engine + ~44 software (`sha_s3.S` from flash) = **~1012 KH/s** |
+| ESP32-P4 Mini (ESP32-P4 v1.3, 32 MB flash, 32 MB PSRAM; Wi-Fi from its ESP32-C6 over SDIO, ESP-Hosted) | [`firmware/boards/p4-mini`](firmware/boards/p4-mini) | miner | ~366 KH/s engine (`hwsha.c` on core 0, ~984 cycles/nonce: the SHA registers sit behind the 90 MHz APB) + ~51 software (`sha256.c` on core 1) = **~418 KH/s** live |
 
 Every board 3BMiner runs on or is being brought up on (ids, chips, memory, screens, images, measured hashrates):
 [docs/boards.md](docs/boards.md).
@@ -42,6 +43,7 @@ tools/build.sh wrover        # -> dist/3bminer-wrover-<version>.bin
 tools/build.sh tdisplay-s3   # -> dist/3bminer-tdisplay-s3-<version>.bin (ESP32-S3: the chip comes from the profile)
 tools/build.sh c3-supermini  # -> dist/3bminer-c3-supermini-<version>.bin (ESP32-C3)
 tools/build.sh xiao-c6       # -> dist/3bminer-xiao-c6-<version>.bin (ESP32-C6)
+tools/build.sh p4-mini       # -> dist/3bminer-p4-mini-<version>.bin (ESP32-P4; esp_hosted and esp_wifi_remote from the registry)
 ```
 
 `build/<board>/` holds each board's sdkconfig; `dist/` gets the app, the bootloader, the partition
@@ -80,6 +82,9 @@ instead of 0x1000 (`--chip esp32s3` / `--chip esp32c3` / `--chip esp32c6`, the r
 chip's own USB, so no driver and no BOOT button are needed (a C3 that does not show up: hold BOOT while plugging it in;
 the XIAO C6 seen on Windows: put it in download mode with BOOT held and RESET tapped, and power-cycle it after flashing,
 since esptool's reset over USB left it in the ROM loader; behind a cheap USB 2.0 hub it kept dropping off the bus).
+The ESP32-P4 (`p4-mini`) takes its bootloader at 0x2000 (`--chip esp32p4`, the rest the same) through the P4's own USB
+port; its Wi-Fi is the ESP32-C6 on the board, which must run the ESP-Hosted slave firmware (it ships with it; 3BMiner
+does not flash the C6).
 
 Afterwards over Wi-Fi from the Firmware page or `curl -X POST --data-binary @dist/3bminer-<board>-<version>.bin http://<ip>/update`.
 `partitions.csv` has two 1.875 MB app slots, so the previous version stays on the board. Only 3BMiner images for the

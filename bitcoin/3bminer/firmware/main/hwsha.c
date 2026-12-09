@@ -16,7 +16,14 @@
 #define HREG ((volatile uint32_t *)SHA_H_BASE)
 #define REG(a) (*(volatile uint32_t *)(a))
 #define BS __builtin_bswap32
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "hal/sha_ll.h"
+#include "esp_private/esp_crypto_lock_internal.h"
+// the P4's SHA block has no periph_module_enable entry in IDF 5.3: its clock and reset bits through the LL layer
+void hwsha_init(void) { SHA_RCC_ATOMIC() { sha_ll_enable_bus_clock(true); sha_ll_reset_register(); } REG(SHA_MODE_REG) = 2; }   // 2 = SHA-256
+#else
 void hwsha_init(void) { periph_module_enable(PERIPH_SHA_MODULE); REG(SHA_MODE_REG) = 2; }   // 2 = SHA-256
+#endif
 static inline void prep(const uint32_t mid[8], const uint32_t w3[3], uint32_t hm[8], uint32_t t3[3]) {
     for (int i = 0; i < 8; i++) hm[i] = BS(mid[i]);
     for (int i = 0; i < 3; i++) t3[i] = BS(w3[i]);
@@ -67,7 +74,21 @@ uint32_t IRAM_ATTR hwsha_scan(const uint32_t mid[8], const uint32_t w3[3], uint3
 // dropped on the C6: the SHA DMA mode (one block from RAM by GDMA: right, but 383 cycles from the out-link store to idle,
 // against ~480 a block now and still 17 H accesses a nonce: slower), the AHB divider at 2 instead of 4 (no effect).
 // The software hasher there is 7123 cycles a hash (22.5 KH/s): not worth taking turns with the engine.
-#if CONFIG_IDF_TARGET_ESP32C6
+// The P4 (ESP32-P4 v1.3, two RISC-V cores at 360 MHz) runs the same loop on core 0, at ~980-990 cycles a nonce (~365 KH/s):
+// its SHA block sits behind the 90 MHz APB, so a register access costs ~24 cycles (64 stores in a row 1542, loads ~26-34),
+// and the loop's 39 accesses are ~940 of it. A store is posted (up to ~8 ALU instructions after it are free, a load or
+// store to SRAM waits for it) and a load does not stall until its value is used, but the bus takes one access at a
+// time per core: two cores storing at once get 32 cycles each (16 for the pair). START to idle 138 cycles; block 1 is done
+// 72 cycles after the CONTINUE store as issued (70: 16 of 4092 hits wrong over 1M nonces), HWSHA_W1 keeps 8 above.
+// Measured and dropped on the P4: the SHA DMA mode (AXI-GDMA, one block from SRAM right but 264-288 cycles from the DMA
+// start to idle plus the channel's setup, and the GDMA cannot read the H registers as block 2's input: a descriptor
+// error), so it stays slower; the PIE vector unit for a 4-lane software hasher (its 32-bit adds saturate, no wrapping
+// add) and Zbb rotates (an illegal instruction on this core). The software hasher (sha256.c) is ~7,000 cycles a hash on
+// core 1 (~51 KH/s): the C code at about one instruction a cycle; its round constants in DRAM, the code in IRAM or fully
+// unrolled (10,900: the I-cache) change nothing or make it slower.
+#if CONFIG_IDF_TARGET_ESP32P4
+#define HWSHA_W1 80
+#elif CONFIG_IDF_TARGET_ESP32C6
 #define HWSHA_W1 76
 #else
 #define HWSHA_W1 70

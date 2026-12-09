@@ -147,6 +147,15 @@ T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789) and the three above. Next:
   AHB divider (no effect) and the software hasher (7123 cycles a hash) measured and dropped, and so is weaving software SHA
   rounds between the engine's accesses: every SHA register load and store stalls the core for its whole ~28 cycles (a
   store followed by 20 ALU ops takes 48 cycles, followed by 8 RAM loads 44), so there is no idle time to fill.
+  P4 done (`p4-mini`, 2026-12-09): the same loop on core 0, ~984 cycles a nonce (~366 KH/s; SHA registers ~24 cycles behind
+  the 90 MHz APB) + `sha256.c` on core 1 (~51 KH/s) = ~418 KH/s. Measured and dropped there: the DMA mode (264-288 cycles a
+  block, the GDMA cannot read the H registers), PIE (its 32-bit adds saturate), Zbb (not on the core), and two cores on the
+  engine (core 1 writing block 1's TEXT words: ~956 cycles a nonce, but block 2's wait moves onto core 0's path and the
+  software hasher is gone: ~376 KH/s live against ~418).
+- State colours on the boards with an RGB WS2812 (`p4-mini` GPIO10, colours checked by eye 2026-12-09; `wrover` GPIO27,
+  same driver, colours not checked): today one dim amber for share blinks and find-me. Idea: green blink on an accepted
+  share, red while the pool is lost, blue while the set-up network is open, white or amber for find-me; brightness and
+  on/off in Settings next to the LED switch.
 - Temperature (done in the firmware, 2026-12-08: `chiptemp.c`, `temps.chip` and the 30 s log line on the C3 and C6, the
   T-Display-S3 gives its screen's reading; **the page does not show it yet**: next, a "Chip temp" row in the dashboard's
   device card, yellow from 70 C and red from 80 C like the S3's screen, hidden where `temps.chip` is null, and a column in

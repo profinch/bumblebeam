@@ -22,7 +22,7 @@
 #include "sha256.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
-#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32P4
 #define HW_MID 1   // an engine that continues from a midstate (hwsha.c)
 #include "hwsha.h"
 #endif
