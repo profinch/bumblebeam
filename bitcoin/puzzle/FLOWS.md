@@ -7,7 +7,7 @@ assertion text they print (`T:`).
 
 Contents: [1 Actors and data](#1-actors-and-data) · [2 State machines](#2-state-machines) ·
 [3 Search flows](#3-search-flows-the-pool-page) · [4 Find flows](#4-find-flows) · [5 Radar and server life](#5-radar-and-server-life) ·
-[6 Limits](#6-limits) · [7 Endpoints](#7-endpoints) · [8 Constants](#8-constants-limits-and-timers) · [9 Known limits](#9-known-limits)
+[6 Limits](#6-limits) · [7 Endpoints](#7-endpoints) · [8 Constants](#8-constants-limits-and-timers) · [9 Known limits](#9-known-limits) · [10 Planned: slices](#10-planned-slices-not-in-the-code-yet)
 
 ---
 
@@ -923,3 +923,65 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
    `new Worker`, and the CSP allows no blob workers); they are compared with GitHub's as files. /verify's own result
    is only as good as the site that serves it: `tools/verify.js` from one's own copy is the independent check.
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.
+
+## 10. Planned: slices (not in the code yet)
+
+A plan, not a flow: nothing below is in the code yet. Line numbers are `api/pool.js` and the pages as of 14b1a57.
+
+**Why.** A piece is 2^33 keys and the pool holds it at most `LEASE_MAX` = 4 × 90 min = 6 h (43), so a device must
+search at least 2^33 / 21 600 s ≈ 398k keys/s; slower ones are told they are too slow (`web/pool.js` 180-184). From
+`/api/bench` (2026-12-09): a 3090 in the browser 1.22 G/s (a piece in 7 s), Intel UHD 630 3.0 M/s (48 min), a CPU with
+36 / 8 / 4 threads 3.6 / 1.9 / 0.21 M/s (40 min / 74 min / 11 h: left out). A 3BMiner ESP32 (estimated 10-30k/s, not
+measured yet) would need 3-10 days.
+
+**Slices.** A piece is split into 512 slices of 2^24 keys (2^33 / 2^24 = 2^9):
+
+```
+key = 2^(N-1) + c·2^33 + s·2^24 + i      c: nextChunk() as now, s ∈ [0, 512), i ∈ [0, 2^24)
+```
+
+A slice takes a 3090 ~14 ms, a 36-thread CPU 4.7 s, a 4-thread CPU 78 s, an ESP32 9-28 min; the floor is
+2^24 / 6 h ≈ 777 keys/s. Only puzzles with N - 1 > 24 are sliced (#20 of the tests is not).
+
+**Handing out.** A lease asks `size: "slice"` (the page when a piece would take it more than 30 min, under 4.8 M/s;
+the board always); the server may also give a slice when `provenRate` is under that. Order:
+1. a slice from `subretry` (given back, run out, failed, redo), as `retry` comes first now;
+2. else the next slice `s = next++` of the one open split piece (`splits (puzzle, chunk, next, done, map)`, `map` 64
+   bytes, one bit a slice);
+3. else a new piece from `nextChunk()` (426) becomes the open split: it goes into `issued`, so no whole-piece lease
+   ever gets it.
+
+Unchanged: `CHUNK_BITS` (21) and the secret (the fingerprint check 344-347 refuses a start otherwise), the Feistel order,
+`issued`, `retry` for whole pieces, the protocol (`from`, `to`, `keys`; clients already search what they are given),
+old clients (no `size`: a whole piece). Check keys per slice as per piece: 1 + Poisson(191) in 2^24 keys, so skipping a
+share s still passes with e^(-192·s) (5%: 7·10^-5). Server cost measured with `node api/ringers.js`: 2.2 ms a lease
+(255 places), ~450 leases/s a core; 1000 boards at a slice per 15 min are 1.1 leases/s.
+
+**Open slices.** One split piece is open at a time and given-back slices go first, so at most one piece's tail
+(≤ 511 slices) plus what waits in `subretry` is unfinished. A piece is done (counted in `chunks`) when `done` = 512. The
+dash shows unfinished split pieces and the oldest one's age. No tails to GPUs (their engines were not checked on
+ranges that are not a power of two; the gain is one piece).
+
+**Credit.** `leases.sub` (NULL: a whole piece; else the slice, its size 2^24); `players.slices` and `totals.slices`
+next to `chunks`, which stays whole pieces only (no migration, no carry). Shown: keys (as now, the rank), pieces as
+`chunks + slices/512` (exact in a double: 2^-9, 37 + 9 bits), slices on their own, the device (`gpu`, e.g. "3BMiner
+ESP32-S3"). Places that take every lease as 2^33 today and change:
+
+| Where | Now | With slices |
+|---|---|---|
+| `credit` 619, `recount` 632, `history` 1001, `dashStats` 1082 | `chunkSize(puzzle)` | the lease's size |
+| `piece` 763 (report, `finds.js` 514) | chunk only | + `sub` |
+| `giveBack` 613 (sweep, release, failed, redo) | into `retry` | a slice into `subretry` |
+| `closePiece` 774 | the piece | a key in a slice closes the whole piece and its `subretry` rows |
+| `prune` 1129 | drops searchers with `chunks = 0` | `AND slices = 0` (else a board's row goes) |
+| `top` 985, players counts 958-959, `ref` 626, `joined` 172, "no piece yet" (`web/pool.js` 111) | `chunks > 0` | `chunks > 0 OR slices > 0` |
+| `back` 261 (21 a day an address, 210 a network) | counts rows | weighted: a piece 512, a slice 1, against 21·512 / 210·512 (`BACK_VERSION` rebuilds `back_counts` by itself) |
+| median piece time in `history` | every lease | whole pieces only |
+| the hay line (`web/pooldash.js` 350-366), badges (`web/pool.js` 91) | `chunks_done`, `chunks` | `keys_done / chunk_keys`, the piece equivalent |
+
+**Rows.** Credited leases are kept (`recount` and the redo need them): a board makes 96 a day, ~35k a year; 1000
+boards ~35M a year. Credited slices older than `REDO_DAYS` (30, the redo's reach) fold into one row per address and
+puzzle, once boards pass about a hundred.
+
+**Odds.** A slice is 2^24 / 2^70 = 2^-46 ≈ 1.4·10^-14 of #71; a board at 96 a day ≈ 5·10^-10 a year. The finder's share
+is as for a piece.
