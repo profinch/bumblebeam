@@ -63,10 +63,13 @@ static void rf_switch(void) {
 void wifi_start(void) {
     rf_switch();
     esp_netif_init(); esp_event_loop_create_default();
-    esp_netif_t *n = esp_netif_create_default_wifi_sta(); esp_netif_create_default_wifi_ap(); uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    esp_netif_t *n = esp_netif_create_default_wifi_sta(); esp_netif_create_default_wifi_ap();
+    wifi_init_config_t ic = WIFI_INIT_CONFIG_DEFAULT(); esp_wifi_init(&ic);
+    // the radio's station MAC names the board; the ESP32-P4 has no radio of its own (no Wi-Fi MAC in its eFuses): its
+    // radio is the co-processor's, asked once Wi-Fi is up (esp_wifi_init above)
+    uint8_t mac[6] = {0}; if (esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK) esp_read_mac(mac, ESP_MAC_BASE);
     snprintf(s_ap_name, sizeof s_ap_name, CONFIG_BOARD_HOST_PREFIX "-%02x%02x%02x", mac[3], mac[4], mac[5]);
     snprintf(s_host, sizeof s_host, "%s", cfg_name_ok(g_cfg.name) ? g_cfg.name : s_ap_name); esp_netif_set_hostname(n, s_host);
-    wifi_init_config_t ic = WIFI_INIT_CONFIG_DEFAULT(); esp_wifi_init(&ic);
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
     wifi_config_t wc = {0}; memcpy(wc.sta.ssid, g_cfg.ssid, strnlen(g_cfg.ssid, 32)); memcpy(wc.sta.password, g_cfg.pass, strnlen(g_cfg.pass, 64));   // no NUL needed at full length
