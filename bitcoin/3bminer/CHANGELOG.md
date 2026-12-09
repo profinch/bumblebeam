@@ -2,8 +2,9 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.2.0 (unreleased)
-A new chip: the ESP32-P4, on the ESP32-P4 Mini (`p4-mini`), the first board without a radio of its own.
+## 1.2.0 (2026-12-09)
+A new chip: the ESP32-P4, on the ESP32-P4 Mini (`p4-mini`), the first board without a radio of its own. One version for
+every board: the others change only in how the board names itself (the same name as before, checked on the devkit).
 
 Boards
 - `p4-mini`: ESP32-P4 rev v1.3 at 360 MHz, 32 MB flash, 32 MB PSRAM, WS2812 on GPIO10. Wi-Fi is the ESP32-C6 on the
