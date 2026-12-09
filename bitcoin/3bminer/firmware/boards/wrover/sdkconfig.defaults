@@ -1,0 +1,7 @@
+CONFIG_BOARD_WROVER=y
+CONFIG_IDF_TARGET="esp32"
+CONFIG_ESP32_REV_MIN_3=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# the WROVER-E's 8 MB PSRAM (GPIO16/17 are its clock and select) stays off: nothing on this board needs it, and with it on
+# the board mined ~1005 KH/s against ~1012 without (the flash cache is shared with it: the software hasher ~5,500 cycles
+# a hash without, ~6,000 with; the engine ~966 against ~969)

@@ -1,0 +1,9 @@
+CONFIG_IDF_TARGET="esp32c6"
+CONFIG_BOARD_XIAO_C6=y
+# one RISC-V high-power core at its top clock (the LP core is not used): the SHA engine loop (hwsha.c), Wi-Fi, stratum and the page share it
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+# the USB-C port is the chip's own USB Serial/JTAG: the log and flashing go through it
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# TLS (stratum+tls) on the C6's AES and big-number units; its SHA engine stays the miner's (hwsha.c)
+CONFIG_MBEDTLS_HARDWARE_AES=y
+CONFIG_MBEDTLS_HARDWARE_MPI=y

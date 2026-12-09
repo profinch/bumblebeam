@@ -5,7 +5,7 @@
 typedef struct { uint32_t job_seq; uint32_t en2; uint32_t nonce_word; uint32_t w[19]; } candidate_t;
 typedef struct {
     volatile bool connected; volatile double pool_diff; volatile uint32_t accepted, rejected, submitted;
-    volatile double best_session, best_ever, last_share_diff, net_diff; volatile uint32_t jobs; volatile int64_t last_job_us;
+    volatile double best_session, best_ever, last_share_diff, net_diff; volatile uint32_t jobs;
     volatile int64_t connect_us, share_us;   // esp_timer time of the last connect and of the last accepted share (0 = none yet)
     char pool_desc[96]; char user[128];
     volatile int8_t solo;           // 1 = the coinbase pays the configured address (solo pool), 0 = it does not, -1 = no job yet
@@ -13,6 +13,9 @@ typedef struct {
     volatile uint32_t cand_dropped, stale_dropped, old_job_submits, rej_stale, rej_dup, rej_lowdiff, rej_other, submit_lost; char last_reject[96];
     volatile uint32_t blocks;       // blocks found and sent, all time (kept in NVS by history.c)
     volatile int last_reject_code; char last_reject_msg[80];   // the pool's error code (STRATUM_NO_CODE: none) and message, JSON-safe
+    volatile int8_t fallback;       // 1 = on the fallback pool (the main one gave no work 3 times in a row)
+    volatile int32_t height;        // the height of the block the current job builds (from its coinbase), 0 = unknown
+    volatile int8_t tls;            // 1 = the current connection is stratum+tls
 } stratum_stats_t;
 #define STRATUM_NO_CODE (-99999)
 extern stratum_stats_t g_stratum;

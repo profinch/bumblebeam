@@ -1,4 +1,6 @@
 CONFIG_BOARD_ESP32CAM=y
+CONFIG_IDF_TARGET="esp32"
+CONFIG_ESP32_REV_MIN_3=y
 # 4 MB quad PSRAM on the AI-Thinker module: frame buffers and big allocations (BMP, JPEG re-encode) go there; <16 KB stays internal
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y
@@ -23,5 +25,8 @@ CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_LWIP_TCP_WND_DEFAULT=16384
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
 CONFIG_ESP_WIFI_TX_BA_WIN=16
+# received segments wait in Wi-Fi RX buffers until read: a second upload queued behind the first (the server takes one at a
+# time) held up to its 16 KB window of them, and the first one stalled until it timed out. 32 (PSRAM, used on demand)
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32
 # microSD: long file names (photos/<date>_<time>.jpg), buffers on the heap
 CONFIG_FATFS_LFN_HEAP=y

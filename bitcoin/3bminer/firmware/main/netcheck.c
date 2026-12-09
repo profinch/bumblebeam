@@ -28,3 +28,7 @@ bool net_json_depth_ok(const char *s, int max) {
         else if (*s == '"') str = true; else if (*s == '[' || *s == '{') { if (++d > max) return false; } else if (*s == ']' || *s == '}') d--; }
     return true;
 }
+int net_plain(char *dst, int cap, const char *src) {
+    int k = 0; for (; *src && k < cap - 1; src++) if (*src != '"' && *src != '\\' && (unsigned char)*src >= 32) dst[k++] = *src;
+    dst[k] = 0; return k;
+}

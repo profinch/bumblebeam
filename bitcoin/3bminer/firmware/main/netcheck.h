@@ -7,3 +7,4 @@ bool net_lan_host(const char *host);                         // a private, loopb
 bool net_host_part(char *h);                                 // cuts ":port" off a Host value; false for "[IPv6]" or empty
 bool net_url_host(const char *v, char *host, int cap);       // host of an Origin/Referer URL; false if longer than cap
 bool net_json_depth_ok(const char *s, int max);              // false when [ and { nest deeper than max (cJSON recurses)
+int net_plain(char *dst, int cap, const char *src);          // src without quotes, backslashes and control characters: safe inside a JSON string; its length

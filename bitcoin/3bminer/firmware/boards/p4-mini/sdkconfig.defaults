@@ -1,0 +1,37 @@
+CONFIG_IDF_TARGET="esp32p4"
+CONFIG_BOARD_P4_MINI=y
+# ESP32-P4 v1.3: two RISC-V high-performance cores at 360 MHz (the most for chip revisions v1.x; 400 MHz is v3.x)
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+# the chip is 32 MB; the image header says 16 MB (no 32-bit flash addressing): everything lies in the first 4 MB
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# 32 MB hex PSRAM: big allocations go there, <16 KB stays internal. 200 MHz is still behind the experimental gate in IDF 5.3
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+# the USB-C port is the P4's own USB Serial/JTAG: the log and flashing go through it
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# no radio on the P4: Wi-Fi is the ESP32-C6 on the board running the ESP-Hosted slave, over 4-bit SDIO (SDMMC slot 1:
+# CLK 18, CMD 19, D0-D3 14-17, the C6's reset on GPIO54), through esp_wifi_remote (the esp_wifi API as RPC calls)
+CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
+# (esp_hosted's own name for that wiring is the Function EV board's)
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y
+CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
+CONFIG_ESP_HOSTED_SDIO_SLOT_1=y
+# the common defaults' Wi-Fi buffer counts and no Wi-Fi NVS, under esp_wifi_remote's names (they go to the C6)
+CONFIG_WIFI_RMT_STATIC_RX_BUFFER_NUM=8
+CONFIG_WIFI_RMT_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_WIFI_RMT_NVS_ENABLED=n
+# esp_wifi_remote 1.6 for IDF 5.3.2 needs this with PSRAM (WIFI_INIT_CONFIG_DEFAULT names a setting that only exists with it):
+# lwIP's buffers may go to PSRAM
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# TLS (stratum+tls) on the P4's AES and big-number units; its SHA engine stays the miner's (hwsha.c)
+CONFIG_MBEDTLS_HARDWARE_AES=y
+CONFIG_MBEDTLS_HARDWARE_MPI=y
+# esp_hosted starts from a C constructor, before the scheduler, when only ~107 KB of internal RAM is in the heap (the
+# rest is the start-up stacks' and joins later): its SDIO buffer pool goes to PSRAM. Without this the idle task's stack
+# ended up where a stack may not be (an assert at start) or the main task's in LP RAM (~350 cycles an access)
+CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y

@@ -2,10 +2,32 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.0.0 (unreleased)
-A full audit (2026-11-01) went through the firmware, the page and the build; this is what came out of it, with the
-changes planned for 0.10.2. Major version: the settings move to a new format, images carry no Wi-Fi defaults, OTA and
-the bootloader change, and the source tree is laid out anew.
+## 1.2.0 (2026-12-09)
+A new chip: the ESP32-P4, on the ESP32-P4 Mini (`p4-mini`), the first board without a radio of its own. One version for
+every board: the others change only in how the board names itself (the same name as before, checked on the devkit).
+
+Boards
+- `p4-mini`: ESP32-P4 rev v1.3 at 360 MHz, 32 MB flash, 32 MB PSRAM, WS2812 on GPIO10. Wi-Fi is the ESP32-C6 on the
+  board, running the ESP-Hosted slave it ships with, over 4-bit SDIO; the firmware talks to it through `esp_hosted`
+  (2.12, the slave's version) and `esp_wifi_remote` from the component registry, linked into this board only. The SHA
+  engine runs the C3's loop (`hwsha.c`) on core 0, ~984 cycles a nonce (~366 KH/s: a SHA register access costs ~24
+  cycles behind the 90 MHz APB), `sha256.c` hashes on core 1 (~51 KH/s): ~418 KH/s. 16M nonces against the host
+  reference: 0 wrong. Measured and not taken: the SHA DMA mode, the PIE vector unit (its 32-bit adds saturate) and Zbb
+  rotates (not on this core).
+- esp_hosted's buffer pool goes to PSRAM: it starts before the scheduler, when only ~107 KB of internal RAM is in the heap,
+  and took so much of it that the idle task's stack landed where a stack may not be (an assert at start) or the main
+  task's in LP RAM (the self-test's software side ~15x slower).
+
+Firmware
+- The board's name (3BMiner-xxxxxx) comes from the radio's station MAC read after `esp_wifi_init`, not from
+  `esp_read_mac`: the same on every other board, and on the P4 the co-processor's MAC (the P4 has no Wi-Fi MAC).
+
+## 1.1.0 (2026-12-08)
+The first 1.x release: 1.0.0 and 1.0.1 were test builds on our own boards only, so their changes are all here. It starts
+from a full audit of the firmware, the page and the build (2026-11-01), then brings five new boards on three new chips
+(ESP32-S3, ESP32-C3, ESP32-C6), a faster software hasher for the classic ESP32 (~1003 -> ~1012 KH/s), the T-Display-S3's
+screen and an audited firmware upload. The settings move to a new format, images carry no Wi-Fi defaults, OTA and the
+bootloader change (the new bootloader once over USB) and the source tree is laid out anew.
 
 Layout
 - `firmware/` (the ESP-IDF project: main/, boards/, sdkconfig.defaults, partitions), `web/` (was web-next/: index.html,
@@ -21,28 +43,43 @@ Security
   the camera's, the stream on :81) answers only when Host is an IP address or a LAN-only name (bare name, .local, .lan,
   .home.arpa, .internal); anything else, or a Host too long to check, gets 421.
 - GETs that do something (Wi-Fi scan, software hasher check, a still that lights the flash, as the engine check and camera
-  controls already did) refuse
-  other sites; a browser without Sec-Fetch-Site is judged by its Referer.
+  controls already did) refuse other sites; a browser without Sec-Fetch-Site is judged by its Referer.
+- Refusals are a short page (421 for another host name, 403 for another site) saying the board answers on its own network
+  only and how to reach it from elsewhere.
 - JSON nested deeper than a few levels is refused before parsing, from the page (/api/config) and from the pool: cJSON
   recurses per level and a line of a thousand '[' overflowed the stack (a boot loop when the pool sends it).
 - OTA takes only 3BMiner images for this board (an image without the marker was accepted: any ESP32 app, then USB only);
   an upload has 3 minutes (a client trickling bytes held the server for good); the camera is freed only after the stream
   has let go of its frame (else the upload is refused), no more use-after-free.
-- The bootloader rolls back an image that never gets its web server up (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE; main.c
-  marks a working image valid). Needs this bootloader once over USB.
-- Images no longer carry Wi-Fi or payout defaults (secrets.h is gone; the old dist/ images have the Wi-Fi password in them).
+- Rollback: the bootloader goes back to the previous image when a new one never gets its web server up
+  (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE; needs this bootloader once over USB). A new image is kept once its page answers
+  (the first check 5 s after the start) and before any restart asked for from the page.
+- Images carry no Wi-Fi or payout defaults (secrets.h is gone; images built before 1.0 have the Wi-Fi password in them).
 - Swarm add/scan take LAN addresses only (no scans of internet addresses). A request body is read for at most 10 s.
 - Camera: framesize is range-checked (a large value read past the driver's table and crashed the board), quality and
   gain ceiling too.
 
-Wi-Fi and settings
+Settings
 - Set-up network: with no Wi-Fi saved, or 2 minutes without its network, the board opens 3BMiner-xxxxxx (open, page at
   http://192.168.4.1/) and keeps trying its own; no more restart loops that only USB could end.
-- Every board is named 3BMiner-<last 3 bytes of its MAC> (host name, set-up network); the camera board was 3BMiner-Cam-....
-- Settings are checked before they are taken: empty Wi-Fi name, a password under 8 characters, a malformed BSSID, an empty
-  pool and a Bitcoin address with a wrong checksum or length (bech32/bech32m/base58check) are refused.
-- Settings are stored as one NVS blob: a power cut or a full NVS leaves the old settings or the new ones, never a mix (each
-  key used to be written on its own). Settings saved by 0.x keep working: they are read from the old keys until the next save.
+- Stored as one NVS blob that says how many bytes of settings it holds: a power cut or a full NVS leaves the old settings or
+  the new ones, never a mix, and a firmware takes what the blob has and keeps its defaults for the rest. New settings are
+  only ever added at the end, so an update keeps a board's Wi-Fi, address and pool, in both directions (host-tested; tried
+  on a board 1.0.0 -> 1.0.1 -> 1.0.0). Settings saved by 0.x are read from their old keys until the next save.
+- Checked before they are taken: empty Wi-Fi name, a password under 8 characters, a malformed BSSID, an empty pool, a port
+  outside 1..65535, a Bitcoin address with a wrong checksum or length (bech32/bech32m/base58check), a bad device name.
+- Pool password (`ppass`, sent with mining.authorize, "x" when empty).
+- Fallback pool (`pool2`, `port2`, `ppass2`, `suggest2`, `wallet2`): after 3 attempts in a row that bring no work from the
+  main pool (no connection, or a session without a job) the board mines on the fallback, checks the main one every 10
+  minutes and goes back when it answers. A connection gives up after 10 s, so a dead main pool reaches the fallback in ~45 s.
+- Stratum over TLS (`tls`, `tls2`; `stratum+tls://` or `stratum+ssl://` in the page): the pool's certificate is checked
+  against ESP-IDF's common root bundle (Let's Encrypt and the big CAs) and its name. Tried on pool.solomining.de:4333: 1.9 s
+  handshake (ECDHE-ECDSA, AES-128-GCM), ~11 KB of heap while connected, the hashrate unchanged.
+- Device name (`name`): the board's host name on the network and in the Swarm (small letters, digits, dashes); empty means
+  3BMiner-<last 3 bytes of its MAC>, which every board is now called (the camera board was 3BMiner-Cam-...) and which the
+  set-up network keeps.
+- Status LED (`led`; GPIO2 on the devkit, the red LED on GPIO33 on the ESP32-CAM): a short blink on every accepted share,
+  or off. Find board: `POST /api/swarm/find` (NMMiner's endpoint, was a no-op) blinks it fast for a minute, again stops it.
 
 Mining
 - A hash that is a whole block is always submitted: before, a clean notify arriving between the find and the submit (or
@@ -58,35 +95,181 @@ Mining
 - Solo detection reads the coinbase's outputs: solo when 95%+ of the reward goes to the configured address (it used to
   find the address bytes anywhere in the coinbase, an OP_RETURN would do).
 - Pool difficulty, best difficulties and the hash counters are read without tearing across cores.
-- set_difficulty: a higher difficulty is taken at once, a lower one from the next job (shares for the job in hand at the
-  lower one were refused as "low difficulty" by pools that still scored that job at the old one); an accepted share counts
-  at the difficulty it was sent at, not the one in force when the answer came.
+- set_difficulty: each session starts from the stratum default 1; the session's first set_difficulty and any higher one are
+  taken at once, a later lower one from the next job (shares for the job in hand at the lower one were refused as "low
+  difficulty" by pools that still scored that job at the old one); an accepted share counts at the difficulty it was sent at.
+- Block height from the job's coinbase (BIP34).
+- The classic ESP32's software hasher (core 1) is now `sha_s3.S`, the S3's straight-line Xtensa (base instructions only),
+  run from flash through the cache: on the WROVER ~5,500 cycles a hash and ~43.7 KH/s live against ~7,700-8,700 and
+  ~31.7 for `sha256d_h7` in C, the engine unchanged (968.5 against 971 KH/s): ~1012 KH/s in all against ~1003. Measured
+  and dropped: the same code in IRAM, where the engine kernel runs on core 0: core 1 fetching from the same memory cut the
+  engine to ~664 KH/s (back to 966 with the software side off). `tools/gen_sha_s3.py` emits the section by target.
+  Engine check (16M nonces of 8-bit hits against the host reference, 4 runs each with the software side on): the C hasher
+  1, 0, 1, 1 engine errors, this one 1, 0, 3, 2 (missed or false hits, ~0.003% of hits; false ones never reach the pool),
+  and 0 with the software side off; 247.4 bench cycles a nonce against 246.7.
+
+Firmware upload (OTA)
+- OTA: an upload whose sender has gone quiet ends after 15 s without a byte (it held the server's only task, and every
+  page with it, for the full 180 s: the board looked dead but kept its uptime). The hashing tasks pause while an image is
+  written. A new image that has not confirmed itself yet (its first ~10 s) answers an upload with 503 and "try again in
+  15 s" instead of "ota begin failed". Checked on the C3: 6 uploads in a row over Wi-Fi, ~8.6 s each, each booting the new
+  image on the other slot; a stalled upload answered 408 after 15 s and mining went on; an image reset before it confirmed
+  itself was rolled back by the bootloader.
+- OTA rollback: a new image is kept only once it is on the network and its page answers (it was kept as soon as its page
+  answered over loopback, with no network at all). One that cannot reach the saved network restarts after 5 min and the
+  bootloader takes the previous image back (with the set-up network open it used to wait there for good). The main task
+  is under the task watchdog from its first line: an image that hangs while starting restarts and is rolled back instead
+  of hanging unconfirmed.
+- OTA: a second upload sent together with the first (the server takes them one at a time) came in once the first had
+  been written, in the 0.6 s before the restart, and started erasing the slot just written: now 503 "restarting". The
+  image's length is erased up front in 64 KB blocks instead of 4 KB sectors as it arrives, which was most of an upload on
+  the classic ESP32: devkit 22 -> 12 s, ESP32-CAM 40 -> 16.5 s, C3 7.6 -> 4.6 s. A file that is not an ESP image at all
+  gets 400 "not a firmware image" (was "ota write failed"); the upload buffer is taken after the camera has given its
+  RAM back; the log says how long the erase and the upload took.
+- ESP32-CAM: 32 Wi-Fi RX buffers (were 16; PSRAM, taken as needed). A second upload queued behind the first held up to
+  its 16 KB receive window of them unread, and the first one stalled until its 15 s timeout.
+- Page: an upload whose answer is lost after the whole image went out (the board restarting) waits for the board and
+  reloads instead of saying "upload failed"; a connection cut midway says the board keeps its firmware.
+- Checked over Wi-Fi with mining on, on the devkit, the ESP32-CAM and the C3 SuperMini: uploads in a row, two at once,
+  one killed midway, one stalled (408 after 15 s), another board's image (409), random bytes (400), random bytes behind
+  an image header (409), a cut image and one with a damaged tail (500, the slot untouched); each board back on the other
+  slot, its image confirmed and mining. The devkit also through the page (headless Chromium). The T-Display-S3 builds.
 
 Page
-- Versions shown as the device gives them (no "v" of its own); the firmware gives its own as v1.0.0, like NMMiner.
-- XSS: another device's numbers (Swarm totals) and mempool.space prices went into the page as markup; every number from
+- Design: the shared BumbleBeam design library (ui/ at the repository root) with Bitcoin's orange accent instead of its own
+  palette (web/build.py inlines only the tokens the page uses); the header as the BumbleBeam sites' (the shared logo,
+  BumbleBeam 3BMiner, a BTC price chip, two rows when the menu does not fit) and their page width.
+- Network data (price, height, fees, the next difficulty adjustment) from mempool.bumblebeam.org, mempool.space when it does
+  not answer; the last block from the board's job when neither does.
+- Settings: pool password, fallback pool, TLS addresses, device name and LED (switched off for a board whose firmware lacks
+  them; a TLS address is refused for one older than 1.0.1); leaving the tab with changes not saved asks first (Drop changes
+  / Cancel) and then reads the board's settings again.
+- Firmware tab: the board's log (the last ~60 lines, refreshed every 5 s, Copy) and Find board; the Supported boards table
+  moved to docs/boards.md.
+- Dashboard: the pool card says "(TLS)" and "(fallback)" and links to the pool's site; the Uptime card shows the total
+  running time across restarts, then the last reset in words.
+- Values shown as the device sends them (docs/device-values.md): no "AxeOS" or "rev" of its own in Swarm; the board name,
+  the reset reason in words and the pool's error code and message come from the firmware (read from the raw values of
+  firmware before 1.0). Versions as the device gives them; the firmware gives its own with a "v", like NMMiner.
+- XSS: another device's numbers (Swarm totals) and the explorer's prices went into the page as markup; every number from
   outside is made a number now. Swarm row buttons carry the address as data, not inside script text.
 - Only the maker part (first 3 bytes) of nearby access points' addresses goes to the pool for the vendor lookup.
 - Firmware upload: the file is checked in the browser first (a 3BMiner image for this board), 5 minutes timeout.
-- Settings: port range checked, the board's error text shown as it comes. Out-of-order answers no longer overwrite newer ones.
-- Design: the page takes the shared BumbleBeam design library (ui/tokens.css at the repository root) with Bitcoin's
-  orange accent instead of its own copy of the palette; web/build.py folds the Bitcoin values in and inlines only the
-  tokens the page uses (14). The logo, the sparkline, the chevrons (a mask now, as a data: image cannot read a variable),
-  switches and the display previews follow the accent.
-- Page work: an element is written only when its text changes (the dashboard rewrote ~40 every 3 s), the board clock
-  stops while the tab is hidden, CSS is minified by the build.
-- Pool card: a link to the pool's site (https:// and its host) next to the copy button; the worker has one underline.
-- The page shows devices' values as they send them (docs/device-values.md): no "AxeOS" or "rev" of its own in Swarm; the
-  board name, the reset reason in words and the pool's error code and message now come from the firmware, not from tables
-  in the page (older firmware: its raw values).
+- Out-of-order answers no longer overwrite newer ones; an element is written only when its text changes (the dashboard
+  rewrote ~40 every 3 s); clocks tick only on their tab and not while it is hidden; CSS and script minified by the build.
 
 API
-- `/api/system/info`: `identity.setupAp` (the set-up network is open), `identity.boardName` (e.g. ESP32-WROOM-32),
-  `miner.resetReasonText`, `stratum.submitLost`, `stratum.lastRejectCode` (number or null) and `stratum.lastRejectMsg`;
-  `fwVersion` / `/probe` `ver` with a "v".
+- `/api/system/info`: `identity.setupAp`, `identity.boardName` (e.g. ESP32-WROOM-32), `identity.findLeft`,
+  `miner.resetReasonText`, `stratum.submitLost`, `stratum.lastRejectCode` (number or null), `stratum.lastRejectMsg`,
+  `stratum.fallback`, `stratum.tls`, `stratum.height` (the block being mined); `fwVersion` / `/probe` `ver` with a "v".
 - `miner.blkhits` counts for real (was always 0): blocks found and sent to the pool, all time, kept in NVS like the best
-  share (survives restarts and OTA). No reset: a found block stays found. The dashboard shows it under the best share
-  once it is above 0.
+  share. No reset: a found block stays found. The dashboard shows it under the best share once it is above 0.
+- `GET /api/logs`: the last ~60 log lines as text (what the USB serial console shows; no colour codes any more).
+- `/api/config`: the settings above.
+
+New boards
+- LILYGO T-Display-S3 (`tdisplay-s3`, ESP32-S3R8): the first board on another chip, ~405 KH/s. The classic ESP32's engine
+  kernels are built for that chip only; elsewhere each core runs one hashing task with a pluggable scan: the software
+  hasher, or on the S3 its SHA engine (`hwsha.c`): the header's second block continued from the job's midstate written
+  into the engine, then the digest from the IV, pipelined (the engine takes its input in at the start), the loop in
+  Xtensa (`hwsha_s3.S`) with 128-bit PIE loads and stores for the midstate, the digest copy and block 1's first words
+  (663 cycles a nonce against 690 for the C loop of single accesses, 719 for the first one), ~361 KH/s, plus ~44 software
+  on core 1 (`sha_s3.S`, straight-line Xtensa generated by `tools/gen_sha_s3.py`: 5,218 instructions, ~5,400 cycles a hash
+  against ~6,900 for `sha256d_h7` in C; the SHA DMA mode was tried and is slower: ~170 cycles of start latency a hash). A boot self-test checks the engine against the software hash (a digest, the genesis nonce, every
+  8-bit hit over 64K nonces): a second try polls both blocks, a failing engine is left for the software hasher.
+  The 8 MB octal PSRAM holds the big allocations, the log goes out over the chip's own USB, TLS uses the S3's AES and
+  big-number units (not its SHA, which mines). `/api/bench` answers 501 there.
+- ESP32-C3 SuperMini (`c3-supermini`, ESP32-C3, 4 MB flash, worker `c3`): the S3's engine design on RISC-V with one core.
+  `hwsha.c` drives it with the S3's pipeline (block 2 covered by the next block-1 writes, the same boot self-test and
+  safe-mode fallback), its loop in C: every register access one `lw`/`sw` off one base register, the midstate and
+  constants in registers, the nonce kept byte-swapped (RV32IMC has no byte swap). Measured on the board: every SHA
+  register access costs ~8 cycles and stalls the core, a block ~66 cycles, so the loop is bus-bound (40 accesses a nonce
+  plus block 1's wait). Block 1 is waited for by the cycle counter (70 cycles from its CONTINUE store; 66 is the first
+  always right), the previous nonce's hit test and the loop count run while it does, and the digest copy loads one word
+  ahead of its store: 387 -> ~350 cycles a nonce, ~455 KH/s at 160 MHz, ~450 KH/s live. One hashing task just above the
+  idle priority (at the idle priority it took turns with the idle task: half the rate), giving the idle task a tick a
+  second, so Wi-Fi, stratum and the page take the core whenever they have work; no software side task (on one core it
+  would only take turns with the engine). Tasks that went to core 1 go to `APP_CORE` (core 1, or 0 on a one-core chip).
+  USB Serial/JTAG console, LED on GPIO8 (active low), TLS on the C3's AES and big-number units. Checked: 16M nonces of
+  8-bit hits against the host reference, 65,571 each, 0 missed, 0 wrong; boardtest 38/38.
+- C3 SuperMini Wi-Fi: the radio capped at 8.5 dBm (`CONFIG_BOARD_WIFI_MAX_TX_QDBM`, 34 for this board, the chip's
+  default elsewhere). At the full 20 dBm the board was found off the network 52 min after its start, every attempt
+  ending in auth expired (reason 2), and a reset did not help (a minute of the same); capped, it connects in 0.5 s at
+  -43 dBm. The OTA uploads that timed out or came back empty were this link going away mid-upload.
+- C3: the hashing chunk is 4096 nonces (was 16384, 36 ms at 450 KH/s): a new job reaches the hasher within ~9 ms. The rare
+  "Job not found" rejects (code 21) are the pool's, not ours: the one seen in the C3's 22 min after the fix was a share
+  sent 2.0 s before the new block's clean notify, on the newest job the board had (oldJobSubmits 0), answered 2.9 s later
+  once solobtc had moved to the new block; the ESP32-CAM got one in the same minute. Same pool, same window: C3 1 in 204,
+  devkit 1 in 862, ESP32-CAM 3 in 893; NMMiner's own firmware had 1.0-1.4% there (HISTORY).
+- Seeed Studio XIAO ESP32-C6 (`xiao-c6`, ESP32-C6FH4, 4 MB flash in the chip, worker `c6`): the C3's engine loop in
+  `hwsha.c` (the C6's SHA registers are the same at the same offsets; IDF 5.3 names them `SHA_H_MEM`/`SHA_M_MEM`). Measured
+  on the board: a SHA register access costs ~25-30 cycles there (a store in a row of stores 27-30, a load 28, against ~8
+  on the C3: the registers sit behind a 40 MHz bus), block 1 is done 72 cycles after its CONTINUE store, so the loop's 39
+  accesses are the whole of it: ~961 cycles a nonce, ~166 KH/s at 160 MHz, ~165 KH/s live. Measured and dropped: the SHA
+  DMA mode (a block from RAM by GDMA is right but takes 383 cycles from the out-link store to idle, and a nonce still
+  needs 17 H accesses), the AHB divider at 2 (no effect), the software hasher (7123 cycles a hash, 22.5 KH/s). Block 1's
+  wait is 76 cycles on the C6 (`HWSHA_W1`; 66..90 all right at the same speed: the stores cover it). One hashing task
+  above the idle priority, no software side task, as on the C3. The board's RF switch is set before Wi-Fi starts
+  (`CONFIG_BOARD_RF_SWITCH_EN_GPIO` 3 driven low powers it, `CONFIG_BOARD_RF_ANT_GPIO` 14 low picks the ceramic antenna
+  on the board; Seeed: without it the radio is weak or dead); the radio at the chip's full 20 dBm (the C3 SuperMini's
+  cap is not needed). User LED on GPIO15 (active low, share blinks and find-me), USB Serial/JTAG console, TLS on the
+  C6's AES and big-number units. Checked: 16M nonces of 8-bit hits against the host reference, 64,920 each, the hit
+  nonces in the same order (FNV-1a the same), 0 wrong, in 101.8 s with Wi-Fi up; boardtest 38/38; 15 min live: 114
+  shares accepted, 3 rejected ("Job not found", each within a minute of a new block: the pool's, as on the C3); 3 OTA uploads in a row over Wi-Fi (~8 s each, kept ~11 s later), a stalled upload answered 408 after 15 s with
+  mining going on; held the USB port open or not, the rate is the same (the C3's halving does not show here).
+- The chip's temperature on the boards without a screen whose chip has the sensor (C3, C6; `chiptemp.c`): `temps.chip` in
+  `/api/system/info` (was null there) and the 30 s log line, which also gives the RSSI. The Wi-Fi log gives the radio's
+  transmit power on every board, not only where it is capped.
+- ESP32-WROVER-E devkit (`wrover`, ESP32-D0WD-V3 rev v3.1, 16 MB flash, worker `wrover`): the `devkit` engine and timings
+  (24/35/22/4/8 hold on this chip too: one less on any wait breaks the 16M check), ~1012 KH/s. Its 8 MB PSRAM is left off:
+  with it the flash cache is shared and the board mined ~1005 KH/s (the C hasher: ~995 against ~1003), and nothing here
+  needs it. The status LED is one WS2812 pixel on GPIO27 (`CONFIG_BOARD_LED_WS2812`: 24 bits through the RMT, dim amber;
+  the pin read from the maker's test firmware and confirmed by eye); GPIO2 has no LED on this board.
+- ESP32-DevKitC 38-pin (`devkit32d`) runs the `devkit` image as it is: ~968 + ~44 = ~1013 KH/s at home on Wi-Fi. Its chip
+  is an ESP32-D0WD-V3 rev v3.1, so the module is a WROOM-32E whatever the listing says; it has no user LED (every free
+  GPIO was lit in turn and none showed).
+
+The T-Display-S3's screen
+- The screen (T-Display-S3, `display.c`, `screens.c`, `gfx.c`): four pages after the mockups chosen on 2026-12-02 - the big
+  number, all stats in a grid, a block clock (the next block, the last three, the time, the halving) and the BTC price with
+  its 24 h change and chart, sats per dollar and market cap. KEY turns the page, BOOT steps the backlight (full, dim, off),
+  both kept across restarts; find-me blinks the backlight. Drawn on core 1 once a second into a frame in PSRAM (8 ms) and
+  sent over the 8-bit bus by DMA (12 ms): the hashrate is the same with the screen on. Anti-aliased DejaVu bitmap fonts
+  (`tools/genfont.py`). The network data (`mpool.c`) comes from mempool.bumblebeam.org, mempool.space when it does not
+  answer, over one kept TLS connection. `GET /api/screen.bmp` is a screenshot, `POST /api/screen?page=N` turns the page,
+  `temps.chip` in the info is the die's temperature.
+- The screen's header (every page with it): right to left the pool's dot (green the main pool, yellow the fallback, red
+  none), the time, the battery (GPIO4 through the board's 1:2 divider; a bolt on USB), Wi-Fi, the TLS lock and the chip's
+  temperature, all on one centre line. Page 1 gains the newest block and the network's difficulty under the hashrate.
+  Page 2 is now the board: the pool, rings for the chip's temperature, Wi-Fi, power and free memory, then uptime, lifetime
+  (across restarts), IP and the firmware as the API names it. The bottom cards are one height on both pages. BOOT held
+  2 s turns the screen by 180 degrees (the buttons then on the right), as does Settings - Device - Screen on the page
+  (shown only where `GET /api/screen` answers); kept across restarts.
+- Page 1: the hashrate midway between the header and one line under it, HASHRATE 1H AVG (the board's count) or, from 50
+  shares, BY SHARES 1H AVG (the pool's view). Page 3 is the chain as on mempool.space: the block being searched for on
+  the left (its height, the fee to get in from the mempool's first projected block, when), the last three found on the
+  right with their median fees (`/v1/blocks` now); the difficulty period as a bar with the blocks and days left, the next
+  halving; cards height, difficulty, price.
+- Page 4, the price, for a coin picked in Settings - Device - Price on the screen (`POST /api/screen?coin=N`, the list in
+  `GET /api/screen`, kept across restarts): BTC from the mempool explorers as before, ETH, SOL, BNB, XRP, DOGE, LTC, TON,
+  XMR and BEAM from CoinGecko's free API (price, change, market cap and price in BTC every 2 min, the hourly chart every
+  30 min). Prices under a dollar keep four significant digits. Cards the same height as the other pages, MCAP
+  first: for bitcoin TX FEE (a ~140 vB transfer at the fastest fee) and BLOCK (in place of the miner's rate), for the
+  others (their chain is not bitcoin's) 24H LOW and 24H HIGH from the hourly chart.
+
+Fixes
+- `/api/bench` on the S3 and C3 says what it is for (the classic ESP32's kernel timings) instead of "software hasher only".
+- The KH/s in the engine self-test log and `/api/swbench` use the chip's clock (160 MHz on the C3) instead of 240.
+- `wifi.c` copies the SSID and password with `memcpy` (the RISC-V compiler's truncation warning on `strncpy`).
+- `tools/build.sh` passes the chip from the board's profile (`CONFIG_IDF_TARGET`); the classic ESP32 options moved into
+  the devkit and esp32cam profiles.
+- The Wi-Fi log names why a connection dropped (`disconnected (reason N)`: 201 = the network was not found).
+
+Tools and tests
+- `tools/boardtest.py <ip> [--find] [--bench] [--ota]`: checks a live board (endpoints, who may read and change, bad settings
+  refused, images for another board refused); changes nothing without the flags, settings checks only on 1.0 and later.
+- Host tests (`tests/run.sh`): also the settings blob both ways, BIP34 height, device names, the JSON-safe string filter.
+- `tools/ch340.py`: the CH340 workaround shared by serlog.py and esptool_ch340fix.py.
 
 ## 0.10.1 (2026-10-29)
 - Dashboard, hashrate by shares: the tip on "by shares" only, the figures white (yellow when work is lost), the window grey;
@@ -103,8 +286,6 @@ API
 - Firmware: the restart message beside the Restart button; Supported boards: DOIT DevKit V1 type for the devkit, the
   ESP32-CAM row from Ai-Thinker's spec (4 MB PSRAM, microSD up to 4 GB).
 - Footer: Bitcoin links to bitcoin.org. More terms in yellow in tips. Phones: a little room above the header.
-- Swarm: offline miners always at the end of the table, whatever it is sorted by; Seen keeps its time in a
-  3-character box, so "offline" stands at one place for 30s and 9h.
 - Swarm: Scan network shows the address the board is at again (`/alive` gives `scanAt` while it scans; the page asks
   twice a second), as the browser scan did; offline miners always at the end of the table, whatever it is sorted by;
   Seen keeps its time in a 3-character box, so "offline" stands at one place for 30s and 9h.

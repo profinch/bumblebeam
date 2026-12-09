@@ -1,6 +1,17 @@
-idf_component_register(SRCS "main.c" "netcheck.c" "sha256.c" "config.c" "wifi.c" "job.c" "stratum.c" "miner.c" "mine.S" "mine2.S" "web.c" "camera.c" "history.c" "addr.c" "swarm.c"
+set(srcs "main.c" "netcheck.c" "cfgblob.c" "led.c" "logbuf.c" "sha256.c" "config.c" "wifi.c" "job.c" "stratum.c" "miner.c" "web.c" "camera.c" "history.c" "addr.c" "swarm.c" "chiptemp.c")
+if(IDF_TARGET STREQUAL "esp32")
+    list(APPEND srcs "mine.S" "mine2.S" "sha_s3.S")   # the classic ESP32's SHA engine kernels; the software hasher (from flash here)
+elseif(IDF_TARGET STREQUAL "esp32s3")
+    list(APPEND srcs "hwsha.c" "hwsha_s3.S" "sha_s3.S")   # the S3's engine, continued from a midstate; its software hasher
+elseif(IDF_TARGET STREQUAL "esp32c3" OR IDF_TARGET STREQUAL "esp32c6" OR IDF_TARGET STREQUAL "esp32p4")
+    list(APPEND srcs "hwsha.c")   # the same engine design on the C3, C6 and P4, its loop in C
+endif()
+if(CONFIG_BOARD_HAS_DISPLAY)
+    list(APPEND srcs "display.c" "screens.c" "gfx.c" "fonts.c" "bee.c" "mpool.c")   # the screen and the mempool data it shows
+endif()
+idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "."
-                       REQUIRES espressif__esp32-camera nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update json esp_timer esp_hw_support driver lwip fatfs sdmmc)
+                       REQUIRES espressif__esp32-camera nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update json esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc)
 # web pages: www/index.html (built from ../../web/ by web/build.py) and the favicon, gzipped at build time and served with Content-Encoding: gzip
 foreach(f index.html favicon.svg)
     set(out "${CMAKE_CURRENT_BINARY_DIR}/${f}.gz")
