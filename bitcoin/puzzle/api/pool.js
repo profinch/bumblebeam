@@ -256,7 +256,8 @@ function createPool(o) {
     CREATE TABLE IF NOT EXISTS subretry (puzzle INTEGER, chunk TEXT, sub INTEGER, PRIMARY KEY (puzzle, chunk, sub));
     CREATE TABLE IF NOT EXISTS subkeyed (puzzle INTEGER, chunk TEXT, sub INTEGER, PRIMARY KEY (puzzle, chunk, sub)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS slice_folds (addr TEXT, puzzle INTEGER, n INTEGER, first INTEGER, joined INTEGER, last INTEGER, PRIMARY KEY (addr, puzzle)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS leases_sub ON leases (puzzle, chunk, sub) WHERE sub IS NOT NULL;`);
+    CREATE INDEX IF NOT EXISTS leases_sub ON leases (puzzle, chunk, sub) WHERE sub IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS leases_slices_done ON leases (done_at) WHERE status = 'done' AND sub IS NOT NULL;`);
   addColumn(db, 'players', 'slices', 'INTEGER DEFAULT 0');
   addColumn(db, 'totals', 'slices', 'INTEGER DEFAULT 0');
   // a Map in last-touched order: past COUNTERS_MAX entries the oldest one goes, never the whole map (clearing it would
@@ -295,7 +296,9 @@ function createPool(o) {
   const backSql = byCol((col) => `SELECT ${BACK_SUMS} FROM leases WHERE ${col} = ? AND issued > ? AND issued < ?`);
   const backMinutes = db.prepare(`SELECT ${BACK_COLS.map((c) => `SUM(${c}) AS ${c}`).join(', ')} FROM back_counts WHERE col = ? AND k = ? AND m > ?`);
   // in pieces: a slice counts SLICE_W / SLICES of one (1/32), pieces and slices each net of their own unpinged ones
-  const backOf = (n) => n('b') + Math.max(0, n('u') - n('p')) - n('d') + (n('bs') + Math.max(0, n('us') - n('ps')) - n('ds')) * SLICE_W / SLICES;
+  // slices never below 0: credited slices offset slices given back only, never whole pieces (else 16 cheap slices would
+  // buy back a piece given back)
+  const backOf = (n) => n('b') + Math.max(0, n('u') - n('p')) - n('d') + Math.max(0, n('bs') + Math.max(0, n('us') - n('ps')) - n('ds')) * SLICE_W / SLICES;
   function back(col, v) {
     const t = now() - 86400, m = Math.floor(t / 60);
     // a day that reaches past back_from (a clock set back): its leases counted themselves
@@ -646,11 +649,11 @@ function createPool(o) {
     if (ref && (!TX.isAddress(ref) || ref === addr || isPuzzle(ref))) ref = null;
     const slots = Math.min(TARGETS, Math.floor(Number(body.slots) || 0));
     if (slots < TARGETS) return [426, { error: 'this page is out of date: reload it to go on searching' }];
-    if (limited(client)) { refused('rate', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
     const who = /^[0-9a-f]{32}$/.test(String(body.who || '')) ? hmac('who', body.who).toString('hex').slice(0, 16) : null;
-    // a slice only when asked for (see SLICES_ON); a browser that proved it searches a piece in SLICE_PIECE_S gets one
+    // a slice only when asked for (see SLICES_ON); a browser that proved it searches a piece in SLICE_PIECE_S gets one.
+    // Slice leases count under their own limit only (SLICES_PER_MIN), pieces under LEASES_PER_MIN
     const slice = SLICES_ON && body.size === 'slice' && sliceable(puzzle) && provenWhoOnly(who) < SLICE_RATE_MAX;
-    if (slice && sliceLimited(client)) { refused('slices', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
+    if (slice ? sliceLimited(client) : limited(client)) { refused(slice ? 'slices' : 'rate', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
     let open = openCount('client', client), openAddr = openCount('addr', addr);
     const TOO_BACK = [429, { error: 'too many pieces given back unsearched in the last 24 hours: please search the pieces you take to the end' }];
     const TOO_OPEN = [429, { error: 'too many pieces open at once. Finish or release one first' }];
@@ -696,8 +699,7 @@ function createPool(o) {
     });
     if (no) return no;
     if (!nc) return [503, { error: 'no chunk available right now' }];
-    counted(client);
-    if (slice) counted(client, sliceRate);
+    counted(client, slice ? sliceRate : leaseRate);
     const checks = RINGERS.hashes(from, offsets).slice(0, nChecks);
     // decoys: random 160-bit values
     const dec = crypto.randomBytes(20 * (slots - 1 - checks.length)).toString('hex');
@@ -1173,11 +1175,12 @@ function createPool(o) {
     for (const l of latest.sort((a, b) => b.done_at - a.done_at).slice(0, 60)) {
       ev.push({ t: l.done_at, kind: l.status === 'done' ? 'piece' : 'failed', addr: l.addr || null, puzzle: l.puzzle, keys: Number(chunkSize(l.puzzle)), rate: l.rate || 0 });
     }
-    // slices: one event an address and hour of the last day (`n` slices), at the hour's end: a board or a CPU tab would
-    // fill the list otherwise, and single slices' times are not shown
+    // slices: one event an address and hour of the last day (`n` slices), at the hour's start (a fixed time, so the
+    // page does not take it for a new event at every read): a board or a CPU tab would fill the list otherwise, and
+    // single slices' times are not shown
     const tn = now();
     for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
-      ev.push({ t: Math.min(tn, (r.h + 1) * 3600), kind: 'slices', addr: r.addr || null, puzzle: r.puzzle, n: r.n, keys: r.n * Number(SLICE_SIZE) });
+      ev.push({ t: r.h * 3600, kind: 'slices', addr: r.addr || null, puzzle: r.puzzle, n: r.n, keys: r.n * Number(SLICE_SIZE) });
     }
     for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 20').all()) {
       if (p.t) ev.push({ t: p.t, kind: 'joined', addr: p.addr, ref: p.ref ? short(p.ref) : null });

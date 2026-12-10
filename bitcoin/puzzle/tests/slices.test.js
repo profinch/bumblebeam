@@ -274,6 +274,21 @@ function makePool(env) {
     ok(!unfinished.length, 'every split: each slice credited once or holding a find\'s key (' + db.prepare('SELECT COUNT(*) AS n FROM splits WHERE puzzle = 28').get().n + ' splits of #28)', unfinished.slice(0, 3));
   }
 
+  console.log('credited slices do not buy back pieces given back');
+  {
+    const addr = A(4000);
+    for (let i = 0; i < 64; i++) { const L = (await pool.lease({ addr, slots: 256, who: who(), size: 'slice' }, 'm1-' + (i % 8)))[1]; good(L); }
+    let n = 0;
+    for (let i = 0; i < 40; i++) {
+      clock += 1;
+      const L = await pool.lease({ addr, slots: 256, who: who() }, 'm1-' + (i % 8));
+      if (L[0] !== 200) { ok(/given back/.test(L[1].error), 'refused for pieces given back'); break; }
+      pool.release({ lease: L[1].lease }); n++;
+    }
+    eq(n, 21, '64 slices credited (1/8 of a piece), then pieces given back: still 21, the 22nd refused');
+    clock += 86400 + 60;
+  }
+
   console.log('stats and lists');
   {
     const s = pool.stats();

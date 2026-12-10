@@ -930,7 +930,7 @@ A piece cut into 512 slices of 2^(CHUNK_BITS − 9) keys (2^24 in production) fo
 search, a board. A piece is 2^33 keys and the pool holds it at most `LEASE_MAX` = 6 h, so a piece needs ≥ ~398k keys/s;
 a slice needs ≥ ~777. Off until `POOL_SLICES=1`; nothing asks for a slice yet (the CPU mode of the page and the board
 come next). Code: `api/pool.js` (`SLICE_*`, `nextSlice`, `splitMark`, `giveBack`, `credit`, `recount`, `closePiece`,
-`prune`), `api/slices.js` (owner tools); tests `tests/slices.test.js`.
+`prune`), `api/slices.js` (the state, read only); tests `tests/slices.test.js`.
 
 ```
 key = 2^(N-1) + c·2^CHUNK_BITS + s·2^SLICE_BITS + i      c: nextChunk() as for a piece, s ∈ [0, 512)
@@ -961,14 +961,16 @@ slice searcher that a key was found there; only the slice with the key is blocke
 
 **Credit.** `leases.sub` (NULL for a piece); `totals.slices` and `players.slices` next to `chunks`, which counts whole
 pieces only (no carry). `keys` count both. Shown: pieces + slices/512 (`/api/pool` `slices_done`, `slice_keys`;
-`/top`, `/me` `slices`; `/recent` one `slices` event an address and hour, at the hour's end; the hay line by
+`/top`, `/me` `slices`; `/recent` one `slices` event an address and hour, at the hour's start; the hay line by
 `keys_done / chunk_keys`). `recount` adds `slice_folds`. Searchers with slices only count as searchers and are kept by
 `prune`.
 
 **Limits.** Slices given back count 1/32 of a piece in `back()` (weight 16 of 512), pieces and slices each net of their
-own unpinged ones (`back_counts` b u p d and bs us ps ds): an address may give back 21 pieces' worth, 672 slices. Slice
+own unpinged ones (`back_counts` b u p d and bs us ps ds); the slices' part never goes below 0, so credited slices offset only slices given
+back, never pieces: an address may give back 21 pieces' worth, 672 slices. Slice
 leases a minute per network: `POOL_SLICES_PER_MINUTE` (120) + 2 per slice credited a minute, at most
-`POOL_SLICES_PER_MINUTE_CAP` (600); refusals logged as `slices`. Slices credited do not raise the network's piece limits
+`POOL_SLICES_PER_MINUTE_CAP` (600), counted apart from the piece leases (`POOL_LEASES_PER_MINUTE`); refusals logged as
+`slices`. Slices credited do not raise the network's piece limits
 (`provenOf.done` counts pieces). A report's speed is capped by the slice's size.
 
 **Rows.** `prune` folds credited slices older than `REDO_DAYS` (30, the redo's reach) into `slice_folds` (address,
@@ -980,10 +982,10 @@ with every slice handed out but not all credited, subretry, subkeyed): owner onl
 (a slice with a find's key) must not show in public before the claim is mined. `fault_stats.slices`; suspects are whole
 pieces only. `limits.js` and `faults.js` count slices apart.
 
-**Rollback.** `POOL_SLICES=0` stops new slices (an open split waits for the next time). Back to a build without slices:
-`POOL_SLICES=0`, wait until no slice lease is open (≤ ~7 h), stop the API, `node api/slices.js unsplit DATA_DIR`: every
-unfinished split piece goes back to `retry` whole (searched again: double work, never a hole), except one with a slice
-holding a find's key.
+**Turning them off.** `POOL_SLICES=0` on this build (or a later one): no new slices; open slice leases end as any; the
+open split waits for the next time (a pause in its coverage, not a hole). Never back to a build without slices once they
+ran: it would take every credited slice for its whole piece (credit, totals, `back()` and a redo all wrong) and pass
+over a split piece whose slice lease found a key past its end. `node api/slices.js` shows the state.
 
 **Not yet:** the CPU mode of the page and the board (they ask for slices), `gpuname.js` names for them, the rules page
 text, a "first slice" badge. Sharing searched ranges with other pools (BPRX, a draft) would publish a split piece only

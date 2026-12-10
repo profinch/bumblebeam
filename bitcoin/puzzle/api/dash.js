@@ -129,9 +129,10 @@ function createDash(o) {
         const t = Math.floor(Date.now() / 1000), since = SPAN[r] == null ? 0 : t - SPAN[r], db = o.pool.db;
         const sus = report.suspectsSince(db, since), log = report.limitLog(db, since);
         const refused = (...kinds) => log.filter((x) => kinds.includes(x.kind)).length;
+        const per = o.pool.dashPeriod(since);
         return send(res, 200, JSON.stringify({ v: 1, at: t, range: r, since, kept_days: o.pool.keepDays,
-          pieces: o.pool.dashPeriod(since),
-          limits: { refused: { open: refused('open'), minute: refused('rate'), back: refused('back'), keys: null, busy: refused('live', 'live_all') },
+          pieces: { back: per.back, failed: per.failed, redo: per.redo }, slices: per.slices,
+          limits: { refused: { open: refused('open'), minute: refused('rate'), slices: refused('slices'), back: refused('back'), keys: null, busy: refused('live', 'live_all') },
             networks_at_cap: new Set(log.filter((x) => x.kind === 'open').map((x) => x.client)).size },
           suspects: { pieces: sus.pieces, events: sus.events, by_gpu: sus.byGpu.map((x) => ({ gpu: x.gpu || 'unknown', pieces: x.pieces })) } }));
       } catch (e) { console.error('dash period:', e); return send(res, 500, '{"error":"internal error"}'); }
