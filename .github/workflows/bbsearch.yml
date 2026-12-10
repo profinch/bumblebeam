@@ -1,7 +1,7 @@
 name: bbsearch
 # bbsearch, the puzzle pool's native client for NVIDIA cards and Apple silicon Macs: the kernels (CUDA 11.8), the Linux
 # binary (Ubuntu 20.04, glibc 2.25+), the Windows binary (mingw-w64), the HiveOS package and the macOS binary (Metal,
-# its kernels compiled at run time), built here on every change. A tag
+# its kernels compiled at run time; macos-latest, arm64), built here on every change. A tag
 # bbsearch-vX.Y.Z publishes the release, its notes taken from bitcoin/bbsearch/CHANGELOG.md. No GPU on the runners:
 # the cards' own tests (--selftest, the end-to-end runs) are made on real cards before a tag.
 on:
@@ -118,7 +118,7 @@ jobs:
 
   mac:
     needs: [version]
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       VER: ${{ needs.version.outputs.ver }}
     steps:
