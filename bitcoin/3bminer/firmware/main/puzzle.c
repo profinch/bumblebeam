@@ -1,6 +1,6 @@
 // Puzzle mode (puzzle.h): the pool protocol of puzzle.bumblebeam.org as bbsearch speaks it (bitcoin/bbsearch/host/
 // pool.cpp), for slices: lease { size: 'slice' } -> walk on both cores -> report the check keys found. One slice at a
-// time; a ping a minute keeps it (the pool takes a lease back after 5 silent minutes)
+// time; a ping every 20 s keeps it and counts it in the pool's speed (it takes a lease back after 5 silent minutes)
 #include "puzzle.h"
 #include "pz_engine.h"
 #include "pz_puzzles.h"
@@ -35,7 +35,7 @@ pz_stats_t g_pz;
 static const char TRANSPORT_PUB[] = "042ecd9a89e7c560fe99cb8115556137f1269e7b9f2749f2a17bbd7785614cb9dd26903eea456bea0c4c76b3166ac3bb16299f78511049fe4acbe875294a1c176e";
 #define GPU_NAME "3BMiner " CONFIG_BOARD_TITLE
 #define BLOCK_BITS 18                 // a worker takes 2^18 keys at a time (~4 s on a classic ESP32 core)
-#define PING_S 60
+#define PING_S 20                     // the pool counts a lease as searching (active, speed) only if pinged within 30 s (ALIVE)
 #if CONFIG_FREERTOS_UNICORE
 #define CORES 1
 #else
