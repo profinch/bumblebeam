@@ -32,5 +32,6 @@ extern pz_stats_t g_pz;
 void puzzle_start(void);
 void puzzle_before_restart(int ms);   // a slice being searched goes back to the pool (waits up to ms)
 const char *puzzle_state_name(int s);
-size_t puzzle_json(char *b, size_t n);   // the /api/puzzle answer
+size_t puzzle_json(char *b, size_t n);
+size_t puzzle_history_json(char *b, size_t n);   // {"step":60,"ks":[oldest .. newest]}: keys/s a minute, up to 24 h   // the /api/puzzle answer
 bool puzzle_set_test_pub(const char *hex);   // a test server's transport key (130 hex, uncompressed P-256), "" = none

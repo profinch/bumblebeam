@@ -3,7 +3,7 @@
 The board's second kind of work: instead of mining it searches private keys for the open puzzle on
 [puzzle.bumblebeam.org](https://puzzle.bumblebeam.org), in slices of 2^24 keys (the pool's unit for slow devices,
 `POOL_SLICES`, `bitcoin/puzzle/FLOWS.md` section 10). Settings `work` = 0 (mine) or 1 (puzzle); the Dashboard's Work
-switch sets it and the board restarts. One kind of work at a time (below: why not both).
+switch at the top of Settings sets it (Mining, Puzzle or Off), saved with the rest. One kind of work at a time (below: why not both).
 
 ## Code
 

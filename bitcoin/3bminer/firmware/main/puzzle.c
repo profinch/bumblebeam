@@ -423,10 +423,27 @@ static void rate_tick(void) {
     g_pz.rate = g_pz.rate_core[0] + g_pz.rate_core[1];
 }
 
+// keys/s, one sample a minute for the last 24 h (the page's chart, as /api/history is for mining)
+#define PH_N 1440
+static uint32_t *s_ph; static volatile uint32_t s_phn, s_php; static uint64_t s_ph_last;
+static void ph_sample(void *arg) {
+    const uint64_t t = walked_now(0) + (CORES > 1 ? walked_now(1) : 0), d = t - s_ph_last; s_ph_last = t;
+    s_ph[s_php] = (uint32_t)(d / 60); s_php = (s_php + 1) % PH_N; if (s_phn < PH_N) s_phn++;
+}
+size_t puzzle_history_json(char *b, size_t n) {
+    size_t k = snprintf(b, n, "{\"step\":60,\"ks\":[");
+    const uint32_t c = s_ph ? s_phn : 0;
+    for (uint32_t i = 0; i < c && k + 12 < n; i++) k += snprintf(b + k, n - k, i ? ",%u" : "%u", (unsigned)s_ph[(s_php + PH_N - c + i) % PH_N]);
+    k += snprintf(b + k, n - k, "]}");
+    return k;
+}
+
 static void net_task(void *arg) {
     (void)arg;
     if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test: not searching"); for (;;) vTaskDelay(portMAX_DELAY); }
     g_pz.selftest_ok = true;
+    s_ph = heap_caps_calloc(PH_N, sizeof *s_ph, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!s_ph) s_ph = calloc(PH_N, sizeof *s_ph);
+    if (s_ph) { const esp_timer_create_args_t a = { .callback = ph_sample, .name = "pzhist" }; esp_timer_handle_t t; if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 60ULL * 1000000); }
     for (int c = 0; c < CORES; c++) xTaskCreatePinnedToCore(worker, c ? "pz1" : "pz0", 4096, (void *)(intptr_t)c, 1, NULL, c);
     // a find belongs to the server it was found for: one from a test server is dropped once the board searches elsewhere
     { char fs[64]; nvs_str("find_srv", fs, sizeof fs); 
