@@ -14,7 +14,7 @@ site runs from images CI builds out of this repository.
 | Direction | What is in it |
 |---|---|
 | [`beam/`](beam) | The pool (stratum + app, PPLNS and solo), the BeamHash III oracle and its test vectors, the explorer with its JSON API and MCP server, BumbleBeam Wallet (Chrome extension for Beam and Ethereum with the BEAM ⇄ WBEAM bridge), the CPU miner and the desktop apps, research (bpscan, payouts in the coinbase, header dumps, BeamHash III) |
-| [`bitcoin/`](bitcoin) | [Puzzle](bitcoin/puzzle): the puzzle site and its WebGPU pool (secp256k1, SHA-256 and RIPEMD-160 in WGSL compute shaders), API and MCP server. [bbsearch](bitcoin/bbsearch): the puzzle pool's native client for NVIDIA cards (Windows, Linux, HiveOS rigs). [3BMiner](bitcoin/3bminer): open ESP32 firmware that mines Bitcoin solo on the chip's SHA-256 engine, one source for seven boards (ESP32, S3, C3, C6, P4) |
+| [`bitcoin/`](bitcoin) | [Puzzle](bitcoin/puzzle): the puzzle site and its WebGPU pool (secp256k1, SHA-256 and RIPEMD-160 in WGSL compute shaders), API and MCP server. [bbsearch](bitcoin/bbsearch): the puzzle pool's native client for NVIDIA cards (Windows, Linux, HiveOS rigs) and Apple silicon Macs (Metal). [3BMiner](bitcoin/3bminer): open ESP32 firmware that mines Bitcoin solo on the chip's SHA-256 engine, one source for seven boards (ESP32, S3, C3, C6, P4) |
 | [`rig/`](rig) | [thermo](rig/thermo): every temperature, fan and voltage of a mining box, GPU fan curves, alerts |
 | [`hive/`](hive) | Planned, shared by all directions: accounts, a ledger of what each miner put in, payouts, a lottery and a game |
 

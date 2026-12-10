@@ -3,9 +3,12 @@
 #                        tools/fatbin.sh for a release: CUDA 11.8 in a container (drivers from 450.80 on)
 #   make linux           ./bbsearch        (g++, OpenSSL's libcrypto.a; libcurl is opened at run time)
 #   make windows         ./bbsearch.exe    (x86_64-w64-mingw32 cross compiler, no other libraries)
+#   make mac             ./bbsearch-mac    (macOS on Apple silicon: Metal, CryptoKit, the system's libcurl; needs only
+#                        Xcode's command line tools: the kernels are compiled at run time, no Metal toolchain)
 #   make test-linux / test-windows   bbsearch-test(.exe): --transport-pub for a local test stack (never released)
 #   tools/release-linux.sh           the Linux release, built on Ubuntu 20.04 (glibc 2.31) in a container
-# The program loads the NVIDIA driver at run time: users need only the driver, never the CUDA toolkit.
+# The program loads the NVIDIA driver at run time: users need only the driver, never the CUDA toolkit. The Mac build
+# needs no CUDA: its kernels are kernel/search.metal, compiled by the system's Metal framework at the first start.
 # The host builds take the fatbin as it is (order-only): `make fatbin` after a kernel change.
 
 NVCC     ?= nvcc
@@ -17,15 +20,16 @@ GENCODE  ?= -gencode arch=compute_61,code=sm_61 -gencode arch=compute_70,code=sm
             -gencode arch=compute_75,code=sm_75 -gencode arch=compute_80,code=sm_80 \
             -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 \
             -gencode arch=compute_90,code=sm_90 -gencode arch=compute_75,code=compute_75
-VERSION  ?= 0.2.3
+VERSION  ?= 0.3.0
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
-HSRC = host/main.cpp host/gpu.cpp host/secp.cpp host/cudrv.cpp host/util.cpp host/pool.cpp host/seal.cpp host/fatbin.cpp
+HSRC = host/main.cpp host/gpu.cpp host/gpu_common.cpp host/secp.cpp host/cudrv.cpp host/util.cpp host/pool.cpp host/seal.cpp host/fatbin.cpp
 HDRS = $(wildcard host/*.hpp)
 FATBIN = kernel/build/kernel.fatbin
 
 hash: tools/gen_hash.py
 	python3 tools/gen_hash.py > kernel/hash.cuh
+	python3 tools/gen_hash.py --metal > kernel/hash.metal.h
 
 fatbin: $(KSRC)
 	mkdir -p kernel/build
@@ -55,7 +59,35 @@ test-windows: bbsearch-test.exe
 bbsearch-test.exe: $(WIN_SRC) $(HDRS) | $(FATBIN)
 	$(MINGW) $(CXXFLAGS) -DBB_TEST -o $@ $(WIN_SRC) $(WIN_LIBS)
 
-clean:
-	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe
+# macOS: the CUDA parts (gpu.cpp, cudrv.cpp, fatbin.cpp) give way to gpu_metal.mm and the Metal source; the seal is
+# CryptoKit's (seal_ck.swift: the system's crypto, no OpenSSL); HTTPS the system's libcurl
+MAC_ARCH ?= arm64
+MAC_MIN  ?= 12.0
+MAC_TARGET = $(MAC_ARCH)-apple-macos$(MAC_MIN)
+MAC_SRC  = $(filter-out host/gpu.cpp host/cudrv.cpp host/fatbin.cpp,$(HSRC)) host/net_curl.cpp host/seal_apple.cpp
+MAC_FLAGS = $(CXXFLAGS) -target $(MAC_TARGET)
+MAC_LIBS = -framework Metal -framework Foundation -framework IOKit -framework CoreFoundation -framework CryptoKit \
+           -L$(shell xcrun --show-sdk-path)/usr/lib/swift -L$(dir $(shell xcrun -f swiftc))../lib/swift/macosx -Wl,-rpath,/usr/lib/swift
+METALSRC = kernel/build/search.metal.src
 
-.PHONY: hash fatbin regs linux windows test-linux test-windows clean
+# search.metal with its two headers inlined: the one text the program compiles at run time
+$(METALSRC): kernel/search.metal kernel/field.metal.h kernel/hash.metal.h
+	mkdir -p kernel/build
+	python3 -c 'import re,sys; s=open("kernel/search.metal").read(); print(re.sub(r"#include \"(\S+\.metal\.h)\"", lambda m: open("kernel/"+m.group(1)).read(), s))' > $@
+metalsrc: $(METALSRC)
+
+kernel/build/seal_ck.o: host/seal_ck.swift
+	mkdir -p kernel/build
+	swiftc -O -parse-as-library -target $(MAC_TARGET) -emit-object -o $@ $<
+
+mac: bbsearch-mac
+bbsearch-mac: $(MAC_SRC) host/gpu_metal.mm $(HDRS) $(METALSRC) kernel/build/seal_ck.o
+	clang++ $(MAC_FLAGS) -fobjc-arc -o $@ $(filter %.cpp,$(MAC_SRC)) -x objective-c++ host/gpu_metal.mm -x none kernel/build/seal_ck.o $(MAC_LIBS)
+test-mac: bbsearch-mac-test
+bbsearch-mac-test: $(MAC_SRC) host/gpu_metal.mm $(HDRS) $(METALSRC) kernel/build/seal_ck.o
+	clang++ $(MAC_FLAGS) -DBB_TEST -fobjc-arc -o $@ $(filter %.cpp,$(MAC_SRC)) -x objective-c++ host/gpu_metal.mm -x none kernel/build/seal_ck.o $(MAC_LIBS)
+
+clean:
+	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe bbsearch-mac bbsearch-mac-test
+
+.PHONY: hash fatbin regs linux windows test-linux test-windows mac test-mac metalsrc clean

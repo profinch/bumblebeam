@@ -1,5 +1,5 @@
 // libcurl, opened at run time: the binary runs on any distribution that has libcurl.so.4 (built against OpenSSL,
-// GnuTLS or NSS alike), with no build-time version of it baked in.
+// GnuTLS or NSS alike), with no build-time version of it baked in. macOS: the system's /usr/lib/libcurl.4.dylib.
 #include "net.hpp"
 #include <dlfcn.h>
 #include <string.h>
@@ -33,7 +33,11 @@ static std::string UA;
 bool http_init(const std::string &ua, std::string &why) {
     UA = ua;
     void *h = nullptr;
+#ifdef __APPLE__
+    for (const char *n : {"/usr/lib/libcurl.4.dylib", "libcurl.4.dylib"})       // the system's own (Secure Transport)
+#else
     for (const char *n : {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl-nss.so.4", "libcurl.so"})
+#endif
         if ((h = dlopen(n, RTLD_NOW | RTLD_LOCAL))) break;
     if (!h) { why = "libcurl is not installed (Debian/Ubuntu: apt install libcurl4; Fedora/RHEL: dnf install libcurl)"; return false; }
 #define SYM(f, n) if (!(*(void **)&C.f = dlsym(h, n))) { why = std::string("libcurl lacks ") + n; return false; }

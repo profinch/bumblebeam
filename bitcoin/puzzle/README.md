@@ -8,7 +8,7 @@ To take part, open [/pool](https://puzzle.bumblebeam.org/pool) in a browser with
 give a Bitcoin payout address and press Start; Full, Eco and Quiet set how hard the graphics card works. What a card
 does: [/bench](https://puzzle.bumblebeam.org/bench). How the pool works and splits a prize: [/rules](https://puzzle.bumblebeam.org/rules).
 That the page runs this repository's code, file by file: [/verify](https://puzzle.bumblebeam.org/verify).
-On an NVIDIA card the native client [bbsearch](../bbsearch) is about twice as fast as the browser.
+On an NVIDIA card the native client [bbsearch](../bbsearch) is about twice as fast as the browser; on an Apple silicon Mac about 1.7 times (an M5 Pro: ~0.39 G keys/s against ~0.23 in Chrome).
 Questions, bugs and benchmarks: the [bitcointalk thread](https://bitcointalk.org/index.php?topic=5602334).
 
 ## A find
@@ -244,5 +244,5 @@ docker exec puzzle-api wget -qO- -T 5 http://127.0.0.1:8080/api/health
 4. **The coordinator and the game (done):** pieces with check keys, live stats, players, referral links and QR, the rules page.
 5. **The find (done):** sealed for the server, kept without the key, the claim sent by the server alone, the receipt, fee bumps, `/proof` and `/send`.
 6. **API and MCP (done):** the read API with OpenAPI, the MCP server, `llms.txt` and the agents' skill.
-7. **The native client (done):** [bbsearch](../bbsearch) for NVIDIA cards on Windows, Linux and HiveOS rigs, the same pieces and check keys, finds sealed the same way.
+7. **The native client (done):** [bbsearch](../bbsearch) for NVIDIA cards on Windows, Linux and HiveOS rigs and for Apple silicon Macs (Metal), the same pieces and check keys, finds sealed the same way.
 8. Later: a Telegram bot.

@@ -12,7 +12,12 @@
 #include <fcntl.h>
 #include <sddl.h>
 #else
+#ifdef __APPLE__
+#include <limits.h>
+#include <mach-o/dyld.h>
+#else
 #include <sys/random.h>
+#endif
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -25,6 +30,8 @@
 void os_random(void *buf, size_t n) {
 #ifdef _WIN32
     if (BCryptGenRandom(nullptr, (PUCHAR)buf, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) { fprintf(stderr, "no OS random numbers\n"); abort(); }
+#elif defined(__APPLE__)
+    arc4random_buf(buf, n);                   // the kernel's CSPRNG; cannot fail
 #else
     uint8_t *p = (uint8_t *)buf;
     while (n) {
@@ -194,6 +201,12 @@ std::string exe_dir() {
     DWORD n = GetModuleFileNameA(nullptr, b, sizeof b - 1);
     std::string p(b, n);
     const size_t s = p.find_last_of("\\/");
+#elif defined(__APPLE__)
+    char b[4096] = {0}, r[PATH_MAX] = {0};
+    uint32_t len = sizeof b;
+    std::string p;
+    if (_NSGetExecutablePath(b, &len) == 0) p = realpath(b, r) ? r : b;
+    const size_t s = p.rfind('/');
 #else
     char b[4096] = {0};
     ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);

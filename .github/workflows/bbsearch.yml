@@ -1,6 +1,7 @@
 name: bbsearch
-# bbsearch, the puzzle pool's native client for NVIDIA cards: the kernels (CUDA 11.8), the Linux binary (Ubuntu 20.04,
-# glibc 2.25+), the Windows binary (mingw-w64) and the HiveOS package, built here on every change. A tag
+# bbsearch, the puzzle pool's native client for NVIDIA cards and Apple silicon Macs: the kernels (CUDA 11.8), the Linux
+# binary (Ubuntu 20.04, glibc 2.25+), the Windows binary (mingw-w64), the HiveOS package and the macOS binary (Metal,
+# its kernels compiled at run time), built here on every change. A tag
 # bbsearch-vX.Y.Z publishes the release, its notes taken from bitcoin/bbsearch/CHANGELOG.md. No GPU on the runners:
 # the cards' own tests (--selftest, the end-to-end runs) are made on real cards before a tag.
 on:
@@ -115,9 +116,38 @@ jobs:
           name: bbsearch-windows
           path: bitcoin/bbsearch/bbsearch-${{ env.VER }}-windows-x86_64.zip
 
+  mac:
+    needs: [version]
+    runs-on: macos-14
+    env:
+      VER: ${{ needs.version.outputs.ver }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make mac VERSION=$VER
+      - name: Checks
+        run: |
+          file bbsearch-mac | grep -q 'Mach-O 64-bit executable arm64'
+          ./bbsearch-mac --version | grep -qx "bbsearch $VER"
+          set +e; ./bbsearch-mac --addr 1BUMbLEBeamWgxq2m2PhgCKjHwyHrcSdGZ; r=$?; set -e
+          [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
+          # the system's libraries and frameworks only
+          otool -L bbsearch-mac | tail -n +2 | tee libs.txt
+          ! grep -vE '^\s*(/usr/lib/|/System/Library/Frameworks/)' libs.txt
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp bbsearch-mac dist/bbsearch
+          cp README.md CHANGELOG.md ../../LICENSE dist/
+          tar -C dist -czf "bbsearch-$VER-macos-arm64.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbsearch-mac
+          path: bitcoin/bbsearch/bbsearch-${{ env.VER }}-macos-arm64.tar.gz
+
   release:
     if: startsWith(github.ref, 'refs/tags/bbsearch-v')
-    needs: [version, linux, windows]
+    needs: [version, linux, windows, mac]
     runs-on: ubuntu-22.04
     env:
       VER: ${{ needs.version.outputs.ver }}
@@ -132,11 +162,12 @@ jobs:
         run: |
           (cd out && sha256sum *.zip *.tar.gz > SHA256SUMS && cat SHA256SUMS)
           {
-            echo "bbsearch $VER: the native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA cards, Windows and Linux. Only the NVIDIA driver is needed (450.80 or newer; GTX 10xx and later)."
+            echo "bbsearch $VER: the native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA cards (Windows, Linux; only the NVIDIA driver is needed, 450.80 or newer, GTX 10xx and later) and Apple silicon Macs (macOS 12 or newer, M1 or later)."
             echo
             echo "- Windows: \`bbsearch-$VER-windows-x86_64.zip\`. Unpack and double-click \`bbsearch.exe\`: the first start asks your Bitcoin address and the power and keeps them in \`bbsearch.conf\` next to it. Not signed yet: SmartScreen may warn, choose More info › Run anyway."
             echo "- Linux: \`bbsearch-$VER-linux-x86_64.tar.gz\` (x86-64, glibc 2.25+, libcurl). \`./bbsearch --addr <your Bitcoin address>\`, or \`./bbsearch\` alone to be asked as on Windows; \`--help\` for the rest."
             echo "- HiveOS: \`bbsearch-$VER.tar.gz\` is the custom miner package. Flight sheet: a BTC wallet with your address, Miner Custom, Installation URL = this file's URL, wallet template \`%WAL%\`, pool URL empty, extra config e.g. \`--power 50\`."
+            echo "- macOS: \`bbsearch-$VER-macos-arm64.tar.gz\`. Unpack, then in Terminal \`xattr -d com.apple.quarantine bbsearch\` (not signed yet: without it macOS refuses a downloaded program) and \`./bbsearch\`: the first start asks your Bitcoin address and the power as on Windows."
             echo "- Check the files against \`SHA256SUMS\`. How it works and how to build it: [bitcoin/bbsearch](https://github.com/profinch/bumblebeam/tree/bbsearch-v$VER/bitcoin/bbsearch)."
             echo
             echo "## Changes"

@@ -4,10 +4,21 @@
 #include <functional>
 #include <string>
 #include <vector>
+#ifndef __APPLE__
 #include "cudrv.hpp"
+#endif
 #include "secp.hpp"
 
-// watchdog: the driver limits a kernel's run time (the card drives a display, or any card under Windows' WDDM)
+// the kind of GPU this build drives, for messages
+#ifdef __APPLE__
+#define GPU_KIND "Apple"
+#else
+#define GPU_KIND "NVIDIA"
+#endif
+
+// watchdog: the driver limits a kernel's run time (the card drives a display, or any card under Windows' WDDM).
+// On a Mac (gpu_metal.mm): sms = the GPU's cores, major.minor = its Apple GPU family (e.g. 9.0 for apple9), mem = the
+// memory it may use (unified with the CPU's), pci_* = 0.
 struct GpuInfo { int index; std::string name; int sms, major, minor; size_t mem; int pci_domain, pci_bus, pci_device; bool watchdog; };
 std::vector<GpuInfo> gpu_list(std::string &why);
 
@@ -24,10 +35,17 @@ extern std::atomic<bool> g_stop;      // Ctrl-C (pool.cpp): ends a rest, the pie
 constexpr double POWER_CYCLE_S = 60;
 
 // default blocks per SM: a card without a display takes the fastest grid (one pass of the kernel ~0.6 s on a 3090,
-// ~7% faster than 8); with one, a shorter pass keeps the desktop smooth
+// ~7% faster than 8); with one, a shorter pass keeps the desktop smooth. On a Mac: threadgroups per GPU core, 8 in
+// both cases (an M5 Pro: 0.39 G keys/s at 8, ~20% less at 4, slower again at 16; one pass of 2^25 keys ~85 ms)
+#ifdef __APPLE__
+constexpr int GRID_HEADLESS = 8;
+constexpr int GRID_DISPLAY = 8;
+#else
 constexpr int GRID_HEADLESS = 32;
-#ifdef _WIN32
+#endif
+#if defined(_WIN32)
 constexpr int GRID_DISPLAY = 4;
+#elif defined(__APPLE__)
 #else
 constexpr int GRID_DISPLAY = 8;
 #endif
@@ -41,7 +59,7 @@ public:
     // checked one goes to onFound at once (before the search goes on: a find is kept whatever happens after it). A hit
     // that does not check (the card computed wrong) or more hits than the buffer holds stop the search, and it throws
     // once the launch already queued is read (its checked hits still reach onFound). onProgress after every launch;
-    // returning false stops the search (then *stopped is set). Throws std::runtime_error on a CUDA failure.
+    // returning false stops the search (then *stopped is set). Throws std::runtime_error on a CUDA (Metal) failure.
     std::vector<Found> search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                               const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                               const std::function<void(const Found &)> &onFound = nullptr);
@@ -51,19 +69,24 @@ public:
     uint64_t keys_per_iter() const { return (uint64_t)threads * (2 * B + 1); }
     double last_rate = 0;
 private:
+    GpuInfo gi{};
+    uint32_t B = 0, threads = 0, blocks = 0, tpb = 256;
+    double ipl = 1;                     // iterations per launch, adapted to ~150 ms (Metal: LAUNCH_S in gpu_metal.mm)
+    double worked = 0, lastBusy = 0;    // GPU seconds since the last rest (power below 100), the last launch's
+    static constexpr uint32_t MAX_HITS = 16384;
+#ifdef __APPLE__
+    struct Mtl;                         // the Metal objects (gpu_metal.mm)
+    Mtl *m = nullptr;
+#else
     void ck(CUresult r, const char *what);
     void set_global(const char *name, const void *data, size_t bytes);
-    GpuInfo gi{};
     CUcontext ctx = nullptr;
     CUmodule mod = nullptr;
     CUfunction fInit = nullptr, fWalk = nullptr;
     CUstream st = nullptr;
     CUevent ev[2] = {nullptr, nullptr};
-    uint32_t B = 0, threads = 0, blocks = 0, tpb = 256;
     CUdeviceptr dCentres = 0, dBitmap = 0, dW0 = 0, dRest = 0, dIndex = 0, dHits[2] = {0, 0}, dN[2] = {0, 0};
     uint32_t *hHits[2] = {nullptr, nullptr}, *hN[2] = {nullptr, nullptr};
     size_t tcap = 0;
-    double ipl = 1;                     // iterations per launch, adapted to ~150 ms
-    double worked = 0, lastBusy = 0;    // GPU seconds since the last rest (power below 100), the last launch's
-    static constexpr uint32_t MAX_HITS = 16384;
+#endif
 };

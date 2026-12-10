@@ -1,7 +1,26 @@
 # bbsearch: changes
 
-bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards: one program for
-Linux and Windows, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
+bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
+Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
+
+## 0.3.0 (2026-12-10)
+
+macOS on Apple silicon (M1 or later, macOS 12+): `bbsearch-<version>-macos-arm64.tar.gz`.
+- The same program on the Mac's GPU: the search in Metal (`kernel/search.metal`), compiled by the system at each start
+  (~2 s), the pool's protocol, power, self-test, finds and their seal as on the other systems. An M5 Pro does
+  ~0.39 G keys/s, where the site's page in Chrome does ~0.23.
+- The chain check after every search: each GPU thread's last centre computed afresh and compared; a thread off its
+  keys fails the search as a wrong hit does (the piece goes back, the GPU is tested again).
+- Nothing to install: Metal, CryptoKit (the seal: P-256 ECDH, AES-256-GCM) and the system's libcurl. The Mac does not
+  idle-sleep while it searches.
+- Not signed yet: `xattr -d com.apple.quarantine bbsearch` once after unpacking.
+- The field and SHA-256 for Metal are generated as straight-line code over named variables, every carry folded twice
+  without a branch (`tools/gen_field_metal.py`, `tools/gen_hash.py --metal`): Apple's compiler got the array form wrong
+  inside the big kernels, kept SHA-256's message ring in memory, and a rare branch of the field taken by one lane made a
+  quad of every eight lanes compute wrong (a first build missed keys in the pool's pieces: caught by its hidden check keys).
+  `tests/field_test.mm` checks the field on a Mac's GPU.
+- The self-test and the power setting moved to `host/gpu_common.cpp`, shared by both back ends; Linux and Windows are
+  unchanged (checked on an RTX 3090: the self-test and the bench pass).
 
 ## 0.2.3 (2026-12-10)
 

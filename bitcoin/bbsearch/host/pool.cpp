@@ -695,7 +695,7 @@ static std::string who_of(const Options &o, const GpuInfo &g) {
 static std::vector<GpuInfo> pick(const Options &o) {
     std::string why;
     auto all = gpu_list(why);
-    if (all.empty()) { say("No usable NVIDIA GPU: " + why); return all; }
+    if (all.empty()) { say("No usable " GPU_KIND " GPU: " + why); return all; }
     if (o.gpus.empty()) return all;
     std::vector<GpuInfo> out;
     for (int i : o.gpus) {
@@ -708,14 +708,18 @@ static std::vector<GpuInfo> pick(const Options &o) {
 
 static std::string describe(const GpuInfo &g) {
     char b[256];
+#ifdef __APPLE__
+    snprintf(b, sizeof b, "GPU %d: %s, %d cores, Apple GPU family %d, %.1f GB usable", g.index, g.name.c_str(), g.sms, g.major, g.mem / 1073741824.0);
+#else
     snprintf(b, sizeof b, "GPU %d: %s, %d SMs, compute %d.%d, %.1f GB", g.index, g.name.c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
+#endif
     return std::string(b) + (g.watchdog ? ", display" : ", no display");
 }
 
 int run_list() {
     std::string why;
     auto all = gpu_list(why);
-    if (all.empty()) { printf("No usable NVIDIA GPU: %s\n", why.c_str()); return 1; }
+    if (all.empty()) { printf("No usable " GPU_KIND " GPU: %s\n", why.c_str()); return 1; }
     for (auto &g : all) printf("%s\n", describe(g).c_str());
     return 0;
 }

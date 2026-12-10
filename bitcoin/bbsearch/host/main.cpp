@@ -22,6 +22,9 @@
 #include <termios.h>
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <IOKit/pwr_mgt/IOPMLib.h>
+#endif
 
 #ifndef BBSEARCH_VERSION
 #define BBSEARCH_VERSION "dev"
@@ -29,15 +32,21 @@
 
 #ifdef _WIN32
 #define GRID_DEFAULT "4"
-#define NEEDS ""
+#define GRID_HEADLESS_S "32"
+#define NEEDS_LINE "Needs only the NVIDIA driver"
+#elif defined(__APPLE__)
+#define GRID_DEFAULT "8"
+#define GRID_HEADLESS_S "8"
+#define NEEDS_LINE "Needs macOS 12 or newer on an Apple silicon Mac (M1 or later)"
 #else
 #define GRID_DEFAULT "8"
-#define NEEDS " and libcurl"
+#define GRID_HEADLESS_S "32"
+#define NEEDS_LINE "Needs only the NVIDIA driver and libcurl"
 #endif
 
 static void usage() {
     printf(
-        "bbsearch " BBSEARCH_VERSION ": search the Bitcoin puzzle with the BumbleBeam pool on NVIDIA GPUs\n"
+        "bbsearch " BBSEARCH_VERSION ": search the Bitcoin puzzle with the BumbleBeam pool on " GPU_KIND " GPUs\n"
         "\n"
         "  bbsearch --addr <your Bitcoin address> [options]\n"
         "  bbsearch          (no options: the settings in bbsearch.conf next to the program; asked at the first start)\n"
@@ -47,7 +56,7 @@ static void usage() {
         "  --gpus 0,2      which cards (default: all; see --list)\n"
         "  --power P       10, 25, 50, 75 or 100 (default): the share of the time the cards work, so their draw and\n"
         "                  heat; keys 1..5 change it while running (1 = 10%%, 2 = 25%%, 3 = 50%%, 4 = 75%%, 5 = 100%%)\n"
-        "  --grid N        thread blocks per multiprocessor, 1..64 (default: 32 on a card without\n"
+        "  --grid N        thread blocks per multiprocessor, 1..64 (default: " GRID_HEADLESS_S " on a card without\n"
         "                  a display, " GRID_DEFAULT " on one: lower keeps the desktop smoother)\n"
         "  --out DIR       where a found key is saved, and the cards' names in the pool (default: the current\n"
         "                  directory); a find the pool has not answered is sent again at the next start\n"
@@ -58,7 +67,7 @@ static void usage() {
         "  --bench         self-test and measure every card's speed, then exit\n"
         "  --version\n"
         "\n"
-        "Needs only the NVIDIA driver" NEEDS ". Ctrl-C stops once the pieces in progress are finished and reported;\n"
+        NEEDS_LINE ". Ctrl-C stops once the pieces in progress are finished and reported;\n"
         "Ctrl-C again quits at once.\n");
 }
 
@@ -250,7 +259,7 @@ static bool read_line(std::string &out) {
 
 // first start without options: the address and the power asked, kept in bbsearch.conf
 static bool first_setup(const std::string &path) {
-    printf("bbsearch %s: the BumbleBeam puzzle pool's searcher for NVIDIA cards (https://puzzle.bumblebeam.org)\n\n"
+    printf("bbsearch %s: the BumbleBeam puzzle pool's searcher for " GPU_KIND " GPUs (https://puzzle.bumblebeam.org)\n\n"
            "First start: two questions. The answers are kept in\n  %s\n(edit that file to change them, or delete it to be asked again).\n\n",
            BBSEARCH_VERSION, path.c_str());
     std::string addr, why;
@@ -366,6 +375,12 @@ static int run(int argc, char **argv) {
 #endif
 #ifdef _WIN32
     win_setup();
+#endif
+#ifdef __APPLE__
+    // no idle sleep while searching (the display may still turn off); released when the process ends
+    IOPMAssertionID noSleep;
+    IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionLevelOn,
+                                CFSTR("bbsearch is searching the Bitcoin puzzle"), &noSleep);
 #endif
     keys_start();
     return run_pool(o);

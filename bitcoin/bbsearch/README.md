@@ -1,28 +1,35 @@
 # bbsearch
 
 The native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA
-cards: one program for Windows and Linux (and HiveOS rigs) that searches the pool's pieces of the Bitcoin puzzle on
-every card of the machine; changes in [CHANGELOG.md](CHANGELOG.md).
+cards and Apple silicon Macs: one program for Windows and Linux (and HiveOS rigs) that searches the pool's pieces of the
+Bitcoin puzzle on every card of the machine, and the same program for macOS on the Mac's own GPU (Metal); changes in
+[CHANGELOG.md](CHANGELOG.md).
 
 It speaks the protocol of the site's search page ([`../puzzle/web/pool.js`](../puzzle/web/pool.js)): lease a piece,
 search it against its 256 targets (the puzzle's hash160, the pool's hidden check keys, decoys), report the check keys,
 ping, release. A key of the puzzle is written to a private file at once and sent sealed for the pool alone
 ([`../puzzle/web/engine/seal.js`](../puzzle/web/engine/seal.js) format); the server claims the prize through a private
 relay and pays the finder's share to the payout address. Where the browser page does ~1.7 G keys/s on an RTX 3090
-(WebGPU), bbsearch does 2.2-2.3 and runs where a browser cannot: rigs, servers, several cards at once.
+(WebGPU), bbsearch does 2.2-2.3 and runs where a browser cannot: rigs, servers, several cards at once. On a Mac with an
+M5 Pro it does ~0.39 G keys/s where the page in Chrome does ~0.23.
 
 ## Download and run
 
 The [latest `bbsearch-v*` release](https://github.com/profinch/bumblebeam/releases?q=bbsearch) has
 `bbsearch-<version>-windows-x86_64.zip`, `bbsearch-<version>-linux-x86_64.tar.gz` and the HiveOS package
-`bbsearch-<version>.tar.gz`, with `SHA256SUMS`. Only the NVIDIA driver is needed (450.80 or newer; GTX 10xx and later,
-compute 6.1+), and libcurl on Linux (any desktop and HiveOS have it).
+`bbsearch-<version>.tar.gz`, `bbsearch-<version>-macos-arm64.tar.gz`, with `SHA256SUMS`. Only the NVIDIA driver is
+needed (450.80 or newer; GTX 10xx and later, compute 6.1+), and libcurl on Linux (any desktop and HiveOS have it). A Mac
+needs nothing: macOS 12 or newer on Apple silicon (M1 or later).
 
 - **Windows**: unpack and double-click `bbsearch.exe`. The first start asks your Bitcoin address (where the finder's
   share is paid) and the power, and keeps them in `bbsearch.conf` next to it; later starts go straight on. Not signed
   yet: SmartScreen may warn, choose More info › Run anyway.
 - **Linux**: `./bbsearch --addr <your Bitcoin address>`, or `./bbsearch` alone to be asked as on Windows. Any x86-64
   distribution with glibc 2.25 or newer (Ubuntu 18.04+, Debian 10+, RHEL 8+).
+- **macOS** (Apple silicon): unpack, then in Terminal, in that folder, `xattr -d com.apple.quarantine bbsearch` (it is
+  not signed yet: without this macOS refuses a downloaded program) and `./bbsearch`. The first start asks the address
+  and the power as on Windows and keeps them in `bbsearch.conf` next to it. The Mac does not idle-sleep while it
+  searches (the display may still turn off). Each start compiles the GPU kernels first (~2 s).
 - **HiveOS**: a custom miner. Flight sheet: a BTC wallet with your address; Miner: Custom; Installation URL: the
   `bbsearch-<version>.tar.gz` asset's URL; Wallet and worker template `%WAL%`; Pool URL empty; Extra config e.g.
   `--power 50` or `--gpus 0,1`. Hive's dashboard shows each card's speed, temperature and fan, and the pieces credited
@@ -37,7 +44,7 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--ref ADDR` | the address of whoever invited you (optional) |
 | `--power P` | 10, 25, 50, 75 or 100 (default); keys 1..5 change it while it runs |
 | `--gpus 0,2` | which cards (default all; `--list` shows them) |
-| `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows) |
+| `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |
 | `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
 | `--stats FILE` | the cards' speeds and pieces as JSON every 2 s, for a rig's monitor |
 | `--list`, `--selftest`, `--bench` | the cards; their self-test; self-test and speed in pool pieces of 2^33 keys |
@@ -69,7 +76,9 @@ client (an old version, a bad address), 4 the pool refused a find.
 | `kernel/search.cu` | `init` (each thread's first centre) and `walk`: windows of 2B+1 keys (B = 960) around a centre, one batch inversion per window gives Q + iG and Q - iG, SHA-256 + RIPEMD-160 per key, a 16-bit bitmap and a binary search over the targets |
 | `kernel/field.cuh` | the secp256k1 field in 8 x 32-bit limbs, products in PTX carry chains |
 | `kernel/hash.cuh` | generated by `tools/gen_hash.py`: fully unrolled, one call site in the kernel |
-| `host/` | the CLI, the pool client, its own secp256k1 / SHA-256 / RIPEMD-160 (every GPU hit is re-derived before it counts), the CUDA driver API loaded at run time (no toolkit needed), HTTPS (libcurl / WinHTTP) and the seal (OpenSSL / CNG) |
+| `host/` | the CLI, the pool client, its own secp256k1 / SHA-256 / RIPEMD-160 (every GPU hit is re-derived before it counts), the CUDA driver API loaded at run time (no toolkit needed), HTTPS (libcurl / WinHTTP; the system's libcurl on a Mac) and the seal (OpenSSL / CNG / CryptoKit on a Mac, `seal_ck.swift`) |
+| `kernel/search.metal` | the Mac's kernels, the same search in Metal Shading Language: `kernel/field.metal.h` (generated by `tools/gen_field_metal.py`: straight-line code over named limbs) and `kernel/hash.metal.h` (`tools/gen_hash.py --metal`, SHA-256 unrolled over named words) |
+| `host/gpu_metal.mm` | the Metal back end of `Gpu` (in place of `gpu.cpp` and the CUDA driver): the kernels' source linked in as text and compiled by the system at each start, so no Metal toolchain is needed to build or run it |
 | `hiveos/` | the HiveOS custom miner scripts (`h-config.sh` from the flight sheet, `h-run.sh`, `h-stats.sh` from `--stats`) |
 
 The kernel is bound by the ALU pipe (~82% busy on an RTX 3090 in Nsight Compute; the FMA pipe ~30%), so the hash
@@ -80,6 +89,22 @@ in local memory (~4 GB on an RTX 3090, per resident thread, whatever the grid).
 Measured (v0.2.2, pool pieces of 2^33 keys): RTX 3090 2.19-2.29 G keys/s at a 260 W limit (350 W adds ~3%; it draws
 ~280 W), RTX 3060 Laptop ~0.70 G keys/s. On a card without a display 32 blocks per multiprocessor are ~2% faster than 8,
 but one pass of the kernel lasts ~0.6 s, too long for a desktop.
+
+**On a Mac.** The same search on the Apple GPU: 8 x 32-bit limbs with the carries in 64-bit sums (no carry flag),
+windows of 2B+1 = 1025 keys, the prefix products in a buffer of their own (16 KB a thread), threadgroups of 256. Apple's
+GPUs and Metal compiler need the field and the hashes written one way only:
+- no local arrays: the field written with arrays and unrolled loops came out wrong inside the big kernels (a product
+  was 0 while the same code alone was exact), and SHA-256's 16-word ring stayed in memory. Both are generated as
+  straight-line code over named variables, as the site's WGSL is;
+- no rare branches: when one lane took a rare branch of the field (a second carry, the normalisation), a quad of every
+  eight lanes of its SIMD group computed wrong, and their chain of centres broke for good (~16 threads every few iterations; the
+  self-test's few keys missed it, the pool's hidden check keys did not). Every carry is folded twice, masked.
+
+After every search the chain check (`verify` in `search.metal`) computes each thread's last centre afresh and compares:
+a thread off its keys is a fault of the whole search (the piece is given back, the card tested again), as a wrong hit
+is. The kernel is bound by the ALUs: on an M5 Pro (16 GPU cores) the hashes take ~55% of the time, the curve the rest;
+B (256..1024) and the threadgroup (128..1024 threads) change the speed by under 3%, the grid more: 8 threadgroups a
+core 0.39 G keys/s, 4 ~20% less. Measured (v0.3.0, pieces of 2^33): M5 Pro ~0.39 G keys/s.
 
 Deadlines are kept in the pool's clock (the Date header of its answers), so a computer whose clock is off still
 finishes in time. Each card keeps its name in the pool (`bbsearch-state.json` in `--out`, by PCI address), as a
@@ -92,6 +117,7 @@ browser keeps its own.
 | `tools/fatbin.sh` | the kernels: CUDA 11.8 in docker, SASS for sm_61..sm_90 and PTX compute_75 for newer cards; they load on any driver from 450.80 (CUDA 12's kernels would need 525, and rigs often run 470 or 510) |
 | `tools/release-linux.sh` | the Linux binary, built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.31 (now 2.25) and no other library is needed |
 | `make windows` | the Windows binary, cross-built with mingw-w64 (posix threads), static: WinHTTP, CNG and the system's DLLs only |
+| `make mac` | the macOS binary (`bbsearch-mac`, arm64, macOS 12+), on a Mac with Xcode's command line tools: Metal, CryptoKit and the system's libcurl, nothing else; no CUDA, no Metal toolchain |
 | `tools/hiveos.sh` | the HiveOS package from the Linux binary and `hiveos/` |
 
 CI ([`bbsearch.yml`](../../.github/workflows/bbsearch.yml)) does the same on every change; a tag `bbsearch-vX.Y.Z`
@@ -101,12 +127,16 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
 ## Tests
 
 - `bbsearch --selftest` on each card (planted keys at the edges of threads, iterations and the range's end, one in
-  every block) and `tests/field_test.py` (the field operations exact at their edge values, on a CUDA machine).
+  every block; on a Mac also the chain check of every thread) and `tests/field_test.py` (the field operations exact at
+  their edge values, on a CUDA machine; on a Mac with `tests/field_test.mm`, which also checks the Metal squaring
+  against the product).
 - End to end against the puzzle site's local stack ([`../puzzle/tests/`](../puzzle/tests), puzzle #20 in pieces of
   2^14): leases, 30 pieces credited by the server's checks, the find sealed and taken, on Linux and Windows builds, at
   full and reduced power, and started without options through its first-start questions. `make test-linux` /
   `test-windows` build `bbsearch-test` with `--transport-pub` (and `BB_TEST_SERVER`, `BB_TEST_TRANSPORT_PUB` for a
-  start without options) to seal for a local stack's key; release builds take neither.
+  start without options) to seal for a local stack's key; release builds take neither. The Mac build likewise
+  (`make test-mac`): 30 pieces credited and the find taken (v0.3.0, M5 Pro); on the live pool 11 pieces of 2^33 in a
+  row credited by its hidden checks.
 - Faults through a proxy in front of that stack: an unsealed 200 on /found, HTML or `{}` for a lease, the clock 3 h
   off, Ctrl-C while a find is sent (sent again at the next start), Ctrl-C mid-piece, pings refused, reports 422/500,
   the server gone.

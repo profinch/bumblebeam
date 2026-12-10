@@ -4,3 +4,10 @@ bbsearch.exe
 bbsearch-test
 bbsearch-test.exe
 bbsearch-*.tar.gz
+bbsearch-mac
+bbsearch-mac-test
+field_test_mac
+# what a run leaves in its folder
+bbsearch-state.json
+bbsearch.conf
+bbsearch-FOUND-*

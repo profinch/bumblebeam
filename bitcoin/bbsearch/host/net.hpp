@@ -1,4 +1,4 @@
-// HTTPS requests: libcurl on Linux (loaded at run time: any libcurl.so.4), WinHTTP on Windows (the system's own TLS and
+// HTTPS requests: libcurl on Linux and macOS (loaded at run time: any libcurl.so.4, the system's on a Mac), WinHTTP on Windows (the system's own TLS and
 // certificate store).
 #pragma once
 #include <stdint.h>
