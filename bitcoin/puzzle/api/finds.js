@@ -1128,14 +1128,19 @@ function createFinds(o) {
   // addresses are read (the lease row names the puzzle) and whether the find can be resumed or not (another find
   // standing, a salt missing): the key in the file checks against its commitment, so it is the one that was found.
   // Sync (pool.js calls it at a start, before the first sweep) and again at each reconcile. A lease another searcher
-  // holds of the piece now is left as is (closePiece). False if a file could not be looked at (the next round again)
+  // holds of the piece now is left as is (closePiece). False if a file could not be looked at (the next round again; not
+  // one that does not open)
   function closeCut() {
     let all = true;
     for (const addr of V.list ? V.list() : []) {
       try {
         const row = vaultAt(addr);
         if (row && row.status !== 'held') continue; // its find written: its lease closed before it (record)
-        const sec = V.get(addr), x = sec && sec.find;
+        // a file that does not open (nor its .prev) is told by the vault and left, as reconcile leaves it: not tried
+        // again every round
+        let sec = null;
+        try { sec = V.get(addr); } catch (e) { console.error('finds: ' + e.message); continue; }
+        const x = sec && sec.find;
         if (!x || x.source !== 'pool' || !x.lease || !sec.key || !hex64(x.salt) || !hex64(x.commitment) || findBy(x.commitment)) continue;
         const key = BigInt(sec.key);
         if (K.commitment(key, x.payout, x.salt) !== x.commitment) continue;
