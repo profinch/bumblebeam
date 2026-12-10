@@ -3,6 +3,7 @@ name: oracle
 # oracle, its vectors or the build around it change
 on:
   push:
+    branches: [main]     # without it a tag push (bbsearch-v*, 3bminer-v*, ...) runs it: paths are not checked for tags
     paths: ['beam/oracle/**', 'beam/vectors/**', 'CMakeLists.txt', '.github/workflows/oracle.yml']
   pull_request:
     paths: ['beam/oracle/**', 'beam/vectors/**', 'CMakeLists.txt', '.github/workflows/oracle.yml']
