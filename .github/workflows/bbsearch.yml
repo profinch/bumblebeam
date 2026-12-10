@@ -146,6 +146,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: bbsearch ${{ env.VER }}
+          # "latest" stays the miner's: beam/miner/README.md links releases/latest
+          make_latest: false
           body_path: bitcoin/bbsearch/notes.md
           files: |
             bitcoin/bbsearch/out/*
