@@ -114,7 +114,11 @@ static uint32_t uptime_s(void) { return (uint32_t)(esp_timer_get_time() / 100000
 static int ago(int64_t us) { return us ? (int)((esp_timer_get_time() - us) / 1000000) : -1; }   // seconds since an esp_timer time, -1 = never
 
 static esp_err_t h_probe(httpd_req_t *r) {
-    char b[320]; snprintf(b, sizeof b, "{\"model\":\"NMMiner\",\"hostname\":\"%s\",\"ver\":\"%s\",\"sw\":0,\"sh\":0,\"hr\":%.0f,\"sbd\":%.0f,\"ebd\":%.0f,\"ut\":%u}", wifi_hostname(), "v" FW_VERSION, g_miner.hashrate + g_miner.sw_hashrate, g_stratum.best_session, stratum_best_ever(), (unsigned)uptime_s());
+    char ks[32] = "";   // a searcher (puzzle mode) says its keys/s
+#if CONFIG_PUZZLE
+    if (puzzle_running()) snprintf(ks, sizeof ks, ",\"ks\":%.0f", g_pz.rate);
+#endif
+    char b[320]; snprintf(b, sizeof b, "{\"model\":\"NMMiner\",\"hostname\":\"%s\",\"ver\":\"%s\",\"sw\":0,\"sh\":0,\"hr\":%.0f,\"sbd\":%.0f,\"ebd\":%.0f,\"ut\":%u%s}", wifi_hostname(), "v" FW_VERSION, g_miner.hashrate + g_miner.sw_hashrate, g_stratum.best_session, stratum_best_ever(), (unsigned)uptime_s(), ks);
     return web_json(r, b);
 }
 // NMMiner's /alive: this board and the miners its background search found (swarm.c), with the time since the last pass
@@ -142,17 +146,21 @@ static esp_err_t h_info(httpd_req_t *r) {
     uint32_t shn, shs; double shk = stratum_share_hps(&shn, &shs);
     char ht[12]; if (g_stratum.height > 0) snprintf(ht, sizeof ht, "%d", (int)g_stratum.height); else strcpy(ht, "null");
     char rc[12]; if (g_stratum.last_reject_code == STRATUM_NO_CODE) strcpy(rc, "null"); else snprintf(rc, sizeof rc, "%d", g_stratum.last_reject_code);
-    char b[2800];
+    char srch[400] = "";   // a board in puzzle mode is a searcher: its block next to the miner's (NMMiner's fields stay, at 0)
+#if CONFIG_PUZZLE
+    if (puzzle_running()) { int k = snprintf(srch, sizeof srch, "\"searcher\":"); k += puzzle_searcher_json(srch + k, sizeof srch - k - 2); strcpy(srch + k, ","); }
+#endif
+    char b[3200];
     snprintf(b, sizeof b,
         "{\"identity\":{\"hwModel\":\"NMMiner\",\"hostName\":\"%s\",\"fwVersion\":\"%s\",\"rssi\":%d,\"displayName\":\"3BMiner\",\"time\":%lld,\"tz\":\"%s\",\"ntp\":\"%s\",\"ntpSync\":%lld,\"build\":\"%s %s\",\"idf\":\"%s\",\"slot\":\"%s\",\"board\":\"" CONFIG_BOARD_NAME "\",\"boardName\":\"" CONFIG_BOARD_TITLE "\",\"boardId\":\"" CONFIG_BOARD_ID "\",\"camera\":%s,\"mining\":%s,\"work\":\"%s\",\"setupAp\":%s,\"findLeft\":%u},"
         "\"miner\":{\"hashRate\":%.6f,\"sAccepted\":%u,\"sRejected\":%u,\"uptimeSeconds\":%u,\"uptimeEver\":%u,\"networkDiff\":\"%s\",\"poolDiff\":\"%s\",\"lastDiff\":\"%s\",\"bestDiffSession\":\"%s\",\"bestDiffEver\":\"%s\",\"blkhits\":%u,\"resetReason\":%d,\"resetReasonText\":\"%s\",\"restartWhy\":\"%s\",\"freeHeap\":%u,\"minFreeHeap\":%u,\"freeInternal\":%u,\"kernelCycles\":%u,\"kernel\":%u,\"timing\":\"%u/%u/%u/%u/%u\",\"hashRateEngine\":%.6f,\"hashRateSw\":%.6f,\"candidates\":%u,\"totalHashes\":%llu,\"swHashes\":%llu,\"avg1hKhs\":%.1f,\"avg24hKhs\":%.1f,\"avgAllKhs\":%.1f,\"allSeconds\":%u,\"historyMinutes\":%u,\"shareKhs1h\":%.1f,\"shares1h\":%u,\"sharesWindow\":%u},"
-        "\"stratum\":{\"url\":\"%s\",\"solo\":%s,\"authorized\":%s,\"user\":\"%s\",\"connected\":%s,\"jobs\":%u,\"submitted\":%u,\"candDropped\":%u,\"staleDropped\":%u,\"oldJobSubmits\":%u,\"rejStale\":%u,\"rejDup\":%u,\"rejLowDiff\":%u,\"rejOther\":%u,\"submitLost\":%u,\"lastReject\":\"%s\",\"lastRejectCode\":%s,\"lastRejectMsg\":\"%s\",\"connectedAgo\":%d,\"shareAgo\":%d,\"fallback\":%s,\"height\":%s,\"tls\":%s},\"temps\":{\"vcore\":null,\"asic\":null,\"chip\":%s},\"storage\":{\"fsTotal\":0,\"fsUsed\":0}}",
-        wifi_hostname(), "v" FW_VERSION, wifi_rssi(), (long long)(time(NULL) > 1700000000 ? time(NULL) : 0), g_cfg.tz, g_ntp_server, (long long)g_ntp_sync, esp_app_get_description()->date, esp_app_get_description()->time, esp_app_get_description()->idf_ver, esp_ota_get_running_partition() ? esp_ota_get_running_partition()->label : "?", CONFIG_BOARD_HAS_CAMERA_STR, g_cfg.mining ? "true" : "false", g_cfg.work == 1 ? "puzzle" : "mining", wifi_ap_active() ? "true" : "false", (unsigned)led_find_left(), (g_miner.hashrate + g_miner.sw_hashrate) / 1e9, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, (unsigned)uptime_s(), (unsigned)(history_all_seconds() ? history_all_seconds() : uptime_s()),   // uptimeEver: all running time across restarts, like NMMiner's
+        "\"stratum\":{\"url\":\"%s\",\"solo\":%s,\"authorized\":%s,\"user\":\"%s\",\"connected\":%s,\"jobs\":%u,\"submitted\":%u,\"candDropped\":%u,\"staleDropped\":%u,\"oldJobSubmits\":%u,\"rejStale\":%u,\"rejDup\":%u,\"rejLowDiff\":%u,\"rejOther\":%u,\"submitLost\":%u,\"lastReject\":\"%s\",\"lastRejectCode\":%s,\"lastRejectMsg\":\"%s\",\"connectedAgo\":%d,\"shareAgo\":%d,\"fallback\":%s,\"height\":%s,\"tls\":%s},%s\"temps\":{\"vcore\":null,\"asic\":null,\"chip\":%s},\"storage\":{\"fsTotal\":0,\"fsUsed\":0}}",
+        wifi_hostname(), "v" FW_VERSION, wifi_rssi(), (long long)(time(NULL) > 1700000000 ? time(NULL) : 0), g_cfg.tz, g_ntp_server, (long long)g_ntp_sync, esp_app_get_description()->date, esp_app_get_description()->time, esp_app_get_description()->idf_ver, esp_ota_get_running_partition() ? esp_ota_get_running_partition()->label : "?", CONFIG_BOARD_HAS_CAMERA_STR, g_cfg.mining ? "true" : "false", g_cfg.work == 1 ? "puzzle" : "mining", wifi_ap_active() ? "true" : "false", (unsigned)led_find_left(), (g_miner.hashrate + g_miner.sw_hashrate) / 1e9, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, (unsigned)uptime_s(), (unsigned)(history_mining_seconds() + puzzle_seconds_ever() > uptime_s() ? history_mining_seconds() + puzzle_seconds_ever() : uptime_s()),   // uptimeEver: all running time across restarts, like NMMiner's
         nd, pd, ld, bs, be, (unsigned)g_stratum.blocks, (int)esp_reset_reason(), reset_text(esp_reset_reason()), main_restart_why(),
         (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)g_miner.kernel_cycles, (unsigned)g_kernel, (unsigned)g_timing[0], (unsigned)g_timing[1], (unsigned)g_timing[2], (unsigned)g_timing[3], (unsigned)g_timing[4], g_miner.hashrate / 1e9, g_miner.sw_hashrate / 1e9, (unsigned)g_miner.candidates, (unsigned long long)miner_read64(&g_miner.total_hashes), (unsigned long long)miner_read64(&g_miner.sw_hashes), history_avg_khs(60), history_avg_khs(HISTORY_MINUTES), history_avg_all_khs(), (unsigned)history_all_seconds(), (unsigned)history_count(), shk / 1e3, (unsigned)shn, (unsigned)shs,
         g_stratum.pool_desc, g_stratum.solo < 0 ? "null" : g_stratum.solo ? "true" : "false", g_stratum.authorized < 0 ? "null" : g_stratum.authorized ? "true" : "false", g_stratum.user, g_stratum.connected ? "true" : "false", (unsigned)g_stratum.jobs, (unsigned)g_stratum.submitted,
         (unsigned)g_stratum.cand_dropped, (unsigned)g_stratum.stale_dropped, (unsigned)g_stratum.old_job_submits, (unsigned)g_stratum.rej_stale, (unsigned)g_stratum.rej_dup, (unsigned)g_stratum.rej_lowdiff, (unsigned)g_stratum.rej_other, (unsigned)g_stratum.submit_lost, lr, rc, (const char *)g_stratum.last_reject_msg,
-        ago(g_stratum.connected ? g_stratum.connect_us : 0), ago(g_stratum.share_us), g_stratum.fallback ? "true" : "false", ht, g_stratum.tls ? "true" : "false", chip);
+        ago(g_stratum.connected ? g_stratum.connect_us : 0), ago(g_stratum.share_us), g_stratum.fallback ? "true" : "false", ht, g_stratum.tls ? "true" : "false", srch, chip);
     return web_json(r, b);
 }
 static esp_err_t h_swbench(httpd_req_t *r) {   // GET /api/swbench: software sha256d cost on core 1

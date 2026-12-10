@@ -170,8 +170,18 @@ static void nvs_str(const char *k, char *out, size_t n) { nvs_handle_t h; out[0]
 // a key is there (any length: nvs_get_str into a short buffer fails as if it were not)
 static bool nvs_has(const char *k) { nvs_handle_t h; size_t l = 0; bool r = false; if (nvs_open("puzzle", NVS_READONLY, &h) == ESP_OK) { r = nvs_get_str(h, k, NULL, &l) == ESP_OK && l > 1; nvs_close(h); } return r; }
 static bool nvs_put(const char *k, const char *v) { nvs_handle_t h; if (nvs_open("puzzle", NVS_READWRITE, &h) != ESP_OK) return false; esp_err_t e = nvs_set_str(h, k, v); if (!e) e = nvs_commit(h); nvs_close(h); return !e; }
-static void totals_load(void) { char b[48]; nvs_str("totals", b, sizeof b); unsigned s = 0; unsigned long long k = 0; if (sscanf(b, "%u %llu", &s, &k) == 2) { g_pz.slices_ever = s; g_pz.keys_ever = k; } }
-static void totals_save(void) { char b[48]; snprintf(b, sizeof b, "%u %llu", (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever); nvs_put("totals", b); }
+// slices, keys and running seconds of puzzle mode across restarts ("totals": "slices keys seconds")
+static uint32_t s_secs_saved; static int s_totals_read;
+static void totals_load(void) { if (s_totals_read) return; s_totals_read = 1; char b[64]; nvs_str("totals", b, sizeof b); unsigned s = 0, sec = 0; unsigned long long k = 0; if (sscanf(b, "%u %llu %u", &s, &k, &sec) >= 2) { g_pz.slices_ever = s; g_pz.keys_ever = k; s_secs_saved = sec; } }
+static uint32_t secs_ever(void) { return s_secs_saved + (g_pz.started_us ? (uint32_t)((esp_timer_get_time() - g_pz.started_us) / 1000000) : 0); }
+static void totals_save(void) { char b[64]; snprintf(b, sizeof b, "%u %llu %u", (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever, (unsigned)secs_ever()); nvs_put("totals", b); }
+uint32_t puzzle_seconds_ever(void) { totals_load(); return secs_ever(); }
+bool puzzle_running(void) { return g_pz.started_us != 0; }
+size_t puzzle_searcher_json(char *b, size_t n) {
+    const char *host = strstr(s_url, "://"); host = host ? host + 3 : s_url;
+    return snprintf(b, n, "{\"pool\":\"%s\",\"puzzle\":%d,\"state\":\"%s\",\"keysRate\":%.0f,\"slices\":%u,\"slicesEver\":%u,\"keys\":%llu,\"keysEver\":%llu,\"found\":%s}",
+        host, g_pz.puzzle, puzzle_state_name(g_pz.state), g_pz.rate, (unsigned)g_pz.slices, (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys, (unsigned long long)g_pz.keys_ever, g_pz.found ? "true" : "false");
+}
 
 // ---------------------------------------------------------------- the seal (bbsearch/host/seal.cpp, web/engine/seal.js)
 
@@ -496,6 +506,7 @@ static void net_task(void *arg) {
 }
 
 void puzzle_before_restart(int ms) {
+    if (g_pz.started_us) totals_save();   // the running time up to now
     if (g_pz.state != PZ_SEARCH) return;
     s_quit = 1;
     for (int t = 0; t < ms && !s_quit_done; t += 50) vTaskDelay(pdMS_TO_TICKS(50));

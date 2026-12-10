@@ -14,7 +14,10 @@ switch at the top of Settings sets it (Mining, Puzzle or Off), saved with the re
 | `firmware/main/puzzle.c` | the pool protocol as bbsearch speaks it (`bitcoin/bbsearch/host/pool.cpp`): lease `{ addr, slots: 256, who, size: 'slice' }`, a ping a minute (the pool takes a lease back after 5 silent minutes), report `{ lease, keys: [check keys], rate, gpu }`; the lease's first target must be its puzzle's (`pz_puzzles.h`, from `tools/gen_pz_puzzles.py`). Two workers (core 0 and core 1, priority 1) take 2^18-key blocks of the slice. A key of the puzzle: kept in NVS (`puzzle/find`) before anything is sent, sealed for `/api/pool/found` (ECDH P-256 + HKDF-SHA256 + AES-256-GCM, the site's `seal.js` format), sent every 15 s until the pool's sealed answer has `ok` (`puzzle/find_ok`). A restart from the page gives the slice in progress back first |
 | `tests/pz/check.py` | the engine on the host against a plain Python secp256k1: single keys, then walks with targets on the edges of every group shape |
 
-`/api/puzzle` is the search's state; `/api/config` has `work`, `pzaddr` (payout, empty = the mining wallet) and
+`/api/puzzle` is the search's state, `/api/puzzle/history` its keys/s a minute (24 h). A board in puzzle mode is a
+*searcher*: `/api/system/info` gets a `searcher` block (`pool`, `puzzle`, `state`, `keysRate`, `slices`, `slicesEver`,
+`keys`, `keysEver`, `found`) next to the NMMiner-shaped `miner` block (kept, at 0, so other monitors still list the
+board), and `/probe` a `ks` (keys/s). The Swarm lists searchers in their own table; `/api/config` has `work`, `pzaddr` (payout, empty = the mining wallet) and
 `pzurl` (empty = puzzle.bumblebeam.org; a test server, with `pzpub` its transport key, kept in NVS only while `pzurl`
 is set).
 

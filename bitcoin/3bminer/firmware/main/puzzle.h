@@ -38,8 +38,13 @@ void puzzle_before_restart(int ms);   // a slice being searched goes back to the
 const char *puzzle_state_name(int s);
 size_t puzzle_json(char *b, size_t n);
 size_t puzzle_history_json(char *b, size_t n);   // {"step":60,"ks":[oldest .. newest]}: keys/s a minute, up to 24 h   // the /api/puzzle answer
-bool puzzle_set_test_pub(const char *hex);   // a test server's transport key (130 hex, uncompressed P-256), "" = none
+bool puzzle_set_test_pub(const char *hex);
+uint32_t puzzle_seconds_ever(void);       // running seconds in puzzle mode across restarts
+bool puzzle_running(void);
+size_t puzzle_searcher_json(char *b, size_t n);   // the "searcher" block of /api/system/info (the Swarm reads it)   // a test server's transport key (130 hex, uncompressed P-256), "" = none
 #else   // a build without puzzle mode (Kconfig PUZZLE off): nothing runs, nothing is offered
 static inline void puzzle_start(void) {}
 static inline void puzzle_before_restart(int ms) { (void)ms; }
+static inline uint32_t puzzle_seconds_ever(void) { return 0; }
+static inline bool puzzle_running(void) { return false; }
 #endif

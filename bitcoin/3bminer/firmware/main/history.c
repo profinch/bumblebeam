@@ -46,6 +46,12 @@ double history_avg_khs(uint32_t minutes) {
     return (double)sum / minutes;
 }
 uint32_t history_all_seconds(void) { return s_start_us ? s_base_s + (uint32_t)((esp_timer_get_time() - s_start_us) / 1000000) : 0; }
+uint32_t history_mining_seconds(void) {
+    if (s_start_us) return history_all_seconds();
+    static int read; static uint32_t saved;
+    if (!read) { read = 1; nvs_handle_t h; if (nvs_open("stats", NVS_READONLY, &h) == ESP_OK) { nvs_get_u32(h, "secs", &saved); nvs_close(h); } }
+    return saved;
+}
 double history_avg_all_khs(void) {
     uint32_t sec = history_all_seconds(); if (!sec) return -1;
     return (double)(s_base_h + (MINER_ALL_HASHES() - s_start_h)) / sec / 1000.0;
