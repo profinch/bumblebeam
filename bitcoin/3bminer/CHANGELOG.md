@@ -2,6 +2,24 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.0 (unreleased)
+Puzzle mode, and Settings in a sub-menu.
+
+Puzzle mode (Kconfig `PUZZLE`, on by default; [docs/puzzle.md](docs/puzzle.md))
+- The board can search private keys for the open puzzle on puzzle.bumblebeam.org instead of mining: slices of 2^24
+  keys from the pool on both cores (~20,000 keys/s on the classic ESP32), the pool's check keys reported, a find kept in
+  NVS and sent sealed until the pool has it. One kind of work at a time: on this chip a core is worth ~10 times more on
+  the puzzle than on mining, so splitting the cores gives about half of the puzzle alone.
+- Settings `work`, `pzaddr` (the puzzle's payout, empty = the mining address), `pzurl` (a test server); `/api/puzzle`,
+  `/api/puzzle/history`. A restart from the page gives the slice in progress back to the pool first.
+- A build without it (`CONFIG_PUZZLE=n`) offers none of it: no Puzzle tab, `work: 1` refused.
+
+Page
+- Settings in a sub-menu: Mining, Puzzle, Wi-Fi, Device (a segmented switch, one line on every screen). The work is a
+  switch on the Mining and Puzzle cards (Active/Off; both off = the old "mining off"); the running work's icon in green.
+- The Dashboard in puzzle mode: keys/s with the board's own 24 h chart, the slice's bar (moves on between answers at
+  the board's speed), check keys, the puzzle and its prize, the chance, against mining, the whole pool's speed.
+
 ## 1.2.0 (2026-12-09)
 A new chip: the ESP32-P4, on the ESP32-P4 Mini (`p4-mini`), the first board without a radio of its own. One version for
 every board: the others change only in how the board names itself (the same name as before, checked on the devkit).

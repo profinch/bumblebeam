@@ -28,6 +28,10 @@ typedef struct {
     int64_t last_error_t;
 } pz_stats_t;
 enum { PZ_OFF, PZ_SELFTEST, PZ_WAIT_NET, PZ_LEASE, PZ_SEARCH, PZ_REPORT, PZ_WAIT, PZ_FOUND, PZ_STOPPED };
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
+#if CONFIG_PUZZLE
 extern pz_stats_t g_pz;
 void puzzle_start(void);
 void puzzle_before_restart(int ms);   // a slice being searched goes back to the pool (waits up to ms)
@@ -35,3 +39,7 @@ const char *puzzle_state_name(int s);
 size_t puzzle_json(char *b, size_t n);
 size_t puzzle_history_json(char *b, size_t n);   // {"step":60,"ks":[oldest .. newest]}: keys/s a minute, up to 24 h   // the /api/puzzle answer
 bool puzzle_set_test_pub(const char *hex);   // a test server's transport key (130 hex, uncompressed P-256), "" = none
+#else   // a build without puzzle mode (Kconfig PUZZLE off): nothing runs, nothing is offered
+static inline void puzzle_start(void) {}
+static inline void puzzle_before_restart(int ms) { (void)ms; }
+#endif

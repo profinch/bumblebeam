@@ -112,4 +112,10 @@ config BOARD_RF_ANT_GPIO         # the antenna switch's select: low = the board'
     int
     default 14 if BOARD_XIAO_C6
     default -1
+config PUZZLE
+    bool "Puzzle mode: search keys for puzzle.bumblebeam.org (Settings > Puzzle)"
+    default y
+    help
+        The puzzle search (puzzle.c, pz_*.c, ~10 KB) and its settings. Off: a miner only; the page shows no Puzzle tab.
+
 endmenu

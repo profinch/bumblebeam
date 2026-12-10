@@ -211,8 +211,10 @@ static esp_err_t h_find(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_O
     char b[48]; snprintf(b, sizeof b, "{\"status\":\"ok\",\"findLeft\":%u}", (unsigned)led_find_left()); return httpd_resp_send(r, b, -1); }
 // GET /api/logs: the board's recent log lines as text, oldest first (logbuf.c)
 static esp_err_t h_logs(httpd_req_t *r) { char *b = malloc(LOGBUF_CAP); if (!b) return httpd_resp_send_500(r); size_t n = logbuf_read(b, LOGBUF_CAP); httpd_resp_set_type(r, "text/plain; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); web_cors(r); esp_err_t e = httpd_resp_send(r, b, n); free(b); return e; }
+#if CONFIG_PUZZLE
 static esp_err_t h_puzzle(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; char b[900]; puzzle_json(b, sizeof b); return web_json(r, b); }
 static esp_err_t h_puzzle_hist(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1440 * 7 + 64; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_history_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
+#endif
 static esp_err_t h_ok(httpd_req_t *r) { return web_json(r, "{\"status\":\"ok\"}"); }
 static void restart_later(void *a) { vTaskDelay(pdMS_TO_TICKS(600)); puzzle_before_restart(5000); esp_restart(); }
 // a restart from the page right after an update: this image has just answered a request, so it works - kept before the
@@ -224,10 +226,14 @@ void web_restart_soon(void) {
 }
 static esp_err_t h_restart(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; h_ok(r); web_restart_soon(); return ESP_OK; }
 static esp_err_t h_config_get(httpd_req_t *r) {
+    char pz[200] = "";   // the puzzle's settings: only a build with puzzle mode has them (the page shows its tab by them)
+#if CONFIG_PUZZLE
+    snprintf(pz, sizeof pz, ",\"work\":%u,\"pzaddr\":\"%s\",\"pzurl\":\"%s\"", g_cfg.work, g_cfg.pzaddr, g_cfg.pzurl);
+#endif
     char b[1400]; snprintf(b, sizeof b, "{\"ssid\":\"%s\",\"bssid\":\"%s\",\"pool\":\"%s\",\"port\":%u,\"ppass\":\"%s\",\"wallet\":\"%s\",\"worker\":\"%s\",\"suggest\":%g,\"mining\":%s,\"tz\":\"%s\","
-        "\"pool2\":\"%s\",\"port2\":%u,\"ppass2\":\"%s\",\"suggest2\":%g,\"wallet2\":\"%s\",\"name\":\"%s\",\"led\":%u,\"tls\":%s,\"tls2\":%s,\"work\":%u,\"pzaddr\":\"%s\",\"pzurl\":\"%s\"}",
+        "\"pool2\":\"%s\",\"port2\":%u,\"ppass2\":\"%s\",\"suggest2\":%g,\"wallet2\":\"%s\",\"name\":\"%s\",\"led\":%u,\"tls\":%s,\"tls2\":%s%s}",
         g_cfg.ssid, g_cfg.bssid, g_cfg.pool, g_cfg.port, g_cfg.ppass, g_cfg.wallet, g_cfg.worker, g_cfg.suggest, g_cfg.mining ? "true" : "false", g_cfg.tz,
-        g_cfg.pool2, g_cfg.port2, g_cfg.ppass2, g_cfg.suggest2, g_cfg.wallet2, g_cfg.name, g_cfg.led, g_cfg.tls ? "true" : "false", g_cfg.tls2 ? "true" : "false", g_cfg.work, g_cfg.pzaddr, g_cfg.pzurl);
+        g_cfg.pool2, g_cfg.port2, g_cfg.ppass2, g_cfg.suggest2, g_cfg.wallet2, g_cfg.name, g_cfg.led, g_cfg.tls ? "true" : "false", g_cfg.tls2 ? "true" : "false", pz);
     return web_json(r, b);
 }
 static esp_err_t bad(httpd_req_t *r, const char *status, const char *msg) { httpd_resp_set_status(r, status); web_cors(r); return httpd_resp_send(r, msg, -1); }
@@ -258,7 +264,12 @@ static esp_err_t h_config_post(httpd_req_t *r) {   // every value checked before
     char pzpub[132] = ""; bool set_pub = false;   // not a setting: NVS puzzle/pub, used only while pzurl names a test server
     if (!err && (x = cJSON_GetObjectItem(j, "pzpub"))) { if (!cJSON_IsString(x) || strlen(x->valuestring) >= sizeof pzpub) err = "pzpub: 130 hex or empty"; else { strcpy(pzpub, x->valuestring); set_pub = true; } }
     cJSON_Delete(j);
+#if CONFIG_PUZZLE
     if (!err && set_pub && !puzzle_set_test_pub(pzpub)) err = "pzpub: 04 and 128 lowercase hex, or empty";
+#else
+    (void)set_pub;
+    if (!err && c.work == 1) err = "work: this firmware has no puzzle mode";
+#endif
     // values that would cut the board off or mine for nobody: refused here, not found out after the restart
     unsigned m[6]; char tail;
     if (!err && !c.ssid[0]) err = "ssid: the Wi-Fi name is empty";
@@ -367,8 +378,12 @@ void web_start(void) {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
         { .uri = "/api/system/info", .method = HTTP_GET, .handler = h_info }, { .uri = "/api/system/restart", .method = HTTP_POST, .handler = h_restart },
         { .uri = "/api/swarm/find", .method = HTTP_POST, .handler = h_find }, { .uri = "/api/logs", .method = HTTP_GET, .handler = h_logs }, { .uri = "/api/config", .method = HTTP_GET, .handler = h_config_get }, { .uri = "/api/config", .method = HTTP_POST, .handler = h_config_post },
-        { .uri = "/api/bench", .method = HTTP_GET, .handler = h_bench }, { .uri = "/api/history", .method = HTTP_GET, .handler = h_history }, { .uri = "/api/wifi/scan", .method = HTTP_GET, .handler = h_wifiscan }, { .uri = "/api/swbench", .method = HTTP_GET, .handler = h_swbench }, { .uri = "/api/swarm/add", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/api/swarm/forget", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/api/swarm/scan", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/update", .method = HTTP_POST, .handler = h_update }, { .uri = "/api/puzzle", .method = HTTP_GET, .handler = h_puzzle }, { .uri = "/api/puzzle/history", .method = HTTP_GET, .handler = h_puzzle_hist }, { .uri = "/puzzle", .method = HTTP_GET, .handler = h_root } };
+        { .uri = "/api/bench", .method = HTTP_GET, .handler = h_bench }, { .uri = "/api/history", .method = HTTP_GET, .handler = h_history }, { .uri = "/api/wifi/scan", .method = HTTP_GET, .handler = h_wifiscan }, { .uri = "/api/swbench", .method = HTTP_GET, .handler = h_swbench }, { .uri = "/api/swarm/add", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/api/swarm/forget", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/api/swarm/scan", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/update", .method = HTTP_POST, .handler = h_update } };
     for (unsigned i = 0; i < sizeof u / sizeof u[0]; i++) web_register(s, &u[i]);
+#if CONFIG_PUZZLE
+    const httpd_uri_t pzu[] = { { .uri = "/api/puzzle", .method = HTTP_GET, .handler = h_puzzle }, { .uri = "/api/puzzle/history", .method = HTTP_GET, .handler = h_puzzle_hist } };
+    for (unsigned i = 0; i < sizeof pzu / sizeof pzu[0]; i++) web_register(s, &pzu[i]);
+#endif
     camera_register_http(s);
 #ifdef CONFIG_BOARD_HAS_CAMERA
     const httpd_uri_t cp = { .uri = "/camera", .method = HTTP_GET, .handler = h_root }; web_register(s, &cp);   // the page's Camera tab
