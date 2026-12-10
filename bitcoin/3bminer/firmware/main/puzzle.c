@@ -167,6 +167,8 @@ static bool refused(const resp_t *r) { return r->status >= 400 && r->status < 50
 // ---------------------------------------------------------------- NVS: who, totals, a find
 
 static void nvs_str(const char *k, char *out, size_t n) { nvs_handle_t h; out[0] = 0; if (nvs_open("puzzle", NVS_READONLY, &h) == ESP_OK) { size_t l = n; if (nvs_get_str(h, k, out, &l) != ESP_OK) out[0] = 0; nvs_close(h); } }
+// a key is there (any length: nvs_get_str into a short buffer fails as if it were not)
+static bool nvs_has(const char *k) { nvs_handle_t h; size_t l = 0; bool r = false; if (nvs_open("puzzle", NVS_READONLY, &h) == ESP_OK) { r = nvs_get_str(h, k, NULL, &l) == ESP_OK && l > 1; nvs_close(h); } return r; }
 static bool nvs_put(const char *k, const char *v) { nvs_handle_t h; if (nvs_open("puzzle", NVS_READWRITE, &h) != ESP_OK) return false; esp_err_t e = nvs_set_str(h, k, v); if (!e) e = nvs_commit(h); nvs_close(h); return !e; }
 static void totals_load(void) { char b[48]; nvs_str("totals", b, sizeof b); unsigned s = 0; unsigned long long k = 0; if (sscanf(b, "%u %llu", &s, &k) == 2) { g_pz.slices_ever = s; g_pz.keys_ever = k; } }
 static void totals_save(void) { char b[48]; snprintf(b, sizeof b, "%u %llu", (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever); nvs_put("totals", b); }
@@ -249,7 +251,7 @@ static void make_find(const char *lease, int puzzle, const uint32_t key[8]) {
     sc_to_hex(key, ks); hexs(salt, 32, ss); hexs(c, 32, cs);
     char body[420];
     snprintf(body, sizeof body, "{\"lease\":\"%s\",\"key\":\"%s\",\"salt\":\"%s\",\"payout\":\"%s\",\"commitment\":\"%s\",\"puzzle\":%d}", lease, ks, ss, s_addr, cs, puzzle);
-    if (!nvs_put("find", body)) error("the find could not be written to NVS: sending it at once");
+    if (!nvs_put("find_srv", s_url) || !nvs_put("find", body)) error("the find could not be written to NVS: sending it at once");
     ESP_LOGW(TAG, "PUZZLE #%d KEY FOUND: %s", puzzle, ks);
 }
 static void send_find(void) {
@@ -426,10 +428,12 @@ static void net_task(void *arg) {
     if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test: not searching"); for (;;) vTaskDelay(portMAX_DELAY); }
     g_pz.selftest_ok = true;
     for (int c = 0; c < CORES; c++) xTaskCreatePinnedToCore(worker, c ? "pz1" : "pz0", 4096, (void *)(intptr_t)c, 1, NULL, c);
+    // a find belongs to the server it was found for: one from a test server is dropped once the board searches elsewhere
+    { char fs[64]; nvs_str("find_srv", fs, sizeof fs); 
+      if ((nvs_has("find") || nvs_has("find_ok")) && strcmp(fs, s_url)) { nvs_handle_t h; if (nvs_open("puzzle", NVS_READWRITE, &h) == ESP_OK) { nvs_erase_key(h, "find"); nvs_erase_key(h, "find_ok"); nvs_erase_key(h, "find_srv"); nvs_commit(h); nvs_close(h); } ESP_LOGW(TAG, "a find for %s dropped (searching on %s now)", fs, s_url); } }
     char fo[64]; nvs_str("find_ok", fo, sizeof fo);
     if (fo[0]) { g_pz.found = true; snprintf(g_pz.find_status, sizeof g_pz.find_status, "%s", fo); say(PZ_FOUND, "this board found a key: %s", fo); for (;;) vTaskDelay(portMAX_DELAY); }
-    char pending[8]; nvs_str("find", pending, sizeof pending);
-    if (pending[0]) { while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000)); send_find(); for (;;) vTaskDelay(portMAX_DELAY); }
+    if (nvs_has("find")) { while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000)); send_find(); for (;;) vTaskDelay(portMAX_DELAY); }
     static lease_t L;
     for (;;) {
         if (!wifi_connected()) { say(PZ_WAIT_NET, "waiting for Wi-Fi"); while (!wifi_connected()) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); } }

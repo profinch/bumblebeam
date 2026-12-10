@@ -120,6 +120,11 @@ body.boot .view,body.boot footer{display:none!important}#boot{display:none;paddi
 .seg{display:inline-flex;gap:4px}.seg button{font:700 11px var(--font-mono);letter-spacing:.02em;padding:5px 10px;cursor:pointer;color:var(--text-dim);background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.15);border-radius:6px}.seg button:hover{border-color:rgba(255,255,255,.3);color:var(--text)}.seg button.on{color:var(--accent);border-color:rgba(var(--accent-rgb),.6);background:rgba(var(--accent-rgb),.15)}.seg button:disabled{opacity:.4;cursor:default}
 .modebar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;padding:12px 16px}.modebar .seg button{padding:8px 18px;font-size:12px;display:inline-flex;align-items:center;gap:7px}.modebar .seg svg{width:14px;height:14px}.modebar .k{margin:0}#mode-n{flex:1;min-width:220px;line-height:1.5}
 .span2{grid-column:span 2}@media(max-width:900px){.span2{grid-column:span 2}}
+/* the slice's bar: the puzzle site's gauge fill (accent, glow), a light running along it while it searches */
+.pbar{position:relative;height:8px;border-radius:4px;background:rgba(255,255,255,.08);margin-top:14px}.pbar>i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:4px;background:linear-gradient(90deg,var(--logo-from),var(--logo-to));box-shadow:0 0 10px rgba(var(--accent-rgb),.45);overflow:hidden}
+.pbar>i::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent) no-repeat;background-size:48px 100%;animation:pshine 2.2s linear infinite}.pbar.idle>i::after{animation:none;opacity:0}
+@keyframes pshine{from{background-position:-48px 0}to{background-position:calc(100% + 48px) 0}}@media(prefers-reduced-motion:reduce){.pbar>i::after{animation:none}}
+.pbar-l{display:flex;justify-content:space-between;gap:8px;font:11px var(--font-mono);color:var(--text-dim);margin-top:7px;min-height:14px}
 #psp small,#pck small{font-size:13px;color:var(--text-dim);font-weight:400}
 </style></head><body class=boot><div class=w>
 <header><span class=brand>{{LOGO}}<span>Bumble<b>Beam</b> <em>3BMiner</em></span></span>
@@ -159,7 +164,7 @@ body.boot .view,body.boot footer{display:none!important}#boot{display:none;paddi
 <div><div class=k><span class=tipped title="Keys of the credited slices: since the board started, and ever.">Keys searched</span></div><div class=v style="font-size:16px" id=pke>-</div></div></div>
 <svg class=sp viewBox="0 0 300 70" preserveAspectRatio=none><g mask="url(#sm)"><path id=pa fill="url(#fg)"/><path id=pl fill=none style="stroke:var(--accent)" stroke-width=1.6 stroke-linejoin=round vector-effect=non-scaling-stroke /></g></svg></div>
 <div class=g>
-<div class="p span2"><div class=k><span class=tipped title="The range of keys the pool handed this board: *16,777,216* keys (2^24), a 512th of a pool piece. The board walks it to its end and reports it; the pool takes a slice back if it hears nothing for 5 minutes.">Slice</span></div><div class=v id=psp>-</div><div class=sm id=psn></div><div class=wbar id=psb><i></i><span id=psb-a></span><span id=psb-b></span></div></div>
+<div class="p span2"><div class=k><span class=tipped title="The range of keys the pool handed this board: *16,777,216* keys (2^24), a 512th of a pool piece. The board walks it to its end and reports it; the pool takes a slice back if it hears nothing for 5 minutes.">Slice</span></div><div class=v id=psp>-</div><div class=sm id=psn></div><div class="pbar idle" id=psb><i></i></div><div class=pbar-l><span id=psb-a></span><span id=psb-b></span></div></div>
 <div class=p><div class=k><span class=tipped title="The pool hides about *190 check keys* in every slice. The board must find and report all of them: proof that it searched every key. A slice with one missing is not credited.">Check keys</span></div><div class=v id=pck>-</div><div class=sm id=pckn></div></div>
 <div class=p><div class=k><span class=tipped title="The puzzle the pool searches now and its prize: the finder gets the larger share, sent to the payout address. The pool switches to the next puzzle by itself once this one is solved.">Puzzle</span></div><div class=v id=ppz>-</div><div class=sm id=ppzn></div></div></div>
 <div class=g>
@@ -449,23 +454,29 @@ const yrs=y=>y>=1e9?(y/1e9).toFixed(1)+' billion years':y>=1e6?(y/1e6).toFixed(1
 async function pool(){if(Date.now()-PPt<60000)return;PPt=Date.now();try{PP=await(await fetch('https://puzzle.bumblebeam.org/api/pool')).json()}catch(e){}}
 async function pzTick(d){let p;try{p=await(await fetch(B+'/api/puzzle',{cache:'no-store'})).json()}catch(e){return}pool();
 status(p.found?'found':p.state=='searching'||p.state=='reporting'||p.state=='asking for a slice'&&p.slices?'search':p.state=='stopped'?'pzstop':p.state=='selftest'?'loading':'pzwait');
-htm('pk',p.rate?ks(p.rate):'-');htm('pkc',p.rate?(p.rateCore[0]/1e3).toFixed(1)+'/'+(p.rateCore[1]/1e3).toFixed(1)+'<span class=u> K/s</span>':'-');
+htm('pk',p.rate?ks(p.rate):'');htm('pkc',p.rate?(p.rateCore[0]/1e3).toFixed(1)+'/'+(p.rateCore[1]/1e3).toFixed(1)+'<span class=u> K/s</span>':'');
 htm('psl',p.slices+'<small> / '+p.slicesEver+' ever</small>');htm('pke',kn(p.keys)+'<small> / '+kn(p.keysEver)+'</small>');
 const f=p.count?p.done/p.count:0,left=p.rate&&p.count?(p.count-p.done)/p.rate:0;
-htm('psp',p.count?(100*f).toFixed(1)+'%<small> of '+kn(p.count)+' keys</small>':'-');htm('psn',he(p.msg||'-'));
-$('psb').hidden=!p.count;$('psb').firstChild.style.width=(100*f)+'%';txt('psb-a',kn(p.done));txt('psb-b',left?'~'+dm(left)+' left':'');
-htm('pck',p.count?p.checks+'<small> found</small>':'-');htm('pckn','all must be found for the slice to count');
-const n=p.puzzle||(PP&&PP.puzzle)||0,fb=PP&&PP.finder_btc,pb=PP&&PP.prize_btc;htm('ppz',n?'#'+n:'-');htm('ppzn',fb?fb+' of '+pb+' BTC to the finder'+(N.px?' (~'+(fb*(+N.px[cur()]||0)/1e6).toFixed(1)+'M '+cur()+')':''):'');
+htm('psn',he(p.msg||''));slice(p);
+htm('pck',p.count?p.checks+'<small> found</small>':'');htm('pckn',p.count?'all must be found for the slice to count':'');
+const n=p.puzzle||(PP&&PP.puzzle)||0,fb=PP&&PP.finder_btc,pb=PP&&PP.prize_btc;htm('ppz',n?'#'+n:'');htm('ppzn',fb?fb+' of '+pb+' BTC to the finder'+(N.px?' (~'+(fb*(+N.px[cur()]||0)/1e6).toFixed(1)+'M '+cur()+')':''):'');
 const space=n?Math.pow(2,n-1):0,yr=365.25*86400;if(p.rate&&space){txt('pod',yrs(space/(p.rate*yr)));htm('podn','on its own, on average')}
 const hd=pd(d.miner.networkDiff)||N.diff,mh=(d.miner.avgAllKhs>0?d.miner.avgAllKhs*1e3:1e6);
 if(p.rate&&space&&fb&&hd){const ev=p.rate*fb/space,em=mh*3.15/(hd*4294967296);{const r=ev/em;htm('pvm','×'+(r>=1e4?kn(r):r.toFixed(r<10?1:0)))}htm('pvmn','the expected BTC a second, against mining at '+(mh/1e3).toFixed(0)+' KH/s')}
-if(PP){htm('ppl',PP.speed?ks(PP.speed):'-');txt('ppln',(PP.active||0)+' searching now')}
-htm('pup',ut(p.uptime));htm('pupr',p.started?'':'');
+if(PP){htm('ppl',PP.speed?ks(PP.speed):'');txt('ppln',(PP.active||0)+' searching now')}
+htm('pup',ut(p.uptime));
 txt('pst',p.state);txt('psv',(p.server||'').replace(/^https?:\/\//,'')+(p.testKey?' (test key)':''));const a=p.addr||'';txt('pad',a.length>13?a.slice(0,6)+'…'+a.slice(-5):a);$('pad-l').href='https://puzzle.bumblebeam.org/pool/'+a;
 txt('pfl',p.slicesFailed);txt('per',p.lastError?p.lastError+(p.lastErrorAt?' ('+clock(new Date(p.lastErrorAt*1000))+')':''):'none');
-txt('pme','±iG, K='+p.k);txt('pcy',p.rate?Math.round(2*240e6/p.rate).toLocaleString('en'):'-');txt('pse',p.selftest?'passed ('+p.selftestMs+' ms)':'not yet');txt('prg',p.from||'-');
+txt('pme','±iG, K='+p.k);txt('pcy',p.rate?Math.round(2*240e6/p.rate).toLocaleString('en'):'');txt('pse',p.selftest?'passed ('+p.selftestMs+' ms)':'not yet');txt('prg',p.from||'');
 txt('qhn',d.identity.hostName);txt('qfw',d.identity.fwVersion);txt('qbo',BN(d.identity));txt('qrs',d.identity.rssi+' dBm');txt('qhp',(d.miner.freeHeap/1024).toFixed(0)+' KB');
 if(p.rate){PH.push(p.rate);if(PH.length>200)PH.shift()}pspark()}
+// the slice's progress between the board's answers (every 3 s): its last count moved on at its speed, never back
+let SL={},SLf=0;function slice(p){const same=SL.lease==p.lease&&p.count;SL={lease:p.lease,count:p.count,done:p.done,rate:p.state=='searching'?p.rate:0,at:performance.now()};
+const b=$('psb');b.classList.toggle('idle',!SL.rate);if(!same){SLf=p.count?p.done/p.count:0;b.firstChild.style.width=(100*SLf)+'%'}
+if(!p.count){htm('psp','');txt('psb-a','');txt('psb-b','')}}
+(function sliceFrame(){requestAnimationFrame(sliceFrame);if(!PZ||!SL.count||document.hidden)return;const est=Math.min(SL.count,SL.done+SL.rate*(performance.now()-SL.at)/1000),f=Math.max(SLf,est/SL.count);SLf=f;
+$('psb').firstChild.style.width=(100*f).toFixed(3)+'%';const pct=(100*f).toFixed(1)+'%<small> of '+kn(SL.count)+' keys</small>';if($('psp').innerHTML!=pct)htm('psp',pct);
+txt('psb-a',kn(f*SL.count)+' keys');const left=SL.rate?(SL.count*(1-f))/SL.rate:0;txt('psb-b',left>1?'~'+dm(left)+' left':'')})();
 function pspark(){const A=PH,n=A.length;if(n<2)return;const mx=Math.max(...A)*1.01,mn=Math.min(...A)*.99,sx=300/(n-1),y=v=>70-(v-mn)/(mx-mn||1)*64-3;let l='';A.forEach((v,i)=>l+=(i?'L':'M')+(i*sx).toFixed(1)+' '+y(v).toFixed(1));$('pl').setAttribute('d',l);$('pa').setAttribute('d',l+'L300 70L0 70Z')}
 function loadCfg(say){if(cfgBusy)return;cfgBusy=1;fetch(B+'/api/config').then(r=>r.json()).then(c=>{cfgLoaded=1;cfgDirty=0;const f=$('cf').elements;
 /* the saved lock is in the list before the board's Wi-Fi scan answers: a save meanwhile keeps it */{const ap=$('apsel');if(c.bssid&&![...ap.options].some(o=>o.value==c.bssid))ap.add(new Option(c.bssid,c.bssid))}for(const k in c){if(f[k]&&k!='pass')f[k].value=c[k]}f.mining.checked=c.mining!==false;f.url.value=pUrl(c.pool,c.port,c.tls);cfgTls='tls' in c;/* 1.0 fields: an older board has none of them, so they stay off */const nw='pool2' in c;for(const n of NEWF)f[n].disabled=!nw;if(nw){f.url2.value=c.pool2?pUrl(c.pool2,c.port2,c.tls2):'';f.suggest2.value=c.suggest2>0?c.suggest2:'';f.led.value=String(c.led||0)}{const t=$('tzsel'),here=(Intl.DateTimeFormat().resolvedOptions().timeZone||''),z=TZ.find(z=>z[0]==here);if(c.tz&&!TZ.some(z=>z[1]==c.tz))t.add(new Option(c.tz,c.tz));t.value=c.tz||(z?z[1]:'UTC0')}$('cf-pz').hidden=!('pzaddr' in c);f.pzaddr.disabled=!('pzaddr' in c);{const a=(c.pzaddr||c.wallet||'').split('.')[0];$('cf-pzl').href='https://puzzle.bumblebeam.org/pool/'+a;txt('cf-pzl','puzzle.bumblebeam.org/pool/'+(a.length>13?a.slice(0,6)+'…'+a.slice(-5):a))}if(say)fade('cf-m','settings reloaded from the board');else txt('cf-m','');apScan(c.bssid);ddsync()}).catch(()=>fade('cf-m','could not read the settings from the board')).finally(()=>cfgBusy=0)}
