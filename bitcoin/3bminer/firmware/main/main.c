@@ -9,6 +9,7 @@
 #include "camera.h"
 #include "version.h"
 #include "history.h"
+#include "puzzle.h"
 #include <stdlib.h>
 #include <time.h>
 #include "freertos/FreeRTOS.h"
@@ -55,7 +56,8 @@ void app_main(void) {
 #ifdef CONFIG_BOARD_HAS_CAMERA
     camera_start();   // core 1 (main task affinity): its grab task and ISR stay off the mining core
 #endif
-    if (g_cfg.mining) { stratum_start(); miner_start(); history_start(); } else ESP_LOGW(TAG, "mining is off (settings: mining=true to start)");
+    if (g_cfg.mining && g_cfg.work == 1) puzzle_start();   // puzzle mode: both cores search keys, no stratum
+    else if (g_cfg.mining) { stratum_start(); miner_start(); history_start(); } else ESP_LOGW(TAG, "mining is off (settings: mining=true to start)");
     swarm_start();
 #ifdef CONFIG_BOARD_HAS_DISPLAY
     display_start();   // core 1, once a second; the mempool data for its pages too

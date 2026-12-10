@@ -1,0 +1,36 @@
+#pragma once
+// Puzzle mode: the board searches keys for puzzle.bumblebeam.org instead of mining (settings: work = 1). It asks the
+// pool for slices (2^24 keys, the pool's unit for slow devices), walks each on both cores (pz_engine.c), reports the
+// pool's hidden check keys it found, and sends a key of the puzzle sealed to /api/pool/found, kept in NVS until the
+// pool's sealed answer says it has it
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+typedef struct {
+    volatile int state;                // PZ_* below
+    char msg[96];                      // what the board is doing or waiting for, in words
+    int puzzle;                        // the puzzle being searched (0 before the first lease)
+    char lease[40];
+    char from[68];                     // the slice's first key, hex
+    uint32_t count;                    // its keys
+    volatile uint32_t done;            // keys of it walked
+    double rate;                       // keys/s, both cores, last minute
+    double rate_core[2];
+    uint32_t slices, slices_failed;    // credited / refused since start
+    uint64_t keys;                     // keys of credited slices since start
+    uint32_t slices_ever; uint64_t keys_ever;   // across restarts (NVS)
+    uint32_t checks;                   // check keys found in the current slice
+    int64_t started_us, lease_us;
+    bool selftest_ok; uint32_t selftest_ms;
+    bool found;                        // a key of the puzzle: searching stopped, the find is being sent / was taken
+    char find_status[64];
+    char last_error[96];
+    int64_t last_error_t;
+} pz_stats_t;
+enum { PZ_OFF, PZ_SELFTEST, PZ_WAIT_NET, PZ_LEASE, PZ_SEARCH, PZ_REPORT, PZ_WAIT, PZ_FOUND, PZ_STOPPED };
+extern pz_stats_t g_pz;
+void puzzle_start(void);
+void puzzle_before_restart(int ms);   // a slice being searched goes back to the pool (waits up to ms)
+const char *puzzle_state_name(int s);
+size_t puzzle_json(char *b, size_t n);   // the /api/puzzle answer
+bool puzzle_set_test_pub(const char *hex);   // a test server's transport key (130 hex, uncompressed P-256), "" = none

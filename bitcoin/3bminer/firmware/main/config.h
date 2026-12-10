@@ -31,6 +31,10 @@ typedef struct {
     uint8_t led;                  // the status LED: 0 = a blink on every accepted share, 1 = off (find-me blinks either way)
     // since 1.0.1
     uint8_t tls, tls2;            // the main / fallback pool over TLS (stratum+tls://), the certificate checked against the IDF root bundle
+    // since 1.3.0
+    uint8_t work;                 // what the board does while running: 0 = mine (stratum), 1 = search keys for puzzle.bumblebeam.org
+    char pzaddr[96];              // the puzzle's payout address, "" = the mining wallet
+    char pzurl[64];               // the puzzle pool, "" = https://puzzle.bumblebeam.org (a test server)
     char cfg_end[0];              // the end of the fields: new ones go above this line
 } miner_cfg_t;
 #define CFG_USED offsetof(miner_cfg_t, cfg_end)   // the bytes a blob holds: the fields, without the struct's tail padding

@@ -1,4 +1,4 @@
-set(srcs "main.c" "netcheck.c" "cfgblob.c" "led.c" "logbuf.c" "sha256.c" "config.c" "wifi.c" "job.c" "stratum.c" "miner.c" "web.c" "camera.c" "history.c" "addr.c" "swarm.c" "chiptemp.c")
+set(srcs "main.c" "netcheck.c" "cfgblob.c" "led.c" "logbuf.c" "sha256.c" "config.c" "wifi.c" "job.c" "stratum.c" "miner.c" "web.c" "camera.c" "history.c" "addr.c" "swarm.c" "chiptemp.c" "puzzle.c" "pz_field.c" "pz_engine.c")
 if(IDF_TARGET STREQUAL "esp32")
     list(APPEND srcs "mine.S" "mine2.S" "sha_s3.S")   # the classic ESP32's SHA engine kernels; the software hasher (from flash here)
 elseif(IDF_TARGET STREQUAL "esp32s3")

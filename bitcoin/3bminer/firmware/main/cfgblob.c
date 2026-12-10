@@ -20,7 +20,7 @@ bool cfg_from_blob(const uint8_t *blob, size_t n, miner_cfg_t *c) {
     size_t len = blob[2] | blob[3] << 8; if (len > n - CFG_HDR) return false;
     memcpy(c, blob + CFG_HDR, len < CFG_USED ? len : CFG_USED);
     #define T(f) c->f[sizeof c->f - 1] = 0;
-    T(ssid) T(pass) T(bssid) T(pool) T(wallet) T(worker) T(tz) T(ppass) T(pool2) T(ppass2) T(wallet2) T(name)
+    T(ssid) T(pass) T(bssid) T(pool) T(wallet) T(worker) T(tz) T(ppass) T(pool2) T(ppass2) T(wallet2) T(name) T(pzaddr) T(pzurl)
     #undef T
     return true;
 }

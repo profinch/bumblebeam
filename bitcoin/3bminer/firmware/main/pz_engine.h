@@ -1,0 +1,37 @@
+#pragma once
+// The puzzle search (puzzle.bumblebeam.org): every key of a range to its compressed P2PKH hash160, matched against the
+// lease's targets (the puzzle's hash160 first, then the pool's hidden check keys and decoys). The site's walk on a CPU:
+// a centre point P = cG and the keys c, c ± i (i = 1..PZ_K) from one batch inversion of the x differences against a
+// table of iG, then P moves on by (2K+1)G (the batch's last element). Per key ~4.5 field products, one SHA-256 block
+// and one RIPEMD-160 block
+#include <stdint.h>
+#include <stdbool.h>
+#include "pz_field.h"
+#ifndef PZ_K
+#define PZ_K 128
+#endif
+#define PZ_GROUP (2 * PZ_K + 1)
+#define PZ_MAX_TARGETS 256
+typedef struct { fe_t x, y; } ge_t;
+typedef struct {
+    ge_t tbl[PZ_K];                   // iG, i = 1..K at [i-1]
+    ge_t jump;                        // (2K+1)G
+    uint8_t bitmap[8192];             // the targets' first 16 bits
+    uint8_t targets[PZ_MAX_TARGETS][20];
+    int ntargets;
+} pz_tables_t;
+// scalars: eight 32-bit words, least significant first
+typedef void (*pz_hit_fn)(void *arg, const uint32_t key[8], int target);
+typedef struct {
+    const pz_tables_t *t;
+    pz_hit_fn hit; void *arg;
+    volatile int *stop;               // set: the walk ends after its group
+    volatile uint32_t *done;          // keys walked so far (written after each group)
+    fe_t *scratch;                    // PZ_K + 1 field elements
+} pz_walk_t;
+void pz_tables_init(pz_tables_t *t);                                      // iG and the jump (~0.1 s on a board)
+void pz_targets_set(pz_tables_t *t, const uint8_t (*h160)[20], int n);
+void pz_mul_g(ge_t *r, const uint32_t k[8]);                              // kG, 0 < k < n (slow: affine, one inversion a step)
+void pz_hash160(const fe_t *x, bool odd, uint8_t out[20]);                // compressed pubkey -> hash160
+// keys [from, from + count): count >= 1, from > 2K + 1; returns the keys walked (count unless stopped)
+uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count);
