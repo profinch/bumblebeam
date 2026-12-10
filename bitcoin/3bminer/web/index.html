@@ -118,13 +118,13 @@ body.boot .view,body.boot footer{display:none!important}#boot{display:none;paddi
 #boot p{font:12px/1.6 var(--font-mono);color:var(--muted);margin:10px auto 0;max-width:460px}
 /* the work switch in Settings: ui/components.css .seg, a little larger */
 /* Settings' sub-menu: a segmented switch in its own panel (ui/ .seg, as the puzzle site's Full/Eco/Quiet), not the header's
-   underlined capitals; a dot on the work the board does. On a phone the icon goes above the word */
-.subnav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;margin:0 0 12px;background:var(--panel-bg);border:1px solid var(--border-dim);border-radius:10px}
-.subnav a{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 6px;border-radius:7px;border:1px solid transparent;font:700 12px var(--font-mono);letter-spacing:.02em;text-transform:none;color:var(--text-dim);text-decoration:none;cursor:pointer;white-space:nowrap;transition:color .15s,background .15s,border-color .15s}
+   underlined capitals; a dot on the work the board does. On a phone smaller, still one line */
+.subnav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;padding:3px;margin:0 0 12px;background:var(--panel-bg);border:1px solid var(--border-dim);border-radius:10px}
+.subnav a{position:relative;display:flex;align-items:center;justify-content:center;gap:7px;padding:5px 6px;border-radius:7px;border:1px solid transparent;font:700 12px var(--font-mono);letter-spacing:.02em;text-transform:none;color:var(--text-dim);text-decoration:none;cursor:pointer;white-space:nowrap;transition:color .15s,background .15s,border-color .15s}
 .subnav a:hover{color:var(--text);background:rgba(255,255,255,.04)}.subnav a.on{color:var(--accent);background:rgba(var(--accent-rgb),.15);border-color:rgba(var(--accent-rgb),.6)}
-.subnav svg{width:15px;height:15px;flex:none}
+.subnav svg{width:14px;height:14px;flex:none}
 .subnav .dot{width:6px;height:6px;border-radius:50%;background:var(--color-green,#3ddc84);box-shadow:0 0 6px var(--color-green,#3ddc84);flex:none}.subnav .dot[hidden],.subnav a[hidden]{display:none}
-@media(max-width:560px){.subnav a{flex-direction:column;gap:5px;padding:9px 2px;font-size:11px}.subnav svg{width:18px;height:18px}.subnav .dot{position:absolute;top:7px;right:9px}}
+@media(max-width:560px){.subnav a{gap:5px;padding:5px 2px;font-size:11px}.subnav svg{width:13px;height:13px}.subnav .dot{position:absolute;top:3px;right:4px;width:5px;height:5px}}
 .hsw{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:0}.hsw .sw{margin:0!important}
 #cf [data-tab][hidden]{display:none}
 .seg{display:inline-flex;gap:4px}.seg button{font:700 11px var(--font-mono);letter-spacing:.02em;padding:5px 10px;cursor:pointer;color:var(--text-dim);background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.15);border-radius:6px}.seg button:hover{border-color:rgba(255,255,255,.3);color:var(--text)}.seg button.on{color:var(--accent);border-color:rgba(var(--accent-rgb),.6);background:rgba(var(--accent-rgb),.15)}.seg button:disabled{opacity:.4;cursor:default}
