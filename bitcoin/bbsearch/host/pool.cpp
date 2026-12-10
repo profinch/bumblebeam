@@ -202,7 +202,19 @@ struct Worker {
     std::unique_ptr<Gpu> gpu;
     std::string who;
     std::atomic<uint64_t> credited{0}, credited_keys{0}, failed{0};
-    std::atomic<double> rate{0};
+    std::atomic<double> rate{0};   // keys/s over the last RATE_WINDOW s, rests and gaps between pieces included
+    // keys searched so far (all pieces) at moments of the last RATE_WINDOW s: the card's real pace. A piece's own
+    // average (Progress::rate) is its pace while it ran; below full power a piece of ~12 s mostly runs inside a work
+    // span and showed the full speed (a 3060 Laptop at 50%: 680 M/s shown, 330 done)
+    static constexpr double RATE_WINDOW = 120;
+    double keysBefore = 0;         // the finished pieces' keys
+    std::deque<std::pair<double, double>> pace;   // (time, keys searched by then): the work thread's only
+    void note_keys(double t, double keys) {
+        pace.emplace_back(t, keys);
+        while (pace.size() > 2 && pace[1].first <= t - RATE_WINDOW) pace.pop_front();
+        const double dt = t - pace.front().first;
+        if (dt >= 5) rate = (keys - pace.front().second) / dt;
+    }
     std::atomic<bool> fault{false}, dead{false};
     std::atomic<int> pingEvery{5};  // s: doubled up to 60 while pings get no answer
     std::mutex m;
@@ -582,7 +594,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         }
 
         const double t0 = now_s();
-        double lastPing = t0;
+        double lastPing = t0, lastDone = 0;
         bool gone = false, late = false, told = false;
         auto progress = [&](const Progress &p) {
             if (g_found) return false;
@@ -596,8 +608,10 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             }
             // the next piece asked for shortly before this one ends, so the card goes straight on
             if (!haveNext && !g_stop && left < 8) { next = std::async(std::launch::async, lease_once, std::cref(o), w.who); haveNext = true; }
-            w.rate = p.rate;
             const double t = now_s();
+            lastDone = (double)p.done;
+            if (w.pace.empty()) w.rate = p.rate;            // the first seconds: the piece's own pace
+            w.note_keys(t, w.keysBefore + (double)p.done);
             if (t - lastPing >= w.pingEvery) {
                 lastPing = t;
                 Job j{Job::PING};
@@ -624,6 +638,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             continue;
         }
         const double secs = now_s() - t0;
+        w.keysBefore += stopped ? lastDone : (double)L.count;
         if (g_found) { if (!mine) give_back(L); break; }     // the finder's piece is the find's: never given back
         if (stopped) {
             if (gone) say(w.tag() + ": the piece is no longer ours (the pool did not hear from us for a while): the next one.");
@@ -635,6 +650,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
                 const double pause = std::min(300.0, 10.0 * (1 << std::min(5, lost++)));
                 say(w.tag() + ": waiting " + std::to_string((int)pause) + " s before the next piece.");
                 w.rate = 0;
+                w.pace.clear();
                 if (!wait_s(pause)) break;
             }
             continue;

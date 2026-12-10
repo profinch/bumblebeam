@@ -17,7 +17,7 @@ GENCODE  ?= -gencode arch=compute_61,code=sm_61 -gencode arch=compute_70,code=sm
             -gencode arch=compute_75,code=sm_75 -gencode arch=compute_80,code=sm_80 \
             -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 \
             -gencode arch=compute_90,code=sm_90 -gencode arch=compute_75,code=compute_75
-VERSION  ?= 0.2.2
+VERSION  ?= 0.2.3
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
 HSRC = host/main.cpp host/gpu.cpp host/secp.cpp host/cudrv.cpp host/util.cpp host/pool.cpp host/seal.cpp host/fatbin.cpp

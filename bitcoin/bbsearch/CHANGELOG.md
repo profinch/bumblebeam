@@ -3,6 +3,14 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards: one program for
 Linux and Windows, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## 0.2.3 (2026-12-10)
+
+- The speed shown (the status line every 30 s, the window's title, `--stats` and so Hive's dashboard) is the keys
+  searched over the last 2 minutes, rests and the gaps between pieces included. It was the current piece's own pace:
+  below full power a piece of ~12 s mostly runs inside a work span, so an RTX 3060 Laptop at 50% showed ~680 M keys/s
+  while it did ~330 (its pieces credited fell to 59% as they should; at 50% it also runs cooler and faster while it
+  works).
+
 ## 0.2.2 (2026-12-10)
 
 The first open release: the source moves here (Apache-2.0, as the rest of the repository), built and released by CI.
