@@ -24,7 +24,7 @@ const FAULT_KEYS = ['checks', 'repairs', 'faults', 'steps', 'pauses', 'relapses'
 // (k, k_nets). relapses is a newer column (pool.js adds it on start): 0 until then
 function faultRows(db, day) {
   const has = new Set(db.prepare('PRAGMA table_info(fault_stats)').all().map((c) => c.name)), col = (k) => (has.has(k) ? k : '0');
-  return db.prepare(`SELECT gpu, browser, COUNT(DISTINCT client) AS nets, SUM(pieces) AS pieces,
+  return db.prepare(`SELECT gpu, browser, COUNT(DISTINCT client) AS nets, SUM(pieces) AS pieces, SUM(${col('slices')}) AS slices,
     ${FAULT_KEYS.map((k) => `SUM(${col(k)}) AS ${k}, COUNT(DISTINCT CASE WHEN ${col(k)} > 0 THEN client END) AS ${k}_nets`).join(', ')}
     FROM fault_stats WHERE day >= ? GROUP BY gpu, browser ORDER BY faults DESC, checks DESC, pieces DESC`).all(day);
 }

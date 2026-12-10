@@ -132,6 +132,9 @@ services:
       POOL_MAX_BACK_NET: ${PUZZLE_POOL_MAX_BACK_NET:-}
       POOL_SHUFFLE_WAIT_MS: ${PUZZLE_POOL_SHUFFLE_WAIT_MS:-}
       POOL_KEEP_DAYS: ${PUZZLE_POOL_KEEP_DAYS:-}
+      POOL_SLICES: ${PUZZLE_POOL_SLICES:-}
+      POOL_SLICES_PER_MINUTE: ${PUZZLE_POOL_SLICES_PER_MINUTE:-}
+      POOL_SLICES_PER_MINUTE_CAP: ${PUZZLE_POOL_SLICES_PER_MINUTE_CAP:-}
       # the dash stats (GET /dash/stats; POST /dash/knocks/approve: the owner's decision on a knock note; bearer token)
       # on a listener of their own; an empty token = off
       DASH_PORT: 8095

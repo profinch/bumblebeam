@@ -33,7 +33,7 @@
     if (foundShown() !== (st === 'found') && st !== 'run') join(); // a find's claim in a block, or its key published
     hay();
     // the feed and the top follow at most every 10 s: with many searchers a piece finishes every second
-    if (before && (before.chunks_done !== s.chunks_done || before.players !== s.players)) lists();
+    if (before && (before.chunks_done !== s.chunks_done || before.keys_done !== s.keys_done || before.players !== s.players)) lists();
   }
   var listsAt = 0, listsTimer = null;
   function lists() {
@@ -172,8 +172,9 @@
         var key = e.t + e.kind + (e.addr || ''), fresh = !first && !seen[key];
         now[key] = 1;
         var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
-        var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '');
-        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + day(e.t) + '">' + ago(e.t) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
+        var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
+        if (!what) return '';
+        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + day(e.t) + '">' + ago(e.t) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
       // the last row fades only when there is more than the rows shown
       $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_ROWS);
@@ -187,7 +188,8 @@
   function top() {
     P.get('/api/pool/top').then(function (t) {
       var first = !topRows;
-      topRows = t.players.map(function (p, i) { return Object.assign({ rank: i + 1 }, p); }); // the server's order is by keys
+      // pieces shown (and sorted) with slices as their share of one (512 a piece)
+      topRows = t.players.map(function (p, i) { return Object.assign({ rank: i + 1 }, p, { chunks: p.chunks + (p.slices || 0) / 512 }); }); // the server's order is by keys
       drawTop(); hive(); fetchMine();
       if (first) { fadeIn($('top')); fadeIn($('g-hive')); }
     }).catch(function () { /* keep */ });
@@ -197,7 +199,7 @@
     var k = topSort.key, d = topSort.dir, mine = window.BB.addr();
     var rows = topRows.slice().sort(function (a, b) { return (a[k] - b[k]) * d || a.rank - b.rank; });
     var row = function (p, cls) {
-      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + esc(P.int(p.chunks)) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + esc(p.chunks % 1 ? p.chunks.toFixed(2) : P.int(p.chunks)) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
     };
     var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: be the first.</td></tr>';
     // the viewer's own row after a gap, when the browser knows their address and it is below the top 50
@@ -222,7 +224,7 @@
     var addr = window.BB.addr();
     if (!addr || !topRows || topRows.some(function (p) { return p.addr === addr; })) { myRow = null; return; }
     P.get('/api/pool/me?addr=' + encodeURIComponent(addr)).then(function (m) {
-      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks, refs: m.refs, last: m.last } : null;
+      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks + (m.slices || 0) / 512, refs: m.refs, last: m.last } : null;
       drawTop(); hive();
     }).catch(function () { /* keep */ });
   }
@@ -260,7 +262,7 @@
     var html = inTop ? '' : '<a class="c plus" href="#g-join" aria-label="' + esc(you) + '" title="' + esc(you) + '"><span>+</span></a>';
     html += topRows.map(function (p) {
       var o = (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2);
-      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(p.chunks) + ' pieces, last seen ' + ago(p.last) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(0, 6)) + '</b></span></a>';
+      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(p.chunks % 1 ? p.chunks.toFixed(2) : p.chunks) + ' pieces, last seen ' + ago(p.last) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(0, 6)) + '</b></span></a>';
     }).join('');
     box.innerHTML = html;
     layHive();
@@ -349,7 +351,9 @@
     var s = stats, box = $('g-hay');
     if (!s || !s.chunks_total) return;
     var w = box.clientWidth || 1000, share = s.share_done || 0, scaled = Math.round(share * w);
-    var n = Math.min(s.chunks_done, Math.max(scaled, HAY_MIN)), toScale = scaled >= HAY_MIN;
+    // pieces' worth searched (slices included): keys over a piece's keys
+    var done = s.chunk_keys ? Math.floor((s.keys_done || 0) / s.chunk_keys) : s.chunks_done;
+    var n = Math.min(done, Math.max(scaled, HAY_MIN)), toScale = scaled >= HAY_MIN;
     var have = box.children.length, html = '';
     // on whole pixels (a speck between two would blur over both): drawn anew when the width changes
     if (have > n || +box.dataset.w !== w) { box.innerHTML = ''; have = 0; box.dataset.w = w; }
@@ -359,11 +363,11 @@
     $('g-hay-hi').textContent = '2' + P.sup(s.puzzle);
     $('g-hay-mid').textContent = 'puzzle #' + s.puzzle + ': ' + P.sci(Math.pow(2, s.puzzle - 1)) + ' keys';
     $('g-hay-m').textContent = share ? '1 in ' + P.sci(1 / share) + ' searched' : 'nothing searched yet';
-    $('g-hay-note').textContent = !s.chunks_done
+    $('g-hay-note').textContent = !done
       ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
       : toScale
-        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(s.chunks_done) + ' of ' + P.sci(s.chunks_total) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
-        : 'Not to scale yet: the pool has searched ' + P.int(s.chunks_done) + ' of ' + P.sci(s.chunks_total) + ' pieces, 1 in ' + P.sci(1 / share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
+        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
+        : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces, 1 in ' + P.sci(1 / share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
   }
 
   // ---------- attach ----------

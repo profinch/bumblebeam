@@ -13,7 +13,9 @@ const share = (a, b) => (b ? (100 * a / b).toFixed(1) + '%' : '-');
 // each table followed by a blank line
 function table(head, rows) { report.table(head, rows); console.log(''); }
 
-const L = q('SELECT id, client, addr, issued, done_at, status, open_client, open_addr, ext, silent FROM leases WHERE issued > ?', since);
+// slices (sub set) counted apart where a count of pieces would drown in them
+const hasSub = db.prepare('PRAGMA table_info(leases)').all().some((c) => c.name === 'sub');
+const L = q(`SELECT id, client, addr, issued, done_at, status, open_client, open_addr, ext, silent, ${hasSub ? 'sub' : 'NULL AS sub'} FROM leases WHERE issued > ?`, since);
 console.log(`The pool's limits over the last ${days} days: ${L.length} leases, ${new Set(L.map((l) => l.client)).size} clients (IPs), ${new Set(L.map((l) => l.addr)).size} payout addresses\n`);
 if (!L.length) process.exit(0);
 
@@ -21,14 +23,15 @@ console.log('Per day');
 const byDay = new Map();
 for (const l of L) {
   const d = new Date(l.issued * 1000).toISOString().slice(0, 10);
-  const x = byDay.get(d) || { n: 0, c: new Set(), a: new Set(), done: 0, failed: 0, released: 0, expired: 0, silent: 0, ext: 0 };
+  const x = byDay.get(d) || { n: 0, sl: 0, c: new Set(), a: new Set(), done: 0, failed: 0, released: 0, expired: 0, silent: 0, ext: 0 };
+  if (l.sub != null) x.sl++;
   x.n++; x.c.add(l.client); x.a.add(l.addr); if (x[l.status] !== undefined) x[l.status]++; if (l.silent) x.silent++; if (l.ext) x.ext++;
   byDay.set(d, x);
 }
 const R = report.limitLog(db, since);
 const refusedOn = (d, k) => R.filter((r) => r.kind === k && new Date(r.t * 1000).toISOString().slice(0, 10) === d).length;
-table(['day', 'leases', 'IPs', 'addresses', 'done', 'failed', 'released', 'expired', 'of them silent', 'stretched', 'refused: open', 'refused: rate', 'refused: live'],
-  [...byDay.keys()].sort().map((d) => { const x = byDay.get(d); return [d, x.n, x.c.size, x.a.size, x.done, x.failed, x.released, x.expired, x.silent, x.ext, refusedOn(d, 'open'), refusedOn(d, 'rate'), refusedOn(d, 'live') + refusedOn(d, 'live_all')]; }));
+table(['day', 'leases', 'of them slices', 'IPs', 'addresses', 'done', 'failed', 'released', 'expired', 'of them silent', 'stretched', 'refused: open', 'refused: rate', 'refused: live'],
+  [...byDay.keys()].sort().map((d) => { const x = byDay.get(d); return [d, x.n, x.sl, x.c.size, x.a.size, x.done, x.failed, x.released, x.expired, x.silent, x.ext, refusedOn(d, 'open'), refusedOn(d, 'rate') + refusedOn(d, 'slices'), refusedOn(d, 'live') + refusedOn(d, 'live_all')]; }));
 
 console.log('Pieces held at once, counted when each lease was handed out (this one included)');
 const oc = L.map((l) => l.open_client).filter((x) => x != null).sort((a, b) => a - b), oa = L.map((l) => l.open_addr).filter((x) => x != null).sort((a, b) => a - b);
@@ -66,6 +69,6 @@ table(['IP (hash)', 'leases', 'back unfinished', 'share', 'done', 'addresses'],
   by('client').filter(([, x]) => x.back >= 5).sort((a, b) => b[1].back / b[1].n - a[1].back / a[1].n).slice(0, 15).map(([id, x]) => [id.slice(0, 10), x.n, x.back, share(x.back, x.n), x.done, x.other.size]));
 
 console.log('How long a finished piece took (handed out to reported), and the leases pings stretched');
-const dur = L.filter((l) => l.status === 'done' && l.done_at).map((l) => l.done_at - l.issued).sort((a, b) => a - b);
+const dur = L.filter((l) => l.status === 'done' && l.done_at && l.sub == null).map((l) => l.done_at - l.issued).sort((a, b) => a - b);
 const min = (s) => (s / 60).toFixed(1) + ' min';
 table(['finished pieces', 'median', 'p95', 'max', 'stretched past 90 min', 'stretched most'], [[dur.length, min(pct(dur, 0.5)), min(pct(dur, 0.95)), min(dur[dur.length - 1] || 0), L.filter((l) => l.ext).length, L.reduce((m, l) => Math.max(m, l.ext || 0), 0) + ' × 10 min']]);

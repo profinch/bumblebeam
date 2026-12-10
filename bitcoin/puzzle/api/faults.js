@@ -12,9 +12,9 @@ const { open, table, FAULT_KEYS: K, faultRows, hasSuspects, suspectsBy } = requi
 const { db, days } = open();
 const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 const rows = faultRows(db, since);
-console.log(`Engine troubles over the last ${days} days, from credited reports: ${rows.reduce((a, r) => a + r.pieces, 0)} pieces, ${rows.length} card/browser pairs`);
+console.log(`Engine troubles over the last ${days} days, from credited reports: ${rows.reduce((a, r) => a + r.pieces, 0)} pieces and ${rows.reduce((a, r) => a + (r.slices || 0), 0)} slices, ${rows.length} card/browser pairs`);
 console.log('Each count: total (networks that saw it). A count from one network can be one odd machine, or a lie: look at the networks\n');
-if (rows.length) table(['card', 'browser', 'networks', 'pieces', ...K], rows.map((r) => [r.gpu, r.browser, r.nets, r.pieces, ...K.map((k) => r[k] ? `${r[k]} (${r[k + '_nets']})` : '0')]));
+if (rows.length) table(['card', 'browser', 'networks', 'pieces', 'slices', ...K], rows.map((r) => [r.gpu, r.browser, r.nets, r.pieces, r.slices || 0, ...K.map((k) => r[k] ? `${r[k]} (${r[k + '_nets']})` : '0')]));
 
 if (hasSuspects(db)) {
   const events = db.prepare('SELECT COUNT(*) AS n FROM suspect_events').get().n;

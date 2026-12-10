@@ -696,7 +696,7 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     const sr = JSON.parse(r.text), me = (sr.searchers || []).find((x) => x.addr === FINDER);
     ok(r.status === 200 && r.cc === 'no-store' && sr.v === 1 && Array.isArray(sr.searchers) && me && me.keys === 2 ** 16 && me.pieces === 1 && me.refs === 0 && me.ref === null && me.first <= me.last,
       '/dash/searchers with the token: 200, the searcher with its keys (one piece of 2^16), pieces 1, first/last seen, no inviter, none invited', sr);
-    ok(sr.searchers.every((x) => Object.keys(x).sort().join() === 'addr,first,keys,last,pieces,ref,refs'), '/dash/searchers rows: addr, keys, pieces, first, last, ref, refs only', sr.searchers[0]);
+    ok(sr.searchers.every((x) => Object.keys(x).sort().join() === 'addr,first,keys,last,pieces,ref,refs,slices'), '/dash/searchers rows: addr, keys, pieces, slices, first, last, ref, refs only', sr.searchers[0]);
     eq((await ask('/dash/searchers', auth, 'POST')).status, 405, 'POST /dash/searchers: 405 (GET only)');
     // GET /dash/history?range=: the pool's speed over a range, the dash chart's switch (as the public /api/pool/history)
     eq((await ask('/dash/history?range=7d')).status, 401, '/dash/history without the token: 401');

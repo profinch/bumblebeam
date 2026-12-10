@@ -19,7 +19,7 @@ The Bitcoin puzzle read live from BumbleBeam's own Bitcoin node, and an open-sou
 | The pool: the puzzle it searches, keys and pieces done, speed, searchers, the split of a prize | `/api/pool` |
 | The top 50 searchers by keys checked | `/api/pool/top` |
 | The pool's speed over time, from finished pieces | `/api/pool/history?range=7d` |
-| The latest pieces finished or failed and new searchers | `/api/pool/recent` |
+| The latest pieces finished or failed, slices finished (one row a searcher and hour) and new searchers | `/api/pool/recent` |
 | One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited | `/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
 | Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep | `/api/pool/finds` |
 | Benchmark results by device: keys per second, timed by the server | `/api/bench` |

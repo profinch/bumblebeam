@@ -511,7 +511,7 @@ function createFinds(o) {
   async function record(body, l, key, piece, notHere) {
     const f0 = (key < piece.from || key > piece.to) && !K.pastEnd(piece.from, piece.to, key) && findOf(l.puzzle);
     if (f0 && f0.lease !== l.id) return notHere;
-    const where = { chunk: String(l.chunk), from: '0x' + piece.from.toString(16), to: '0x' + piece.to.toString(16) };
+    const where = Object.assign({ chunk: String(l.chunk) }, l.sub != null ? { sub: l.sub } : {}, { from: '0x' + piece.from.toString(16), to: '0x' + piece.to.toString(16) });
     // a given-back or failed piece is someone else's now, or wasn't searched honestly: no find. One that ran out
     // ('expired': the finder's network dropped, its pings stopped) or went back for a redo ('redo') is taken: its
     // holder searched it, and the first find of the puzzle stands whoever holds the piece now (README)

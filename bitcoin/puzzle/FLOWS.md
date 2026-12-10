@@ -7,7 +7,7 @@ assertion text they print (`T:`).
 
 Contents: [1 Actors and data](#1-actors-and-data) · [2 State machines](#2-state-machines) ·
 [3 Search flows](#3-search-flows-the-pool-page) · [4 Find flows](#4-find-flows) · [5 Radar and server life](#5-radar-and-server-life) ·
-[6 Limits](#6-limits) · [7 Endpoints](#7-endpoints) · [8 Constants](#8-constants-limits-and-timers) · [9 Known limits](#9-known-limits) · [10 Planned: slices](#10-planned-slices-not-in-the-code-yet)
+[6 Limits](#6-limits) · [7 Endpoints](#7-endpoints) · [8 Constants](#8-constants-limits-and-timers) · [9 Known limits](#9-known-limits) · [10 Slices](#10-slices-in-the-code-off-by-default-pool_slices)
 
 ---
 
@@ -924,64 +924,67 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
    is only as good as the site that serves it: `tools/verify.js` from one's own copy is the independent check.
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.
 
-## 10. Planned: slices (not in the code yet)
+## 10. Slices (in the code, off by default: `POOL_SLICES`)
 
-A plan, not a flow: nothing below is in the code yet. Line numbers are `api/pool.js` and the pages as of 14b1a57.
-
-**Why.** A piece is 2^33 keys and the pool holds it at most `LEASE_MAX` = 4 × 90 min = 6 h (43), so a device must
-search at least 2^33 / 21 600 s ≈ 398k keys/s; slower ones are told they are too slow (`web/pool.js` 180-184). From
-`/api/bench` (2026-12-09): a 3090 in the browser 1.22 G/s (a piece in 7 s), Intel UHD 630 3.0 M/s (48 min), a CPU with
-36 / 8 / 4 threads 3.6 / 1.9 / 0.21 M/s (40 min / 74 min / 11 h: left out). A 3BMiner ESP32 (estimated 10-30k/s, not
-measured yet) would need 3-10 days.
-
-**Slices.** A piece is split into 512 slices of 2^24 keys (2^33 / 2^24 = 2^9):
+A piece cut into 512 slices of 2^(CHUNK_BITS − 9) keys (2^24 in production) for devices too slow for a piece: the CPU
+search, a board. A piece is 2^33 keys and the pool holds it at most `LEASE_MAX` = 6 h, so a piece needs ≥ ~398k keys/s;
+a slice needs ≥ ~777. Off until `POOL_SLICES=1`; nothing asks for a slice yet (the CPU mode of the page and the board
+come next). Code: `api/pool.js` (`SLICE_*`, `nextSlice`, `splitMark`, `giveBack`, `credit`, `recount`, `closePiece`,
+`prune`), `api/slices.js` (owner tools); tests `tests/slices.test.js`.
 
 ```
-key = 2^(N-1) + c·2^33 + s·2^24 + i      c: nextChunk() as now, s ∈ [0, 512), i ∈ [0, 2^24)
+key = 2^(N-1) + c·2^CHUNK_BITS + s·2^SLICE_BITS + i      c: nextChunk() as for a piece, s ∈ [0, 512)
 ```
 
-A slice takes a 3090 ~14 ms, a 36-thread CPU 4.7 s, a 4-thread CPU 78 s, an ESP32 9-28 min; the floor is
-2^24 / 6 h ≈ 777 keys/s. Only puzzles with N - 1 > 24 are sliced (#20 of the tests is not).
+**Who gets one** (`lease`): only a lease that asks `size: 'slice'`, only while `POOL_SLICES` is 1, only for a puzzle
+whose pieces are whole (`sliceable`: N − 1 ≥ CHUNK_BITS), and only for a browser (`who`, never its network) that has not
+proved a piece in 30 min (`provenWhoOnly` < 2^CHUNK_BITS / 1800, ~4.77 M/s). The server never picks a slice on its own:
+the GPU engine walks whole steps and would run far past a slice's end. The answer says `size: 'slice'` or `'piece'`;
+`from`, `to`, `keys` are the slice's. Check keys as for a piece (1 + Poisson(191) inside the slice), 255 slots.
 
-**Handing out.** A lease asks `size: "slice"` (the page when a piece would take it more than 30 min, under 4.8 M/s;
-the board always); the server may also give a slice when `provenRate` is under that. Order:
-1. a slice from `subretry` (given back, run out, failed, redo), as `retry` comes first now;
-2. else the next slice `s = next++` of the one open split piece (`splits (puzzle, chunk, next, done, map)`, `map` 64
-   bytes, one bit a slice);
-3. else a new piece from `nextChunk()` (426) becomes the open split: it goes into `issued`, so no whole-piece lease
-   ever gets it.
+**Order** (`nextSlice`, in the lease's transaction): a random slice from `subretry` (passing over one that holds a
+find's key, is credited (`splits.map`) or has an open, done or found lease); else the open split's `next` (passing over
+the same); else a new piece from `nextChunk()` becomes the split (`splits`: next, done, made, map of 64 bytes). The piece
+is in `issued` (or came from `retry`), so no whole lease gets it. One split open at a time.
 
-Unchanged: `CHUNK_BITS` (21) and the secret (the fingerprint check 344-347 refuses a start otherwise), the Feistel order,
-`issued`, `retry` for whole pieces, the protocol (`from`, `to`, `keys`; clients already search what they are given),
-old clients (no `size`: a whole piece). Check keys per slice as per piece: 1 + Poisson(191) in 2^24 keys, so skipping a
-share s still passes with e^(-192·s) (5%: 7·10^-5). Server cost measured with `node api/ringers.js`: 2.2 ms a lease
-(255 places), ~450 leases/s a core; 1000 boards at a slice per 15 min are 1.1 leases/s.
-
-**Open slices.** One split piece is open at a time and given-back slices go first, so at most one piece's tail
-(≤ 511 slices) plus what waits in `subretry` is unfinished. A piece is done (counted in `chunks`) when `done` = 512. The
-dash shows unfinished split pieces and the oldest one's age. No tails to GPUs (their engines were not checked on
-ranges that are not a power of two; the gain is one piece).
-
-**Credit.** `leases.sub` (NULL: a whole piece; else the slice, its size 2^24); `players.slices` and `totals.slices`
-next to `chunks`, which stays whole pieces only (no migration, no carry). Shown: keys (as now, the rank), pieces as
-`chunks + slices/512` (exact in a double: 2^-9, 37 + 9 bits), slices on their own, the device (`gpu`, e.g. "3BMiner
-ESP32-S3"). Places that take every lease as 2^33 today and change:
-
-| Where | Now | With slices |
+| Slice state | Enter | Leave |
 |---|---|---|
-| `credit` 619, `recount` 632, `history` 1001, `dashStats` 1082 | `chunkSize(puzzle)` | the lease's size |
-| `piece` 763 (report, `finds.js` 514) | chunk only | + `sub` |
-| `giveBack` 613 (sweep, release, failed, redo) | into `retry` | a slice into `subretry` |
-| `closePiece` 774 | the piece | a key in a slice closes the whole piece and its `subretry` rows |
-| `prune` 1129 | drops searchers with `chunks = 0` | `AND slices = 0` (else a board's row goes) |
-| `top` 985, players counts 958-959, `ref` 626, `joined` 172, "no piece yet" (`web/pool.js` 111) | `chunks > 0` | `chunks > 0 OR slices > 0` |
-| `back` 261 (21 a day an address, 210 a network) | counts rows | weighted: a piece 512, a slice 1, against 21·512 / 210·512 (`BACK_VERSION` rebuilds `back_counts` by itself) |
-| median piece time in `history` | every lease | whole pieces only |
-| the hay line (`web/pooldash.js` 350-366), badges (`web/pool.js` 91) | `chunks_done`, `chunks` | `keys_done / chunk_keys`, the piece equivalent |
+| not handed out | `s ≥ splits.next` | `nextSlice` |
+| leased | lease | report, release, sweep (run out, silent), found |
+| in `subretry` | `giveBack` (released, expired, failed, redo) unless in `subkeyed` | `nextSlice` first |
+| credited | report: `credit` sets its bit, `splits.done` + 1 | a redo clears both and puts it in `subretry` |
+| keyed (`subkeyed`) | `closePiece`: a key in it (its own lease's, a neighbour's, or a whole lease's key in a piece that was split since) | never handed out again |
 
-**Rows.** Credited leases are kept (`recount` and the redo need them): a board makes 96 a day, ~35k a year; 1000
-boards ~35M a year. Credited slices older than `REDO_DAYS` (30, the redo's reach) fold into one row per address and
-puzzle, once boards pass about a hundred.
+`giveBack` throws when the lease row was read without `sub` (it would put the whole piece in `retry`): `sweep`, the redo
+and `release` read it. A find never ends a split early: a split that moved on before its last slice would tell every
+slice searcher that a key was found there; only the slice with the key is blocked, the other 511 go on.
 
-**Odds.** A slice is 2^24 / 2^70 = 2^-46 ≈ 1.4·10^-14 of #71; a board at 96 a day ≈ 5·10^-10 a year. The finder's share
-is as for a piece.
+**Credit.** `leases.sub` (NULL for a piece); `totals.slices` and `players.slices` next to `chunks`, which counts whole
+pieces only (no carry). `keys` count both. Shown: pieces + slices/512 (`/api/pool` `slices_done`, `slice_keys`;
+`/top`, `/me` `slices`; `/recent` one `slices` event an address and hour, at the hour's end; the hay line by
+`keys_done / chunk_keys`). `recount` adds `slice_folds`. Searchers with slices only count as searchers and are kept by
+`prune`.
+
+**Limits.** Slices given back count 1/32 of a piece in `back()` (weight 16 of 512), pieces and slices each net of their
+own unpinged ones (`back_counts` b u p d and bs us ps ds): an address may give back 21 pieces' worth, 672 slices. Slice
+leases a minute per network: `POOL_SLICES_PER_MINUTE` (120) + 2 per slice credited a minute, at most
+`POOL_SLICES_PER_MINUTE_CAP` (600); refusals logged as `slices`. Slices credited do not raise the network's piece limits
+(`provenOf.done` counts pieces). A report's speed is capped by the slice's size.
+
+**Rows.** `prune` folds credited slices older than `REDO_DAYS` (30, the redo's reach) into `slice_folds` (address,
+puzzle: n, first, joined, last) and drops their rows; coverage stays in `splits.map`. The speed chart's `all` loses
+their share by time.
+
+**Statistics.** The dash: `slices` (done, open, 24 h given back, failed, redo; splits, open, the oldest's age, those
+with every slice handed out but not all credited, subretry, subkeyed): owner only, since a split that never finishes
+(a slice with a find's key) must not show in public before the claim is mined. `fault_stats.slices`; suspects are whole
+pieces only. `limits.js` and `faults.js` count slices apart.
+
+**Rollback.** `POOL_SLICES=0` stops new slices (an open split waits for the next time). Back to a build without slices:
+`POOL_SLICES=0`, wait until no slice lease is open (≤ ~7 h), stop the API, `node api/slices.js unsplit DATA_DIR`: every
+unfinished split piece goes back to `retry` whole (searched again: double work, never a hole), except one with a slice
+holding a find's key.
+
+**Not yet:** the CPU mode of the page and the board (they ask for slices), `gpuname.js` names for them, the rules page
+text, a "first slice" badge. Sharing searched ranges with other pools (BPRX, a draft) would publish a split piece only
+whole.

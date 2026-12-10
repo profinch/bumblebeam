@@ -42,7 +42,7 @@ function createDash(o) {
     const P = o.pool, db = P.db, t = Math.floor(Date.now() / 1000), day = t - 86400;
     const s = P.stats(), a = P.dashStats(), f = P.finds.dashStats(), h = o.health();
     const faults = report.faultRows(db, new Date((t - 7 * 86400) * 1000).toISOString().slice(0, 10)).map((r) => Object.assign(
-      { gpu: r.gpu, browser: r.browser, pieces: r.pieces, networks: r.nets }, Object.fromEntries(report.FAULT_KEYS.map((k) => [k, r[k] || 0]))));
+      { gpu: r.gpu, browser: r.browser, pieces: r.pieces, slices: r.slices || 0, networks: r.nets }, Object.fromEntries(report.FAULT_KEYS.map((k) => [k, r[k] || 0]))));
     const sus = report.suspectsSince(db, day), log = report.limitLog(db, day);
     const refused = (...kinds) => log.filter((r) => kinds.includes(r.kind)).length;
     return {
@@ -50,13 +50,13 @@ function createDash(o) {
       pool: {
         puzzle: s.puzzle, shuffle: s.shuffle ? { number: s.shuffle.number, of: s.shuffle.of, halving: s.shuffle.halving } : null,
         speed: s.speed, active: s.active, searchers: s.players, searchers_week: s.players_week,
-        pieces: a.pieces, keys_done: a.keys_done, history: a.history,
+        pieces: a.pieces, slices: a.slices, keys_done: a.keys_done, history: a.history,
       },
       faults,
       suspects: { pieces_24h: sus.pieces, events_24h: sus.events, by_gpu: sus.byGpu.map((r) => ({ gpu: r.gpu || 'unknown', pieces: r.pieces })) },
       // pool.js's kinds: rate (leases a minute), live and live_all (live pages: busy); no refusal of its own for keys
       limits: {
-        refused: { open: refused('open'), minute: refused('rate'), back: refused('back'), keys: null, busy: refused('live', 'live_all') },
+        refused: { open: refused('open'), minute: refused('rate'), slices: refused('slices'), back: refused('back'), keys: null, busy: refused('live', 'live_all') },
         networks_at_cap: new Set(log.filter((r) => r.kind === 'open').map((r) => r.client)).size,
       },
       finds: f.finds, vault: f.vault,
@@ -68,8 +68,8 @@ function createDash(o) {
   // every searcher, ranked as the public top (keys, pieces, the address): address, keys, pieces, first and last seen,
   // who invited them and how many they invited
   function searchers() {
-    const rows = o.pool.db.prepare('SELECT p.addr, p.chunks, p.keys, p.first, p.last, p.ref, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p ORDER BY p.keys DESC, p.chunks DESC, p.addr LIMIT ?').all(SEARCHERS_MAX);
-    return { v: 1, at: Math.floor(Date.now() / 1000), searchers: rows.map((r) => ({ addr: r.addr, keys: r.keys, pieces: r.chunks, first: r.first, last: r.last, ref: r.ref || null, refs: r.refs })) };
+    const rows = o.pool.db.prepare('SELECT p.addr, p.chunks, p.slices, p.keys, p.first, p.last, p.ref, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p ORDER BY p.keys DESC, p.chunks DESC, p.addr LIMIT ?').all(SEARCHERS_MAX);
+    return { v: 1, at: Math.floor(Date.now() / 1000), searchers: rows.map((r) => ({ addr: r.addr, keys: r.keys, pieces: r.chunks, slices: r.slices || 0, first: r.first, last: r.last, ref: r.ref || null, refs: r.refs })) };
   }
   let cache = null, cacheS = null;
   function send(res, status, text, extra) {

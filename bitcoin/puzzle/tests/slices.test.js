@@ -1,0 +1,327 @@
+// Unit tests of the slices in api/pool.js, in-process, no network: a piece cut into 512 slices for slow devices.
+// The shape of a slice lease, the order (given back first, then the open split, then a new piece), every way a slice
+// goes back (release, run out, silent, a failed report, a redo), credit and recount, a find in a slice and a whole
+// lease's find in a split piece, the limit on slices given back, the slice lease rate, folding old slices, the stats.
+// A churn of random steps checks the coverage after each one: every slice of every split is in exactly one state.
+// Run: node bitcoin/puzzle/tests/slices.test.js
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { S, T, K, PZ, POOL, ok, eq, done } = require('./engine.js');
+
+// pieces of 2^18 keys, slices of 2^9; #24 has 2^(23 - 18) = 32 pieces, #18 none whole (not sliceable)
+const CB = 18, SB = 9, NS = 512;
+let clock = 1_800_000_000;
+Date.now = () => clock * 1000;
+const A = (k) => require('./engine.js').p2wpkh(k);
+const who = () => crypto.randomBytes(16).toString('hex');
+
+function makePool(env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-slices-'));
+  const keep = {};
+  for (const k of Object.keys(env)) { keep[k] = process.env[k]; process.env[k] = env[k]; }
+  const box = { targets: [24] };
+  const pool = require('../api/pool.js').createPool({
+    dataDir: dir, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node in these tests'); },
+    target: () => box.targets[0], targets: () => box.targets, solved: () => false, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
+  });
+  for (const k of Object.keys(env)) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; }
+  return { pool, box, db: pool.db };
+}
+
+(async () => {
+  const base = { POOL_CHUNK_BITS: String(CB), POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '33'.repeat(32), FOUND_CHECK_SECONDS: '3600' };
+  const { pool, box, db } = makePool(Object.assign({ POOL_SLICES: '1' }, base));
+  const row = (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id);
+  const checks = (L) => { const l = row(L.lease), { from } = pool.piece(l); return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
+  let net = 0;
+  const lease = async (o = {}) => { clock += 1; return pool.lease(Object.assign({ addr: A(500), slots: 256, who: o.who || who() }, o.size ? { size: o.size } : {}, o.addr ? { addr: o.addr } : {}), o.client || 'n' + (net++ % 50)); };
+  const good = (L, rate = 10) => { clock += 1; return pool.report({ lease: L.lease, keys: checks(L), rate }, 'x', ''); };
+  const bad = (L) => { clock += 1; return pool.report({ lease: L.lease, keys: [], rate: 10 }, 'x', ''); };
+
+  // every split's every slice in exactly one state (a slice holding a find's key may be in any), no split piece in
+  // retry or held whole, and the counters equal what the leases and folds say
+  function cover(tag) {
+    const bad = [];
+    for (const sp of db.prepare('SELECT * FROM splits').all()) {
+      const ls = db.prepare('SELECT sub, status FROM leases WHERE puzzle = ? AND chunk = ? AND sub IS NOT NULL').all(sp.puzzle, sp.chunk);
+      const by = new Map();
+      for (const l of ls) { const a = by.get(l.sub) || []; a.push(l.status); by.set(l.sub, a); }
+      const sr = new Set(db.prepare('SELECT sub FROM subretry WHERE puzzle = ? AND chunk = ?').all(sp.puzzle, sp.chunk).map((r) => r.sub));
+      const sk = new Set(db.prepare('SELECT sub FROM subkeyed WHERE puzzle = ? AND chunk = ?').all(sp.puzzle, sp.chunk).map((r) => r.sub));
+      let doneBits = 0;
+      for (let s = 0; s < NS; s++) {
+        const st = by.get(s) || [], bit = (sp.map[s >> 3] & (1 << (s & 7))) !== 0;
+        if (bit) doneBits++;
+        const nDone = st.filter((x) => x === 'done').length, nOpen = st.filter((x) => x === 'open').length, found = st.includes('found');
+        if (nDone > 1) bad.push(`${sp.chunk}/${s}: credited ${nDone} times`);
+        if (nDone === 1 && !bit) bad.push(`${sp.chunk}/${s}: done lease without its bit`);
+        if (sk.has(s) && sr.has(s)) bad.push(`${sp.chunk}/${s}: holds a key and waits in subretry`);
+        if (sk.has(s) || found) continue;
+        const states = (bit ? 1 : 0) + nOpen + (sr.has(s) ? 1 : 0) + (s >= sp.next ? 1 : 0);
+        if (states !== 1) bad.push(`${sp.chunk}/${s}: ${states} states (credited ${bit}, open ${nOpen}, subretry ${sr.has(s)}, next ${sp.next})`);
+      }
+      if (doneBits !== sp.done) bad.push(`${sp.chunk}: done ${sp.done}, bits ${doneBits}`);
+      if (db.prepare('SELECT 1 FROM retry WHERE puzzle = ? AND chunk = ?').get(sp.puzzle, sp.chunk)) bad.push(`${sp.chunk}: a split piece in retry`);
+      if (db.prepare("SELECT 1 FROM leases WHERE puzzle = ? AND chunk = ? AND sub IS NULL AND status = 'open'").get(sp.puzzle, sp.chunk)) bad.push(`${sp.chunk}: a split piece held whole`);
+      if (!db.prepare('SELECT 1 FROM issued WHERE puzzle = ? AND chunk = ?').get(sp.puzzle, sp.chunk)) bad.push(`${sp.chunk}: a split piece not in issued`);
+    }
+    const t = db.prepare('SELECT COALESCE(SUM(slices), 0) AS s, COALESCE(SUM(chunks), 0) AS c FROM totals').get();
+    const ds = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL").get().n + db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM slice_folds').get().n;
+    const dc = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NULL").get().n;
+    if (t.s !== ds) bad.push(`totals.slices ${t.s}, done slices ${ds}`);
+    if (t.c !== dc) bad.push(`totals.chunks ${t.c}, done pieces ${dc}`);
+    const p = db.prepare('SELECT COALESCE(SUM(slices), 0) AS s, COALESCE(SUM(chunks), 0) AS c FROM players').get();
+    if (p.s !== ds || p.c !== dc) bad.push(`players: slices ${p.s}, pieces ${p.c}`);
+    const keys = db.prepare('SELECT COALESCE(SUM(keys), 0) AS k FROM totals').get().k;
+    if (keys !== dc * 2 ** CB + ds * 2 ** SB) bad.push(`totals.keys ${keys}`);
+    if (bad.length) console.log('   ', tag, bad.slice(0, 5));
+    return bad.length === 0;
+  }
+
+  console.log('shape');
+  const L1 = (await lease({ size: 'slice' }))[1];
+  ok(L1.lease && L1.size === 'slice' && L1.keys === NS, 'size: slice gives a slice of 2^9 keys, told as such');
+  const l1 = row(L1.lease), p1 = pool.piece(l1);
+  eq(l1.sub, 0, 'the first slice of a new split is slice 0');
+  eq(BigInt(L1.from), (1n << 23n) + BigInt(l1.chunk) * (1n << 18n), 'it starts at its piece\'s start');
+  eq(BigInt(L1.to) - BigInt(L1.from), BigInt(NS - 1), 'and ends 2^9 - 1 keys on');
+  ok(p1.from === BigInt(L1.from) && p1.to === BigInt(L1.to), 'piece(lease) says the same');
+  ok(db.prepare('SELECT 1 FROM issued WHERE puzzle = 24 AND chunk = ?').get(l1.chunk), 'the split piece is in issued');
+  eq(JSON.parse(l1.checks).length >= 1 && JSON.parse(l1.checks).every((x) => BigInt('0x' + x) < BigInt(NS)), true, 'its check keys lie inside the slice');
+  const P1 = (await lease())[1];
+  ok(P1.size === 'piece' && P1.keys === 2 ** CB && row(P1.lease).sub === null, 'no size: a whole piece, as before');
+  ok(row(P1.lease).chunk !== l1.chunk, 'never the split piece');
+  const L2 = (await lease({ size: 'slice' }))[1];
+  ok(row(L2.lease).chunk === l1.chunk && row(L2.lease).sub === 1, 'the next slice lease: the same split, slice 1');
+  const Lw = (await lease({ size: 'wrong' }))[1];
+  eq(Lw.size, 'piece', 'any other size: a piece');
+  box.targets = [18];
+  const L18 = (await lease({ size: 'slice' }))[1];
+  ok(L18.size === 'piece' && L18.puzzle === 18, 'a puzzle whose pieces are not whole (#18): a piece');
+  pool.release({ lease: L18.lease });
+  box.targets = [24];
+  // a fast browser: a whole piece credited proves far more than a piece in 30 min
+  const fast = who();
+  const Pf = (await lease({ who: fast }))[1];
+  clock += 2; eq(pool.report({ lease: Pf.lease, keys: checks(Pf), rate: 1e9 }, 'x', '')[0], 200, 'a fast browser finishes a piece');
+  const Lf = (await lease({ who: fast, size: 'slice' }))[1];
+  eq(Lf.size, 'piece', 'then asks for a slice: gets a piece (it proved it searches one in 30 min)');
+  pool.release({ lease: Lf.lease });
+  {
+    const off = makePool(Object.assign({}, base, { POOL_SECRET: '44'.repeat(32) }));
+    eq((await off.pool.lease({ addr: A(501), slots: 256, who: who(), size: 'slice' }, 'z'))[1].size, 'piece', 'POOL_SLICES unset: a piece, whatever was asked');
+    off.pool.stop();
+  }
+  ok(cover('shape'), 'coverage holds');
+
+  console.log('credit');
+  let r = good(L1);
+  ok(r[0] === 200 && r[1].credited === NS, 'a slice credited: 2^9 keys');
+  let t = db.prepare('SELECT * FROM totals WHERE puzzle = 24').get(), pl = db.prepare('SELECT * FROM players WHERE addr = ?').get(A(500));
+  eq(t.slices, 1, 'totals: 1 slice');
+  eq(t.chunks, 1, 'totals: whole pieces apart (the fast browser\'s 1)');
+  ok(pl.slices === 1 && pl.chunks === 1, 'the searcher: 1 piece and 1 slice');
+  let sp = db.prepare('SELECT * FROM splits WHERE chunk = ?').get(l1.chunk);
+  ok(sp.done === 1 && (sp.map[0] & 1) === 1, 'the split: 1 done, bit 0 set');
+  ok(cover('credit'), 'coverage holds');
+
+  console.log('every way a slice goes back');
+  pool.release({ lease: L2.lease });
+  ok(db.prepare('SELECT 1 FROM subretry WHERE chunk = ? AND sub = 1').get(l1.chunk), 'released: the slice waits in subretry');
+  ok(!db.prepare('SELECT 1 FROM retry WHERE chunk = ?').get(l1.chunk), 'its piece not in retry');
+  const L3 = (await lease({ size: 'slice' }))[1];
+  ok(row(L3.lease).chunk === l1.chunk && row(L3.lease).sub === 1, 'the next slice lease takes it first');
+  // run out: 90 min + grace
+  clock += 90 * 60 + 601; pool.sweep();
+  eq(row(L3.lease).status, 'expired', 'run out');
+  ok(db.prepare('SELECT 1 FROM subretry WHERE chunk = ? AND sub = 1').get(l1.chunk) && !db.prepare('SELECT 1 FROM retry WHERE chunk = ?').get(l1.chunk), 'swept: the slice in subretry, not its piece in retry');
+  // silent: pinged, then quiet past 300 s
+  const L4 = (await lease({ size: 'slice' }))[1];
+  pool.ping({ lease: L4.lease, rate: 10 });
+  clock += 400; pool.sweep();
+  ok(row(L4.lease).status === 'expired' && row(L4.lease).silent === 1, 'gone silent: swept');
+  ok(db.prepare('SELECT 1 FROM subretry WHERE chunk = ? AND sub = ?').get(l1.chunk, row(L4.lease).sub) && !db.prepare('SELECT 1 FROM retry WHERE chunk = ?').get(l1.chunk), 'the slice in subretry, not its piece in retry');
+  let threw = false;
+  try { pool._test.giveBack({ id: L4.lease, puzzle: 24, chunk: l1.chunk }, 'expired'); } catch (e) { threw = /sub/.test(e.message); }
+  ok(threw, 'giveBack of a row read without `sub` throws');
+  ok(cover('back'), 'coverage holds');
+
+  console.log('a failed report and the redo');
+  {
+    const w = who(), mine = [];
+    for (let i = 0; i < 3; i++) { const L = (await lease({ size: 'slice', who: w })); mine.push(L[1]); eq(good(L[1])[0], 200, 'slice ' + i + ' credited'); }
+    const Lp = (await lease({ who: w }))[1]; eq(good(Lp, 10)[0], 200, 'and a whole piece of the same browser');
+    const Lx = (await lease({ size: 'slice', who: w }))[1];
+    const before = db.prepare('SELECT * FROM players WHERE addr = ?').get(A(500));
+    r = bad(Lx);
+    ok(r[0] === 422 && r[1].back === 4, 'a failed report: the browser\'s 4 credited (3 slices, 1 piece) go back');
+    ok(mine.every((L) => db.prepare('SELECT 1 FROM subretry WHERE chunk = ? AND sub = ?').get(row(L.lease).chunk, row(L.lease).sub)), 'its slices in subretry');
+    ok(db.prepare('SELECT 1 FROM retry WHERE chunk = ?').get(row(Lp.lease).chunk), 'its piece in retry');
+    const after = db.prepare('SELECT * FROM players WHERE addr = ?').get(A(500));
+    ok(after.slices === before.slices - 3 && after.chunks === before.chunks - 1 && after.keys === before.keys - 3 * NS - 2 ** CB, 'recount: 3 slices and a piece fewer, keys to match');
+    ok(cover('redo'), 'coverage holds');
+  }
+
+  console.log('a find in a slice');
+  {
+    const Lk = (await lease({ size: 'slice' }))[1], lk = row(Lk.lease);
+    const key = BigInt(Lk.from) + 7n;
+    pool._test.close(lk, key);
+    eq(row(Lk.lease).status, 'found', 'the finder\'s lease is found');
+    ok(db.prepare('SELECT 1 FROM subkeyed WHERE chunk = ? AND sub = ?').get(lk.chunk, lk.sub), 'its slice never handed out again (subkeyed)');
+    const nextSp = db.prepare('SELECT * FROM splits WHERE chunk = ?').get(lk.chunk);
+    const Ln = (await lease({ size: 'slice' }))[1];
+    ok(row(Ln.lease).chunk === lk.chunk || nextSp.next >= NS, 'the split goes on with its next slice (it does not move on early)');
+    pool.release({ lease: Ln.lease });
+    // a whole lease's key that lies in the split piece (its piece went back and was cut since)
+    const sp0 = db.prepare(`SELECT * FROM splits WHERE next < ${NS} ORDER BY made LIMIT 1`).get();
+    const ks = sp0.next + 3, key2 = (1n << 23n) + BigInt(sp0.chunk) * (1n << 18n) + BigInt(ks) * BigInt(NS) + 5n;
+    pool._test.close({ id: 'x', puzzle: 24, chunk: '0', sub: null }, key2);
+    ok(db.prepare('SELECT 1 FROM subkeyed WHERE chunk = ? AND sub = ?').get(sp0.chunk, ks), 'a whole lease\'s key in a split piece: that slice is subkeyed');
+    const got = [];
+    for (let i = 0; i < 6; i++) { const L = (await lease({ size: 'slice' }))[1]; got.push(row(L.lease)); }
+    ok(!got.some((l) => l.chunk === sp0.chunk && l.sub === ks), 'and is passed over when the split reaches it');
+    for (const l of got) pool.release({ lease: l.id });
+    ok(cover('find'), 'coverage holds');
+  }
+
+  console.log('the limit on slices given back (1/32 of a piece each)');
+  {
+    const addr = A(777);
+    let n = 0, refusedAt = 0;
+    for (let i = 0; i < 800; i++) {
+      clock += 1;
+      const L = await pool.lease({ addr, slots: 256, who: who(), size: 'slice' }, 'lim' + (i % 40));
+      if (L[0] !== 200) { refusedAt = i; ok(/given back/.test(L[1].error), 'refused for slices given back'); break; }
+      pool.release({ lease: L[1].lease }); n++;
+    }
+    eq(n, 21 * 32, '21 pieces\' worth: 672 slices given back unsearched, the 673rd refused');
+    ok(refusedAt === 672, 'at the 673rd');
+    ok(Math.abs(pool._test.back('addr', addr) - 21) < 1e-9, 'back() in pieces: 21');
+    clock += 86400 + 60;
+    ok(cover('limit'), 'coverage holds');
+  }
+
+  console.log('the slice lease rate per network');
+  {
+    let n = 0;
+    for (let i = 0; i < 200; i++) {
+      const L = await pool.lease({ addr: A(800 + i), slots: 256, who: who(), size: 'slice' }, 'rate1');
+      if (L[0] !== 200) { ok(/slow down/.test(L[1].error), 'refused: slow down'); break; }
+      pool.release({ lease: L[1].lease }); n++;
+    }
+    eq(n, 120, '120 slice leases a minute from a network with nothing credited');
+    eq((await pool.lease({ addr: A(999), slots: 256, who: who() }, 'rate1'))[0], 200, 'a whole piece still: the slice limit is its own');
+    clock += 3600;
+  }
+
+  // #24 has 32 pieces only: the churn on #28 (512)
+  box.targets = [28];
+  console.log('churn: random steps, the coverage after each');
+  {
+    const rnd = (() => { let x = 12345; return () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; }; })();
+    const open = [];
+    let okAll = true, steps = 0;
+    const codes = {};
+    for (let i = 0; i < 5000; i++) {
+      const u = rnd();
+      clock += 1 + Math.floor(rnd() * 5);
+      if (u < 0.45 || !open.length) {
+        const L = await pool.lease({ addr: A(1000 + Math.floor(rnd() * 20)), slots: 256, who: who(), size: rnd() < 0.85 ? 'slice' : undefined }, 'c' + Math.floor(rnd() * 30));
+        codes[L[0] + (L[0] === 200 ? L[1].size : L[1].error.slice(0, 20))] = (codes[L[0] + (L[0] === 200 ? L[1].size : L[1].error.slice(0, 20))] || 0) + 1;
+        if (L[0] === 200) open.push(L[1]);
+      } else {
+        const k = Math.floor(rnd() * open.length), L = open.splice(k, 1)[0], st = row(L.lease).status;
+        if (st !== 'open') continue;
+        const v = rnd();
+        if (v < 0.6) good(L);
+        else if (v < 0.63) bad(L);
+        else if (v < 0.8) pool.release({ lease: L.lease });
+        else if (v < 0.9) { pool.ping({ lease: L.lease, rate: 10 }); open.push(L); }
+        else if (v < 0.92) pool._test.close(row(L.lease), BigInt(L.from) + BigInt(Math.floor(rnd() * Number(L.keys))));
+        else open.push(L);
+      }
+      if (rnd() < 0.02) { clock += 400 + Math.floor(rnd() * 6000); pool.sweep(); }
+      if (!cover('step ' + i)) { okAll = false; break; }
+      steps++;
+    }
+    console.log('    leases:', JSON.stringify(codes), 'splits', db.prepare('SELECT COUNT(*) AS n, SUM(done) AS d, MAX(next) AS x FROM splits').get());
+    ok(okAll, 'coverage held after every one of ' + steps + ' steps');
+    // the end: everything given back is searched, the open split finished
+    clock += 7 * 3600; pool.sweep();
+    let guard = 0;
+    const left = () => db.prepare('SELECT COUNT(*) AS n FROM subretry WHERE puzzle = 28').get().n + db.prepare(`SELECT COUNT(*) AS n FROM splits WHERE puzzle = 28 AND next < ${NS}`).get().n;
+    while (left() && guard++ < 5000) {
+      const L = await pool.lease({ addr: A(2000), slots: 256, who: who(), size: 'slice' }, 'end' + (guard % 100));
+      if (L[0] !== 200) { clock += 60; continue; }
+      good(L[1]);
+    }
+    clock += 7 * 3600; pool.sweep();
+    while (db.prepare('SELECT COUNT(*) AS n FROM subretry WHERE puzzle = 28').get().n && guard++ < 6000) {
+      const L = await pool.lease({ addr: A(2000), slots: 256, who: who(), size: 'slice' }, 'end' + (guard % 100));
+      if (L[0] === 200) good(L[1]); else clock += 60;
+    }
+    ok(cover('end'), 'coverage holds at the end');
+    const unfinished = [];
+    for (const sp of db.prepare('SELECT * FROM splits WHERE puzzle = 28').all()) {
+      const sk = db.prepare('SELECT COUNT(*) AS n FROM subkeyed WHERE puzzle = ? AND chunk = ?').get(sp.puzzle, sp.chunk).n;
+      const found = db.prepare("SELECT COUNT(DISTINCT sub) AS n FROM leases WHERE puzzle = ? AND chunk = ? AND status = 'found' AND sub IS NOT NULL AND sub NOT IN (SELECT sub FROM subkeyed WHERE puzzle = ? AND chunk = ?)").get(sp.puzzle, sp.chunk, sp.puzzle, sp.chunk).n;
+      if (sp.done + sk + found !== NS) unfinished.push(sp.chunk + ': ' + sp.done + ' + ' + sk + ' + ' + found);
+    }
+    ok(!unfinished.length, 'every split: each slice credited once or holding a find\'s key (' + db.prepare('SELECT COUNT(*) AS n FROM splits WHERE puzzle = 28').get().n + ' splits of #28)', unfinished.slice(0, 3));
+  }
+
+  console.log('stats and lists');
+  {
+    const s = pool.stats();
+    ok(s.slices_done === db.prepare('SELECT slices FROM totals WHERE puzzle = 28').get().slices && s.slice_keys === NS, '/api/pool: slices_done, slice_keys');
+    ok(s.keys_done === db.prepare('SELECT keys FROM totals WHERE puzzle = 28').get().keys, 'keys_done holds both');
+    const top = pool.handle ? null : null; void top;
+    const me = pool.me(A(2000))[1];
+    ok(me.slices > 0 && me.chunks === 0 && me.rank, 'me: a searcher with slices only is ranked');
+    const d = pool.dashStats();
+    ok(d.slices && d.slices.done === db.prepare('SELECT SUM(slices) AS n FROM totals').get().n && typeof d.slices.splits_open === 'number', 'dash: slices apart (every puzzle)');
+    ok(BigInt(d.keys_done) === BigInt(db.prepare('SELECT SUM(chunks) AS c FROM totals').get().c) * (1n << 18n) + BigInt(db.prepare('SELECT SUM(slices) AS c FROM totals').get().c) * (1n << 9n), 'dash keys_done exact: pieces and slices');
+    const per = pool.dashPeriod(clock - 86400);
+    ok(per.slices && typeof per.slices.back === 'number', 'dashPeriod: slices apart');
+  }
+
+  console.log('a report\'s speed: capped at twice the slice over the time it ran');
+  {
+    const R = await lease({ size: 'slice', addr: A(3000), client: 'speed' }), L = R[1];
+    ok(R[0] === 200, 'a slice lease', R);
+    clock += 10;
+    pool.report({ lease: L.lease, keys: checks(L), rate: 1e9 }, 'x', '');
+    ok(row(L.lease).rate <= 2 * NS / 10 + 1e-9, 'rate ≤ 2·2^9 / 10 s', row(L.lease).rate);
+  }
+
+  console.log('folding old slices');
+  {
+    const tb = db.prepare('SELECT SUM(slices) AS slices, SUM(keys) AS keys FROM totals').get(), pb = db.prepare('SELECT slices, chunks, keys FROM players WHERE addr = ?').get(A(2000));
+    const n0 = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL").get().n;
+    clock += 31 * 86400;
+    const pr = pool.prune();
+    eq(pr.folded, n0, 'every credited slice older than 30 days folded (' + n0 + ')');
+    eq(db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL").get().n, 0, 'their rows gone');
+    const ta = db.prepare('SELECT SUM(slices) AS slices, SUM(keys) AS keys FROM totals').get(), pa = db.prepare('SELECT slices, chunks, keys FROM players WHERE addr = ?').get(A(2000));
+    ok(ta.slices === tb.slices && ta.keys === tb.keys, 'totals the same');
+    ok(pa.slices === pb.slices && pa.keys === pb.keys, 'the searcher the same');
+    ok(cover('fold'), 'coverage holds (from the splits\' bits)');
+    // a redo after the fold recounts from leases and folds
+    const w = who(), Ls = (await lease({ size: 'slice', who: w, addr: A(2000) }))[1];
+    good(Ls);
+    const Lb = (await lease({ size: 'slice', who: w, addr: A(2000) }))[1];
+    bad(Lb);
+    const pc = db.prepare('SELECT slices, keys FROM players WHERE addr = ?').get(A(2000));
+    ok(pc.slices === pb.slices && pc.keys === pb.keys, 'a redo after the fold: the folded slices stay credited, the new one taken back');
+    ok(cover('fold redo'), 'coverage holds');
+    const Ln = (await lease({ size: 'slice' }))[1];
+    ok(!db.prepare("SELECT 1 FROM leases WHERE id = ? AND sub IN (SELECT sub FROM leases l2 WHERE l2.chunk = leases.chunk AND l2.status = 'done')").get(Ln.lease), 'no credited slice handed out again after the fold');
+  }
+
+  pool.stop();
+  done();
+})();
