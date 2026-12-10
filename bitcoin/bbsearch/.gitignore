@@ -1,0 +1,6 @@
+kernel/build/
+bbsearch
+bbsearch.exe
+bbsearch-test
+bbsearch-test.exe
+bbsearch-*.tar.gz

@@ -1,0 +1,13 @@
+#!/bin/sh
+# The Linux release: built on Ubuntu 20.04 (glibc 2.31, as HiveOS) so it runs on every distribution since, with
+# libcrypto and libstdc++ linked in. The fatbin must be built already (make fatbin). Needs docker.
+# Out: ./bbsearch (checked: no glibc symbol newer than 2.31, no libcrypto/libcurl/libstdc++ needed).
+set -eu
+cd "$(dirname "$0")/.."
+test -f kernel/build/kernel.fatbin || { echo "no kernel/build/kernel.fatbin: make fatbin first" >&2; exit 1; }
+docker run --rm -v "$PWD":/src -w /src -u 0 ubuntu:20.04 sh -c '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq >/dev/null && apt-get install -y -qq g++ make libssl-dev >/dev/null
+  rm -f bbsearch && make linux
+  chown '"$(id -u):$(id -g)"' bbsearch'
+tools/check-linux.sh bbsearch

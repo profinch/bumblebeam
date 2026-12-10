@@ -1,0 +1,26 @@
+// The pool protocol of puzzle.bumblebeam.org as the site's own search page speaks it (web/pool.js): a lease gives a
+// piece (from, to) and its targets (the puzzle's hash160 first, then the pool's hidden check keys and decoys); the
+// piece is searched to its end and reported with the check keys found; pings keep a long piece alive; a piece not
+// searched to its end is released. A key of the puzzle is kept on disk at once and sent sealed to /api/pool/found.
+#pragma once
+#include <atomic>
+#include <string>
+#include <vector>
+
+struct Options {
+    std::string server = "https://puzzle.bumblebeam.org";
+    std::string addr, ref;            // payout address, the inviter's address (optional)
+    std::vector<int> gpus;            // empty: all
+    int grid = 0;                     // blocks per SM (0: default)
+    int power = 100;                  // percent: 10, 25, 50, 75 or 100 (keys 1..5 change it while running)
+    std::string outdir = ".";
+    std::string stats;                // a file the cards' state is written to every 2 s (JSON), for a rig's monitor
+    std::string transport_pub;        // test builds only (BB_TEST): another server key than the pool's
+    bool selftest_only = false, bench = false, list = false;
+};
+
+extern std::atomic<bool> g_stop;      // Ctrl-C: the pieces in progress are finished, then the program ends
+extern std::atomic<int> g_sending;    // finds being sent
+int run_pool(const Options &o);
+int run_selftest(const Options &o, bool bench);
+int run_list();

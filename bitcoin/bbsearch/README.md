@@ -1,0 +1,113 @@
+# bbsearch
+
+The native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA
+cards: one program for Windows and Linux (and HiveOS rigs) that searches the pool's pieces of the Bitcoin puzzle on
+every card of the machine; changes in [CHANGELOG.md](CHANGELOG.md).
+
+It speaks the protocol of the site's search page ([`../puzzle/web/pool.js`](../puzzle/web/pool.js)): lease a piece,
+search it against its 256 targets (the puzzle's hash160, the pool's hidden check keys, decoys), report the check keys,
+ping, release. A key of the puzzle is written to a private file at once and sent sealed for the pool alone
+([`../puzzle/web/engine/seal.js`](../puzzle/web/engine/seal.js) format); the server claims the prize through a private
+relay and pays the finder's share to the payout address. Where the browser page does ~1.7 G keys/s on an RTX 3090
+(WebGPU), bbsearch does 2.2-2.3 and runs where a browser cannot: rigs, servers, several cards at once.
+
+## Download and run
+
+The [latest `bbsearch-v*` release](https://github.com/profinch/bumblebeam/releases?q=bbsearch) has
+`bbsearch-<version>-windows-x86_64.zip`, `bbsearch-<version>-linux-x86_64.tar.gz` and the HiveOS package
+`bbsearch-<version>.tar.gz`, with `SHA256SUMS`. Only the NVIDIA driver is needed (450.80 or newer; GTX 10xx and later,
+compute 6.1+), and libcurl on Linux (any desktop and HiveOS have it).
+
+- **Windows**: unpack and double-click `bbsearch.exe`. The first start asks your Bitcoin address (where the finder's
+  share is paid) and the power, and keeps them in `bbsearch.conf` next to it; later starts go straight on. Not signed
+  yet: SmartScreen may warn, choose More info › Run anyway.
+- **Linux**: `./bbsearch --addr <your Bitcoin address>`, or `./bbsearch` alone to be asked as on Windows. Any x86-64
+  distribution with glibc 2.25 or newer (Ubuntu 18.04+, Debian 10+, RHEL 8+).
+- **HiveOS**: a custom miner. Flight sheet: a BTC wallet with your address; Miner: Custom; Installation URL: the
+  `bbsearch-<version>.tar.gz` asset's URL; Wallet and worker template `%WAL%`; Pool URL empty; Extra config e.g.
+  `--power 50` or `--gpus 0,1`. Hive's dashboard shows each card's speed, temperature and fan, and the pieces credited
+  and refused (as accepted / rejected). Finds stay in `/home/user/bbsearch`.
+
+The address is checked with its checksum (1..., 3..., bc1q..., bc1p...) before anything is searched. Every card starts
+with a self-test: keys planted across its threads must all be found and nothing else.
+
+| Option | |
+|---|---|
+| `--addr ADDR` | payout address: if one of your cards finds the key, the finder's share goes there |
+| `--ref ADDR` | the address of whoever invited you (optional) |
+| `--power P` | 10, 25, 50, 75 or 100 (default); keys 1..5 change it while it runs |
+| `--gpus 0,2` | which cards (default all; `--list` shows them) |
+| `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows) |
+| `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
+| `--stats FILE` | the cards' speeds and pieces as JSON every 2 s, for a rig's monitor |
+| `--list`, `--selftest`, `--bench` | the cards; their self-test; self-test and speed in pool pieces of 2^33 keys |
+
+`bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, power, gpus, grid, out,
+server, stats).
+
+**Power.** Below 100 the cards work in a 60 s cycle: that share of it at full speed, then a rest. The driver keeps the
+clocks up for ~15 s after the last kernel, so short pauses save almost nothing; with the cycle an RTX 3090 at a 260 W
+limit draws 79 W at 10%, ~120 W at 25% and 257 W at 100%, and the speed falls with the share exactly.
+
+**Stopping.** Ctrl-C finishes and reports the pieces in progress (a piece given back unsearched counts against the
+payout address's daily limit); Ctrl-C again quits at once. On Windows a window of its own waits for a key before it
+closes, its title shows the speed, power and pieces, a click in it does not pause the search (QuickEdit off), and the
+computer does not sleep while it searches. Under `nohup` a closed SSH session does not stop it.
+
+**A find.** The moment a hit is checked on the host, the key is written to `bbsearch-FOUND-*.txt` (readable by the
+owner only), with a `.bbfind` beside it: the same find sealed for the pool, safe to mail or to post on
+[puzzle.bumblebeam.org/send](https://puzzle.bumblebeam.org/send). It is then sent until the pool's own sealed answer
+comes; one the pool has not answered is sent again at the next start.
+
+Exit codes: 0 stopped or found, 1 no usable card, 2 bad setup (an option, `--out`, sealing), 3 the pool refused this
+client (an old version, a bad address), 4 the pool refused a find.
+
+## How it works
+
+| Part | What |
+|---|---|
+| `kernel/search.cu` | `init` (each thread's first centre) and `walk`: windows of 2B+1 keys (B = 960) around a centre, one batch inversion per window gives Q + iG and Q - iG, SHA-256 + RIPEMD-160 per key, a 16-bit bitmap and a binary search over the targets |
+| `kernel/field.cuh` | the secp256k1 field in 8 x 32-bit limbs, products in PTX carry chains |
+| `kernel/hash.cuh` | generated by `tools/gen_hash.py`: fully unrolled, one call site in the kernel |
+| `host/` | the CLI, the pool client, its own secp256k1 / SHA-256 / RIPEMD-160 (every GPU hit is re-derived before it counts), the CUDA driver API loaded at run time (no toolkit needed), HTTPS (libcurl / WinHTTP) and the seal (OpenSSL / CNG) |
+| `hiveos/` | the HiveOS custom miner scripts (`h-config.sh` from the flight sheet, `h-run.sh`, `h-stats.sh` from `--stats`) |
+
+The kernel is bound by the ALU pipe (~82% busy on an RTX 3090 in Nsight Compute; the FMA pipe ~30%), so the hash
+additions run as IMAD x*1+y on the FMA pipe and the field's add/sub/normalise take their second pass only on a rare
+branch. The tables of i*G and 2^k*G sit in constant memory; each thread keeps the ~30 KB prefix products of its window
+in local memory (~4 GB on an RTX 3090, per resident thread, whatever the grid).
+
+Measured (v0.2.2, pool pieces of 2^33 keys): RTX 3090 2.19-2.29 G keys/s at a 260 W limit (350 W adds ~3%; it draws
+~280 W), RTX 3060 Laptop ~0.70 G keys/s. On a card without a display 32 blocks per multiprocessor are ~2% faster than 8,
+but one pass of the kernel lasts ~0.6 s, too long for a desktop.
+
+Deadlines are kept in the pool's clock (the Date header of its answers), so a computer whose clock is off still
+finishes in time. Each card keeps its name in the pool (`bbsearch-state.json` in `--out`, by PCI address), as a
+browser keeps its own.
+
+## Build
+
+| Step | |
+|---|---|
+| `tools/fatbin.sh` | the kernels: CUDA 11.8 in docker, SASS for sm_61..sm_90 and PTX compute_75 for newer cards; they load on any driver from 450.80 (CUDA 12's kernels would need 525, and rigs often run 470 or 510) |
+| `tools/release-linux.sh` | the Linux binary, built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.31 (now 2.25) and no other library is needed |
+| `make windows` | the Windows binary, cross-built with mingw-w64 (posix threads), static: WinHTTP, CNG and the system's DLLs only |
+| `tools/hiveos.sh` | the HiveOS package from the Linux binary and `hiveos/` |
+
+CI ([`bbsearch.yml`](../../.github/workflows/bbsearch.yml)) does the same on every change; a tag `bbsearch-vX.Y.Z`
+publishes the release, its notes taken from the CHANGELOG. The kernels are linked into the program (`host/fatbin.cpp`)
+and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/build/kernel.fatbin` exists.
+
+## Tests
+
+- `bbsearch --selftest` on each card (planted keys at the edges of threads, iterations and the range's end, one in
+  every block) and `tests/field_test.py` (the field operations exact at their edge values, on a CUDA machine).
+- End to end against the puzzle site's local stack ([`../puzzle/tests/`](../puzzle/tests), puzzle #20 in pieces of
+  2^14): leases, 30 pieces credited by the server's checks, the find sealed and taken, on Linux and Windows builds, at
+  full and reduced power, and started without options through its first-start questions. `make test-linux` /
+  `test-windows` build `bbsearch-test` with `--transport-pub` (and `BB_TEST_SERVER`, `BB_TEST_TRANSPORT_PUB` for a
+  start without options) to seal for a local stack's key; release builds take neither.
+- Faults through a proxy in front of that stack: an unsealed 200 on /found, HTML or `{}` for a lease, the clock 3 h
+  off, Ctrl-C while a find is sent (sent again at the next start), Ctrl-C mid-piece, pings refused, reports 422/500,
+  the server gone.
+- The HiveOS scripts in Ubuntu 20.04 with a stand-in gpu-stats. Not yet run on a real HiveOS rig: reports welcome.

@@ -1,0 +1,151 @@
+name: bbsearch
+# bbsearch, the puzzle pool's native client for NVIDIA cards: the kernels (CUDA 11.8), the Linux binary (Ubuntu 20.04,
+# glibc 2.25+), the Windows binary (mingw-w64) and the HiveOS package, built here on every change. A tag
+# bbsearch-vX.Y.Z publishes the release, its notes taken from bitcoin/bbsearch/CHANGELOG.md. No GPU on the runners:
+# the cards' own tests (--selftest, the end-to-end runs) are made on real cards before a tag.
+on:
+  push:
+    branches: [main]
+    paths: ['bitcoin/bbsearch/**', '.github/workflows/bbsearch.yml']
+    tags: ['bbsearch-v*']
+  pull_request:
+    paths: ['bitcoin/bbsearch/**', '.github/workflows/bbsearch.yml']
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: bash
+    working-directory: bitcoin/bbsearch
+jobs:
+  version:
+    runs-on: ubuntu-22.04
+    outputs:
+      ver: ${{ steps.v.outputs.ver }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          v=$(sed -n 's/^VERSION *?= *//p' Makefile)
+          if [[ "$GITHUB_REF" == refs/tags/bbsearch-v* ]]; then
+            [ "${GITHUB_REF_NAME#bbsearch-v}" = "$v" ] || { echo "tag $GITHUB_REF_NAME but the Makefile says $v"; exit 1; }
+          else
+            v="${v}dev"      # no '-': a HiveOS package's version may not have one
+          fi
+          echo "ver=$v" >> "$GITHUB_OUTPUT"
+
+  kernels:
+    runs-on: ubuntu-22.04
+    container: nvidia/cuda:11.8.0-devel-ubuntu20.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kernels (SASS sm_61..sm_90, PTX compute_75)
+        run: make fatbin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel.fatbin
+          path: bitcoin/bbsearch/kernel/build/kernel.fatbin
+
+  linux:
+    needs: [version, kernels]
+    runs-on: ubuntu-22.04
+    container: ubuntu:20.04
+    env:
+      VER: ${{ needs.version.outputs.ver }}
+    steps:
+      - name: Tools
+        working-directory: /
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq && apt-get install -y -qq g++ make libssl-dev binutils >/dev/null
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel.fatbin
+          path: bitcoin/bbsearch/kernel/build
+      - name: Build
+        run: make linux VERSION=$VER
+      - name: Checks
+        run: |
+          tools/check-linux.sh bbsearch
+          ./bbsearch --version | grep -qx "bbsearch $VER"
+          # an address with a wrong checksum is refused before any card or network (exit 2)
+          set +e; ./bbsearch --addr 1BUMbLEBeamWgxq2m2PhgCKjHwyHrcSdGZ; r=$?; set -e
+          [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp bbsearch README.md CHANGELOG.md ../../LICENSE dist/
+          tar -C dist --owner=0 --group=0 -czf "bbsearch-$VER-linux-x86_64.tar.gz" .
+          VERSION=$VER tools/hiveos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbsearch-linux
+          path: |
+            bitcoin/bbsearch/bbsearch-${{ env.VER }}-linux-x86_64.tar.gz
+            bitcoin/bbsearch/bbsearch-${{ env.VER }}.tar.gz
+
+  windows:
+    needs: [version, kernels]
+    runs-on: ubuntu-22.04
+    env:
+      VER: ${{ needs.version.outputs.ver }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq g++-mingw-w64-x86-64-posix >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel.fatbin
+          path: bitcoin/bbsearch/kernel/build
+      - name: Build
+        run: make windows VERSION=$VER
+      - name: Checks
+        run: |
+          file bbsearch.exe | grep -q 'PE32+ executable'
+          # the system's DLLs only (KERNEL32, WINHTTP, bcrypt, ADVAPI32, msvcrt and the like), nothing to ship beside it
+          x86_64-w64-mingw32-objdump -p bbsearch.exe | grep 'DLL Name' | tee dlls.txt
+          ! grep -viE 'kernel32|user32|winhttp|bcrypt|advapi32|msvcrt|ws2_32|shell32|ole32|api-ms-win' dlls.txt
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp bbsearch.exe README.md CHANGELOG.md ../../LICENSE dist/
+          (cd dist && zip -q -r "../bbsearch-$VER-windows-x86_64.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbsearch-windows
+          path: bitcoin/bbsearch/bbsearch-${{ env.VER }}-windows-x86_64.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/bbsearch-v')
+    needs: [version, linux, windows]
+    runs-on: ubuntu-22.04
+    env:
+      VER: ${{ needs.version.outputs.ver }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bbsearch-*
+          path: bitcoin/bbsearch/out
+          merge-multiple: true
+      - name: Release notes and checksums
+        run: |
+          (cd out && sha256sum *.zip *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          {
+            echo "bbsearch $VER: the native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA cards, Windows and Linux. Only the NVIDIA driver is needed (450.80 or newer; GTX 10xx and later)."
+            echo
+            echo "- Windows: \`bbsearch-$VER-windows-x86_64.zip\`. Unpack and double-click \`bbsearch.exe\`: the first start asks your Bitcoin address and the power and keeps them in \`bbsearch.conf\` next to it. Not signed yet: SmartScreen may warn, choose More info › Run anyway."
+            echo "- Linux: \`bbsearch-$VER-linux-x86_64.tar.gz\` (x86-64, glibc 2.25+, libcurl). \`./bbsearch --addr <your Bitcoin address>\`, or \`./bbsearch\` alone to be asked as on Windows; \`--help\` for the rest."
+            echo "- HiveOS: \`bbsearch-$VER.tar.gz\` is the custom miner package. Flight sheet: a BTC wallet with your address, Miner Custom, Installation URL = this file's URL, wallet template \`%WAL%\`, pool URL empty, extra config e.g. \`--power 50\`."
+            echo "- Check the files against \`SHA256SUMS\`. How it works and how to build it: [bitcoin/bbsearch](https://github.com/profinch/bumblebeam/tree/bbsearch-v$VER/bitcoin/bbsearch)."
+            echo
+            echo "## Changes"
+            awk -v v="$VER" '$0 ~ "^## " v " " {f=1; next} f && /^## / {exit} f' CHANGELOG.md
+          } > notes.md
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: bbsearch ${{ env.VER }}
+          body_path: bitcoin/bbsearch/notes.md
+          files: |
+            bitcoin/bbsearch/out/*
