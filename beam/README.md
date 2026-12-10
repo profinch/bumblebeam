@@ -16,13 +16,16 @@ oracle and test vectors.
 | [`oracle/`](oracle) | BeamHash III verification and difficulty checks, tested against the Beam core and real mainnet blocks | **done** (step 1) |
 | [`vectors/`](vectors) | Test vectors: real mainnet headers, the core's difficulty decisions, full solution sets from the reference solver | **done** (step 1) |
 | [`research/hdrdump`](research/hdrdump) | Dev tool that pulls headers from a Beam node and has the core validate them | **done** (step 1) |
+| [`research/bpscan`](research/bpscan) | The pre-HF6 bulletproof forgery in Beam's inner-product argument, and a scan of every range proof on the chain for its traces: none up to the tip. Report at [bumblebeam.org/research/beam-hf6](https://bumblebeam.org/research/beam-hf6/) | **done** |
+| [`research/coinbase`](research/coinbase) | Miners paid in the block's own coinbase, so the pool never holds their coins: the step towards a P2Pool for Beam | tested end to end on a private chain, not on mainnet |
+| [`research/beamhash3.md`](research/beamhash3.md) | What a fast BeamHash III solver has to do, from the core's code | notes |
 | [`explorer/api`](explorer/api) | BumbleBeam API: plain JSON for bots at explorer.bumblebeam.org/v1 ([docs](explorer/API.md), OpenAPI) and MCP servers for agents at explorer.bumblebeam.org/mcp (chain) and pool.bumblebeam.org/mcp (mining) | **done** |
 | [`explorer/web`](explorer/web) | Block explorer on our own explorer-node: blocks, kernels, confidential assets, contracts with decoded state and calls, peers. explorer.bumblebeam.org | **done** |
 | [`pool/web`](pool/web) | Pool web UI in the Beam Explorer style: pool, network (pools, blocks by pool, block times), blocks, miners, payments, start-mining guide with calculator. Served by nginx (`pool-web`), with the pool server's API next to it | **done** |
 | [`pool/API.md`](pool/API.md) | Pool HTTP API, readable as-is by the Beam Explorer's pool adapter | spec |
 | [`pool/server`](pool/server) | The pool: stratum proxy to our node, oracle share checks, PPLNS and solo accounting, payouts, HTTP API (Rust) | **live, mainnet** (two processes: stratum + app) |
 | [`miner/`](miner) | CPU miner (Rust): the open reference solver, 100x the core's, every solution oracle-checked, Beam stratum over TLS. 0.5–0.75 Sol/s on an M5 Pro, so a dev tool and a way to mine without a GPU, not an earner. For GPUs use [MXBM](https://git.maxnflaxl.dev/maxnflaxl/MXBM), verified against this pool (RTX 3090: 52 Sol/s, 0 rejects) | **v0** |
-| [`wallet/`](wallet) | BumbleBeam Wallet: a Beam wallet as a Chrome extension (Beam's wasm wallet, a toolbar popup) with a bridge to Ethereum, BEAM ⇄ WBEAM through the official Beam bridge; its node is our beam-node through wss.bumblebeam.org | **testing** |
+| [`wallet/`](wallet) | BumbleBeam Wallet: a Beam wallet as a Chrome extension (Beam's wasm wallet, a toolbar popup) with a bridge to Ethereum, BEAM ⇄ WBEAM through the official Beam bridge; its node is our beam-node through wss.bumblebeam.org | **0.4, testing** (not published yet) |
 
 ## Numbers that set the bar
 
