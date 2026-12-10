@@ -968,7 +968,8 @@ and `release` read it. A find never ends a split early: a split that moved on be
 slice searcher that a key was found there; only the slice with the key is blocked, the other 511 go on.
 
 **Credit.** `leases.sub` (NULL for a piece); `totals.slices` and `players.slices` next to `chunks`, which counts whole
-pieces only (no carry). `keys` count both. Shown: pieces + slices/512 (`/api/pool` `slices_done`, `slice_keys`;
+pieces only (no carry). `keys` count both. Shown apart: pieces and slices in their own columns (top, invited) and under the pieces tile (pool,
+searcher), with hover hints on both; the rank and the badges by keys and pieces + slices/512 (`/api/pool` `slices_done`, `slice_keys`;
 `/top`, `/me` `slices`; `/recent` one `slices` event an address and hour, at the hour's start; the hay line by
 `keys_done / chunk_keys`). `recount` adds `slice_folds`. Searchers with slices only count as searchers and are kept by
 `prune`.

@@ -96,23 +96,21 @@
   // local time: 20.11.2026
   function day(t) { return window.BB.day(t * 1000); }
   var ago = window.BB.ago;
-  // pieces with slices as their share of one (512 a piece): "12", or "12.07" when there are slices
-  function pieces(c, sl) { return sl ? (c + sl / 512).toFixed(2) : P.int(c); }
   function me() {
     if (!onPool() || !pageAddr) return;
     var a = pageAddr;
     P.get('/api/pool/me?addr=' + encodeURIComponent(a)).then(function (m) {
       if (a !== pageAddr) return; // another page meanwhile
-      m.pieces = (m.chunks || 0) + (m.slices || 0) / 512;
+      m.pieces = (m.chunks || 0) + (m.slices || 0) / 512; // the badges: slices as their share of a piece
       put('m-rank', m.rank ? '#' + m.rank : 'not yet'); $('m-rank-s').textContent = m.rank ? 'by keys checked' : 'after the first piece';
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
-      put('m-pieces', pieces(m.chunks, m.slices)); $('m-pieces-s').textContent = m.slices ? P.int(m.slices) + ' slices' + (m.last ? ', last on ' + day(m.last) : '') : m.last && m.chunks ? 'last on ' + day(m.last) : '\u00a0';
+      put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = m.slices ? 'and ' + P.int(m.slices) + (m.slices === 1 ? ' slice' : ' slices') + (m.last ? ', last on ' + day(m.last) : '') : m.last && m.chunks ? 'last on ' + day(m.last) : '\u00a0';
       put('m-refs', P.int(m.refs)); $('m-refs-s').textContent = m.refs ? P.sci(m.ref_keys) + ' keys by them' : 'nobody yet';
       var R = m.referrals || [];
       $('ref-meta').textContent = R.length ? R.length + ' invited | ' + P.sci(m.ref_keys) + ' keys by them' : 'your link carries your address';
       $('ref-rows').innerHTML = R.length ? R.map(function (r) {
-        return '<tr><td><a class="mono" href="/pool/' + encodeURIComponent(r.addr) + '" title="' + esc(r.addr) + '">' + esc(short(r.addr)) + '</a></td><td class="num">' + (r.chunks || r.slices ? P.sci(r.keys) : '<span class="dim">no piece yet</span>') + '</td><td class="num">' + pieces(r.chunks, r.slices) + '</td><td class="dim">' + day(r.first) + '</td><td class="dim">' + ago(r.last) + '</td></tr>';
-      }).join('') : '<tr><td colspan="5" class="dim">Nobody yet: share your link or the QR code.</td></tr>';
+        return '<tr><td><a class="mono" href="/pool/' + encodeURIComponent(r.addr) + '" title="' + esc(r.addr) + '">' + esc(short(r.addr)) + '</a></td><td class="num">' + (r.chunks || r.slices ? P.sci(r.keys) : '<span class="dim">no piece yet</span>') + '</td><td class="num">' + P.int(r.chunks || 0) + '</td><td class="num' + (r.slices ? '' : ' dim') + '">' + P.int(r.slices || 0) + '</td><td class="dim">' + day(r.first) + '</td><td class="dim">' + ago(r.last) + '</td></tr>';
+      }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: share your link or the QR code.</td></tr>';
       $('j-ref').textContent = mode === 'own' && m.ref ? 'invited by ' + m.ref : '';
       $('me-badges').innerHTML = BADGES.map(function (b) { var ok = (m[b[0]] || 0) >= b[1]; return '<span class="badge ' + (ok ? 'ok' : 'dimmed') + '">' + esc(b[2]) + '</span>'; }).join('');
     }).catch(function (err) {

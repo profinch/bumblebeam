@@ -840,7 +840,7 @@ html[data-pool="other"] #run-panel, html[data-pool="other"] #inv-panel, html[dat
 .load-s { color: var(--muted); font-size: 12px; flex: 1 1 260px; }
 #run-panel .join-row .bg-switch { margin: 0 0 0 auto; }
 @media (max-width: 560px) { #run-panel .join-row .bg-switch { margin: 4px 0 0; flex: 1 1 100%; } }
-@media (max-width: 560px) { .refs-t th:nth-child(3), .refs-t td:nth-child(3), .refs-t th:nth-child(4), .refs-t td:nth-child(4) { display: none; } }
+@media (max-width: 560px) { .refs-t th:nth-child(3), .refs-t td:nth-child(3), .refs-t th:nth-child(4), .refs-t td:nth-child(4), .refs-t th:nth-child(5), .refs-t td:nth-child(5) { display: none; } }
 .rules-key { display: flex; align-items: flex-start; gap: 8px; }
 .rules-key code { font-size: 12px; overflow-wrap: anywhere; word-break: break-all; }
 .rules-key .cp { margin-top: 3px; }

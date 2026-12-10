@@ -207,9 +207,9 @@
       't-speed-s': s.active ? s.active + (s.active === 1 ? ' browser' : ' browsers') : 'nobody searching',
       't-keys': C.sci(s.keys_done),
       't-share': s.share_done ? '1 in ' + C.sci(1 / s.share_done) + ' done' : 'of 2' + sup(s.puzzle - 1) + ' keys',
-      // whole pieces plus slices as whole pieces' worth (512 a piece)
-      't-pieces': C.int(s.chunks_done + Math.floor((s.slices_done || 0) / 512)),
-      't-pieces-s': 'of ' + C.sci(s.chunks_total),
+      // whole pieces; the slices (1/512 of a piece) apart, under them
+      't-pieces': C.int(s.chunks_done),
+      't-pieces-s': 'of ' + C.sci(s.chunks_total) + (s.slices_done ? ', and ' + C.int(s.slices_done) + (s.slices_done === 1 ? ' slice' : ' slices') : ''),
       't-players': C.int(s.players),
       't-players-s': (s.players_week || 0) + ' this week',
       't-prize': s.finder_btc + ' BTC',

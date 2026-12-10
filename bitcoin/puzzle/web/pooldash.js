@@ -188,8 +188,8 @@
   function top() {
     P.get('/api/pool/top').then(function (t) {
       var first = !topRows;
-      // pieces shown (and sorted) with slices as their share of one (512 a piece)
-      topRows = t.players.map(function (p, i) { return Object.assign({ rank: i + 1 }, p, { chunks: p.chunks + (p.slices || 0) / 512 }); }); // the server's order is by keys
+      // whole pieces and slices in their own columns (the rank is by keys: 512 slices weigh one piece)
+      topRows = t.players.map(function (p, i) { return Object.assign({ rank: i + 1 }, p, { chunks: p.chunks || 0, slices: p.slices || 0 }); }); // the server's order is by keys
       drawTop(); hive(); fetchMine();
       if (first) { fadeIn($('top')); fadeIn($('g-hive')); }
     }).catch(function () { /* keep */ });
@@ -199,14 +199,14 @@
     var k = topSort.key, d = topSort.dir, mine = window.BB.addr();
     var rows = topRows.slice().sort(function (a, b) { return (a[k] - b[k]) * d || a.rank - b.rank; });
     var row = function (p, cls) {
-      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + esc(p.chunks % 1 ? p.chunks.toFixed(2) : P.int(p.chunks)) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
     };
-    var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: be the first.</td></tr>';
+    var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="7" class="dim">Nobody yet: be the first.</td></tr>';
     // the viewer's own row after a gap, when the browser knows their address and it is below the top 50
     // (not when /me already places them in the top: they have just come in, the top is a little older)
     if (myRow && myRow.addr === mine && myRow.rank > topRows.length && !topRows.some(function (p) { return p.addr === mine; })) {
       // the dots as wide as the ranks above them
-      var gap = '<tr class="gap"><td class="num name"><span style="width:' + String(topRows[topRows.length - 1].rank).length + 'ch">…</span></td><td colspan="5"></td></tr>';
+      var gap = '<tr class="gap"><td class="num name"><span style="width:' + String(topRows[topRows.length - 1].rank).length + 'ch">…</span></td><td colspan="6"></td></tr>';
       // first when the column's order puts it before the first row shown (ranks downwards, fewest keys upwards…), else last
       var first = rows.length && ((myRow[k] - rows[0][k]) * d || myRow.rank - rows[0].rank) < 0;
       html = first ? row(myRow, 'ours you') + gap + html : html + gap + row(myRow, 'ours you');
@@ -224,7 +224,7 @@
     var addr = window.BB.addr();
     if (!addr || !topRows || topRows.some(function (p) { return p.addr === addr; })) { myRow = null; return; }
     P.get('/api/pool/me?addr=' + encodeURIComponent(addr)).then(function (m) {
-      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks + (m.slices || 0) / 512, refs: m.refs, last: m.last } : null;
+      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks || 0, slices: m.slices || 0, refs: m.refs, last: m.last } : null;
       drawTop(); hive();
     }).catch(function () { /* keep */ });
   }
@@ -262,7 +262,7 @@
     var html = inTop ? '' : '<a class="c plus" href="#g-join" aria-label="' + esc(you) + '" title="' + esc(you) + '"><span>+</span></a>';
     html += topRows.map(function (p) {
       var o = (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2);
-      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(p.chunks % 1 ? p.chunks.toFixed(2) : p.chunks) + ' pieces, last seen ' + ago(p.last) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(0, 6)) + '</b></span></a>';
+      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + ', last seen ' + ago(p.last) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(0, 6)) + '</b></span></a>';
     }).join('');
     box.innerHTML = html;
     layHive();

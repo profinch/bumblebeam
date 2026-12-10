@@ -57,7 +57,7 @@
   <div class="tiles" id="me-tiles">
     <div class="tile"><div class="k"><span class="tipped" title="The place among all searchers by keys checked.">Rank</span></div><div class="v accent" id="m-rank"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="m-rank-s">&nbsp;</div></div>
     <div class="tile"><div class="k"><span class="tipped" title="Every key checked under this address in finished pieces.">Keys checked</span></div><div class="v" id="m-keys"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="m-keys-s">&nbsp;</div></div>
-    <div class="tile"><div class="k"><span class="tipped" title="Pieces finished and credited: every one passed its hidden check keys.">Pieces</span></div><div class="v" id="m-pieces"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="m-pieces-s">&nbsp;</div></div>
+    <div class="tile"><div class="k"><span class="tipped" title="Whole pieces finished and credited: 2^33 keys (about 8.6 billion) each, and every one passed its hidden check keys. Under it, the slices (1/512 of a piece, 2^24 keys) a slow device such as the 3BMiner board finished, when there are any.">Pieces</span></div><div class="v" id="m-pieces"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="m-pieces-s">&nbsp;</div></div>
     <div class="tile"><div class="k"><span class="tipped" title="Searchers who came through the invite link of this address, and how many keys they checked.">Invited</span></div><div class="v" id="m-refs"><span class="bb-wait"><i></i><i></i><i></i></span></div><div class="s" id="m-refs-s">&nbsp;</div></div>
   </div>
   <div class="badges me-badges" id="me-badges"><span class="badge dimmed">a billion keys</span><span class="badge dimmed">10 billion</span><span class="badge dimmed">100 billion</span><span class="badge dimmed">a trillion keys</span><span class="badge dimmed">first piece</span><span class="badge dimmed">10 pieces</span><span class="badge dimmed">100 pieces</span><span class="badge dimmed">1,000 pieces</span><span class="badge dimmed">first invite</span><span class="badge dimmed">10 invited</span><span class="badge dimmed">100 invited</span></div>
@@ -108,8 +108,8 @@
     </div>
     <h3 class="sub-title">Invited</h3>
     <div class="table-wrap"><table class="refs-t">
-      <thead><tr><th>Address</th><th class="num">Keys</th><th class="num">Pieces</th><th>Joined</th><th>Last seen</th></tr></thead>
-      <tbody id="ref-rows"><tr><td colspan="5" class="dim">&nbsp;</td></tr></tbody>
+      <thead><tr><th>Address</th><th class="num">Keys</th><th class="num"><span class="tipped" title="Whole pieces searched and credited: 2^33 keys (about 8.6 billion) each, as a graphics card searches them. Each one passed its hidden check keys.">Pieces</span></th><th class="num"><span class="tipped" title="Slices searched and credited: 1/512 of a piece, 2^24 keys (about 16.8 million) each, for slow devices such as the 3BMiner board. Each one passed its hidden check keys; 512 slices are worth one piece.">Slices</span></th><th>Joined</th><th>Last seen</th></tr></thead>
+      <tbody id="ref-rows"><tr><td colspan="6" class="dim">&nbsp;</td></tr></tbody>
     </table></div>
   </section>
 
