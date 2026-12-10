@@ -258,6 +258,7 @@ function createPool(o) {
     CREATE TABLE IF NOT EXISTS slice_folds (addr TEXT, puzzle INTEGER, n INTEGER, first INTEGER, joined INTEGER, last INTEGER, PRIMARY KEY (addr, puzzle)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS leases_sub ON leases (puzzle, chunk, sub) WHERE sub IS NOT NULL;
     CREATE INDEX IF NOT EXISTS leases_slices_done ON leases (done_at) WHERE status = 'done' AND sub IS NOT NULL;`);
+  // (named in its queries, INDEXED BY: with no ANALYZE the planner takes leases_done and scans every credited lease)
   addColumn(db, 'players', 'slices', 'INTEGER DEFAULT 0');
   addColumn(db, 'totals', 'slices', 'INTEGER DEFAULT 0');
   // a Map in last-touched order: past COUNTERS_MAX entries the oldest one goes, never the whole map (clearing it would
@@ -802,7 +803,8 @@ function createPool(o) {
       credit(l, 1);
     });
     try { countFaults(body, client, ua, gpu, l.sub != null); } catch (e) { console.error('pool: fault counters:', e.message); }
-    try { flagSuspects(l, body, gpu); } catch (e) { console.error('pool: suspect pieces:', e.message); }
+    // a slice's report flags no pieces (a CPU or phone report names no card: it would flag every piece of its network)
+    if (l.sub == null) try { flagSuspects(l, body, gpu); } catch (e) { console.error('pool: suspect pieces:', e.message); }
     return [200, { ok: true, credited: Number(size) }];
   }
 
@@ -1181,7 +1183,7 @@ function createPool(o) {
     // page does not take it for a new event at every read): a board or a CPU tab would fill the list otherwise, and
     // single slices' times are not shown
     const tn = now();
-    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
+    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, COUNT(*) AS n FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
       ev.push({ t: r.h * 3600, kind: 'slices', addr: r.addr || null, puzzle: r.puzzle, n: r.n, keys: r.n * Number(SLICE_SIZE) });
     }
     for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 20').all()) {
@@ -1288,9 +1290,9 @@ function createPool(o) {
     const fold = now() - SLICE_FOLD_DAYS * 86400;
     const e = atomic(() => {
       db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last)
-        SELECT COALESCE(addr, ''), puzzle, COUNT(*), MIN(issued), MIN(done_at), MAX(done_at) FROM leases WHERE status = 'done' AND sub IS NOT NULL AND done_at < ? GROUP BY 1, 2
+        SELECT COALESCE(addr, ''), puzzle, COUNT(*), MIN(issued), MIN(done_at), MAX(done_at) FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ? GROUP BY 1, 2
         ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(joined, excluded.joined), last = MAX(last, excluded.last)`).run(fold);
-      return db.prepare("DELETE FROM leases WHERE status = 'done' AND sub IS NOT NULL AND done_at < ?").run(fold).changes;
+      return db.prepare("DELETE FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ?").run(fold).changes;
     });
     if (e) { histAcc.clear(); histCache.clear(); firstIssued = null; }
     if (a + b + c + d + e) console.log(`pool: older than ${KEEP_DAYS} days dropped: ${a} pieces given back, run out or failed; ${b} limit log rows; ${c} searchers with no finished piece; ${d} fault counter rows; ${e} credited slices folded`);

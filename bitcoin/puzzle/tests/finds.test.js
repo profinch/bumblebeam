@@ -1389,6 +1389,30 @@ const outTo = (hex, addr) => T.parse(hex).outs.filter((x) => S.toHex(x.script) =
       g.stop(), g.db.close();
       fs.rmSync(d, { recursive: true, force: true });
     }
+    // the close lost, its lease run out, its piece back in retry; `mod` changes the vault rows as the case needs
+    const cutStart = async (from, mod, tag) => {
+      const d = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-finds-'));
+      fs.cpSync(from, d, { recursive: true });
+      const raw = new DatabaseSync(path.join(d, 'pool.db'));
+      const lr = raw.prepare('SELECT puzzle, chunk FROM leases WHERE id = ?').get(f.L.lease);
+      raw.prepare("UPDATE leases SET status = 'expired' WHERE id = ?").run(f.L.lease);
+      raw.prepare('INSERT OR IGNORE INTO retry (puzzle, chunk) VALUES (?, ?)').run(lr.puzzle, lr.chunk);
+      mod(raw);
+      raw.close();
+      const g = make(d, []);
+      const st = g.db.prepare('SELECT status FROM leases WHERE id = ?').get(f.L.lease).status;
+      const got = [];
+      for (let i = 0; i < 4; i++) { const x = await g.lease({ addr: FINDER, slots: 256 }, 'm' + tag + i); if (x[0] === 200) got.push(x[1]); }
+      ok(st === 'found' && !got.some(inPiece), `${tag}: at the start the lease found, the piece with the key handed out to no one`, st);
+      await g.finds.tick();
+      ok(!!g.db.prepare('SELECT 1 FROM finds WHERE commitment = ?').get(h.commitment), `${tag}: the find resumed from the vault at the first round`);
+      g.stop(), g.db.close();
+      fs.rmSync(d, { recursive: true, force: true });
+    };
+    // a stop between the vault file and its row: the file alone (its row made at the first round, once addresses read)
+    await cutStart(snap, (raw) => raw.prepare('DELETE FROM vault').run(), 'a vault file with no row');
+    // the same key kept before as another kind (keep() leaves the first row): the file has the find all the same
+    await cutStart(snap, (raw) => raw.prepare("UPDATE vault SET source = 'failed'").run(), 'a vault row of another kind first');
     for (const x of [f.d, snap]) fs.rmSync(x, { recursive: true, force: true });
   }
 
