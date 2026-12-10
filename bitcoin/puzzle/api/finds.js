@@ -1120,6 +1120,28 @@ function createFinds(o) {
     await createFind({ key, salt, commitment: K.commitment(key, o.payout, salt), payout: o.payout, puzzle: v.puzzle, source: v.source, swept: true, sec });
   }
 
+  // The piece of a pool find cut off before its row was written (a stop, an error past the vault) is closed for good
+  // first, whatever its lease is by now: it may have run out meanwhile (sweep, after a restart the expiry waited out),
+  // been sent back or given back to `retry`/`subretry`, and the piece holding the key must not go to anyone else
+  // before the claim is mined. Before the address is read and whether the find can be resumed or not (another find
+  // standing, a salt missing): the key in the vault file checks against its commitment, so the key is the one that
+  // was found. Sync (pool.js calls it at a start, before the first sweep) and again at each reconcile. A lease another
+  // searcher holds of the piece now is left as is (closePiece)
+  function closeCut() {
+    for (const v of db.prepare("SELECT address, lease FROM vault WHERE status = 'held' AND source = 'pool' AND lease IS NOT NULL").all()) {
+      let sec = null;
+      try { sec = V.get(v.address); } catch (e) { console.error('finds: ' + e.message); continue; }
+      const x = sec && sec.find;
+      if (!x || !sec.key || !hex64(x.salt) || !hex64(x.commitment) || findBy(x.commitment)) continue;
+      const key = BigInt(sec.key);
+      if (K.commitment(key, x.payout, x.salt) !== x.commitment) continue;
+      const lr = o.leaseRow(x.lease || v.lease);
+      if (!lr || lr.status === 'found') continue;
+      console.error(`finds: !!! puzzle #${lr.puzzle}: the piece of a find cut off closed (its lease ${lr.status})`);
+      o.close(lr, key);
+    }
+  }
+
   // On the first round, and the round after a find failed past the vault (afterKeep): the vault against the finds. A
   // find is written in steps (vault file, claim, row); a restart or an error between them leaves a key without its
   // find, its finder's browser maybe gone. Resumed from the file (keep's `find`), the owner told either way; one that
@@ -1127,6 +1149,7 @@ function createFinds(o) {
   // once every row was looked at (else again next round)
   async function reconcile() {
     let all = true;
+    try { closeCut(); } catch (e) { all = false; console.error('finds: closeCut', e.message); }
     // A vault file without its row (a stop between the file and the row; keep() writes the file first): a row made for
     // it, so the loop below resumes it (a find: `find` in the file) or holds it (anything else: 'unknown', the owner
     // told). A file not of a puzzle's address is left alone; the addresses not read yet: the next round
@@ -1170,7 +1193,7 @@ function createFinds(o) {
         }
         const piece = x.piece && x.piece.from ? { from: BigInt(x.piece.from), to: BigInt(x.piece.to) } : null;
         const lr = x.lease && o.leaseRow(x.lease);
-        if (lr && lr.status === 'open') o.close(lr, key);
+        if (lr && lr.status !== 'found') o.close(lr, key);
         console.error(`finds: !!! puzzle #${v.puzzle}: a find cut off (a restart, an error) before it was written: `
           + 'resumed from the vault');
         await createFind({ key, salt: x.salt, commitment: x.commitment, payout: x.payout, puzzle: v.puzzle, source: x.source, lease: x.lease, ots: x.ots, piece, sec });
@@ -1348,7 +1371,7 @@ function createFinds(o) {
   if (V.checkRemade) notify(`⚠️ The vault's check file was damaged (the key opens the key files): made again. Details on the server`);
   if (V.checkMade) notify(`🔐 The vault's check file was made under the key with fingerprint ${V.keyId}: compare it with the copy kept off the server (and set POOL_VAULT_KEY_ID=${V.keyId})`);
 
-  return { handle, found, solo, giveAddress, check, list, dashStats, tick, drain, reconcile, announced, passed, luckyHours: LUCKY_S / 3600, _vault: V };
+  return { handle, found, solo, giveAddress, check, list, dashStats, tick, drain, reconcile, closeCut, announced, passed, luckyHours: LUCKY_S / 3600, _vault: V };
 }
 
 // migration: add a column if missing, then run the backfill SQL. True when it was added

@@ -925,6 +925,8 @@ function createPool(o) {
     solved: o.solved, // /solo: the radar's solved puzzles are refused
     unread: o.unread, // and those whose address is not read yet are asked again (503)
   });
+  // the pieces of finds cut off by a stop closed before the first sweep can give their leases back (finds.js closeCut)
+  try { finds.closeCut(); } catch (e) { console.error('pool: closeCut', e.message); }
 
   // ---------- an outage in front of the API: time in which it heard (almost) nobody is not counted ----------
   // The finder is the one whose find the server writes down first (README), so a piece must not go to someone else

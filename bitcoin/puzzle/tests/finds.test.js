@@ -1355,6 +1355,43 @@ const outTo = (hex, addr) => T.parse(hex).outs.filter((x) => S.toHex(x.script) =
     for (const d of [f.d, snap, snap2]) fs.rmSync(d, { recursive: true, force: true });
   }
 
+  console.log('a find cut off with its piece not closed (an error, a VM stop losing the last commit): the piece closed at the start, whatever its lease became');
+  {
+    reset();
+    const told = [], f = await fresh(told), h = honest(f.L);
+    mock.utxoDelay = 1500;
+    const pending = f.p.finds.found(h);
+    await wait(400);
+    const snap = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-finds-'));
+    fs.cpSync(f.d, snap, { recursive: true });
+    await f.p.finds.drain(5000); await pending;
+    mock.utxoDelay = 0; await wait(300);
+    f.p.stop(), f.p.db.close();
+    const { DatabaseSync } = require('node:sqlite');
+    for (const st of ['open', 'expired', 'redo', 'released', 'done']) {
+      const d = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-finds-'));
+      fs.cpSync(snap, d, { recursive: true });
+      // the close lost: the lease as it may be by now, its piece back in retry when it went back
+      const raw = new DatabaseSync(path.join(d, 'pool.db'));
+      const lr = raw.prepare('SELECT puzzle, chunk FROM leases WHERE id = ?').get(f.L.lease);
+      raw.prepare('UPDATE leases SET status = ? WHERE id = ?').run(st, f.L.lease);
+      if (st !== 'open' && st !== 'done') raw.prepare('INSERT OR IGNORE INTO retry (puzzle, chunk) VALUES (?, ?)').run(lr.puzzle, lr.chunk);
+      raw.close();
+      const gTold = [], g = make(d, gTold);
+      const inRetry = () => !!g.db.prepare('SELECT 1 FROM retry WHERE puzzle = ? AND chunk = ?').get(lr.puzzle, lr.chunk);
+      ok(g.db.prepare('SELECT status FROM leases WHERE id = ?').get(f.L.lease).status === 'found' && !inRetry(), `lease ${st}: at the start, before any round or sweep: the lease found, its piece out of retry`);
+      const got = [];
+      for (let i = 0; i < 4; i++) { const x = await g.lease({ addr: FINDER, slots: 256 }, 'n' + st + i); if (x[0] === 200) got.push(x[1]); }
+      ok(!got.some(inPiece), `lease ${st}: the piece with the key handed out to no one (all 8 pieces of #20 leased: only retry could give one)`, got.length);
+      await g.finds.tick();
+      const row = g.db.prepare('SELECT * FROM finds').get();
+      ok(row && row.commitment === h.commitment && row.lease === f.L.lease, `lease ${st}: the find resumed from the vault as before`);
+      g.stop(), g.db.close();
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+    for (const x of [f.d, snap]) fs.rmSync(x, { recursive: true, force: true });
+  }
+
   console.log('a find that fails after its key is in the vault (its row cannot be written): 500, the owner told, the next round resumes it without a restart');
   {
     reset();

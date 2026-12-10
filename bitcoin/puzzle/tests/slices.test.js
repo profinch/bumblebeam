@@ -186,6 +186,19 @@ function makePool(env) {
     ok(!got.some((l) => l.chunk === sp0.chunk && l.sub === ks), 'and is passed over when the split reaches it');
     for (const l of got) pool.release({ lease: l.id });
     ok(cover('find'), 'coverage holds');
+    // a find cut off whose slice lease ran out before its piece was closed (finds.js closeCut): closed from the
+    // expired lease, its slice out of subretry and never handed out again
+    const Le = (await lease({ size: 'slice' }))[1], le = row(Le.lease);
+    pool._test.giveBack(le, 'expired');
+    ok(db.prepare('SELECT 1 FROM subretry WHERE chunk = ? AND sub = ?').get(le.chunk, le.sub), 'a slice lease ran out: its slice in subretry');
+    pool._test.close(row(Le.lease), BigInt(Le.from) + 11n);
+    ok(row(Le.lease).status === 'found' && !db.prepare('SELECT 1 FROM subretry WHERE chunk = ? AND sub = ?').get(le.chunk, le.sub)
+      && db.prepare('SELECT 1 FROM subkeyed WHERE chunk = ? AND sub = ?').get(le.chunk, le.sub), '... closed after it ran out: found, out of subretry, subkeyed');
+    const got2 = [];
+    for (let i = 0; i < 6; i++) { const L = (await lease({ size: 'slice' }))[1]; got2.push(row(L.lease)); }
+    ok(!got2.some((l) => l.chunk === le.chunk && l.sub === le.sub), '... and not handed out again');
+    for (const l of got2) pool.release({ lease: l.id });
+    ok(cover('find expired'), 'coverage holds');
   }
 
   console.log('the limit on slices given back (1/32 of a piece each)');

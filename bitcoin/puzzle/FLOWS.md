@@ -657,16 +657,22 @@ server.test "/api/price: the node's USD price and when it was read".
   Outside testing (`TESTING`: `POOL_TEST_PUZZLE` or `POOL_ALLOW_TEST_KEYS=1`): `TG_BOT_TOKEN` or `TG_OWNER_CHAT_ID`
   empty → a loud `settings: !!!` line (the start goes on); both set → a "started" owner notice ('info': the code's
   hash, the target) once listening.
+- `createPool`, before the first sweep, and each `reconcile`: `closeCut` (finds.js): a held pool row whose file has an
+  unwritten find that checks (key, payout, salt → its commitment) → its lease closed (`closePiece`) whatever its status
+  but `found` (open, run out, given back, sent for a redo, credited): its piece or slice out of `retry`/`subretry`,
+  never handed out again. Before the addresses are read and whether the find can be resumed or not. The case: the
+  close's commit lost (`synchronous = NORMAL`; the vault row is checkpointed) or the close threw, and the lease ran
+  out or went back before the find was resumed.
 - First finds tick, and the tick after a find failed past its vault file (`afterKeep`): `reconcile` (1128): a vault
   file without row → row (`find` in it → resumed; else `unknown`, told);
-  a held row whose file has an unwritten find → `createFind` (closes its open lease); not resumable (another find
-  stands, salt missing, file does not check) → told once (`told`).
+  a held row whose file has an unwritten find → `createFind` (its lease closed if not yet); not resumable (another
+  find stands, salt missing, file does not check) → told once (`told`).
 - Stop (SIGTERM/SIGINT) or uncaught exception (`shutdown` 783): no new connections; `finds.drain` (30 s, 10 s on a
   crash; new finds 503 "restarting"); idle connections closed; `state.json` written; pool timers stopped; DB closed;
   pending Telegram posts ≤ 2.5 s; hard exit after drain + 5 s. Compose gives 40 s.
 T: server.test 118-121, 350-494, 570-572 ("a POOL_VAULT_KEY that does not open the vault's check file: exit 1", "crashed again: …
 not told again within 10 min", "outside testing, no Telegram for the owner: a loud warning naming both settings");
-finds.test 1318-1353, 1358-1455, 1467-1499, 1562-1565, 1726-1728, 2172-2188; pool.test "another secret on the same
+finds.test 1318-1353, "a find cut off with its piece not closed", 1358-1455, 1467-1499, 1562-1565, 1726-1728, 2172-2188; pool.test "another secret on the same
 database: the pool will not start".
 
 ### 5.3 Telegram
