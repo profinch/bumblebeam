@@ -8,6 +8,9 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   searchers now, the slice's progress (or the find) and the puzzle in the corners. It is there only while the board
   searches keys (KEY steps through 5 pages then, 4 when mining). The board reads the pool's /api/pool once a minute
   for it, screen boards only.
+- T-Display-S3 and P4 Mini: TLS in PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). In puzzle mode the T-Display-S3 had too little
+  internal RAM left for a handshake beside the puzzle's tables and the screen's buffers: every request to the pool failed
+  ("lease: no answer from the pool").
 
 ## 1.3.0 (2026-12-11)
 Puzzle mode, Settings in a sub-menu, the Swarm in two tabs.

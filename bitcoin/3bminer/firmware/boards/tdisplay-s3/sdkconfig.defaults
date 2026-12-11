@@ -14,3 +14,6 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # TLS (the mempool data, stratum+tls) on the S3's AES and big-number units; its SHA engine stays the miner's (hwsha.c)
 CONFIG_MBEDTLS_HARDWARE_AES=y
 CONFIG_MBEDTLS_HARDWARE_MPI=y
+# TLS (the pools, the puzzle pool, the explorers) in PSRAM: puzzle mode keeps ~22 KB of internal RAM for its tables,
+# and a handshake's 5-16 KB pieces would not fit beside the screen's buffers
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

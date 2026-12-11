@@ -35,3 +35,6 @@ CONFIG_MBEDTLS_HARDWARE_MPI=y
 # rest is the start-up stacks' and joins later): its SDIO buffer pool goes to PSRAM. Without this the idle task's stack
 # ended up where a stack may not be (an assert at start) or the main task's in LP RAM (~350 cycles an access)
 CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y
+# TLS (the pools, the puzzle pool, the explorers) in PSRAM: puzzle mode keeps ~22 KB of internal RAM for its tables,
+# and a handshake's 5-16 KB pieces would not fit beside the screen's buffers
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
