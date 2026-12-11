@@ -163,16 +163,10 @@ static inline __attribute__((always_inline)) void rmd160_32(const uint32_t m8[8]
 #if defined(__XTENSA__) && defined(ESP_PLATFORM)
 #define PZ_XT 1
 void pz_sha33(const uint32_t w[9], uint32_t out[8]);   // pz_xt.S (tools/gen_pz_xt.py)
-void pz_rmd32(const uint32_t m[8], uint32_t h[5]);
-#if PZ_RMD_ASM
-#define RMD(m, h) pz_rmd32(m, h)
-#else
-#define RMD(m, h) rmd160_32(m, h)
-#endif
 #else
 #define PZ_XT 0
-#define RMD(m, h) rmd160_32(m, h)
 #endif
+#define RMD(m, h) rmd160_32(m, h)
 static inline uint32_t bswap(uint32_t x) { return __builtin_bswap32(x); }
 
 // ---------------------------------------------------------------- the SHA engine for the SHA-256 block
