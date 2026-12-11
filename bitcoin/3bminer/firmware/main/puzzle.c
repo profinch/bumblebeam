@@ -291,7 +291,7 @@ static void send_find(void) {
                 snprintf(g_pz.find_status, sizeof g_pz.find_status, "refused: %.50s", w); nvs_put("find_ok", g_pz.find_status);
                 say(PZ_FOUND, "the pool refused the find: %s", w);
                 free(r.body); free(s.body); break;
-            } else { char w[96]; why(&r, w, sizeof w); error("find: %s; sent again in 15 s", w); }
+            } else { char w[96]; why(&r, w, sizeof w); error("find: %s, sending again in 15 s", w); }
             free(r.body);
         }
         free(s.body);
@@ -362,7 +362,7 @@ static int ask_lease(lease_t *L) {
     if (!bad) {
         uint64_t c = 0; int64_t d = 0;   // to - from + 1 must fit in 32 bits
         for (int i = 0; i < 8; i++) { d += (int64_t)t[i] - f[i]; uint32_t w = (uint32_t)d; d >>= 32; if (i == 0) c = w; else if (w) c = UINT64_MAX; }
-        if (d < 0 || c == UINT64_MAX || c + 1 > (1u << 26)) bad = !cJSON_IsString(sz) || strcmp(sz->valuestring, "slice") ? "a whole piece: the pool hands out no slices now" : "a slice too large";
+        if (d < 0 || c == UINT64_MAX || c + 1 > (1u << 26)) bad = !cJSON_IsString(sz) || strcmp(sz->valuestring, "slice") ? "no slices on the pool now" : "a slice too large";
         else { L->count = c + 1; memcpy(L->from, f, 32); }
     }
     if (!bad) {
@@ -380,7 +380,7 @@ static int ask_lease(lease_t *L) {
     cJSON_Delete(j);
     if (bad) {
         release(L->id);
-        if (strstr(bad, "no slices")) { say(PZ_WAIT, "%s; asking again in 10 minutes", bad); return 600; }
+        if (strstr(bad, "no slices")) { say(PZ_WAIT, "%s, trying again in 10 minutes", bad); return 600; }
         say(PZ_STOPPED, "the pool sent %s: stopped (tell support@bumblebeam.org)", bad); return -1;
     }
     return 0;
@@ -414,8 +414,8 @@ static int report(const lease_t *L, double secs) {
             if (r.status == 422) error("the pool's checks found keys missing in a slice: the engine is checked again");
             break;
         }
-        if (L->expires && time(NULL) > 1700000000 && time(NULL) > L->expires + 600) { error("report: %s; given up past the slice's deadline", w); break; }
-        error("report: %s; sent again shortly", w);
+        if (L->expires && time(NULL) > 1700000000 && time(NULL) > L->expires + 600) { error("report: %s, gave up after the slice's deadline", w); break; }
+        error("report: %s, sending again shortly", w);
         vTaskDelay(pdMS_TO_TICKS(5000 << (tries < 4 ? tries : 4)));
     }
     free(b);
