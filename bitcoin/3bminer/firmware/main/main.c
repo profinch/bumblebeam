@@ -73,7 +73,10 @@ void app_main(void) {
     // health, every 30 s: this loop itself under the task watchdog (2 min), Wi-Fi back within 5 min, the web server answering.
     // A board that loses one of them restarts and says why, instead of mining on unreachable until someone pulls the plug.
     int64_t wifi_ok = esp_timer_get_time(); int web_miss = 0;
-    for (int first = 1;; first = 0) { vTaskDelay(pdMS_TO_TICKS(first || trial ? 5000 : 30000)); esp_task_wdt_reset(); history_save();   // the first look early, a new image every 5 s: kept within seconds
+    for (int first = 1;; first = 0) {
+        for (int w = first || trial ? 5 : 30; w-- > 0 && !web_restart_asked;) vTaskDelay(pdMS_TO_TICKS(1000));
+        if (web_restart_asked) { vTaskDelay(pdMS_TO_TICKS(600)); puzzle_before_restart(5000); restart_because("asked for (no memory for the restart task)"); }
+        esp_task_wdt_reset(); history_save();   // the first look early, a new image every 5 s: kept within seconds
         int64_t now = esp_timer_get_time();
         // with the set-up network open the board waits for its own (and for whoever is setting it up), no restarts; a new
         // image does not: one that cannot reach the saved network in 5 min restarts, which takes the previous one back

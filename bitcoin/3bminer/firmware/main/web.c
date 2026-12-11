@@ -237,13 +237,15 @@ static esp_err_t h_puzzle_find(httpd_req_t *r) {
 static esp_err_t h_puzzle_hist(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1440 * 7 + 64; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_history_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 #endif
 static esp_err_t h_ok(httpd_req_t *r) { return web_json(r, "{\"status\":\"ok\"}"); }
+volatile bool web_restart_asked;
 static void restart_later(void *a) { vTaskDelay(pdMS_TO_TICKS(600)); puzzle_before_restart(5000); esp_restart(); }
 // a restart from the page right after an update: this image has just answered a request, so it works - kept before the
 // restart (else the bootloader, seeing it still on trial, would go back to the previous one)
 void web_restart_soon(void) {
     esp_ota_img_states_t st; const esp_partition_t *run = esp_ota_get_running_partition();
     if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) { esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid (restart asked for)"); }
-    xTaskCreate(restart_later, "rst", 4096, NULL, 5, NULL);   // after the answer has gone out
+    // after the answer has gone out; with no internal RAM left for the task's stack, the main loop does it (web_restart_asked)
+    if (xTaskCreate(restart_later, "rst", 4096, NULL, 5, NULL) != pdPASS) { ESP_LOGW(TAG, "no memory for the restart task: the main loop restarts"); web_restart_asked = true; }
 }
 static esp_err_t h_restart(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; h_ok(r); web_restart_soon(); return ESP_OK; }
 static esp_err_t h_config_get(httpd_req_t *r) {
