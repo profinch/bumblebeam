@@ -5,6 +5,10 @@ any human lifetime) and keeps whatever else the board was bought for, a camera f
 5.3, no Arduino. Stratum over plain TCP or TLS, a fallback pool, settings and updates from its own web page. It speaks the NMMiner HTTP API, so NMMiner's monitor and swarm pages see it as one of
 theirs.
 
+Since 1.3.0 a board can also search keys for the open Bitcoin puzzle on
+[puzzle.bumblebeam.org](https://puzzle.bumblebeam.org) instead of mining (puzzle mode, a switch in Settings; ~19,500
+keys/s on the classic ESP32, about 20 times the expected BTC of mining on the same board): [docs/puzzle.md](docs/puzzle.md).
+
 The SHA-256 engine of the classic ESP32 is driven by a cycle-scheduled Xtensa kernel on core 0 with
 interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software hasher
 (straight-line Xtensa from a midstate, `sha_s3.S`, run from flash) for its idle time.
@@ -44,9 +48,10 @@ tools/build.sh tdisplay-s3   # -> dist/3bminer-tdisplay-s3-<version>.bin (ESP32-
 tools/build.sh c3-supermini  # -> dist/3bminer-c3-supermini-<version>.bin (ESP32-C3)
 tools/build.sh xiao-c6       # -> dist/3bminer-xiao-c6-<version>.bin (ESP32-C6)
 tools/build.sh p4-mini       # -> dist/3bminer-p4-mini-<version>.bin (ESP32-P4; esp_hosted and esp_wifi_remote from the registry)
+tools/build.sh devkit --no-puzzle   # -> dist/3bminer-devkit-<version>-nopuzzle.bin (mining only, any board)
 ```
 
-`build/<board>/` holds each board's sdkconfig; `dist/` gets the app, the bootloader, the partition
+`build/<board>/` (`build/<board>-nopuzzle/`) holds each board's sdkconfig; `dist/` gets the app, the bootloader, the partition
 table and `ota_data_initial.bin`. No Wi-Fi or payout defaults are compiled in, so an image can be handed to anyone.
 Host tests (addresses, coinbase parsing, request checks, the header hash, the settings blob, BIP34 height): `tests/run.sh`.
 A live board: `tools/boardtest.py <ip> [--find] [--bench] [--ota]` (changes nothing without the flags).
@@ -107,6 +112,7 @@ the later errors: `py -3 tools/esptool_ch340fix.py --port COM7 --baud 115200 <es
 | `POST /api/swarm/add`, `/forget`, `/scan` | `{"ip":"a.b.c.d"}`: a miner the board keeps in its list (another subnet, say), drops, or a /24 it scans now (`a.b.c.0`) |
 | `GET /api/history` | the board's hashrate, a value a minute for the last 24 h; `info` has the 1 h and 24 h averages and `stratum.solo` (the coinbase pays the configured address) |
 | `GET/POST /api/config` | `ssid`, `pass` (written, never read back), `bssid` (lock to one access point), `pool`, `port`, `ppass`, `tls`, `wallet`, `worker`, `suggest` (start difficulty), `mining`, `tz`; the fallback pool `pool2`, `port2`, `ppass2`, `tls2`, `suggest2`, `wallet2`; device `name`, status `led` (0 blink on share, 1 off). A POST names only what it changes; the board checks all of it, saves and restarts |
+| `GET /api/puzzle`, `GET /api/puzzle/history`, `GET /api/puzzle/find` | puzzle mode: the search's state (the slice's progress, never its range: after a find it would give the key away; check keys, keys/s per core, self-test, a find), its keys/s a minute for the last 24 h, and a find as the sealed `.bbfind` file; `/api/config` adds `work` (0 mine, 1 puzzle), `pzaddr`, `pzurl` ([docs/puzzle.md](docs/puzzle.md)) |
 | `GET /api/wifi/scan` | the access points the board hears, strongest first (the settings' access point lock) |
 | `POST /api/swarm/find` | find board: the LED blinks for a minute (again stops it) |
 | `GET /api/logs` | the board's last ~60 log lines as text |

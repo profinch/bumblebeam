@@ -1,0 +1,2 @@
+# tools/build.sh <board> --no-puzzle: mining only, no puzzle mode
+CONFIG_PUZZLE=n

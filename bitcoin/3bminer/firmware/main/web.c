@@ -24,6 +24,11 @@ static const char *TAG = "web";
 #include "camera.h"
 #include "history.h"
 #include "puzzle.h"
+#if CONFIG_PUZZLE
+#define PUZZLE_ON 1
+#else
+#define PUZZLE_ON 0
+#endif
 #include "swarm.h"
 #include "addr.h"
 #include "netcheck.h"
@@ -155,7 +160,7 @@ static esp_err_t h_info(httpd_req_t *r) {
         "{\"identity\":{\"hwModel\":\"NMMiner\",\"hostName\":\"%s\",\"fwVersion\":\"%s\",\"rssi\":%d,\"displayName\":\"3BMiner\",\"time\":%lld,\"tz\":\"%s\",\"ntp\":\"%s\",\"ntpSync\":%lld,\"build\":\"%s %s\",\"idf\":\"%s\",\"slot\":\"%s\",\"board\":\"" CONFIG_BOARD_NAME "\",\"boardName\":\"" CONFIG_BOARD_TITLE "\",\"boardId\":\"" CONFIG_BOARD_ID "\",\"camera\":%s,\"mining\":%s,\"work\":\"%s\",\"setupAp\":%s,\"findLeft\":%u},"
         "\"miner\":{\"hashRate\":%.6f,\"sAccepted\":%u,\"sRejected\":%u,\"uptimeSeconds\":%u,\"uptimeEver\":%u,\"networkDiff\":\"%s\",\"poolDiff\":\"%s\",\"lastDiff\":\"%s\",\"bestDiffSession\":\"%s\",\"bestDiffEver\":\"%s\",\"blkhits\":%u,\"resetReason\":%d,\"resetReasonText\":\"%s\",\"restartWhy\":\"%s\",\"freeHeap\":%u,\"minFreeHeap\":%u,\"freeInternal\":%u,\"kernelCycles\":%u,\"kernel\":%u,\"timing\":\"%u/%u/%u/%u/%u\",\"hashRateEngine\":%.6f,\"hashRateSw\":%.6f,\"candidates\":%u,\"totalHashes\":%llu,\"swHashes\":%llu,\"avg1hKhs\":%.1f,\"avg24hKhs\":%.1f,\"avgAllKhs\":%.1f,\"allSeconds\":%u,\"historyMinutes\":%u,\"shareKhs1h\":%.1f,\"shares1h\":%u,\"sharesWindow\":%u},"
         "\"stratum\":{\"url\":\"%s\",\"solo\":%s,\"authorized\":%s,\"user\":\"%s\",\"connected\":%s,\"jobs\":%u,\"submitted\":%u,\"candDropped\":%u,\"staleDropped\":%u,\"oldJobSubmits\":%u,\"rejStale\":%u,\"rejDup\":%u,\"rejLowDiff\":%u,\"rejOther\":%u,\"submitLost\":%u,\"lastReject\":\"%s\",\"lastRejectCode\":%s,\"lastRejectMsg\":\"%s\",\"connectedAgo\":%d,\"shareAgo\":%d,\"fallback\":%s,\"height\":%s,\"tls\":%s},%s\"temps\":{\"vcore\":null,\"asic\":null,\"chip\":%s},\"storage\":{\"fsTotal\":0,\"fsUsed\":0}}",
-        wifi_hostname(), "v" FW_VERSION, wifi_rssi(), (long long)(time(NULL) > 1700000000 ? time(NULL) : 0), g_cfg.tz, g_ntp_server, (long long)g_ntp_sync, esp_app_get_description()->date, esp_app_get_description()->time, esp_app_get_description()->idf_ver, esp_ota_get_running_partition() ? esp_ota_get_running_partition()->label : "?", CONFIG_BOARD_HAS_CAMERA_STR, g_cfg.mining ? "true" : "false", g_cfg.work == 1 ? "puzzle" : "mining", wifi_ap_active() ? "true" : "false", (unsigned)led_find_left(), (g_miner.hashrate + g_miner.sw_hashrate) / 1e9, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, (unsigned)uptime_s(), (unsigned)(history_mining_seconds() + puzzle_seconds_ever() > uptime_s() ? history_mining_seconds() + puzzle_seconds_ever() : uptime_s()),   // uptimeEver: all running time across restarts, like NMMiner's
+        wifi_hostname(), "v" FW_VERSION, wifi_rssi(), (long long)(time(NULL) > 1700000000 ? time(NULL) : 0), g_cfg.tz, g_ntp_server, (long long)g_ntp_sync, esp_app_get_description()->date, esp_app_get_description()->time, esp_app_get_description()->idf_ver, esp_ota_get_running_partition() ? esp_ota_get_running_partition()->label : "?", CONFIG_BOARD_HAS_CAMERA_STR, g_cfg.mining ? "true" : "false", PUZZLE_ON && g_cfg.work == 1 ? "puzzle" : "mining", wifi_ap_active() ? "true" : "false", (unsigned)led_find_left(), (g_miner.hashrate + g_miner.sw_hashrate) / 1e9, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, (unsigned)uptime_s(), (unsigned)(history_mining_seconds() + puzzle_seconds_ever() > uptime_s() ? history_mining_seconds() + puzzle_seconds_ever() : uptime_s()),   // uptimeEver: all running time across restarts, like NMMiner's
         nd, pd, ld, bs, be, (unsigned)g_stratum.blocks, (int)esp_reset_reason(), reset_text(esp_reset_reason()), main_restart_why(),
         (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)g_miner.kernel_cycles, (unsigned)g_kernel, (unsigned)g_timing[0], (unsigned)g_timing[1], (unsigned)g_timing[2], (unsigned)g_timing[3], (unsigned)g_timing[4], g_miner.hashrate / 1e9, g_miner.sw_hashrate / 1e9, (unsigned)g_miner.candidates, (unsigned long long)miner_read64(&g_miner.total_hashes), (unsigned long long)miner_read64(&g_miner.sw_hashes), history_avg_khs(60), history_avg_khs(HISTORY_MINUTES), history_avg_all_khs(), (unsigned)history_all_seconds(), (unsigned)history_count(), shk / 1e3, (unsigned)shn, (unsigned)shs,
         g_stratum.pool_desc, g_stratum.solo < 0 ? "null" : g_stratum.solo ? "true" : "false", g_stratum.authorized < 0 ? "null" : g_stratum.authorized ? "true" : "false", g_stratum.user, g_stratum.connected ? "true" : "false", (unsigned)g_stratum.jobs, (unsigned)g_stratum.submitted,
@@ -220,7 +225,15 @@ static esp_err_t h_find(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_O
 // GET /api/logs: the board's recent log lines as text, oldest first (logbuf.c)
 static esp_err_t h_logs(httpd_req_t *r) { char *b = malloc(LOGBUF_CAP); if (!b) return httpd_resp_send_500(r); size_t n = logbuf_read(b, LOGBUF_CAP); httpd_resp_set_type(r, "text/plain; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); web_cors(r); esp_err_t e = httpd_resp_send(r, b, n); free(b); return e; }
 #if CONFIG_PUZZLE
-static esp_err_t h_puzzle(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; char b[900]; puzzle_json(b, sizeof b); return web_json(r, b); }
+static esp_err_t h_puzzle(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1280; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
+// GET /api/puzzle/find: the sealed find as a .bbfind file (only the pool's server opens it: puzzle.bumblebeam.org/send)
+static esp_err_t h_puzzle_find(httpd_req_t *r) {
+    if (!web_get_allowed(r)) return ESP_OK;
+    char *f = puzzle_find_file(); if (!f) { httpd_resp_set_status(r, "404 Not Found"); return web_json(r, "{\"error\":\"no find on this board\"}"); }
+    httpd_resp_set_type(r, "application/json"); web_cors(r);
+    httpd_resp_set_hdr(r, "Content-Disposition", "attachment; filename=\"3bminer-puzzle-find.bbfind\"");
+    esp_err_t e = httpd_resp_send(r, f, HTTPD_RESP_USE_STRLEN); free(f); return e;
+}
 static esp_err_t h_puzzle_hist(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1440 * 7 + 64; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_history_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 #endif
 static esp_err_t h_ok(httpd_req_t *r) { return web_json(r, "{\"status\":\"ok\"}"); }
@@ -230,7 +243,7 @@ static void restart_later(void *a) { vTaskDelay(pdMS_TO_TICKS(600)); puzzle_befo
 void web_restart_soon(void) {
     esp_ota_img_states_t st; const esp_partition_t *run = esp_ota_get_running_partition();
     if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) { esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid (restart asked for)"); }
-    xTaskCreate(restart_later, "rst", 2048, NULL, 5, NULL);   // after the answer has gone out
+    xTaskCreate(restart_later, "rst", 4096, NULL, 5, NULL);   // after the answer has gone out
 }
 static esp_err_t h_restart(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; h_ok(r); web_restart_soon(); return ESP_OK; }
 static esp_err_t h_config_get(httpd_req_t *r) {
@@ -264,7 +277,8 @@ static esp_err_t h_config_post(httpd_req_t *r) {   // every value checked before
     PORT("port", port) PORT("port2", port2) DIFF("suggest", suggest) DIFF("suggest2", suggest2)
     #undef PORT
     #undef DIFF
-    if (!err && (x = cJSON_GetObjectItem(j, "work"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "work: 0 (mine) or 1 (puzzle)"; else c.work = x->valueint; }
+    bool asked_puzzle = false;
+    if (!err && (x = cJSON_GetObjectItem(j, "work"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "work: 0 (mine) or 1 (puzzle)"; else { c.work = x->valueint; asked_puzzle = c.work == 1; } }
     if (!err && (x = cJSON_GetObjectItem(j, "led"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "led: 0 (blink on share) or 1 (off)"; else c.led = x->valueint; }
     #define FLAG(k, f) if (!err && (x = cJSON_GetObjectItem(j, k))) { if (!cJSON_IsBool(x)) err = k ": true or false"; else c.f = cJSON_IsTrue(x); }
     FLAG("mining", mining) FLAG("tls", tls) FLAG("tls2", tls2)
@@ -273,10 +287,14 @@ static esp_err_t h_config_post(httpd_req_t *r) {   // every value checked before
     if (!err && (x = cJSON_GetObjectItem(j, "pzpub"))) { if (!cJSON_IsString(x) || strlen(x->valuestring) >= sizeof pzpub) err = "pzpub: 130 hex or empty"; else { strcpy(pzpub, x->valuestring); set_pub = true; } }
     cJSON_Delete(j);
 #if CONFIG_PUZZLE
-    if (!err && set_pub && !puzzle_set_test_pub(pzpub)) err = "pzpub: 04 and 128 lowercase hex, or empty";
+    (void)asked_puzzle;
+    if (!err && set_pub && !puzzle_pub_ok(pzpub)) err = "pzpub: 04 and 128 lowercase hex, or empty";
 #else
     (void)set_pub;
-    if (!err && c.work == 1) err = "work: this firmware has no puzzle mode";
+    // a board that was in puzzle mode under a build with it mines now: its saved work goes back to mining, only a
+    // request that asks for the puzzle is refused
+    if (!err && c.work == 1 && asked_puzzle) err = "work: this firmware has no puzzle mode";
+    c.work = 0;
 #endif
     // values that would cut the board off or mine for nobody: refused here, not found out after the restart
     unsigned m[6]; char tail;
@@ -288,10 +306,14 @@ static esp_err_t h_config_post(httpd_req_t *r) {   // every value checked before
     if (!err && c.wallet2[0] && !addr_script(c.wallet2, spk)) err = "wallet2: not a Bitcoin address (wrong checksum or length?)";
     if (!err && c.pzaddr[0] && !addr_script(c.pzaddr, spk)) err = "pzaddr: not a Bitcoin address (wrong checksum or length?)";
     if (!err && c.work == 1 && !c.pzaddr[0] && !c.wallet[0]) err = "pzaddr: puzzle mode needs a payout address (or the mining wallet)";
+    { size_t l = strlen(c.pzurl); while (l && c.pzurl[l - 1] == '/') c.pzurl[--l] = 0; }   // "https://host/" is the same server: paths are added with their own /
     if (!err && c.pzurl[0] && strncmp(c.pzurl, "https://", 8) && strncmp(c.pzurl, "http://", 7)) err = "pzurl: http(s)://host[:port], or empty for puzzle.bumblebeam.org";
     if (!err && c.name[0] && !cfg_name_ok(c.name)) err = "name: 1 to 31 of a-z, 0-9 and -, not starting or ending with -";
     if (err) { char m[128]; snprintf(m, sizeof m, "{\"status\":\"%s\"}", err); httpd_resp_set_type(r, "application/json"); return bad(r, "400 Bad Request", m); }
     g_cfg = c; bool ok = config_save();
+#if CONFIG_PUZZLE
+    if (ok && set_pub) ok = puzzle_set_test_pub(pzpub);   // kept only once every check passed and the settings are saved
+#endif
     httpd_resp_set_type(r, "application/json"); web_cors(r); httpd_resp_send(r, ok ? "{\"status\":\"ok\",\"note\":\"restarting\"}" : "{\"status\":\"nvs error\"}", -1);
     if (ok) web_restart_soon();
     return ESP_OK;
@@ -380,7 +402,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 32 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 34 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -389,7 +411,7 @@ void web_start(void) {
         { .uri = "/api/bench", .method = HTTP_GET, .handler = h_bench }, { .uri = "/api/history", .method = HTTP_GET, .handler = h_history }, { .uri = "/api/wifi/scan", .method = HTTP_GET, .handler = h_wifiscan }, { .uri = "/api/swbench", .method = HTTP_GET, .handler = h_swbench }, { .uri = "/api/swarm/add", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/api/swarm/forget", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/api/swarm/scan", .method = HTTP_POST, .handler = h_swarm_ip }, { .uri = "/update", .method = HTTP_POST, .handler = h_update } };
     for (unsigned i = 0; i < sizeof u / sizeof u[0]; i++) web_register(s, &u[i]);
 #if CONFIG_PUZZLE
-    const httpd_uri_t pzu[] = { { .uri = "/api/puzzle", .method = HTTP_GET, .handler = h_puzzle }, { .uri = "/api/puzzle/history", .method = HTTP_GET, .handler = h_puzzle_hist } };
+    const httpd_uri_t pzu[] = { { .uri = "/api/puzzle", .method = HTTP_GET, .handler = h_puzzle }, { .uri = "/api/puzzle/history", .method = HTTP_GET, .handler = h_puzzle_hist }, { .uri = "/api/puzzle/find", .method = HTTP_GET, .handler = h_puzzle_find } };
     for (unsigned i = 0; i < sizeof pzu / sizeof pzu[0]; i++) web_register(s, &pzu[i]);
 #endif
     camera_register_http(s);

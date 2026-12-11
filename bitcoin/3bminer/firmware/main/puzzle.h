@@ -10,8 +10,7 @@ typedef struct {
     volatile int state;                // PZ_* below
     char msg[96];                      // what the board is doing or waiting for, in words
     int puzzle;                        // the puzzle being searched (0 before the first lease)
-    char lease[40];
-    char from[68];                     // the slice's first key, hex
+    uint32_t slice_no;                 // slices handed out since the start (the page tells a new one by it); the range is never shown: after a find it would give the key away
     uint32_t count;                    // its keys
     volatile uint32_t done;            // keys of it walked
     double rate;                       // keys/s, both cores, last minute
@@ -36,15 +35,19 @@ extern pz_stats_t g_pz;
 void puzzle_start(void);
 void puzzle_before_restart(int ms);   // a slice being searched goes back to the pool (waits up to ms)
 const char *puzzle_state_name(int s);
-size_t puzzle_json(char *b, size_t n);
-size_t puzzle_history_json(char *b, size_t n);   // {"step":60,"ks":[oldest .. newest]}: keys/s a minute, up to 24 h   // the /api/puzzle answer
+size_t puzzle_json(char *b, size_t n);           // the /api/puzzle answer (up to ~1 KB)
+char *puzzle_find_file(void);                     // the kept sealed find (.bbfind JSON, malloc'd) or NULL
+size_t puzzle_history_json(char *b, size_t n);   // {"step":60,"ks":[oldest .. newest]}: keys/s a minute, up to 24 h
+bool puzzle_pub_ok(const char *hex);        // a test server's transport key: 04 and 128 lowercase hex, or empty
 bool puzzle_set_test_pub(const char *hex);
 uint32_t puzzle_seconds_ever(void);       // running seconds in puzzle mode across restarts
 bool puzzle_running(void);
-size_t puzzle_searcher_json(char *b, size_t n);   // the "searcher" block of /api/system/info (the Swarm reads it)   // a test server's transport key (130 hex, uncompressed P-256), "" = none
+bool puzzle_send_pending(void);             // a find its pool has not taken yet: sent by itself (any work); true if there is one
+size_t puzzle_searcher_json(char *b, size_t n);   // the "searcher" block of /api/system/info (the Swarm reads it)
 #else   // a build without puzzle mode (Kconfig PUZZLE off): nothing runs, nothing is offered
 static inline void puzzle_start(void) {}
 static inline void puzzle_before_restart(int ms) { (void)ms; }
 static inline uint32_t puzzle_seconds_ever(void) { return 0; }
 static inline bool puzzle_running(void) { return false; }
+static inline bool puzzle_send_pending(void) { return false; }
 #endif

@@ -53,6 +53,11 @@ uint32_t history_mining_seconds(void) {
     return saved;
 }
 double history_avg_all_khs(void) {
+    if (!s_start_us) {   // the miner does not run (puzzle mode): what it averaged over all its mining, from NVS; < 0 if it never mined
+        static int read; static uint64_t hs; static uint32_t secs;
+        if (!read) { read = 1; nvs_handle_t h; if (nvs_open("stats", NVS_READONLY, &h) == ESP_OK) { nvs_get_u64(h, "hashes", &hs); nvs_get_u32(h, "secs", &secs); nvs_close(h); } }
+        return secs >= 600 ? (double)hs / secs / 1000.0 : -1;
+    }
     uint32_t sec = history_all_seconds(); if (!sec) return -1;
     return (double)(s_base_h + (MINER_ALL_HASHES() - s_start_h)) / sec / 1000.0;
 }

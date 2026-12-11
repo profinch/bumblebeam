@@ -61,12 +61,15 @@ const char *puzzle_state_name(int s) {
     static const char *N[] = { "off", "selftest", "waiting for wifi", "asking for a slice", "searching", "reporting", "waiting", "found", "stopped" };
     return s >= 0 && s <= PZ_STOPPED ? N[s] : "?";
 }
+// text that goes into /api/puzzle's JSON as is (the pool's own words among it): no quote, backslash or control character
+static void json_safe(char *s) { for (; *s; s++) if (*s == '"') *s = '\''; else if (*s == '\\' || (unsigned char)*s < 0x20) *s = ' '; }
+// formatted and cleaned in a local buffer, then copied: /api/puzzle reads these from another task at any moment
 static void say(int state, const char *fmt, ...) {
-    va_list ap; va_start(ap, fmt); vsnprintf(g_pz.msg, sizeof g_pz.msg, fmt, ap); va_end(ap);
+    char t[sizeof g_pz.msg]; va_list ap; va_start(ap, fmt); vsnprintf(t, sizeof t, fmt, ap); va_end(ap); json_safe(t); memcpy(g_pz.msg, t, sizeof t);
     g_pz.state = state; ESP_LOGI(TAG, "%s", g_pz.msg);
 }
 static void error(const char *fmt, ...) {
-    va_list ap; va_start(ap, fmt); vsnprintf(g_pz.last_error, sizeof g_pz.last_error, fmt, ap); va_end(ap);
+    char t[sizeof g_pz.last_error]; va_list ap; va_start(ap, fmt); vsnprintf(t, sizeof t, fmt, ap); va_end(ap); json_safe(t); memcpy(g_pz.last_error, t, sizeof t);
     g_pz.last_error_t = time(NULL); ESP_LOGW(TAG, "%s", g_pz.last_error);
 }
 
@@ -104,9 +107,10 @@ static void on_hit(void *arg, const uint32_t key[8], int target) {
     portEXIT_CRITICAL(&s_mux);
 }
 
+static fe_t *s_scratch[2];
 static void worker(void *arg) {
     const int core = (int)(intptr_t)arg;
-    fe_t *scratch = heap_caps_malloc((PZ_K + 1) * sizeof(fe_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    fe_t *scratch = s_scratch[core];   // allocated by net_task before the workers start
     pz_walk_t w = { T, on_hit, NULL, &J.stop, &J.in_block[core], scratch };
     for (;;) {
         uint32_t b = UINT32_MAX;
@@ -249,55 +253,121 @@ static char *unseal(const sealed_t *s, const char *path, const char *answer) {
 
 // ---------------------------------------------------------------- a find
 
-// kept in NVS before anything is sent ("find": the body /api/pool/found needs), sent until the pool's sealed answer says
-// it has it ("find_ok": its status) or refuses it for good. Never given up by itself
+// A find is kept in NVS only sealed, as the site's browser keeps one: "find" holds the .bbfind file (keep.js's format,
+// v 2) whose `sealed` is the body for /api/pool/found sealed to the pool's transport key, and whose `check` is
+// { commitment, salt } sealed for /api/pool/found/check (what /send asks the state with). The key itself is only in RAM
+// for the moment of sealing: a flash read over USB gives nothing that opens it. The board posts `sealed` until the pool
+// takes it ("find_ok": its status); the file is also served at GET /api/puzzle/find, to send from
+// puzzle.bumblebeam.org/send or by mail to support (only the pool's server opens it). Never given up by itself.
+static uint8_t s_find_ak[32]; static bool s_find_ak_set; static volatile bool s_find_kept;   // the answer key of this boot's seal (not kept: lost on restart)
+static char *nvs_str_alloc(const char *k) {
+    nvs_handle_t h; size_t l = 0; char *o = NULL;
+    if (nvs_open("puzzle", NVS_READONLY, &h) != ESP_OK) return NULL;
+    if (nvs_get_str(h, k, NULL, &l) == ESP_OK && l > 1 && (o = malloc(l)) && nvs_get_str(h, k, o, &l) != ESP_OK) { free(o); o = NULL; }
+    nvs_close(h); return o;
+}
+// the plain find (lease, key, salt, payout, commitment, puzzle) into the sealed .bbfind, written to NVS; the plain text is wiped
+static bool find_pack(char *plain) {
+    cJSON *j = cJSON_Parse(plain); bool ok = false;
+    cJSON *cm = cJSON_GetObjectItem(j, "commitment"), *sa = cJSON_GetObjectItem(j, "salt"), *pz = cJSON_GetObjectItem(j, "puzzle"), *le = cJSON_GetObjectItem(j, "lease"), *pa = cJSON_GetObjectItem(j, "payout");
+    if (cJSON_IsString(cm) && cJSON_IsString(sa) && cJSON_IsNumber(pz) && cJSON_IsString(le) && cJSON_IsString(pa)) {
+        const int puzzle = pz->valueint; char commit[65], lease[40], chk_plain[160];
+        snprintf(commit, sizeof commit, "%s", cm->valuestring); snprintf(lease, sizeof lease, "%s", le->valuestring);
+        snprintf(chk_plain, sizeof chk_plain, "{\"commitment\":\"%s\",\"salt\":\"%s\"}", cm->valuestring, sa->valuestring);
+        cJSON_DeleteItemFromObject(j, "puzzle");   // the pool takes the body without it (bbsearch sends lease, key, salt, payout, commitment)
+        char *body = cJSON_PrintUnformatted(j);
+        sealed_t f = { 0 }, c = { 0 };
+        if (body && seal("/api/pool/found", body, &f) && seal("/api/pool/found/check", chk_plain, &c)) {
+            memcpy(s_find_ak, f.answer_key, 32); s_find_ak_set = true;
+            char when[32] = ""; time_t t = time(NULL); if (t > 1700000000) strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", gmtime(&t));
+            const size_t n = strlen(f.body) + strlen(c.body) + 900; char *file = malloc(n);
+            if (file) {
+                snprintf(file, n, "{\"v\":2,\"what\":\"A find sealed for the BumbleBeam puzzle pool: only its server can open it. Send it from any device at "
+                    "https://puzzle.bumblebeam.org/send, or mail it to support@bumblebeam.org.\",\"path\":\"/api/pool/found\",\"sealed\":%s,\"puzzle\":%d,"
+                    "\"address\":null,\"payout\":\"%s\",\"commitment\":\"%s\",\"source\":\"pool\",\"created\":%s%s%s,\"lease\":\"%s\",\"by\":\"3BMiner " FW_VERSION "\","
+                    "\"check\":{\"path\":\"/api/pool/found/check\",\"sealed\":%s}}",
+                    f.body, puzzle, pa->valuestring, commit, when[0] ? "\"" : "", when[0] ? when : "null", when[0] ? "\"" : "", lease, c.body);
+                ok = nvs_put("find_srv", s_url) && nvs_put("find", file);
+                free(file);
+            }
+        }
+        if (body) { memset(body, 0, strlen(body)); free(body); }
+        free(f.body); free(c.body); memset(chk_plain, 0, sizeof chk_plain);
+    }
+    { cJSON *ky = cJSON_GetObjectItem(j, "key"); if (cJSON_IsString(ky)) memset(ky->valuestring, 0, strlen(ky->valuestring)); }   // the parsed copy too
+    cJSON_Delete(j); memset(plain, 0, strlen(plain));
+    return ok;
+}
 static void make_find(const char *lease, int puzzle, const uint32_t key[8]) {
     uint8_t salt[32], kb[32], c[32]; char ks[70], ss[65], cs[65];
     esp_fill_random(salt, 32);
     for (int i = 0; i < 32; i++) kb[31 - i] = key[i / 4] >> (8 * (i % 4));
     const size_t pl = strlen(s_addr);
-    uint8_t *pre = malloc(64 + pl); memcpy(pre, kb, 32); memcpy(pre + 32, s_addr, pl); memcpy(pre + 32 + pl, salt, 32);
-    sha256_raw(pre, 64 + pl, c); free(pre);
+    uint8_t *pre; while (!(pre = malloc(64 + pl))) vTaskDelay(pdMS_TO_TICKS(100));   // the key waits in RAM rather than be dropped
+    memcpy(pre, kb, 32); memcpy(pre + 32, s_addr, pl); memcpy(pre + 32 + pl, salt, 32);
+    sha256_raw(pre, 64 + pl, c); memset(pre, 0, 64 + pl); free(pre);
     sc_to_hex(key, ks); hexs(salt, 32, ss); hexs(c, 32, cs);
     char body[420];
     snprintf(body, sizeof body, "{\"lease\":\"%s\",\"key\":\"%s\",\"salt\":\"%s\",\"payout\":\"%s\",\"commitment\":\"%s\",\"puzzle\":%d}", lease, ks, ss, s_addr, cs, puzzle);
-    if (!nvs_put("find_srv", s_url) || !nvs_put("find", body)) error("the find could not be written to NVS: sending it at once");
-    ESP_LOGW(TAG, "PUZZLE #%d KEY FOUND: %s", puzzle, ks);
+    memset(ks, 0, sizeof ks); memset(kb, 0, sizeof kb);
+    // sealed until it is written: a seal that fails (no memory) is tried again a few times; the board waits on the key
+    // in RAM rather than drop it
+    while (!find_pack(body)) {   // find_pack wiped the text: rebuilt for the next try
+        error("the find could not be sealed or written to NVS: trying again in 5 s");
+        sc_to_hex(key, ks);
+        snprintf(body, sizeof body, "{\"lease\":\"%s\",\"key\":\"%s\",\"salt\":\"%s\",\"payout\":\"%s\",\"commitment\":\"%s\",\"puzzle\":%d}", lease, ks, ss, s_addr, cs, puzzle);
+        memset(ks, 0, sizeof ks);
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+    memset(body, 0, sizeof body); memset(ss, 0, sizeof ss); memset(salt, 0, sizeof salt);
+    portENTER_CRITICAL(&s_mux); memset(s_hit, 0, sizeof s_hit); portEXIT_CRITICAL(&s_mux);
+    s_find_kept = true;
+    ESP_LOGW(TAG, "puzzle #%d: a key found, sealed for the pool and kept (never logged)", puzzle);
 }
+// the kept .bbfind, or NULL (the caller frees): GET /api/puzzle/find
+char *puzzle_find_file(void) { return nvs_str_alloc("find"); }
 static void send_find(void) {
-    char body[420]; nvs_str("find", body, sizeof body); if (!body[0]) return;
+    char *file = nvs_str_alloc("find"); if (!file) return;
+    // a find kept in the clear by a test build before this one: sealed now, and the clear text gone from NVS
+    if (strstr(file, "\"key\"") && !strstr(file, "\"sealed\"")) { if (!find_pack(file)) { free(file); return; } free(file); file = nvs_str_alloc("find"); if (!file) return; }
+    cJSON *fj = cJSON_Parse(file); free(file);
+    cJSON *sj = cJSON_GetObjectItem(fj, "sealed");
+    char *sealed = sj ? cJSON_PrintUnformatted(sj) : NULL; cJSON_Delete(fj);
+    if (!sealed) { error("the kept find does not read"); return; }
     g_pz.found = true; led_find(3600);
-    // the pool takes the body without "puzzle" (bbsearch sends lease, key, salt, payout, commitment)
-    cJSON *j = cJSON_Parse(body); cJSON_DeleteItemFromObject(j, "puzzle");
-    char *plain = cJSON_PrintUnformatted(j); cJSON_Delete(j);
-    for (int tries = 0; plain; tries++) {
+    for (int tries = 0; ; tries++) {
         say(PZ_FOUND, "a key of the puzzle! sending it to the pool (try %d)", tries + 1);
-        sealed_t s = { 0 };
-        if (wifi_connected() && seal("/api/pool/found", plain, &s)) {
-            resp_t r; post("/api/pool/found", s.body, &r, 4096);
-            if (r.status == 200) {
-                char *a = unseal(&s, "/api/pool/found", r.body);
-                cJSON *aj = a ? cJSON_Parse(a) : NULL; cJSON *ok = cJSON_GetObjectItem(aj, "ok"), *f = cJSON_GetObjectItem(aj, "find"), *st = cJSON_GetObjectItem(f, "status");
-                if (cJSON_IsTrue(ok)) {
-                    snprintf(g_pz.find_status, sizeof g_pz.find_status, "the pool has it%s%s", cJSON_IsString(st) ? ": " : "", cJSON_IsString(st) ? st->valuestring : "");
-                    nvs_put("find_ok", g_pz.find_status);
-                    say(PZ_FOUND, "%s (puzzle.bumblebeam.org/proof)", g_pz.find_status);
-                    cJSON_Delete(aj); free(a); free(r.body); free(s.body); break;
+        if (wifi_connected()) {
+            resp_t r; post("/api/pool/found", sealed, &r, 4096);
+            cJSON *aj = r.status == 200 && r.body ? cJSON_Parse(r.body) : NULL;
+            const bool taken = aj && cJSON_IsNumber(cJSON_GetObjectItem(aj, "seal")) && cJSON_IsString(cJSON_GetObjectItem(aj, "data"));   // the pool's sealed answer (keep.js isTaken)
+            cJSON_Delete(aj);
+            if (taken) {
+                // the answer opens with this boot's seal only; after a restart the sealed answer itself says the pool has it
+                char st_txt[48] = "";
+                if (s_find_ak_set) {
+                    sealed_t k = { 0 }; memcpy(k.answer_key, s_find_ak, 32);
+                    char *o = unseal(&k, "/api/pool/found", r.body);
+                    cJSON *oj = o ? cJSON_Parse(o) : NULL, *st = cJSON_GetObjectItem(cJSON_GetObjectItem(oj, "find"), "status");
+                    if (cJSON_IsString(st)) snprintf(st_txt, sizeof st_txt, "%s", st->valuestring);
+                    cJSON_Delete(oj); free(o);
                 }
-                error("the pool's answer to the find does not open (a proxy in the way?)");
-                cJSON_Delete(aj); free(a);
-            } else if (refused(&r)) {
+                snprintf(g_pz.find_status, sizeof g_pz.find_status, "the pool has it%s%s", st_txt[0] ? ": " : "", st_txt); json_safe(g_pz.find_status);
+                nvs_put("find_ok", g_pz.find_status);
+                say(PZ_FOUND, "%s (puzzle.bumblebeam.org/proof)", g_pz.find_status);
+                free(r.body); break;
+            } else if (r.status == 200) error("the answer to the find was not the pool's (a portal or a proxy in between?)");
+            else if (refused(&r)) {
                 char w[96]; why(&r, w, sizeof w);
-                snprintf(g_pz.find_status, sizeof g_pz.find_status, "refused: %.50s", w); nvs_put("find_ok", g_pz.find_status);
-                say(PZ_FOUND, "the pool refused the find: %s", w);
-                free(r.body); free(s.body); break;
+                snprintf(g_pz.find_status, sizeof g_pz.find_status, "refused: %.50s", w); json_safe(g_pz.find_status); nvs_put("find_ok", g_pz.find_status);
+                say(PZ_FOUND, "the pool refused the find: %s. Save the sealed find on the page and mail it to support@bumblebeam.org", w);
+                free(r.body); break;
             } else { char w[96]; why(&r, w, sizeof w); error("find: %s, sending again in 15 s", w); }
             free(r.body);
         }
-        free(s.body);
         vTaskDelay(pdMS_TO_TICKS(15000));
     }
-    free(plain);
+    free(sealed);
 }
 
 // ---------------------------------------------------------------- self-test
@@ -353,7 +423,7 @@ static int ask_lease(lease_t *L) {
     cJSON *id = cJSON_GetObjectItem(j, "lease"), *pz = cJSON_GetObjectItem(j, "puzzle"), *fr = cJSON_GetObjectItem(j, "from"), *to = cJSON_GetObjectItem(j, "to"),
           *tg = cJSON_GetObjectItem(j, "targets"), *ex = cJSON_GetObjectItem(j, "expires"), *sz = cJSON_GetObjectItem(j, "size");
     const char *bad = NULL; uint32_t f[8], t[8];
-    if (!cJSON_IsString(id) || strlen(id->valuestring) >= sizeof L->id) { cJSON_Delete(j); error("an answer that is not a lease (a proxy in the way?)"); return 30; }
+    if (!cJSON_IsString(id) || !id->valuestring[0] || strlen(id->valuestring) >= sizeof L->id || strspn(id->valuestring, "0123456789abcdefABCDEF") != strlen(id->valuestring)) { cJSON_Delete(j); error("an answer that is not a lease (a proxy in the way?)"); return 30; }
     snprintf(L->id, sizeof L->id, "%s", id->valuestring);
     if (!cJSON_IsNumber(pz) || pz->valueint < 12 || pz->valueint > 160) bad = "a puzzle this board does not search";
     else if (!cJSON_IsString(fr) || !cJSON_IsString(to) || !hex_to_sc(fr->valuestring, f) || !hex_to_sc(to->valuestring, t)) bad = "a bad range";
@@ -368,7 +438,7 @@ static int ask_lease(lease_t *L) {
     if (!bad) {
         static uint8_t h[PZ_MAX_TARGETS][20]; int n = 0; cJSON *x;
         cJSON_ArrayForEach(x, tg) {
-            if (!cJSON_IsString(x) || strlen(x->valuestring) != 40) { bad = "bad target"; break; }
+            if (!cJSON_IsString(x) || strlen(x->valuestring) != 40 || strspn(x->valuestring, "0123456789abcdefABCDEF") != 40) { bad = "bad target"; break; }
             for (int i = 0; i < 20; i++) sscanf(x->valuestring + 2 * i, "%2hhx", &h[n][i]);
             n++;
         }
@@ -386,9 +456,10 @@ static int ask_lease(lease_t *L) {
     return 0;
 }
 
-static void ping(const lease_t *L, bool *gone) {
+static void ping(lease_t *L, bool *gone) {
     char b[120]; snprintf(b, sizeof b, "{\"lease\":\"%s\",\"rate\":%.0f}", L->id, g_pz.rate);
     resp_t r; post("/api/pool/ping", b, &r, 1024);
+    if (r.status == 200 && r.body) { cJSON *j = cJSON_Parse(r.body), *ex = cJSON_GetObjectItem(j, "expires"); if (cJSON_IsNumber(ex) && ex->valuedouble > L->expires) L->expires = (int64_t)ex->valuedouble; cJSON_Delete(j); }
     if (r.status != 200 && refused(&r) && (r.status == 404 || r.status == 409 || r.status == 410)) {
         char w[96]; why(&r, w, sizeof w); error("the slice is no longer ours: %s", w); *gone = true;
     }
@@ -423,12 +494,14 @@ static int report(const lease_t *L, double secs) {
 }
 
 static void rate_tick(void) {
-    // keys/s over the last minute, both cores: samples every 2 s
-    static uint64_t hist[31][2]; static int head, filled;
-    uint64_t now[2] = { walked_now(0), CORES > 1 ? walked_now(1) : 0 };
-    memcpy(hist[head], now, sizeof now); head = (head + 1) % 31; if (filled < 31) filled++;
+    // keys/s over the last minute, both cores: a sample about every 2 s, each with its own time (a ping to the pool
+    // holds the loop up to a few seconds, so the samples are not evenly spaced)
+    static uint64_t hist[31][2]; static int64_t at[31]; static int head, filled;
+    uint64_t now[2] = { walked_now(0), CORES > 1 ? walked_now(1) : 0 }; const int64_t t = esp_timer_get_time();
+    memcpy(hist[head], now, sizeof now); at[head] = t; head = (head + 1) % 31; if (filled < 31) filled++;
     if (filled < 3) return;
-    const int old = (head + 31 - filled) % 31; const double dt = 2.0 * (filled - 1);
+    const int old = (head + 31 - filled) % 31; const double dt = (t - at[old]) / 1e6;
+    if (dt <= 0) return;
     for (int c = 0; c < 2; c++) g_pz.rate_core[c] = (now[c] - hist[old][c]) / dt;
     g_pz.rate = g_pz.rate_core[0] + g_pz.rate_core[1];
 }
@@ -437,7 +510,9 @@ static void rate_tick(void) {
 #define PH_N 1440
 static uint32_t *s_ph; static volatile uint32_t s_phn, s_php; static uint64_t s_ph_last;
 static void ph_sample(void *arg) {
+    static bool started;   // the first minute runs from the timer's start, not from the search's: not a sample
     const uint64_t t = walked_now(0) + (CORES > 1 ? walked_now(1) : 0), d = t - s_ph_last; s_ph_last = t;
+    if (!started) { started = d > 0; return; }
     s_ph[s_php] = (uint32_t)(d / 60); s_php = (s_php + 1) % PH_N; if (s_phn < PH_N) s_phn++;
 }
 size_t puzzle_history_json(char *b, size_t n) {
@@ -448,19 +523,31 @@ size_t puzzle_history_json(char *b, size_t n) {
     return k;
 }
 
+// the search stops for good (a find, a failed self-test, a restart coming): the cores are idle, so keys/s is 0
+static void halt(void) { g_pz.rate = g_pz.rate_core[0] = g_pz.rate_core[1] = 0; for (;;) vTaskDelay(portMAX_DELAY); }
 static void net_task(void *arg) {
     (void)arg;
-    if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test: not searching"); for (;;) vTaskDelay(portMAX_DELAY); }
+    if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test: not searching"); halt(); }
     g_pz.selftest_ok = true;
     s_ph = heap_caps_calloc(PH_N, sizeof *s_ph, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!s_ph) s_ph = calloc(PH_N, sizeof *s_ph);
     if (s_ph) { const esp_timer_create_args_t a = { .callback = ph_sample, .name = "pzhist" }; esp_timer_handle_t t; if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 60ULL * 1000000); }
+    for (int c = 0; c < CORES; c++) {
+        s_scratch[c] = heap_caps_malloc((PZ_K + 1) * sizeof(fe_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!s_scratch[c]) s_scratch[c] = malloc((PZ_K + 1) * sizeof(fe_t));
+        if (!s_scratch[c]) { say(PZ_STOPPED, "not enough memory for the search"); halt(); }
+    }
     for (int c = 0; c < CORES; c++) xTaskCreatePinnedToCore(worker, c ? "pz1" : "pz0", 4096, (void *)(intptr_t)c, 1, NULL, c);
-    // a find belongs to the server it was found for: one from a test server is dropped once the board searches elsewhere
-    { char fs[64]; nvs_str("find_srv", fs, sizeof fs); 
-      if ((nvs_has("find") || nvs_has("find_ok")) && strcmp(fs, s_url)) { nvs_handle_t h; if (nvs_open("puzzle", NVS_READWRITE, &h) == ESP_OK) { nvs_erase_key(h, "find"); nvs_erase_key(h, "find_ok"); nvs_erase_key(h, "find_srv"); nvs_commit(h); nvs_close(h); } ESP_LOGW(TAG, "a find for %s dropped (searching on %s now)", fs, s_url); } }
+    // a find belongs to the server it was found for (sealed to its transport key). One still being sent goes on to that
+    // server whatever the settings say now; one a test server has answered is cleared once the board searches elsewhere
+    // (it would stop the board for good); a find of the real pool is never cleared by the board
+    { char fs[64]; nvs_str("find_srv", fs, sizeof fs);
+      if (fs[0] && strcmp(fs, s_url)) {
+          if (nvs_has("find") && !nvs_has("find_ok")) { snprintf(s_url, sizeof s_url, "%s", fs); ESP_LOGW(TAG, "a find for %s not sent yet: sending it there first", fs); }
+          else if (nvs_has("find_ok") && strcmp(fs, PZ_URL_DEFAULT)) { nvs_handle_t h; if (nvs_open("puzzle", NVS_READWRITE, &h) == ESP_OK) { nvs_erase_key(h, "find"); nvs_erase_key(h, "find_ok"); nvs_erase_key(h, "find_srv"); nvs_commit(h); nvs_close(h); } ESP_LOGW(TAG, "the answered find of the test server %s cleared (searching on %s now)", fs, s_url); }
+      } }
     char fo[64]; nvs_str("find_ok", fo, sizeof fo);
-    if (fo[0]) { g_pz.found = true; snprintf(g_pz.find_status, sizeof g_pz.find_status, "%s", fo); say(PZ_FOUND, "this board found a key: %s", fo); for (;;) vTaskDelay(portMAX_DELAY); }
-    if (nvs_has("find")) { while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000)); send_find(); for (;;) vTaskDelay(portMAX_DELAY); }
+    if (fo[0]) { g_pz.found = true; snprintf(g_pz.find_status, sizeof g_pz.find_status, "%s", fo); say(PZ_FOUND, "this board found a key: %s", fo); halt(); }
+    if (nvs_has("find")) { g_pz.found = true; while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000)); send_find(); halt(); }
     static lease_t L;
     for (;;) {
         if (!wifi_connected()) { say(PZ_WAIT_NET, "waiting for Wi-Fi"); while (!wifi_connected()) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); } }
@@ -476,13 +563,13 @@ static void net_task(void *arg) {
         memcpy(J.from, L.from, 32); J.count = L.count; J.nblocks = (L.count + (1u << BLOCK_BITS) - 1) >> BLOCK_BITS; J.next = 0; J.blocks_done = 0;
         s_nchecks = 0; s_hit_set = false; J.stop = 0;
         portEXIT_CRITICAL(&s_mux);
-        g_pz.puzzle = L.puzzle; snprintf(g_pz.lease, sizeof g_pz.lease, "%s", L.id); sc_to_hex(L.from, g_pz.from); g_pz.count = L.count; g_pz.done = 0; g_pz.checks = 0;
+        g_pz.puzzle = L.puzzle; g_pz.slice_no++; g_pz.count = L.count; g_pz.done = 0; g_pz.checks = 0;
         g_pz.lease_us = esp_timer_get_time();
         say(PZ_SEARCH, "searching a slice of puzzle #%d", L.puzzle);
         const int64_t t0 = esp_timer_get_time(); int64_t last_ping = t0; bool gone = false;
         while (!gone && !s_hit_set && J.blocks_done < J.nblocks) {
             for (int i = 0; i < 8 && !s_quit; i++) vTaskDelay(pdMS_TO_TICKS(250));
-            if (s_quit) { J.stop = 1; release(L.id); say(PZ_STOPPED, "restarting: the slice went back to the pool"); s_quit_done = 1; for (;;) vTaskDelay(portMAX_DELAY); }
+            if (s_quit && !s_hit_set) { J.stop = 1; release(L.id); say(PZ_STOPPED, "restarting: the slice went back to the pool"); s_quit_done = 1; halt(); }
             rate_tick();
             g_pz.done = (J.blocks_done << BLOCK_BITS) + J.in_block[0] + J.in_block[1];
             if (g_pz.done > L.count) g_pz.done = L.count;
@@ -491,7 +578,9 @@ static void net_task(void *arg) {
         }
         if (s_hit_set) {
             // the workers stop at once; the key is the find (kept first, then sent)
-            make_find(L.id, L.puzzle, s_hit); send_find(); for (;;) vTaskDelay(portMAX_DELAY);
+            portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux);
+            g_pz.rate = g_pz.rate_core[0] = g_pz.rate_core[1] = 0;   // the cores are idle while the find is sent (maybe for long)
+            make_find(L.id, L.puzzle, s_hit); send_find(); halt();
         }
         if (gone) { portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux); vTaskDelay(pdMS_TO_TICKS(500)); say(PZ_WAIT, "the slice was taken back: the next one in 30 s"); vTaskDelay(pdMS_TO_TICKS(30000)); continue; }
         g_pz.done = L.count; g_pz.checks = s_nchecks;
@@ -500,36 +589,51 @@ static void net_task(void *arg) {
         if (r > 0) { g_pz.slices++; g_pz.keys += L.count; g_pz.slices_ever++; g_pz.keys_ever += L.count; totals_save(); led_share(); }
         else if (r == 0) {
             g_pz.slices_failed++;
-            if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test after a refused slice: not searching"); for (;;) vTaskDelay(portMAX_DELAY); }
+            if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test after a refused slice: not searching"); halt(); }
         }
     }
 }
 
 void puzzle_before_restart(int ms) {
     if (g_pz.started_us) totals_save();   // the running time up to now
+    // a key found and not yet sealed into NVS: the restart waits for it (sealing takes well under a second), up to 30 s
+    if (s_hit_set) { for (int t = 0; t < 30000 && !s_find_kept; t += 50) vTaskDelay(pdMS_TO_TICKS(50)); return; }
     if (g_pz.state != PZ_SEARCH) return;
     s_quit = 1;
-    for (int t = 0; t < ms && !s_quit_done; t += 50) vTaskDelay(pdMS_TO_TICKS(50));
+    for (int t = 0; t < ms && !s_quit_done && !s_find_kept; t += 50) { vTaskDelay(pdMS_TO_TICKS(50)); if (s_hit_set) ms = 30000; }
 }
 
-bool puzzle_set_test_pub(const char *hex) {
-    if (hex[0] && (strlen(hex) != 130 || strncmp(hex, "04", 2) || strspn(hex, "0123456789abcdef") != 130)) return false;
-    return nvs_put("pub", hex);
-}
+bool puzzle_pub_ok(const char *hex) { return !hex[0] || (strlen(hex) == 130 && !strncmp(hex, "04", 2) && strspn(hex, "0123456789abcdef") == 130); }
+bool puzzle_set_test_pub(const char *hex) { return puzzle_pub_ok(hex) && nvs_put("pub", hex); }
 
 size_t puzzle_json(char *b, size_t n) {
     const int64_t up = (esp_timer_get_time() - g_pz.started_us) / 1000000;
     return snprintf(b, n,
-        "{\"state\":\"%s\",\"msg\":\"%s\",\"puzzle\":%d,\"lease\":\"%s\",\"from\":\"%s\",\"count\":%u,\"done\":%u,\"checks\":%u,"
+        "{\"state\":\"%s\",\"msg\":\"%s\",\"puzzle\":%d,\"slice\":%u,\"count\":%u,\"done\":%u,\"checks\":%u,"
         "\"rate\":%.0f,\"rateCore\":[%.0f,%.0f],\"slices\":%u,\"slicesFailed\":%u,\"keys\":%llu,\"slicesEver\":%u,\"keysEver\":%llu,"
         "\"selftest\":%s,\"selftestMs\":%u,\"found\":%s,\"findStatus\":\"%s\",\"lastError\":\"%s\",\"lastErrorAt\":%lld,\"uptime\":%lld,"
-        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d}",
-        puzzle_state_name(g_pz.state), g_pz.msg, g_pz.puzzle, g_pz.lease, g_pz.from, (unsigned)g_pz.count, (unsigned)g_pz.done, (unsigned)g_pz.checks,
+        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d,\"cores\":%d,\"mhz\":%d}",
+        puzzle_state_name(g_pz.state), g_pz.msg, g_pz.puzzle, (unsigned)g_pz.slice_no, (unsigned)g_pz.count, (unsigned)g_pz.done, (unsigned)g_pz.checks,
         g_pz.rate, g_pz.rate_core[0], g_pz.rate_core[1], (unsigned)g_pz.slices, (unsigned)g_pz.slices_failed, (unsigned long long)g_pz.keys,
         (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever, g_pz.selftest_ok ? "true" : "false", (unsigned)g_pz.selftest_ms,
-        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K);
+        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K, CORES, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
 }
 
+// a find not yet taken by its pool: sent by itself whatever the board does now (mining, off, no payout set), to the
+// server it was found for; the board shows it on /api/puzzle. True when there is one
+static void sender(void *arg) {
+    (void)arg; while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000));
+    send_find(); vTaskDelete(NULL);
+}
+bool puzzle_send_pending(void) {
+    if (!nvs_has("find") || nvs_has("find_ok")) return false;
+    char fs[64]; nvs_str("find_srv", fs, sizeof fs);
+    snprintf(s_url, sizeof s_url, "%s", fs[0] ? fs : PZ_URL_DEFAULT);
+    if (!g_pz.started_us) g_pz.started_us = esp_timer_get_time();
+    g_pz.found = true; say(PZ_FOUND, "a key of the puzzle, not yet with the pool: sending it");
+    xTaskCreatePinnedToCore(sender, "pzsend", 8192, NULL, 5, NULL, APP_CORE);
+    return true;
+}
 void puzzle_start(void) {
     g_pz.started_us = esp_timer_get_time();
     snprintf(s_url, sizeof s_url, "%s", g_cfg.pzurl[0] ? g_cfg.pzurl : PZ_URL_DEFAULT);
@@ -542,6 +646,7 @@ void puzzle_start(void) {
     nvs_str("who", s_who, sizeof s_who);
     if (strlen(s_who) != 32) { uint8_t r[16]; esp_fill_random(r, 16); hexs(r, 16, s_who); nvs_put("who", s_who); }
     totals_load();
+    if (puzzle_send_pending()) return;   // a find first: nothing else until the pool has it
     if (!s_addr[0]) { say(PZ_STOPPED, "no payout address: set one in the settings"); return; }
     T = heap_caps_malloc(sizeof *T, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!T) { say(PZ_STOPPED, "not enough memory for the tables"); return; }

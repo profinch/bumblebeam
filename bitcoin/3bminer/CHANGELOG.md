@@ -2,23 +2,33 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.3.0 (unreleased)
-Puzzle mode, and Settings in a sub-menu.
+## 1.3.0 (2026-12-11)
+Puzzle mode, Settings in a sub-menu, the Swarm in two tabs.
 
 Puzzle mode (Kconfig `PUZZLE`, on by default; [docs/puzzle.md](docs/puzzle.md))
 - The board can search private keys for the open puzzle on puzzle.bumblebeam.org instead of mining: slices of 2^24
-  keys from the pool on both cores (~20,000 keys/s on the classic ESP32), the pool's check keys reported, a find kept in
-  NVS and sent sealed until the pool has it. One kind of work at a time: on this chip a core is worth ~10 times more on
-  the puzzle than on mining, so splitting the cores gives about half of the puzzle alone.
+  keys from the pool on both cores (~19,500 keys/s on the classic ESP32, a slice in ~14 min), the pool's check keys
+  reported. A find is sealed for the pool at once (the site's format) and kept on the board only sealed, as a `.bbfind`
+  file: never in the log, nothing in the flash opens it. The board sends it until the pool takes it; the page offers
+  the file (`GET /api/puzzle/find`) to send from puzzle.bumblebeam.org/send or mail to support. One kind of work at a time: on this chip a core
+  is worth ~10 times more on the puzzle than on mining, so splitting the cores gives about half of the puzzle alone.
 - Settings `work`, `pzaddr` (the puzzle's payout, empty = the mining address), `pzurl` (a test server); `/api/puzzle`,
-  `/api/puzzle/history`. A restart from the page gives the slice in progress back to the pool first.
-- A build without it (`CONFIG_PUZZLE=n`) offers none of it: no Puzzle tab, `work: 1` refused.
+  `/api/puzzle/history`; a `searcher` block in `/api/system/info`, `ks` in `/probe`. A restart from the page gives the
+  slice in progress back to the pool first. While the pool hands out no slices the board asks again every 10 minutes.
+- Two images for every board: `3bminer-<board>-1.3.0.bin` with puzzle mode and `3bminer-<board>-1.3.0-nopuzzle.bin`
+  without it (`tools/build.sh <board> --no-puzzle`, `CONFIG_PUZZLE=n`): mining only, no Puzzle card, `work: 1` refused.
 
 Page
-- Settings in a sub-menu: Mining, Puzzle, Wi-Fi, Device (a segmented switch, one line on every screen). The work is a
-  switch on the Mining and Puzzle cards (Active/Off; both off = the old "mining off"); the running work's icon in green.
+- Settings in a sub-menu: Mining, Puzzle, Wi-Fi, Device (one line on every screen, right-aligned buttons of one width on
+  wider ones). The work is an Active/Off switch on the Mining and Puzzle cards (both off = the old "mining off"); the
+  running work's icon in green.
 - The Dashboard in puzzle mode: keys/s with the board's own 24 h chart, the slice's bar (moves on between answers at
-  the board's speed), check keys, the puzzle and its prize, the chance, against mining, the whole pool's speed.
+  the board's speed), check keys, the puzzle and its prize from the pool, the chance, against mining, the whole pool's
+  speed with a small speedometer (the site's scale), searching now and ever, uptime like the miner's.
+- The Swarm in two tabs, Miners and Searchers, each with its own count, totals and table (hashrate and keys/s are never
+  added up); a searcher's row shows keys/s, slices, keys, uptime and heap.
+- Hashrate keeps its width, so Avg 24h, Engine/Software and Cycles/nonce stay in place on every board; no dashes for
+  values that are not there yet; messages without semicolons.
 
 ## 1.2.0 (2026-12-09)
 A new chip: the ESP32-P4, on the ESP32-P4 Mini (`p4-mini`), the first board without a radio of its own. One version for
