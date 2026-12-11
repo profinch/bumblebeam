@@ -108,10 +108,12 @@ static void on_hit(void *arg, const uint32_t key[8], int target) {
 }
 
 static fe_t *s_scratch[2];
+static bool s_hwsha;   // the walk's SHA-256 block on the SHA engine (pz_hw_init)
+static ge_t *s_tbl[2];
 static void worker(void *arg) {
     const int core = (int)(intptr_t)arg;
     fe_t *scratch = s_scratch[core];   // allocated by net_task before the workers start
-    pz_walk_t w = { T, on_hit, NULL, &J.stop, &J.in_block[core], scratch };
+    pz_walk_t w = { T, on_hit, NULL, &J.stop, &J.in_block[core], scratch, s_tbl[core] };
     for (;;) {
         uint32_t b = UINT32_MAX;
         portENTER_CRITICAL(&s_mux);
@@ -396,7 +398,7 @@ static bool selftest(void) {
     say(PZ_SELFTEST, "checking the engine");
     fe_t *scratch = malloc((PZ_K + 1) * sizeof(fe_t)); if (!scratch) return false;
     volatile int stop = 0; volatile uint32_t done = 0;
-    pz_walk_t w = { T, on_hit, NULL, &stop, &done, scratch };
+    pz_walk_t w = { T, on_hit, NULL, &stop, &done, scratch, NULL };
     bool ok = true; const int64_t t0 = esp_timer_get_time();
     for (size_t v = 0; v < sizeof V / sizeof V[0]; v++) {
         uint32_t k[8]; memcpy(k, V[v].key, 32);
@@ -554,6 +556,14 @@ static void net_task(void *arg) {
         if (!s_scratch[c]) s_scratch[c] = malloc((PZ_K + 1) * sizeof(fe_t));
         if (!s_scratch[c]) { say(PZ_STOPPED, "not enough memory for the search"); halt(); }
     }
+    // core 1 reads its own copy of the iG table: the two cores reading the same words stall each other (on the classic
+    // ESP32 ~20% more keys/s with it). Only while 48 KB of internal RAM stay free besides (TLS, the screen)
+    for (int c = 1; c < CORES; c++) {
+        const size_t n = (PZ_K + 1) * sizeof(ge_t);
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < n + 48 * 1024) break;
+        s_tbl[c] = heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (s_tbl[c]) { memcpy(s_tbl[c], T->tbl, PZ_K * sizeof(ge_t)); s_tbl[c][PZ_K] = T->jump; }
+    }
     for (int c = 0; c < CORES; c++) xTaskCreatePinnedToCore(worker, c ? "pz1" : "pz0", 4096, (void *)(intptr_t)c, 1, NULL, c);
     // a find belongs to the server it was found for (sealed to its transport key). One still being sent goes on to that
     // server whatever the settings say now; one a test server has answered is cleared once the board searches elsewhere
@@ -633,11 +643,11 @@ size_t puzzle_json(char *b, size_t n) {
         "{\"state\":\"%s\",\"msg\":\"%s\",\"puzzle\":%d,\"slice\":%u,\"count\":%u,\"done\":%u,\"checks\":%u,"
         "\"rate\":%.0f,\"rateCore\":[%.0f,%.0f],\"slices\":%u,\"slicesFailed\":%u,\"keys\":%llu,\"slicesEver\":%u,\"keysEver\":%llu,"
         "\"selftest\":%s,\"selftestMs\":%u,\"found\":%s,\"findStatus\":\"%s\",\"lastError\":\"%s\",\"lastErrorAt\":%lld,\"uptime\":%lld,"
-        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d,\"cores\":%d,\"mhz\":%d}",
+        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d,\"cores\":%d,\"mhz\":%d,\"shaEngine\":%s}",
         puzzle_state_name(g_pz.state), g_pz.msg, g_pz.puzzle, (unsigned)g_pz.slice_no, (unsigned)g_pz.count, (unsigned)g_pz.done, (unsigned)g_pz.checks,
         g_pz.rate, g_pz.rate_core[0], g_pz.rate_core[1], (unsigned)g_pz.slices, (unsigned)g_pz.slices_failed, (unsigned long long)g_pz.keys,
         (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever, g_pz.selftest_ok ? "true" : "false", (unsigned)g_pz.selftest_ms,
-        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K, CORES, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
+        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K, CORES, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, s_hwsha ? "true" : "false");
 }
 
 // a find not yet taken by its pool: sent by itself whatever the board does now (mining, off, no payout set), to the
@@ -672,5 +682,7 @@ void puzzle_start(void) {
     T = heap_caps_malloc(sizeof *T, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!T) { say(PZ_STOPPED, "not enough memory for the tables"); return; }
     pz_tables_init(T);
+    s_hwsha = pz_hw_init();
+    ESP_LOGI(TAG, "SHA engine for the SHA-256 block: %s", s_hwsha ? "on" : "off");
     xTaskCreatePinnedToCore(net_task, "pznet", 8192, NULL, 5, NULL, APP_CORE);
 }

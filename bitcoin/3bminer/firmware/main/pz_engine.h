@@ -8,7 +8,14 @@
 #include <stdbool.h>
 #include "pz_field.h"
 #ifndef PZ_K
+#if defined(ESP_PLATFORM)
+#include "sdkconfig.h"
+#endif
+#if CONFIG_IDF_TARGET_ESP32P4
+#define PZ_K 256                      // the P4 has the RAM: one inversion for 513 keys
+#else
 #define PZ_K 128
+#endif
 #endif
 #define PZ_GROUP (2 * PZ_K + 1)
 #define PZ_MAX_TARGETS 256
@@ -28,10 +35,12 @@ typedef struct {
     volatile int *stop;               // set: the walk ends after its group
     volatile uint32_t *done;          // keys walked so far (written after each group)
     fe_t *scratch;                    // PZ_K + 1 field elements
+    const ge_t *tbl;                  // NULL, or a copy of t->tbl and t->jump (PZ_K + 1 points) for this walk alone
 } pz_walk_t;
 void pz_tables_init(pz_tables_t *t);                                      // iG and the jump (~0.1 s on a board)
 void pz_targets_set(pz_tables_t *t, const uint8_t (*h160)[20], int n);
 void pz_mul_g(ge_t *r, const uint32_t k[8]);                              // kG, 0 < k < n (slow: affine, one inversion a step)
+bool pz_hw_init(void);                                                     // the SHA engine for the walk's SHA-256 if it matches the software
 void pz_hash160(const fe_t *x, bool odd, uint8_t out[20]);                // compressed pubkey -> hash160
 // keys [from, from + count): count >= 1, from > 2K + 1; returns the keys walked (count unless stopped)
 uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count);

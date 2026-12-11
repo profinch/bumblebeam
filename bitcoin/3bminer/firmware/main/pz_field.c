@@ -11,7 +11,12 @@
 #endif
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3
+#define HOT   // the S3 runs it from flash: its IRAM is internal RAM that TLS and the screen need (and the cache keeps up)
+#else
 #define HOT IRAM_ATTR
+#endif
 #else
 #define HOT
 #endif
@@ -27,6 +32,7 @@ static inline void sub_p(uint32_t r[8]) {
     for (int i = 2; i < 8 && c; i++) { c += r[i]; r[i] = (uint32_t)c; c >>= 32; }
 }
 
+#if !PZ_FE_ASM
 // a 512-bit product t to r < p
 static HOT void reduce(uint32_t r[8], const uint32_t t[16]) {
     uint64_t c = 0;
@@ -48,44 +54,44 @@ static HOT void reduce(uint32_t r[8], const uint32_t t[16]) {
     if (ge_p(r)) sub_p(r);
 }
 
-// one product column into the 96-bit accumulator (lo, hi)
-#define MAC(x, y) do { uint64_t p_ = (uint64_t)(x) * (y); lo += p_; hi += lo < p_; } while (0)
+// one product into a column's three-word accumulator (c0, c1, c2): eight plain 32-bit operations with SLTU for the carries
+// (RISC-V's MUL, MULHU, ADD, SLTU), where a 64-bit accumulate costs ~13
+#define MAC(x, y, c0, c1, c2) do { const uint64_t p_ = (uint64_t)(x) * (y); const uint32_t l_ = (uint32_t)p_; uint32_t h_ = (uint32_t)(p_ >> 32); \
+    c0 += l_; h_ += c0 < l_; c1 += h_; c2 += c1 < h_; } while (0)
 
 HOT void fe_mul(fe_t *r, const fe_t *a, const fe_t *b) {
     const uint32_t *A = a->v, *B = b->v;
-    uint32_t t[16];
-    uint64_t lo = 0; uint32_t hi = 0;
+    uint32_t t[16], c0 = 0, c1 = 0, c2 = 0;
     UNROLL
     for (int k = 0; k < 15; k++) {
         const int i0 = k < 8 ? 0 : k - 7, i1 = k < 8 ? k : 7;
         UNROLL
-        for (int i = i0; i <= i1; i++) MAC(A[i], B[k - i]);
-        t[k] = (uint32_t)lo;
-        lo = (lo >> 32) | ((uint64_t)hi << 32); hi = 0;
+        for (int i = i0; i <= i1; i++) MAC(A[i], B[k - i], c0, c1, c2);
+        t[k] = c0; c0 = c1; c1 = c2; c2 = 0;
     }
-    t[15] = (uint32_t)lo;
+    t[15] = c0;
     reduce(r->v, t);
 }
 
 HOT void fe_sqr(fe_t *r, const fe_t *a) {
     const uint32_t *A = a->v;
-    uint32_t t[16];
-    uint64_t clo = 0; uint32_t chi = 0;          // the carry into the column
+    uint32_t t[16], c0 = 0, c1 = 0;              // the carry into the column
     UNROLL
     for (int k = 0; k < 15; k++) {
         const int i0 = k < 8 ? 0 : k - 7;
-        uint64_t lo = 0; uint32_t hi = 0;
+        uint32_t x0 = 0, x1 = 0, x2 = 0;
         UNROLL
-        for (int i = i0; i < k - i; i++) MAC(A[i], A[k - i]);   // the cross products once, doubled below
-        hi = (hi << 1) | (uint32_t)(lo >> 63); lo <<= 1;
-        if (!(k & 1)) MAC(A[k >> 1], A[k >> 1]);
-        lo += clo; hi += chi + (lo < clo);
-        t[k] = (uint32_t)lo;
-        clo = (lo >> 32) | ((uint64_t)hi << 32); chi = 0;
+        for (int i = i0; i < k - i; i++) MAC(A[i], A[k - i], x0, x1, x2);   // the cross products once, doubled below
+        x2 = x2 << 1 | x1 >> 31; x1 = x1 << 1 | x0 >> 31; x0 <<= 1;
+        if (!(k & 1)) MAC(A[k >> 1], A[k >> 1], x0, x1, x2);
+        x0 += c0; c0 = x0 < c0; x1 += c0; x2 += x1 < c0; x1 += c1; x2 += x1 < c1;
+        t[k] = x0; c0 = x1; c1 = x2;
     }
-    t[15] = (uint32_t)clo;
+    t[15] = c0;
     reduce(r->v, t);
 }
+
+#endif
 
 HOT void fe_add(fe_t *r, const fe_t *a, const fe_t *b) {
     uint64_t c = 0;

@@ -7,3 +7,5 @@ gcc -std=gnu17 -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefi
 ../build/test_host
 # the S3's software hasher (Xtensa, generated): simulated against hashlib, and the checked-in file is the generator's output
 python3 ../tools/gen_sha_s3.py --check 200
+# the puzzle engine's Xtensa pieces (generated): simulated against Python, and the checked-in file is the generator's output
+python3 ../tools/gen_pz_xt.py --check 50

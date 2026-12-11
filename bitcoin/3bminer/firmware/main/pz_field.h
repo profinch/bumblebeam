@@ -4,8 +4,17 @@
 #include <stdint.h>
 #include <stdbool.h>
 typedef struct { uint32_t v[8]; } fe_t;
+#if defined(__XTENSA__) && defined(ESP_PLATFORM)
+// Xtensa: the product and its reduction in assembly (pz_xt.S, tools/gen_pz_xt.py); r may be a or b
+void pz_fe_mul(fe_t *r, const fe_t *a, const fe_t *b);
+void pz_fe_sqr(fe_t *r, const fe_t *a);
+#define fe_mul pz_fe_mul
+#define fe_sqr pz_fe_sqr
+#define PZ_FE_ASM 1
+#else
 void fe_mul(fe_t *r, const fe_t *a, const fe_t *b);
 void fe_sqr(fe_t *r, const fe_t *a);
+#endif
 void fe_add(fe_t *r, const fe_t *a, const fe_t *b);
 void fe_sub(fe_t *r, const fe_t *a, const fe_t *b);
 void fe_neg(fe_t *r, const fe_t *a);
