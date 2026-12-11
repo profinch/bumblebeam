@@ -11,6 +11,17 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
 - T-Display-S3 and P4 Mini: TLS in PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). In puzzle mode the T-Display-S3 had too little
   internal RAM left for a handshake beside the puzzle's tables and the screen's buffers: every request to the pool failed
   ("lease: no answer from the pool").
+- Puzzle mode about twice as fast: the walk's SHA-256 block on the chip's SHA engine (both cores take turns, checked
+  against the software at start), the field product and its reduction in Xtensa assembly (`pz_xt.S`, generated and
+  simulated by `tools/gen_pz_xt.py`: 16-bit digit sums instead of carries) and with SLTU carries on RISC-V, RIPEMD-160
+  unrolled, core 1 on its own copy of the iG table (the cores stalled each other on the shared one), K = 256 on the P4.
+  Measured: ESP32 devkit ~19,700 -> ~41,800 keys/s, P4 Mini ~47,800 -> ~96,000, T-Display-S3 ~24,100 -> ~49,400 with the code
+  in IRAM (the build runs it from flash: IRAM is internal RAM there; not yet measured); mining unchanged on the devkit
+  (~1013 KH/s) and the P4 (~418 KH/s). The SHA-256 block in assembly stays in flash as the fallback.
+- T-Display-S3 and P4 Mini: AES in software (`CONFIG_MBEDTLS_HARDWARE_AES=n`). The AES unit's DMA wanted an internal
+  buffer as long as a TLS record; a puzzle report with ~200 check keys (~14 KB) could not get one ("esp-aes: Failed to
+  allocate memory", the slice never reported).
+- A restart asked for (an update, Settings) with no internal RAM left for the restart task is done by the main loop.
 
 ## 1.3.0 (2026-12-11)
 Puzzle mode, Settings in a sub-menu, the Swarm in two tabs.
