@@ -26,6 +26,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "web.h"
+#include "puzzle.h"
 static const char *TAG = "display";
 // LILYGO T-Display-S3: ST7789 170x320 on an 8-bit i80 bus, the panel's power switched by GPIO15
 #define PIN_POWER 15
@@ -84,12 +85,22 @@ static void snapshot(scr_t *d) {
     d->solo = g_stratum.solo; strncpy(d->ip, wifi_ip(), sizeof d->ip - 1);
     d->connected = g_stratum.connected; d->tls = g_stratum.tls; d->fallback = g_stratum.fallback;
     strncpy(d->pool, g_stratum.pool_desc, sizeof d->pool - 1); d->now = time(NULL); mpool_get(&d->mp);
+#if CONFIG_PUZZLE
+    if ((d->pz = puzzle_running())) {
+        d->pz_rate = g_pz.rate; d->pz_puzzle = g_pz.puzzle; d->pz_found = g_pz.found;
+        d->pz_slice = g_pz.count ? (float)g_pz.done / g_pz.count : 0;
+        d->pz_pool_ok = g_pz.pool_us && esp_timer_get_time() - g_pz.pool_us < 180000000LL;
+        d->pz_pool_speed = g_pz.pool_speed; d->pz_pool_active = g_pz.pool_active;
+    }
+#endif
 }
+static int pages(void) { return scr_pages(puzzle_running()); }
 static void task(void *a) {
     static scr_t d; int64_t next = 0, boot_at = 0; int last_boot = 1, last_key = 1; bool boot_long = false;
     for (;;) {
         int b = gpio_get_level(PIN_BOOT), k = gpio_get_level(PIN_KEY); bool now = false;
-        if (!k && last_key) { s_page = (s_page + 1) % SCR_PAGES; save(); now = true; }
+        if (s_page >= pages()) s_page = 0;   // the puzzle page saved, the board mining now
+        if (!k && last_key) { s_page = (s_page + 1) % pages(); save(); now = true; }
         // BOOT: a short press steps the backlight (on release), held 2 s it turns the screen by 180 degrees (at once)
         if (!b && last_boot) { boot_at = esp_timer_get_time(); boot_long = false; }
         if (!b && !boot_long && esp_timer_get_time() - boot_at >= 2000000) { boot_long = true; s_rot ^= 1; save(); now = true; }
@@ -106,7 +117,7 @@ static void task(void *a) {
     }
 }
 void display_start(void) {
-    nvs_handle_t h; if (nvs_open("disp", NVS_READONLY, &h) == ESP_OK) { uint8_t v; if (nvs_get_u8(h, "page", &v) == ESP_OK && v < SCR_PAGES) s_page = v; if (nvs_get_u8(h, "bl", &v) == ESP_OK && v < 3) s_bl = v; if (nvs_get_u8(h, "rot", &v) == ESP_OK) s_rot = v ? 1 : 0; if (nvs_get_u8(h, "coin", &v) == ESP_OK && v < MP_NCOINS) s_coin = v; nvs_close(h); }
+    nvs_handle_t h; if (nvs_open("disp", NVS_READONLY, &h) == ESP_OK) { uint8_t v; if (nvs_get_u8(h, "page", &v) == ESP_OK && v <= SCR_PZ_PAGE) s_page = v; if (nvs_get_u8(h, "bl", &v) == ESP_OK && v < 3) s_bl = v; if (nvs_get_u8(h, "rot", &v) == ESP_OK) s_rot = v ? 1 : 0; if (nvs_get_u8(h, "coin", &v) == ESP_OK && v < MP_NCOINS) s_coin = v; nvs_close(h); }
     gpio_config_t o = { .pin_bit_mask = 1ULL << PIN_POWER | 1ULL << PIN_RD, .mode = GPIO_MODE_OUTPUT }; gpio_config(&o); gpio_set_level(PIN_POWER, 1); gpio_set_level(PIN_RD, 1);
     gpio_config_t in = { .pin_bit_mask = 1ULL << PIN_BOOT | 1ULL << PIN_KEY, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE }; gpio_config(&in);
     ledc_timer_config_t lt = { .speed_mode = LEDC_LOW_SPEED_MODE, .timer_num = LEDC_TIMER_0, .duty_resolution = LEDC_TIMER_8_BIT, .freq_hz = 5000, .clk_cfg = LEDC_AUTO_CLK }; ledc_timer_config(&lt);
@@ -149,13 +160,13 @@ esp_err_t display_bmp(httpd_req_t *r) {
 }
 esp_err_t display_page(httpd_req_t *r) {
     if (r->method == HTTP_GET) {
-        char o[320]; int n = snprintf(o, sizeof o, "{\"page\":%d,\"pages\":%d,\"rot\":%d,\"bl\":%d,\"coin\":%d,\"coins\":[", s_page, SCR_PAGES, s_rot, s_bl, s_coin);
+        char o[320]; int n = snprintf(o, sizeof o, "{\"page\":%d,\"pages\":%d,\"rot\":%d,\"bl\":%d,\"coin\":%d,\"coins\":[", s_page, pages(), s_rot, s_bl, s_coin);
         for (int i = 0; i < MP_NCOINS && n < (int)sizeof o - 16; i++) n += snprintf(o + n, sizeof o - n, "%s\"%s\"", i ? "," : "", MP_COINS[i].sym);
         snprintf(o + n, sizeof o - n, "]}"); return web_json(r, o);
     }
     if (!web_post_allowed(r)) return ESP_OK;
     char q[32] = "", v[8]; httpd_req_get_url_query_str(r, q, sizeof q); bool any = false;
-    if (httpd_query_key_value(q, "page", v, sizeof v) == ESP_OK) { if (atoi(v) < 0 || atoi(v) >= SCR_PAGES) { httpd_resp_set_status(r, "400 Bad Request"); return web_json(r, "{\"error\":\"page 0..3\"}"); } s_page = atoi(v); any = true; }
+    if (httpd_query_key_value(q, "page", v, sizeof v) == ESP_OK) { if (atoi(v) < 0 || atoi(v) >= pages()) { httpd_resp_set_status(r, "400 Bad Request"); return web_json(r, "{\"error\":\"page out of range (the puzzle page only in puzzle mode)\"}"); } s_page = atoi(v); any = true; }
     if (httpd_query_key_value(q, "rot", v, sizeof v) == ESP_OK) { s_rot = atoi(v) ? 1 : 0; any = true; }
     if (httpd_query_key_value(q, "coin", v, sizeof v) == ESP_OK) { if (atoi(v) < 0 || atoi(v) >= MP_NCOINS) { httpd_resp_set_status(r, "400 Bad Request"); return web_json(r, "{\"error\":\"coin out of range\"}"); } s_coin = atoi(v); mpool_set_coin(s_coin); any = true; }
     if (!any) { httpd_resp_set_status(r, "400 Bad Request"); return web_json(r, "{\"error\":\"page=N, rot=0|1 or coin=N\"}"); }

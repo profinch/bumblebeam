@@ -2,6 +2,13 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.1 (unreleased)
+- T-Display-S3: in puzzle mode a fifth screen page, the whole pool's speed as a speedometer in the look of
+  puzzle.bumblebeam.org's gauge (log scale 1M..100T keys/s, one colour, the accent), with this board's keys/s, the
+  searchers now, the slice's progress (or the find) and the puzzle in the corners. It is there only while the board
+  searches keys (KEY steps through 5 pages then, 4 when mining). The board reads the pool's /api/pool once a minute
+  for it, screen boards only.
+
 ## 1.3.0 (2026-12-11)
 Puzzle mode, Settings in a sub-menu, the Swarm in two tabs.
 

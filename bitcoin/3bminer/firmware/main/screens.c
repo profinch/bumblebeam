@@ -176,7 +176,7 @@ static void usd_s(double v, char *o, size_t n) {   // $47,590 / $1,456.37 / $0.0
 }
 static void big_usd(double v, char *o, size_t n) { if (v >= 1e12) snprintf(o, n, "$%.2fT", v / 1e12); else if (v >= 1e9) snprintf(o, n, "$%.1fB", v / 1e9); else if (v >= 1e6) snprintf(o, n, "$%.1fM", v / 1e6); else snprintf(o, n, "$%.0fK", v / 1e3); }
 static void page_price(const scr_t *d) {
-    gfx_fill(BG2); char s[40], a[24]; bool btc = d->mp.coin == 0; const char *sym = MP_COINS[d->mp.coin].sym;
+    gfx_fill(BG2); char s[40]; bool btc = d->mp.coin == 0; const char *sym = MP_COINS[d->mp.coin].sym;
     int x = 8 + gfx_text(&mono12, sym, 8, 18, ACC, GFX_L); gfx_text(&mono12, "/ USD", x + 7, 18, MUT, GFX_L);
     hhmm(d, s, sizeof s); gfx_text(&mono12, s, 312, 18, TXT, GFX_R);
     if (!d->mp.price_ok) { gfx_text(&mono14, "waiting for the price", 160, 70, MUT, GFX_C); gfx_text(&mono10, btc ? "mempool.bumblebeam.org" : "coingecko.com", 160, 88, MUT2, GFX_C); }
@@ -213,6 +213,68 @@ static void page_price(const scr_t *d) {
     const char *k[3] = { "MCAP", btc ? "TX FEE" : "24H LOW", btc ? "BLOCK" : "24H HIGH" }, *vv[3] = { v0, v1, v2 };
     cards(3, cx, k, vv, col, f);
 }
+// ---- puzzle mode: the whole pool's speed as a speedometer in the look of puzzle.bumblebeam.org's gauge
+// (ui/components/gauge.js): a 240-degree arc on a log scale 1M..100T keys/s, a thin needle, a ring hub, the reading
+// under it, four corner figures. One colour, the accent, as the board's page draws the pool's small one
+static void blendp(int x, int y, uint16_t c, int a) {
+    if ((unsigned)x >= GFX_W || (unsigned)y >= GFX_H || a <= 0) return;
+    uint16_t *p = &gfx_fb[y * GFX_W + x]; if (a >= 255) { *p = c; return; }
+    uint32_t b = *p, r = ((c >> 11) * a + (b >> 11) * (255 - a)) / 255, g = (((c >> 5) & 63) * a + ((b >> 5) & 63) * (255 - a)) / 255, bl = ((c & 31) * a + (b & 31) * (255 - a)) / 255;
+    *p = r << 11 | g << 5 | bl;
+}
+static void tri_aa(float x0, float y0, float x1, float y1, float x2, float y2, uint16_t c) {   // 4x4 samples a pixel
+    int mx = floorf(fminf(x0, fminf(x1, x2))), Mx = ceilf(fmaxf(x0, fmaxf(x1, x2))), my = floorf(fminf(y0, fminf(y1, y2))), My = ceilf(fmaxf(y0, fmaxf(y1, y2)));
+    for (int y = my; y <= My; y++) for (int x = mx; x <= Mx; x++) {
+        int n = 0;
+        for (int k = 0; k < 16; k++) {
+            float px_ = x + (k % 4 + .5f) / 4, py_ = y + (k / 4 + .5f) / 4;
+            float d0 = (x1 - x0) * (py_ - y0) - (y1 - y0) * (px_ - x0), d1 = (x2 - x1) * (py_ - y1) - (y2 - y1) * (px_ - x1), d2 = (x0 - x2) * (py_ - y2) - (y0 - y2) * (px_ - x2);
+            n += (d0 >= 0 && d1 >= 0 && d2 >= 0) || (d0 <= 0 && d1 <= 0 && d2 <= 0);
+        }
+        blendp(x, y, c, n * 255 / 16);
+    }
+}
+static void line_aa(float x0, float y0, float x1, float y1, float w, uint16_t c) {
+    float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy), nx = -dy / l * w / 2, ny = dx / l * w / 2;
+    tri_aa(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, c); tri_aa(x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c);
+}
+#define GCX 160.0f
+#define GCY 84.0f
+#define GR 74.0f
+#define GW 6.0f
+static void gpt(float a, float r, float *x, float *y) { float t = a * (float)M_PI / 180; *x = GCX + r * sinf(t); *y = GCY - r * cosf(t); }   // a: 0 at the top, clockwise
+// keys/s as the pool writes them: 19.5K, 8.39G
+static void keys_s(double v, char *o, size_t n) {
+    static const char U[] = " KMGTP"; int u = 0; while (v >= 1000 && u < 5) { v /= 1000; u++; }
+    if (!u) snprintf(o, n, "%.0f", v); else snprintf(o, n, v >= 100 ? "%.0f%c" : v >= 10 ? "%.1f%c" : "%.2f%c", v, U[u]);
+}
+static void page_puzzle(const scr_t *d) {
+    gfx_fill(BG);
+    const float lo = 6, hi = 14;   // 10^6 .. 10^14 keys/s
+    float f = d->pz_pool_ok && d->pz_pool_speed > 1e6 ? (log10f(d->pz_pool_speed) - lo) / (hi - lo) : 0; if (f > 1) f = 1;
+    const bool idle = f <= 0;
+    gfx_arc(GCX, GCY, GR, GW, 150, 390, LINE);                         // the track: plain and faint
+    if (!idle) gfx_arc(GCX, GCY, GR, GW, 150, 150 + 240 * f, ACC);    // the bar: one colour
+    static const char *const tl[9] = { "1M", "10M", "100M", "1G", "10G", "100G", "1T", "10T", "100T" };
+    for (int k = 0; k <= 8; k++) {
+        float a = -120 + 240 * k / 8.0f, x0, y0, x1, y1, lx, ly; gpt(a, GR - 13, &x0, &y0); gpt(a, GR - 7, &x1, &y1); gpt(a, GR - 25, &lx, &ly);
+        line_aa(x0, y0, x1, y1, 1.5f, MUT2); gfx_text(&mono10, tl[k], (int)lroundf(lx), (int)lroundf(ly) + 4, MUT, GFX_C);
+    }
+    { float a = -120 + 240 * (idle ? 0 : f), t = a * (float)M_PI / 180, sn = sinf(t), cs = cosf(t), tx, ty; gpt(a, GR - 14, &tx, &ty);
+      const uint16_t nc = idle ? MUT : ACC;
+      tri_aa(GCX - 3 * cs, GCY - 3 * sn, tx, ty, GCX + 3 * cs, GCY + 3 * sn, nc);
+      gfx_dot(GCX, GCY, 6, nc); gfx_dot(GCX, GCY, 4, BG); }
+    // no data: the labels stay, the values are simply not drawn (as the board's page)
+    char v[24];
+    if (d->pz_pool_ok && d->pz_pool_speed > 0) { keys_s(d->pz_pool_speed, v, sizeof v); gfx_text(&mono18, v, (int)GCX, (int)GCY + 50, TXT, GFX_C); }
+    label("POOL KEYS/S", (int)GCX, (int)GCY + 70, GFX_C);
+    label("THIS BOARD", 8, 18, GFX_L); if (d->pz_rate > 0) { keys_s(d->pz_rate, v, sizeof v); gfx_text(&mono14, v, 8, 36, TXT, GFX_L); }
+    label("SEARCHING", 312, 18, GFX_R); if (d->pz_pool_ok) { snprintf(v, sizeof v, "%d", d->pz_pool_active); gfx_text(&mono14, v, 312, 36, TXT, GFX_R); }
+    if (d->pz_found) { label("FOUND", 8, 146, GFX_L); gfx_text(&mono14, "A KEY!", 8, 164, ACC, GFX_L); }
+    else { label("SLICE", 8, 146, GFX_L); if (d->pz_rate > 0) { snprintf(v, sizeof v, "%.0f%%", 100 * d->pz_slice); gfx_text(&mono14, v, 8, 164, TXT, GFX_L); } }
+    label("PUZZLE", 312, 146, GFX_R); if (d->pz_puzzle) { snprintf(v, sizeof v, "#%d", d->pz_puzzle); gfx_text(&mono14, v, 312, 164, TXT, GFX_R); }
+}
+int scr_pages(bool puzzle) { return SCR_PAGES + (puzzle ? 1 : 0); }
 void scr_draw(int page, const scr_t *d) {
-    switch (page) { case 1: page_board(d); break; case 2: page_blocks(d); break; case 3: page_price(d); break; default: page_big(d); }
+    switch (page) { case 1: page_board(d); break; case 2: page_blocks(d); break; case 3: page_price(d); break; case SCR_PZ_PAGE: page_puzzle(d); break; default: page_big(d); }
 }

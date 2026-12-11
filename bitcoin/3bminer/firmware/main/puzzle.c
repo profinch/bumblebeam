@@ -158,6 +158,24 @@ static void post(const char *path, const char *body, resp_t *r, int cap) {
     }
     esp_http_client_close(h); esp_http_client_cleanup(h);
 }
+#ifdef CONFIG_BOARD_HAS_DISPLAY
+// the whole pool's speed and searchers for the screen's puzzle page: GET /api/pool, about once a minute while searching
+static void pool_poll(void) {
+    char url[128]; snprintf(url, sizeof url, "%s/api/pool", s_url);
+    esp_http_client_config_t c = { .url = url, .timeout_ms = 10000, .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 2048, .user_agent = "3BMiner/" FW_VERSION };
+    esp_http_client_handle_t h = esp_http_client_init(&c); if (!h) return;
+    if (esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0 && esp_http_client_get_status_code(h) == 200) {
+        const int cap = 4096; char *b = malloc(cap + 1);
+        if (b) {
+            int got = 0, k; while (got < cap && (k = esp_http_client_read(h, b + got, cap - got)) > 0) got += k; b[got] = 0;
+            cJSON *j = cJSON_Parse(b), *sp = cJSON_GetObjectItem(j, "speed"), *ac = cJSON_GetObjectItem(j, "active");
+            if (cJSON_IsNumber(sp)) { g_pz.pool_speed = sp->valuedouble; g_pz.pool_active = cJSON_IsNumber(ac) ? ac->valueint : 0; g_pz.pool_us = esp_timer_get_time(); }
+            cJSON_Delete(j); free(b);
+        }
+    }
+    esp_http_client_close(h); esp_http_client_cleanup(h);
+}
+#endif
 // the API's own words from an error answer ({ error }), or why there were none
 static void why(const resp_t *r, char *out, size_t n) {
     if (!r->status) { snprintf(out, n, "no answer from the pool"); return; }
@@ -575,6 +593,9 @@ static void net_task(void *arg) {
             if (g_pz.done > L.count) g_pz.done = L.count;
             g_pz.checks = s_nchecks;
             if (esp_timer_get_time() - last_ping > PING_S * 1000000LL && wifi_connected()) { last_ping = esp_timer_get_time(); ping(&L, &gone); }
+#ifdef CONFIG_BOARD_HAS_DISPLAY
+            { static int64_t last_pool; if ((!g_pz.pool_us || esp_timer_get_time() - last_pool > 60000000LL) && wifi_connected()) { last_pool = esp_timer_get_time(); pool_poll(); } }
+#endif
         }
         if (s_hit_set) {
             // the workers stop at once; the key is the find (kept first, then sent)
