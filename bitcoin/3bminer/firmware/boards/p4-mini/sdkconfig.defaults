@@ -28,8 +28,10 @@ CONFIG_WIFI_RMT_NVS_ENABLED=n
 # esp_wifi_remote 1.6 for IDF 5.3.2 needs this with PSRAM (WIFI_INIT_CONFIG_DEFAULT names a setting that only exists with it):
 # lwIP's buffers may go to PSRAM
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
-# TLS (stratum+tls) on the P4's AES and big-number units; its SHA engine stays the miner's (hwsha.c)
-CONFIG_MBEDTLS_HARDWARE_AES=y
+# TLS (stratum+tls): big numbers on the P4's unit, AES in software: the AES unit's DMA needs an internal bounce buffer as
+# long as a record (TLS lives in PSRAM), which a ~14 KB puzzle report could not get (esp-aes: Failed to allocate memory).
+# Its SHA engine stays the miner's (hwsha.c) and the puzzle's
+CONFIG_MBEDTLS_HARDWARE_AES=n
 CONFIG_MBEDTLS_HARDWARE_MPI=y
 # esp_hosted starts from a C constructor, before the scheduler, when only ~107 KB of internal RAM is in the heap (the
 # rest is the start-up stacks' and joins later): its SDIO buffer pool goes to PSRAM. Without this the idle task's stack
