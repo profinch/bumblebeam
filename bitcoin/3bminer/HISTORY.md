@@ -27,6 +27,7 @@ the tags on GitHub); their images are not kept. From 0.6.0 on `tools/build.sh` p
 | 1.0.1 | 2026-12-01 | devkit 992,592 B, esp32cam 1,192,656 B | 246-249 | ~1003 KH/s (devkit; TLS to the pool: unchanged) | the audit's fixes, settings blob, fallback pool, TLS, LED, log; 1.0.0 was a test build of the same day; ESP32-CAM on 1.0.1 since 2026-12-02 |
 | 1.1.0 | 2026-12-08 | devkit 1,000,672 B, esp32cam 1,200,624 B | 246-248 | 968 + 44 = ~1012 KH/s (devkit, the 38-pin DevKitC, ESP32-CAM, WROVER) | 1.0.1 and these: the classic ESP32's software hasher `sha_s3.S` from flash, new boards T-Display-S3 (~405), C3 SuperMini (~450), XIAO C6 (~166), WROVER (~1012), the T-Display-S3's screen, the OTA audit |
 | 1.2.0 | 2026-12-09 | p4-mini 1,036,624 B, devkit 1,000,704 B | p4-mini ~984 | devkit unchanged (~1012 KH/s); P4 366 + 51 = ~418 KH/s | the ESP32-P4 Mini (Wi-Fi from its ESP32-C6 over ESP-Hosted), the board name from the station MAC |
+| 1.3.0 | 2026-12-11 | devkit 1,061,648 B (no puzzle 1,009,392 B), esp32cam 1,256,976 B | mining unchanged; puzzle ~21,900 cycles a key a core | devkit: ~19,500 keys/s in puzzle mode (both cores), a 2^24 slice in ~14 min, first slice of #71 credited on puzzle.bumblebeam.org on 2026-12-11; mining unchanged (~1003-1012 KH/s) | puzzle mode, the find kept only sealed (.bbfind), Settings sub-menu, Swarm tabs, a mining-only image for every board |
 
 ## Boards
 
