@@ -2846,11 +2846,7 @@ pz_sha33:
     retw
     .size pz_sha33, . - pz_sha33
 
-#if CONFIG_IDF_TARGET_ESP32S3
-    .section .text.pz_xt_fe, "ax"
-#else
     .section .iram1.pz_xt_fe, "ax"
-#endif
     .align 4
     .global pz_fe_mul
     .type pz_fe_mul, @function
