@@ -34,9 +34,11 @@ Sustained keys/s (per-minute history over several minutes, both cores), against 
 | board | 1.3.0 | 1.3.1 | cycles a key a core |
 |---|---|---|---|
 | ESP32-WROOM-32 devkit (240 MHz) | ~19,700 | ~41,800 (core 0 ~22,000, core 1 ~19,800: Wi-Fi and the web server) | ~10,900 (one core alone ~9,400) |
-| T-Display-S3 (240 MHz) | ~24,100 | ~49,400 with the code in IRAM (dropped: ~3 KB of internal RAM left); the 1.3.1 build runs it from flash, not yet measured | ~9,200 (in IRAM) |
+| T-Display-S3 (240 MHz) | ~24,100 | ~42,500 (internal RAM free ~9.7 KB) | ~11,300 |
 | ESP32-P4 Mini (360 MHz, K = 256) | ~47,800 | ~96,000 | ~7,500 |
-| C3 SuperMini, XIAO ESP32-C6 | | not measured | |
+| ESP32-CAM (240 MHz, the devkit's chip) | | ~41,600 | ~11,500 |
+| C3 SuperMini (160 MHz, one core) | ~9,060 | ~16,900 | ~9,500 |
+| XIAO ESP32-C6 | | not measured | |
 
 On the devkit (one core alone, cycles): a field product 1,505 -> 1,092, a square 990 -> 866, the inversion 277,000 ->
 239,000, the hash160 10,000 -> 2,230 (SHA-256 block on the engine ~300, RIPEMD-160 ~1,750-2,270). A slice (2^24) in
@@ -52,7 +54,8 @@ What made the difference, and what did not:
   unrolled version spilled most of it (1,900 instructions for the product alone)
 - RISC-V: three 32-bit accumulators with SLTU carries (the product 915 -> 550 instructions)
 - placement: on the classic ESP32 the hot code must be in IRAM (from flash the cache cannot hold the walk: ~127,000
-  cycles a key); on the S3 it runs from flash: in IRAM it was ~49,400 keys/s but left ~3 KB of internal RAM
+  cycles a key). On the S3 IRAM is internal RAM: all of it in IRAM ran ~49,400 keys/s but left ~3 KB free, all from
+  flash ~26,100 (the 16 KB instruction cache), the field alone in IRAM (~5.6 KB) ~42,500 with ~9.7 KB free
 - K = 256 on the P4: +2.5%; not on the classic ESP32 or the S3 (~24 KB more internal RAM)
 - tried and dropped: RIPEMD-160 in assembly (faster alone, 1,750 against 2,270 cycles, but slower with both cores
   busy: ~41,400 against ~42,500 keys/s, more IRAM fetched per key; `gen_rmd` in the generator, not emitted); the

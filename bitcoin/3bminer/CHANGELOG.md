@@ -15,9 +15,9 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   against the software at start), the field product and its reduction in Xtensa assembly (`pz_xt.S`, generated and
   simulated by `tools/gen_pz_xt.py`: 16-bit digit sums instead of carries) and with SLTU carries on RISC-V, RIPEMD-160
   unrolled, core 1 on its own copy of the iG table (the cores stalled each other on the shared one), K = 256 on the P4.
-  Measured: ESP32 devkit ~19,700 -> ~41,800 keys/s, P4 Mini ~47,800 -> ~96,000, T-Display-S3 ~24,100 -> ~49,400 with the code
-  in IRAM (the build runs it from flash: IRAM is internal RAM there; not yet measured); mining unchanged on the devkit
-  (~1013 KH/s) and the P4 (~418 KH/s). The SHA-256 block in assembly stays in flash as the fallback.
+  Measured: ESP32 devkit ~19,700 -> ~41,800 keys/s, P4 Mini ~47,800 -> ~96,000, T-Display-S3 ~24,100 -> ~42,500
+  (the field in IRAM, the rest from flash: IRAM is internal RAM there), C3 SuperMini ~9,060 -> ~16,900, ESP32-CAM
+  ~41,600; mining unchanged. The SHA-256 block in assembly stays in flash as the fallback.
 - T-Display-S3 and P4 Mini: AES in software (`CONFIG_MBEDTLS_HARDWARE_AES=n`). The AES unit's DMA wanted an internal
   buffer as long as a TLS record; a puzzle report with ~200 check keys (~14 KB) could not get one ("esp-aes: Failed to
   allocate memory", the slice never reported).
