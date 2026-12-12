@@ -221,7 +221,8 @@ static inline __attribute__((always_inline)) void hw_sha33(const uint32_t w[9], 
     *(volatile uint32_t *)SHA_START_REG = 1;
     while (*(volatile uint32_t *)SHA_BUSY_REG) { }
     for (int i = 0; i < 8; i++) m[i] = hr[i];
-    __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);   // the digest reads ordered before the lock's release
+    __sync_synchronize();   // the digest's register reads (I/O: not ordered by the release store alone) done first
+    __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 #endif
 }
@@ -287,6 +288,7 @@ static inline __attribute__((always_inline)) void hw_sha33_pair(const fe_t *xa, 
     *(volatile uint32_t *)SHA_START_REG = 1;
     while (*(volatile uint32_t *)SHA_BUSY_REG) { }
     for (int i = 0; i < 8; i++) mb[i] = hr[i];
+    __sync_synchronize();   // as in hw_sha33: the register reads before the lock's release
     __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 }

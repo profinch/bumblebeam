@@ -1,6 +1,7 @@
 // Puzzle mode (puzzle.h): the pool protocol of puzzle.bumblebeam.org as bbsearch speaks it (bitcoin/bbsearch/host/
-// pool.cpp), for slices: lease { size: 'slice' } -> walk on both cores -> report the check keys found. One slice at a
-// time; a ping every 20 s keeps it and counts it in the pool's speed (it takes a lease back after 5 silent minutes)
+// pool.cpp), for slices: lease { size: 'slice' } -> walk on both cores -> report the check keys found. One slice
+// searched at a time (the next one asked for ahead, the last one's report on its way); a ping every 20 s keeps it and
+// counts it in the pool's speed (it takes a lease back after 5 silent minutes)
 #include "puzzle.h"
 #include "esp_task_wdt.h"
 #include "pz_engine.h"
@@ -50,6 +51,7 @@ static struct {
     uint32_t from[8], count;
     volatile uint32_t next, done;     // the first key not handed out yet; keys of whole blocks walked (offsets in the slice)
     volatile int stop;
+    volatile int busy;                // blocks taken and not yet accounted: the workers are idle at 0
     volatile uint32_t in_block[2];    // keys walked in the block each core has now
     volatile uint64_t walked[2];      // keys walked by each core, all slices
 } J;
@@ -123,7 +125,7 @@ static void worker(void *arg) {
         if (!J.stop && J.next < J.count) {
             const uint32_t off = J.next, left = J.count - off;
             cnt = left > (4u << BLOCK_BITS) ? 1u << BLOCK_BITS : left > (1u << TAIL_BITS) ? 1u << TAIL_BITS : left;
-            J.next = off + cnt;
+            J.next = off + cnt; J.busy++;
             uint64_t c = off; for (int i = 0; i < 8; i++) { c += J.from[i]; from[i] = (uint32_t)c; c >>= 32; }
         }
         portEXIT_CRITICAL(&s_mux);
@@ -132,9 +134,20 @@ static void worker(void *arg) {
         portENTER_CRITICAL(&s_mux);
         J.walked[core] += got; J.in_block[core] = 0;
         if (got == cnt) J.done += cnt;
+        J.busy--;
         portEXIT_CRITICAL(&s_mux);
         vTaskDelay(1);   // the core's other tasks a tick between blocks
     }
+}
+
+// The workers idle: every block taken is walked (or stopped) and accounted, its hits in s_hit/s_checks. Before the
+// shared state changes (targets, J, the SHA engine, the self-test): a stopped block ends within its group (<= 2K + 1 keys)
+static void workers_idle(void) { while (J.busy) vTaskDelay(pdMS_TO_TICKS(5)); }
+// the slice given up (taken back, refused, a restart): no block handed out from it any more, the ones running stopped
+// after their group, and waited for. A key hit in those groups is still the find (s_hit_set after this)
+static void slice_abandon(void) {
+    portENTER_CRITICAL(&s_mux); J.next = J.count; J.stop = 1; portEXIT_CRITICAL(&s_mux);
+    workers_idle();
 }
 
 static uint64_t walked_now(int core) {
@@ -397,36 +410,48 @@ static void send_find(void) {
 
 // ---------------------------------------------------------------- self-test
 
-// a walk across puzzle #20's key and one across #66's must hit exactly them (the engine, the tables, the hashes)
+// a walk across puzzle #20's key and one across #66's must hit exactly them (the engine, the tables, the hashes). Its
+// hits go to its own record, not the workers' (s_hit, s_checks: a slice's check keys may still wait for its report);
+// the caller has the workers idle (it sets the shared targets, and the walk uses the shared tables)
+typedef struct { uint32_t key[8]; bool hit; } st_hit_t;
+static void st_on_hit(void *arg, const uint32_t key[8], int target) { st_hit_t *h = arg; if (target == 0) { memcpy(h->key, key, 32); h->hit = true; } }
 static bool selftest(void) {
     static const struct { int n; uint32_t key[8]; } V[] = { { 20, { 863317 } }, { 66, { 0x2B5E35EEu, 0x832ED74Fu, 0x00000002u } } };
     say(PZ_SELFTEST, "checking the engine");
     fe_t *scratch = malloc((PZ_K + 1) * sizeof(fe_t)); if (!scratch) return false;
-    volatile int stop = 0; volatile uint32_t done = 0;
-    pz_walk_t w = { T, on_hit, NULL, &stop, &done, scratch, NULL };
+    volatile int stop = 0; volatile uint32_t done = 0; st_hit_t h;
+    pz_walk_t w = { T, st_on_hit, &h, &stop, &done, scratch, NULL };
     bool ok = true; const int64_t t0 = esp_timer_get_time();
+    // two groups from (PZ_GROUP + PZ_K / 2) before the key: the key in the second, K/2 below its centre, so the walk
+    // crosses a group's end (the jump) before it
+    const uint32_t back = PZ_GROUP + PZ_K / 2, count = 2 * PZ_GROUP;
     for (size_t v = 0; v < sizeof V / sizeof V[0]; v++) {
         uint32_t k[8]; memcpy(k, V[v].key, 32);
         pz_targets_set(T, &PZ_PUZZLE_H160[V[v].n - 1], 1);
-        uint32_t from[8]; memcpy(from, k, 32); from[0] -= 700;   // the key 700 in, a walk of 1500: several groups, the key in the second
-        s_hit_set = false; s_nchecks = 0; J.stop = 0;
-        uint32_t got = pz_walk(&w, from, 1500);
-        if (got != 1500 || !s_hit_set || memcmp(s_hit, k, 32)) { ok = false; ESP_LOGE(TAG, "selftest: puzzle #%d not found", V[v].n); }
+        uint32_t from[8]; memcpy(from, k, 32); from[0] -= back;   // no borrow: both keys' low words are larger
+        memset(&h, 0, sizeof h);
+        uint32_t got = pz_walk(&w, from, count);
+        if (got != count || !h.hit || memcmp(h.key, k, 32)) { ok = false; ESP_LOGE(TAG, "selftest: puzzle #%d not found", V[v].n); }
     }
     g_pz.selftest_ms = (esp_timer_get_time() - t0) / 1000;
-    s_hit_set = false; J.stop = 0;
     free(scratch);
     return ok;
 }
 
 // ---------------------------------------------------------------- the pool loop
 
-typedef struct { char id[40]; int puzzle; uint32_t from[8], count; int64_t expires; } lease_t;
+// heard_us: the pool's last answer about it (the lease, a ping): it takes a lease back after SILENT_S without a ping
+typedef struct { char id[40]; int puzzle; uint32_t from[8], count; int64_t expires, heard_us; } lease_t;
+#define SILENT_S 300                  // the pool's SILENT (api/pool.js): a lease silent this long goes back at its next sweep
 
-static void release(const char *id) {
+// tries: 3 (5 s apart) as a rule, 1 on the way to a restart (each try may wait up to 20 s for an answer)
+static void release(const char *id, int tries) {
     char b[80]; snprintf(b, sizeof b, "{\"lease\":\"%s\"}", id);
-    for (int i = 0; i < 3; i++) { resp_t r; post("/api/pool/release", b, &r, 512); free(r.body); if (r.status) break; vTaskDelay(pdMS_TO_TICKS(5000)); }
+    for (int i = 0; i < tries; i++) { resp_t r; post("/api/pool/release", b, &r, 512); free(r.body); if (r.status) break; if (i + 1 < tries) vTaskDelay(pdMS_TO_TICKS(5000)); }
 }
+// room for a lease's answer (up to 16 KB read whole, then parsed: ~256 targets as cJSON nodes). Checked before the
+// quiet ask: a lease the pool gave whose answer could not be read or parsed is one the board cannot give back (no id)
+static bool lease_room(void) { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) > 16384 + 1024 && heap_caps_get_free_size(MALLOC_CAP_8BIT) > 64 * 1024; }
 
 // one lease, its targets into h (*nt of them; the caller sets them for the walk); >0: seconds to wait before asking
 // again; 0: got one; <0: stop for good. quiet: the next slice asked for while this one is searched (as the site's page
@@ -477,9 +502,10 @@ static int ask_lease(lease_t *L, uint8_t (*h)[20], int *nt, bool quiet) {
     }
     L->puzzle = cJSON_IsNumber(pz) ? pz->valueint : 0;
     L->expires = cJSON_IsNumber(ex) ? (int64_t)ex->valuedouble : 0;
+    L->heard_us = esp_timer_get_time();
     cJSON_Delete(j);
     if (bad) {
-        release(L->id);
+        release(L->id, 3);
         if (quiet) return 1;
         if (strstr(bad, "no slices")) { say(PZ_WAIT, "%s, trying again in 10 minutes", bad); return 600; }
         say(PZ_STOPPED, "the pool sent %s: stopped (tell support@bumblebeam.org)", bad); return -1;
@@ -490,6 +516,7 @@ static int ask_lease(lease_t *L, uint8_t (*h)[20], int *nt, bool quiet) {
 static void ping(lease_t *L, bool *gone) {
     char b[120]; snprintf(b, sizeof b, "{\"lease\":\"%s\",\"rate\":%.0f}", L->id, g_pz.rate);
     resp_t r; post("/api/pool/ping", b, &r, 1024);
+    if (r.status == 200) L->heard_us = esp_timer_get_time();
     if (r.status == 200 && r.body) { cJSON *j = cJSON_Parse(r.body), *ex = cJSON_GetObjectItem(j, "expires"); if (cJSON_IsNumber(ex) && ex->valuedouble > L->expires) L->expires = (int64_t)ex->valuedouble; cJSON_Delete(j); }
     if (r.status != 200 && refused(&r) && (r.status == 404 || r.status == 409 || r.status == 410)) {
         char w[96]; why(&r, w, sizeof w); error("the slice is no longer ours: %s", w); *gone = true;
@@ -497,19 +524,23 @@ static void ping(lease_t *L, bool *gone) {
     free(r.body);
 }
 
-// A finished slice's report: built when the slice ends (its check keys), sent while the next slice is searched. One try
-// at a time; a failed try is tried again from the search loop (5 s, 10 s, .. 80 s apart) until the slice's deadline
-static struct { bool on; lease_t L; char *body; int n, tries; int64_t next_us; } R;
-static void report_make(const lease_t *L, double secs) {
-    const int n = s_nchecks;
+// A finished slice's report: its body built the moment the slice ends (its check keys, before anything can touch them),
+// sent while the next slice is searched. One try at a time; a failed try is tried again from the search loop (5 s,
+// 10 s, .. 80 s apart) until the slice's deadline
+static struct { bool on; lease_t L; char *body; int tries; int64_t next_us; } R;
+static char *report_build(const lease_t *L, double secs) {
+    portENTER_CRITICAL(&s_mux); const int n = s_nchecks; portEXIT_CRITICAL(&s_mux);
     char *b = malloc(160 + 70 * n + sizeof GPU_NAME);
-    if (!b) { error("no memory for the slice's report: dropped"); return; }
+    if (!b) return NULL;
     int k = sprintf(b, "{\"lease\":\"%s\",\"keys\":[", L->id);
     for (int i = 0; i < n; i++) { if (i) b[k++] = ','; b[k++] = '"'; sc_to_hex(s_checks[i], b + k); k += strlen(b + k); b[k++] = '"'; }
     sprintf(b + k, "],\"rate\":%.0f,\"gpu\":\"%s\"}", L->count / (secs > 0.001 ? secs : 0.001), GPU_NAME);
-    R.L = *L; R.body = b; R.n = n; R.tries = 0; R.next_us = 0; R.on = true;
+    return b;
 }
-// one try of the pending report: 1 credited, 0 refused (dropped), -1 not answered before its deadline (dropped), 2 to be
+static void report_set(const lease_t *L, char *body) { R.L = *L; R.body = body; R.tries = 0; R.next_us = 0; R.on = true; }
+static void report_drop(void) { free(R.body); R.body = NULL; R.on = false; g_pz.slices_failed++; }
+// one try of the pending report: 1 credited; 0 refused for check keys missing (422: the engine is checked again, dropped);
+// -1 refused otherwise (the lease expired, given back, unknown) or not answered before its deadline (dropped); 2 to be
 // tried again later (or none pending)
 static int report_try(void) {
     if (!R.on || esp_timer_get_time() < R.next_us) return 2;
@@ -518,14 +549,12 @@ static int report_try(void) {
     free(r.body);
     int res = 2;
     if (r.status == 200 || (r.status == 409 && strstr(w, " is done"))) res = 1;
-    else if (refused(&r)) {
-        error("report refused: %s", w); res = 0;
-        if (r.status == 422) { s_checks_missed++; error("the pool's checks found keys missing in a slice: the engine is checked again"); }
-    } else if (R.L.expires && time(NULL) > 1700000000 && time(NULL) > R.L.expires + 600) { error("report: %s, gave up after the slice's deadline", w); res = -1; }
+    else if (r.status == 422) { error("report refused: %s", w); s_checks_missed++; res = 0; ESP_LOGW(TAG, "the pool's checks found keys missing in a slice: the engine is checked again"); }
+    else if (refused(&r)) { error("report refused: %s", w); res = -1; }
+    else if (R.L.expires && time(NULL) > 1700000000 && time(NULL) > R.L.expires + 600) { error("report: %s, gave up after the slice's deadline", w); res = -1; }
     else { error("report: %s, sending again shortly", w); R.next_us = esp_timer_get_time() + (5000000LL << (R.tries < 4 ? R.tries : 4)); R.tries++; }
-    if (res == 1) { g_pz.slices++; g_pz.keys += R.L.count; g_pz.slices_ever++; g_pz.keys_ever += R.L.count; totals_save(); led_share(); }
-    if (res == 0) g_pz.slices_failed++;
-    if (res != 2) { free(R.body); R.body = NULL; R.on = false; }
+    if (res == 1) { g_pz.slices++; g_pz.keys += R.L.count; g_pz.slices_ever++; g_pz.keys_ever += R.L.count; totals_save(); led_share(); free(R.body); R.body = NULL; R.on = false; }
+    if (res == 0 || res == -1) report_drop();
     return res;
 }
 
@@ -561,12 +590,30 @@ size_t puzzle_history_json(char *b, size_t n) {
 
 // the search stops for good (a find, a failed self-test, a restart coming): the cores are idle, so keys/s is 0
 static void halt(void) { g_pz.rate = g_pz.rate_core[0] = g_pz.rate_core[1] = 0; for (;;) vTaskDelay(portMAX_DELAY); }
-// a slice refused for keys really missed (not a late or unknown lease): the SHA engine is checked again, and after a
+// a slice refused for keys really missed (422, not a late or unknown lease): the SHA engine is checked again, and after a
 // second such slice this boot it is off until the next start (a fault its check does not catch must not go on missing
-// keys); then the self-test. Only with the workers idle (the self-test walks with the shared tables)
-static void refused_check(void) {
+// keys); then the self-test. Never while a slice is searched: the callers have none running (done, or given up), and the
+// workers are waited for here (the engine's reset and the self-test's targets and tables are shared with them). a, b:
+// leases still held, given back if the self-test fails. The board's state and message are kept when it passes
+static void refused_check(const lease_t *a, const lease_t *b) {
+    slice_abandon();
+    const int st = g_pz.state; char m[sizeof g_pz.msg]; memcpy(m, g_pz.msg, sizeof m);
     if (s_hwsha && s_checks_missed && (s_checks_missed > 1 || !pz_hw_init())) { pz_hw_off(); s_hwsha = false; ESP_LOGW(TAG, "missed check keys: the SHA engine is off until the next start"); }
-    if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test after a refused slice: not searching"); halt(); }
+    if (!selftest()) {
+        if (a) release(a->id, 3);
+        if (b) release(b->id, 3);
+        say(PZ_STOPPED, "the engine failed its self-test after a refused slice: not searching"); halt();
+    }
+    memcpy(g_pz.msg, m, sizeof m); g_pz.state = st;
+}
+// a restart coming (s_quit), the workers idle: the leases held go back first, one try each; the pending report (a
+// finished slice's credit) only if that left time (the restart waits ~5 s in all, and a request may hang for 20 s)
+static void quit_now(const lease_t *a, const lease_t *b) {
+    const int64_t t = esp_timer_get_time();
+    if (a) release(a->id, 1);
+    if (b) release(b->id, 1);
+    if (R.on && esp_timer_get_time() - t < 2500000) { R.next_us = 0; report_try(); }
+    say(PZ_STOPPED, "restarting: the slice went back to the pool"); s_quit_done = 1; halt();
 }
 static void net_task(void *arg) {
     (void)arg;
@@ -612,18 +659,20 @@ static void net_task(void *arg) {
         if (!have_next) {
             if (!wifi_connected()) { say(PZ_WAIT_NET, "waiting for Wi-Fi"); while (!wifi_connected()) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); } }
             int wait = ask_lease(&L, tg, &nt, false);
-            if (wait < 0) { for (;;) { vTaskDelay(pdMS_TO_TICKS(2000)); rate_tick(); if (report_try() == 0) refused_check(); } }
+            if (wait < 0) { for (;;) { vTaskDelay(pdMS_TO_TICKS(2000)); rate_tick(); if (report_try() == 0) refused_check(NULL, NULL); } }
             if (wait > 0) {
                 if (g_pz.state != PZ_WAIT) say(PZ_WAIT, "waiting %d s before asking again", wait);
-                for (int i = 0; i < wait; i += 2) { vTaskDelay(pdMS_TO_TICKS(2000)); rate_tick(); if (report_try() == 0) refused_check(); }
+                for (int i = 0; i < wait; i += 2) { vTaskDelay(pdMS_TO_TICKS(2000)); rate_tick(); if (report_try() == 0) refused_check(NULL, NULL); }
                 continue;
             }
         } else { L = N; memcpy(tg, tgn, ntn * sizeof tg[0]); nt = ntn; have_next = false; }
-        // the slice to the workers (idle now: the last slice is done or stopped)
+        // the slice to the workers, idle now (the last slice is done, or given up and waited for). s_hit_set is false
+        // here: a hit always ends in halt()
+        workers_idle();
         pz_targets_set(T, (const uint8_t (*)[20])tg, nt);
         portENTER_CRITICAL(&s_mux);
         memcpy(J.from, L.from, 32); J.count = L.count; J.next = 0; J.done = 0;
-        s_nchecks = 0; s_hit_set = false; J.stop = 0;
+        s_nchecks = 0; J.stop = 0;
         portEXIT_CRITICAL(&s_mux);
         g_pz.puzzle = L.puzzle; g_pz.slice_no++; g_pz.count = L.count; g_pz.done = 0; g_pz.checks = 0;
         g_pz.lease_us = esp_timer_get_time();
@@ -633,13 +682,8 @@ static void net_task(void *arg) {
         while (!gone && !s_hit_set && !refused_rep && J.done < J.count) {
             for (int i = 0; i < 8 && !s_quit && J.done < J.count; i++) vTaskDelay(pdMS_TO_TICKS(250));
             if (s_quit && !s_hit_set) {
-                // the workers finish the group they are in (<= 2K + 1 keys) after the stop: a key hit there is still the find
-                portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux); vTaskDelay(pdMS_TO_TICKS(500));
-                if (!s_hit_set) {
-                    if (R.on) { R.next_us = 0; report_try(); }   // the last slice's report, if still on its way: one try
-                    release(L.id); if (have_next) release(N.id);
-                    say(PZ_STOPPED, "restarting: the slice went back to the pool"); s_quit_done = 1; halt();
-                }
+                slice_abandon();   // the groups the workers are in finished first: a key hit there is still the find
+                if (!s_hit_set) quit_now(&L, have_next ? &N : NULL);
             }
             rate_tick();
             g_pz.done = J.done + J.in_block[0] + J.in_block[1];
@@ -647,41 +691,51 @@ static void net_task(void *arg) {
             g_pz.checks = s_nchecks;
             if (J.done >= J.count || s_hit_set) break;
             if (wifi_connected() && report_try() == 0) { refused_rep = true; break; }
-            if (!asked && tgn && J.count - J.next <= (1u << 20) && wifi_connected()) { asked = true; have_next = ask_lease(&N, tgn, &ntn, true) == 0; }
+            // the next slice asked for ahead once ~30 s of this one are left at the present speed (2^20 keys before
+            // there is a speed); only with the room to read its answer
+            if (!asked && tgn && wifi_connected() && L.count - g_pz.done <= (g_pz.rate > 0 ? g_pz.rate * 30 : (double)(1u << 20)) && lease_room()) {
+                asked = true; have_next = ask_lease(&N, tgn, &ntn, true) == 0;
+            }
             if (esp_timer_get_time() - last_ping > PING_S * 1000000LL && wifi_connected()) { last_ping = esp_timer_get_time(); ping(&L, &gone); }
 #ifdef CONFIG_BOARD_HAS_DISPLAY
             { static int64_t last_pool; if ((!last_pool || esp_timer_get_time() - last_pool > 30000000LL) && wifi_connected()) { last_pool = esp_timer_get_time(); pool_poll(); } }
 #endif
         }
-        if (gone || refused_rep) { portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux); vTaskDelay(pdMS_TO_TICKS(500)); }   // a key hit meanwhile is still the find
+        // given up or hit: the workers finish the group they are in and are waited for; a key hit meanwhile is the find
+        if (gone || refused_rep || s_hit_set) slice_abandon();
         if (s_hit_set) {
-            // the workers stop at once; the key is the find (kept first, then sent)
-            portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux);
             g_pz.rate = g_pz.rate_core[0] = g_pz.rate_core[1] = 0;   // the cores are idle while the find is sent (maybe for long)
-            make_find(L.id, L.puzzle, s_hit); send_find(); halt();
+            make_find(L.id, L.puzzle, s_hit);   // the key kept first
+            if (have_next) { release(N.id, 3); have_next = false; }
+            send_find(); halt();
         }
         if (refused_rep) {
-            // the last slice's report refused: this slice and the next go back, the engine is checked with the workers idle
-            release(L.id); if (have_next) { release(N.id); have_next = false; }
-            refused_check();
+            // the last slice's report refused for missing check keys: this slice and the next go back, the engine is checked
+            release(L.id, 3); if (have_next) { release(N.id, 3); have_next = false; }
+            refused_check(NULL, NULL);
             continue;
         }
         if (gone) {
             if (have_next) continue;
             say(PZ_WAIT, "the slice was taken back: the next one in 30 s");
-            for (int i = 0; i < 30; i += 2) { vTaskDelay(pdMS_TO_TICKS(2000)); rate_tick(); if (report_try() == 0) refused_check(); }
+            for (int i = 0; i < 30; i += 2) { vTaskDelay(pdMS_TO_TICKS(2000)); rate_tick(); if (report_try() == 0) refused_check(NULL, NULL); }
             continue;
         }
         g_pz.done = L.count; g_pz.checks = s_nchecks;
+        // the slice is done: its report built now, from its check keys as they are
+        char *body = report_build(&L, (esp_timer_get_time() - t0) / 1e6);
+        if (!body) { error("no memory for the slice's report: the slice goes back to the pool"); release(L.id, 3); g_pz.slices_failed++; }
         // one report on its way at a time: one still pending from the last slice (its tries failing for a whole slice) is
-        // sent now with the workers idle, as before 1.3.2
+        // sent now with the workers idle, as before 1.3.2; dropped once the pool has surely taken that slice back (no
+        // answer about it for SILENT_S: a ping or a lease)
         while (R.on) {
-            if (s_quit) { say(PZ_STOPPED, "restarting"); s_quit_done = 1; halt(); }   // as a restart during a report did before
+            if (s_quit) { if (have_next) release(N.id, 1); if (body) release(L.id, 1); say(PZ_STOPPED, "restarting"); s_quit_done = 1; halt(); }
+            if (esp_timer_get_time() - R.L.heard_us > (SILENT_S + 60) * 1000000LL) { error("report: no answer for the slice in %d s, the pool has taken it back: dropped", SILENT_S + 60); report_drop(); break; }
             int r = report_try();
-            if (r == 0) refused_check();
+            if (r == 0) refused_check(body ? &L : NULL, have_next ? &N : NULL);
             if (r == 2) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); }
         }
-        report_make(&L, (esp_timer_get_time() - t0) / 1e6);
+        if (body) report_set(&L, body);
     }
 }
 

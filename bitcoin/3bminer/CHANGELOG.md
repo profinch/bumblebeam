@@ -9,11 +9,22 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   `modinv32_var`, checked by one product, the addition chain behind it; ~5 times fewer cycles); RISC-V add/sub in
   assembly (`pz_rv.S`) and the reduction inlined into the product; two field subtractions a key fewer in the walk;
   K = 512 on the P4 (one inversion for 1025 keys, ~96 KB of internal RAM for tables and scratch, ~310 KB still free).
-- Puzzle mode: the next slice is asked for ahead while the last 2^20 keys of a slice are walked (its targets in PSRAM,
+- Puzzle mode: the next slice is asked for ahead ~30 s before a slice's end (its targets in PSRAM,
   or in internal RAM while 48 KB stay free besides; a failed early ask only means the usual ask after the slice), the
   workers go on to it at once, and the finished slice is reported while the next one is searched (a failed report is
   tried again from the search loop until the slice's deadline). The slice's last 2^20 keys go in 2^16-key blocks so
   both cores end it together. On the P4 the minute with a slice's end lost ~6-8% before, ~2% now.
+- Puzzle mode, audit fixes for the slice ahead: the self-test (after a refused slice) keeps its hits to itself and no
+  longer clears the workers' stop or check keys, and runs only once the workers are idle (a counter of blocks in
+  hand, also waited for before a slice's targets are set and before the SHA engine is reset); a slice given up hands
+  out no more blocks. Before, a slice report could go out with no check keys (a sure 422) and blocks of a released
+  slice could count in the next one. The report is built the moment the slice ends. Only a 422 gives back the slice
+  in progress and the next one (others, e.g. a lease the pool let expire, count as failed slices: each give-back
+  counts in the pool's limit). The slice asked for ahead is given back on a find, on a restart and when the self-test
+  fails, and asked for only with room to read the answer, ~30 s before the slice's end at the present speed. On a
+  restart the leases go back before a pending report is tried. A report the pool has surely taken back (no answer
+  about its slice for 6 minutes) is dropped instead of holding the cores idle; a report with no memory to build
+  gives its slice back. The P4's self-test (K = 512) crosses a group's end again.
 - `tests/pz/check.py` also checks the safegcd inverse alone against Python (`tests/pz/inv_host.c`).
 
 ## 1.3.1 (unreleased)
