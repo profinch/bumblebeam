@@ -32,7 +32,7 @@ static const char *TAG = "main";
 static RTC_NOINIT_ATTR char s_why[32]; static RTC_NOINIT_ATTR uint32_t s_why_magic;
 static char s_last_why[32];
 const char *main_restart_why(void) { return s_last_why; }
-static void restart_because(const char *why) { ESP_LOGE(TAG, "restarting: %s", why); strncpy(s_why, why, sizeof s_why - 1); s_why[sizeof s_why - 1] = 0; s_why_magic = 0x3B3B3B3B; vTaskDelay(pdMS_TO_TICKS(200)); esp_restart(); }
+static void restart_because(const char *why) { ESP_LOGE(TAG, "restarting: %s", why); puzzle_keep_find(); strncpy(s_why, why, sizeof s_why - 1); s_why[sizeof s_why - 1] = 0; s_why_magic = 0x3B3B3B3B; vTaskDelay(pdMS_TO_TICKS(200)); esp_restart(); }
 // the web server answers its own /alive over loopback within 3 s (an OTA or an engine check holds it longer, hence 5 misses in a row)
 static bool web_alive(void) {
     int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return false;
@@ -75,7 +75,7 @@ void app_main(void) {
     int64_t wifi_ok = esp_timer_get_time(); int web_miss = 0;
     for (int first = 1;; first = 0) {
         for (int w = first || trial ? 5 : 30; w-- > 0 && !web_restart_asked;) vTaskDelay(pdMS_TO_TICKS(1000));
-        if (web_restart_asked) { vTaskDelay(pdMS_TO_TICKS(600)); puzzle_before_restart(5000); restart_because("asked for (no memory for the restart task)"); }
+        if (web_restart_asked) { esp_task_wdt_reset(); vTaskDelay(pdMS_TO_TICKS(600)); puzzle_before_restart(5000); restart_because("asked for (low memory)"); }
         esp_task_wdt_reset(); history_save();   // the first look early, a new image every 5 s: kept within seconds
         int64_t now = esp_timer_get_time();
         // with the set-up network open the board waits for its own (and for whoever is setting it up), no restarts; a new

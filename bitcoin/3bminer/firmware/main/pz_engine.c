@@ -219,8 +219,7 @@ static inline __attribute__((always_inline)) void hw_sha33(const uint32_t w[9], 
     *(volatile uint32_t *)SHA_START_REG = 1;
     while (*(volatile uint32_t *)SHA_BUSY_REG) { }
     for (int i = 0; i < 8; i++) m[i] = hr[i];
-    __asm__ volatile("" ::: "memory");
-    s_hw_lock = 0;
+    __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);   // the digest reads ordered before the lock's release
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 #endif
 }
@@ -253,6 +252,12 @@ static HOT void h160_words(const fe_t *x, bool odd, uint32_t h[5], bool hw) {
 #endif
     sw_sha33(w, st);
     RMD(st, h);
+}
+
+void pz_hw_off(void) {
+#if PZ_HW
+    s_hw_on = 0;
+#endif
 }
 
 bool pz_hw_init(void) {

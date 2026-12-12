@@ -41,6 +41,7 @@ void pz_tables_init(pz_tables_t *t);                                      // iG 
 void pz_targets_set(pz_tables_t *t, const uint8_t (*h160)[20], int n);
 void pz_mul_g(ge_t *r, const uint32_t k[8]);                              // kG, 0 < k < n (slow: affine, one inversion a step)
 bool pz_hw_init(void);                                                     // the SHA engine for the walk's SHA-256 if it matches the software
+void pz_hw_off(void);                                                      // software SHA-256 from now on (a refused slice)
 void pz_hash160(const fe_t *x, bool odd, uint8_t out[20]);                // compressed pubkey -> hash160
 // keys [from, from + count): count >= 1, from > 2K + 1; returns the keys walked (count unless stopped)
 uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count);

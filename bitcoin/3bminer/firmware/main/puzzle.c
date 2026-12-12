@@ -2,6 +2,7 @@
 // pool.cpp), for slices: lease { size: 'slice' } -> walk on both cores -> report the check keys found. One slice at a
 // time; a ping every 20 s keeps it and counts it in the pool's speed (it takes a lease back after 5 silent minutes)
 #include "puzzle.h"
+#include "esp_task_wdt.h"
 #include "pz_engine.h"
 #include "pz_puzzles.h"
 #include "config.h"
@@ -108,6 +109,7 @@ static void on_hit(void *arg, const uint32_t key[8], int target) {
 }
 
 static fe_t *s_scratch[2];
+static int s_checks_missed;   // slices the pool refused for missing check keys (422), this boot
 static bool s_hwsha;   // the walk's SHA-256 block on the SHA engine (pz_hw_init)
 static ge_t *s_tbl[2];
 static void worker(void *arg) {
@@ -161,10 +163,10 @@ static void post(const char *path, const char *body, resp_t *r, int cap) {
     esp_http_client_close(h); esp_http_client_cleanup(h);
 }
 #ifdef CONFIG_BOARD_HAS_DISPLAY
-// the whole pool's speed and searchers for the screen's puzzle page: GET /api/pool, about once a minute while searching
+// the whole pool's speed and searchers for the screen's puzzle page: GET /api/pool, every 30 s while searching
 static void pool_poll(void) {
     char url[128]; snprintf(url, sizeof url, "%s/api/pool", s_url);
-    esp_http_client_config_t c = { .url = url, .timeout_ms = 10000, .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 2048, .user_agent = "3BMiner/" FW_VERSION };
+    esp_http_client_config_t c = { .url = url, .timeout_ms = 5000, .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 2048, .user_agent = "3BMiner/" FW_VERSION };
     esp_http_client_handle_t h = esp_http_client_init(&c); if (!h) return;
     if (esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0 && esp_http_client_get_status_code(h) == 200) {
         const int cap = 4096; char *b = malloc(cap + 1);
@@ -502,7 +504,7 @@ static int report(const lease_t *L, double secs) {
         if (r.status == 200 || (r.status == 409 && strstr(w, " is done"))) { res = 1; break; }
         if (refused(&r)) {
             error("report refused: %s", w); res = 0;
-            if (r.status == 422) error("the pool's checks found keys missing in a slice: the engine is checked again");
+            if (r.status == 422) { s_checks_missed++; error("the pool's checks found keys missing in a slice: the engine is checked again"); }
             break;
         }
         if (L->expires && time(NULL) > 1700000000 && time(NULL) > L->expires + 600) { error("report: %s, gave up after the slice's deadline", w); break; }
@@ -560,7 +562,7 @@ static void net_task(void *arg) {
     // ESP32 ~20% more keys/s with it). Only while 48 KB of internal RAM stay free besides (TLS, the screen)
     for (int c = 1; c < CORES; c++) {
         const size_t n = (PZ_K + 1) * sizeof(ge_t);
-        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < n + 48 * 1024) break;
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < n + 48 * 1024) break;
         s_tbl[c] = heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         if (s_tbl[c]) { memcpy(s_tbl[c], T->tbl, PZ_K * sizeof(ge_t)); s_tbl[c][PZ_K] = T->jump; }
     }
@@ -604,7 +606,7 @@ static void net_task(void *arg) {
             g_pz.checks = s_nchecks;
             if (esp_timer_get_time() - last_ping > PING_S * 1000000LL && wifi_connected()) { last_ping = esp_timer_get_time(); ping(&L, &gone); }
 #ifdef CONFIG_BOARD_HAS_DISPLAY
-            { static int64_t last_pool; if ((!g_pz.pool_us || esp_timer_get_time() - last_pool > 60000000LL) && wifi_connected()) { last_pool = esp_timer_get_time(); pool_poll(); } }
+            { static int64_t last_pool; if ((!last_pool || esp_timer_get_time() - last_pool > 30000000LL) && wifi_connected()) { last_pool = esp_timer_get_time(); pool_poll(); } }
 #endif
         }
         if (s_hit_set) {
@@ -620,18 +622,26 @@ static void net_task(void *arg) {
         if (r > 0) { g_pz.slices++; g_pz.keys += L.count; g_pz.slices_ever++; g_pz.keys_ever += L.count; totals_save(); led_share(); }
         else if (r == 0) {
             g_pz.slices_failed++;
+            // keys really missed (not a late or unknown lease): the SHA engine is checked again, and after a second such
+            // slice this boot it is off until the next start (a fault its check does not catch must not go on missing keys)
+            if (s_hwsha && s_checks_missed && (s_checks_missed > 1 || !pz_hw_init())) { pz_hw_off(); s_hwsha = false; ESP_LOGW(TAG, "missed check keys: the SHA engine is off until the next start"); }
             if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test after a refused slice: not searching"); halt(); }
         }
     }
 }
 
+// a key found and not yet sealed into NVS lives only in RAM: no restart of any kind until it is kept (sealing takes well
+// under a second; with no memory it is retried until it works). The caller may be under the task watchdog
+static void wdt_feed(void) { if (esp_task_wdt_status(NULL) == ESP_OK) esp_task_wdt_reset(); }   // only a task under the watchdog
+void puzzle_keep_find(void) { while (s_hit_set && !s_find_kept) { wdt_feed(); vTaskDelay(pdMS_TO_TICKS(50)); } }
+
 void puzzle_before_restart(int ms) {
     if (g_pz.started_us) totals_save();   // the running time up to now
-    // a key found and not yet sealed into NVS: the restart waits for it (sealing takes well under a second), up to 30 s
-    if (s_hit_set) { for (int t = 0; t < 30000 && !s_find_kept; t += 50) vTaskDelay(pdMS_TO_TICKS(50)); return; }
+    if (s_hit_set) { puzzle_keep_find(); return; }
     if (g_pz.state != PZ_SEARCH) return;
     s_quit = 1;
-    for (int t = 0; t < ms && !s_quit_done && !s_find_kept; t += 50) { vTaskDelay(pdMS_TO_TICKS(50)); if (s_hit_set) ms = 30000; }
+    for (int t = 0; t < ms && !s_quit_done && !s_hit_set; t += 50) { wdt_feed(); vTaskDelay(pdMS_TO_TICKS(50)); }
+    puzzle_keep_find();   // a key hit while the slice was going back
 }
 
 bool puzzle_pub_ok(const char *hex) { return !hex[0] || (strlen(hex) == 130 && !strncmp(hex, "04", 2) && strspn(hex, "0123456789abcdef") == 130); }

@@ -6,8 +6,8 @@ any human lifetime) and keeps whatever else the board was bought for, a camera f
 theirs.
 
 Since 1.3.0 a board can also search keys for the open Bitcoin puzzle on
-[puzzle.bumblebeam.org](https://puzzle.bumblebeam.org) instead of mining (puzzle mode, a switch in Settings; ~19,500
-keys/s on the classic ESP32, about 20 times the expected BTC of mining on the same board): [docs/puzzle.md](docs/puzzle.md).
+[puzzle.bumblebeam.org](https://puzzle.bumblebeam.org) instead of mining (puzzle mode, a switch in Settings; ~41,800
+keys/s on the classic ESP32 since 1.3.1, about 40 times the expected BTC of mining on the same board): [docs/puzzle.md](docs/puzzle.md).
 
 The SHA-256 engine of the classic ESP32 is driven by a cycle-scheduled Xtensa kernel on core 0 with
 interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software hasher

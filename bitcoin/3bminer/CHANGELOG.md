@@ -6,9 +6,9 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
 - T-Display-S3: in puzzle mode a fifth screen page, the whole pool's speed as a speedometer in the look of
   puzzle.bumblebeam.org's gauge (log scale 1M..100T keys/s, one colour, the accent), with this board's keys/s, the
   searchers now, the slice's progress (or the find) and the puzzle in the corners. It is there only while the board
-  searches keys (KEY steps through 5 pages then, 4 when mining). The board reads the pool's /api/pool once a minute
-  for it, screen boards only.
-- T-Display-S3 and P4 Mini: TLS in PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). In puzzle mode the T-Display-S3 had too little
+  searches keys, or while a find is still being sent to its pool (KEY steps through 5 pages then, 4 otherwise). The
+  board reads the pool's /api/pool every 30 s for it, screen boards only.
+- T-Display-S3, P4 Mini and ESP32-CAM: TLS in PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). In puzzle mode the T-Display-S3 had too little
   internal RAM left for a handshake beside the puzzle's tables and the screen's buffers: every request to the pool failed
   ("lease: no answer from the pool").
 - Puzzle mode about twice as fast: the walk's SHA-256 block on the chip's SHA engine (both cores take turns, checked
@@ -22,6 +22,13 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   buffer as long as a TLS record; a puzzle report with ~200 check keys (~14 KB) could not get one ("esp-aes: Failed to
   allocate memory", the slice never reported).
 - A restart asked for (an update, Settings) with no internal RAM left for the restart task is done by the main loop.
+- No restart of any kind (asked for, an update, Wi-Fi down, the web server not answering) while a found key is not yet
+  sealed into NVS: it waits, under the task watchdog, until the find is kept.
+- A slice the pool refuses for missing check keys gets the SHA engine checked again; a second one in the same boot
+  turns the engine off until the next start (the puzzle's SHA-256 in software), so a fault its check does not catch
+  cannot go on missing keys. A late or unknown lease does not count.
+- The pool's speed for the screen is read every 30 s even when a read fails (a test server without /api/pool was
+  asked every few seconds, each a TLS handshake that held up the pings).
 
 ## 1.3.0 (2026-12-11)
 Puzzle mode, Settings in a sub-menu, the Swarm in two tabs.

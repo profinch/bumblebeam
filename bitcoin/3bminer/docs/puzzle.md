@@ -41,7 +41,7 @@ Sustained keys/s (per-minute history over several minutes, both cores), against 
 | XIAO ESP32-C6 | | not measured | |
 
 On the devkit (one core alone, cycles): a field product 1,505 -> 1,092, a square 990 -> 866, the inversion 277,000 ->
-239,000, the hash160 10,000 -> 2,230 (SHA-256 block on the engine ~300, RIPEMD-160 ~1,750-2,270). A slice (2^24) in
+239,000, the hash160 10,000 -> ~2,600 (SHA-256 block on the engine ~300, RIPEMD-160 in C ~2,270; 2,230 with the dropped assembly one). A slice (2^24) in
 ~6.7 min on the devkit, ~3 min on the P4. Heap free on the devkit while searching ~90 KB (~49 KB at the lowest, with
 TLS); the self-test 127 ms.
 
@@ -69,13 +69,12 @@ Expected BTC a second, at today's numbers (difficulty 145.09 T, block 3.125 BTC 
 | | rate | BTC a unit | BTC a second |
 |---|---|---|---|
 | mining, both cores (engine ~957 KH/s + software ~44) | 1.0 MH/s | 3.15 / (145.09e12 x 2^32) = 5.1e-24 a hash | 5.1e-18 |
-| puzzle, both cores | 20,000 keys/s | 6 / 2^70 = 5.1e-21 a key | 1.0e-16 |
-| core 0 mining + core 1 puzzle | 957 KH/s + 10,000 keys/s | | 4.9e-18 + 5.1e-17 = 5.6e-17 |
+| puzzle, both cores (1.3.1) | 41,800 keys/s | 6 / 2^70 = 5.1e-21 a key | 2.1e-16 |
 
-A key is worth ~1,000 hashes; a core does ~100 times fewer keys than the engine does hashes, so a core is worth ~10
-times more on the puzzle. Splitting the cores gives about half of the puzzle alone (the engine's core is the one with
-nothing else to do, so the puzzle loses its better half), and the engine kernel runs with interrupts off in chunks
-while core 1 code in IRAM slows it (measured for the software hasher). The power is the same either way. So: a switch.
+A key is worth ~1,000 hashes; a core does ~45 times fewer keys than the engine does hashes, so a core is worth ~20
+times more on the puzzle. Both at once cannot be had anyway: since 1.3.1 the puzzle's SHA-256 runs on the same SHA
+engine the miner drives, and before that splitting the cores gave about half of the puzzle alone (the engine kernel
+runs with interrupts off in chunks while core 1 code in IRAM slows it). The power is the same either way. So: a switch.
 
-The odds stay tiny either way: one board alone would find #71's key in ~0.9 billion years on average (half the range at ~20,000 keys/s) (a block:
-~20 billion). The pool's other searchers search other slices, so the chance adds up across the pool.
+The odds stay tiny either way: one board alone would find #71's key in ~0.45 billion years on average (half the range
+at ~41,800 keys/s) (a block: ~20 billion). The pool's other searchers search other slices, so the chance adds up across the pool.

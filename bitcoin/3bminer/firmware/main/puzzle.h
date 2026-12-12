@@ -34,7 +34,8 @@ enum { PZ_OFF, PZ_SELFTEST, PZ_WAIT_NET, PZ_LEASE, PZ_SEARCH, PZ_REPORT, PZ_WAIT
 #if CONFIG_PUZZLE
 extern pz_stats_t g_pz;
 void puzzle_start(void);
-void puzzle_before_restart(int ms);   // a slice being searched goes back to the pool (waits up to ms)
+void puzzle_before_restart(int ms);   // a slice being searched goes back to the pool (waits up to ms); a find not yet kept: until it is
+void puzzle_keep_find(void);           // returns once no found key is left only in RAM
 const char *puzzle_state_name(int s);
 size_t puzzle_json(char *b, size_t n);           // the /api/puzzle answer (up to ~1 KB)
 char *puzzle_find_file(void);                     // the kept sealed find (.bbfind JSON, malloc'd) or NULL
@@ -48,6 +49,7 @@ size_t puzzle_searcher_json(char *b, size_t n);   // the "searcher" block of /ap
 #else   // a build without puzzle mode (Kconfig PUZZLE off): nothing runs, nothing is offered
 static inline void puzzle_start(void) {}
 static inline void puzzle_before_restart(int ms) { (void)ms; }
+static inline void puzzle_keep_find(void) {}
 static inline uint32_t puzzle_seconds_ever(void) { return 0; }
 static inline bool puzzle_running(void) { return false; }
 static inline bool puzzle_send_pending(void) { return false; }
