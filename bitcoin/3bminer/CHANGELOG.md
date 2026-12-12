@@ -25,6 +25,11 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   restart the leases go back before a pending report is tried. A report the pool has surely taken back (no answer
   about its slice for 6 minutes) is dropped instead of holding the cores idle; a report with no memory to build
   gives its slice back. The P4's self-test (K = 512) crosses a group's end again.
+- Puzzle mode, final audit fixes: a restart asked for between two slices gives back the slice ahead and tries the
+  report (before, a fresh lease could be taken and left behind); a 422 met while the cores wait for the last report
+  also gives back the slice they just finished (searched by the same engine); the finished slice and the one ahead are
+  pinged during that wait; the slice ahead goes back with one try on a find, so the find is not held up; the self-test
+  checks both sides of a group (P - Q and P + Q).
 - `tests/pz/check.py` also checks the safegcd inverse alone against Python (`tests/pz/inv_host.c`).
 
 ## 1.3.1 (unreleased)

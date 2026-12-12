@@ -422,10 +422,11 @@ static bool selftest(void) {
     volatile int stop = 0; volatile uint32_t done = 0; st_hit_t h;
     pz_walk_t w = { T, st_on_hit, &h, &stop, &done, scratch, NULL };
     bool ok = true; const int64_t t0 = esp_timer_get_time();
-    // two groups from (PZ_GROUP + PZ_K / 2) before the key: the key in the second, K/2 below its centre, so the walk
-    // crosses a group's end (the jump) before it
-    const uint32_t back = PZ_GROUP + PZ_K / 2, count = 2 * PZ_GROUP;
+    // two groups from before the key, the key in the second, so the walk crosses a group's end (the jump) before it:
+    // #20 K/2 below that group's centre (the P - Q side), #66 K/2 above it (the P + Q side)
+    const uint32_t count = 2 * PZ_GROUP;
     for (size_t v = 0; v < sizeof V / sizeof V[0]; v++) {
+        const uint32_t back = PZ_GROUP + (v ? 3 * PZ_K / 2 : PZ_K / 2);
         uint32_t k[8]; memcpy(k, V[v].key, 32);
         pz_targets_set(T, &PZ_PUZZLE_H160[V[v].n - 1], 1);
         uint32_t from[8]; memcpy(from, k, 32); from[0] -= back;   // no borrow: both keys' low words are larger
@@ -656,6 +657,7 @@ static void net_task(void *arg) {
     if (!tgn && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > sizeof tg + 48 * 1024) tgn = malloc(sizeof tg);
     int nt = 0, ntn = 0; bool have_next = false;
     for (;;) {
+        if (s_quit) quit_now(NULL, have_next ? &N : NULL);   // asked for between slices: the next one back, the report tried
         if (!have_next) {
             if (!wifi_connected()) { say(PZ_WAIT_NET, "waiting for Wi-Fi"); while (!wifi_connected()) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); } }
             int wait = ask_lease(&L, tg, &nt, false);
@@ -706,7 +708,7 @@ static void net_task(void *arg) {
         if (s_hit_set) {
             g_pz.rate = g_pz.rate_core[0] = g_pz.rate_core[1] = 0;   // the cores are idle while the find is sent (maybe for long)
             make_find(L.id, L.puzzle, s_hit);   // the key kept first
-            if (have_next) { release(N.id, 3); have_next = false; }
+            if (have_next) { release(N.id, 1); have_next = false; }   // one try: the find is not held up
             send_find(); halt();
         }
         if (refused_rep) {
@@ -728,12 +730,23 @@ static void net_task(void *arg) {
         // one report on its way at a time: one still pending from the last slice (its tries failing for a whole slice) is
         // sent now with the workers idle, as before 1.3.2; dropped once the pool has surely taken that slice back (no
         // answer about it for SILENT_S: a ping or a lease)
+        int64_t wait_ping = esp_timer_get_time();
         while (R.on) {
             if (s_quit) { if (have_next) release(N.id, 1); if (body) release(L.id, 1); say(PZ_STOPPED, "restarting"); s_quit_done = 1; halt(); }
             if (esp_timer_get_time() - R.L.heard_us > (SILENT_S + 60) * 1000000LL) { error("report: no answer for the slice in %d s, the pool has taken it back: dropped", SILENT_S + 60); report_drop(); break; }
             int r = report_try();
-            if (r == 0) refused_check(body ? &L : NULL, have_next ? &N : NULL);
+            if (r == 0) {
+                // missing check keys: the slice just done was searched by the same engine, so it goes back too
+                if (body) { free(body); body = NULL; release(L.id, 3); g_pz.slices_failed++; }
+                refused_check(NULL, have_next ? &N : NULL);
+            }
             if (r == 2) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); }
+            // the slice done and the next one kept alive meanwhile (the pool takes back a lease silent for SILENT_S)
+            if (esp_timer_get_time() - wait_ping > PING_S * 1000000LL && wifi_connected()) {
+                wait_ping = esp_timer_get_time(); bool g = false;
+                if (body) { ping(&L, &g); if (g) { free(body); body = NULL; g_pz.slices_failed++; } }
+                if (have_next) { g = false; ping(&N, &g); if (g) have_next = false; }
+            }
         }
         if (body) report_set(&L, body);
     }
