@@ -25,7 +25,7 @@ typedef struct {
     char find_status[64];
     char last_error[96];
     int64_t last_error_t;
-    double pool_speed; int pool_active; int64_t pool_us;   // the whole pool (GET /api/pool once a minute, screen boards only); pool_us 0 = not read yet
+    double pool_speed; int pool_active; int64_t pool_us;   // the whole pool (GET /api/pool every 30 s, screen boards only); pool_us 0 = not read yet
 } pz_stats_t;
 enum { PZ_OFF, PZ_SELFTEST, PZ_WAIT_NET, PZ_LEASE, PZ_SEARCH, PZ_REPORT, PZ_WAIT, PZ_FOUND, PZ_STOPPED };
 #if __has_include("sdkconfig.h")

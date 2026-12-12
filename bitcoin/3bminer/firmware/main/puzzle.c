@@ -599,7 +599,11 @@ static void net_task(void *arg) {
         const int64_t t0 = esp_timer_get_time(); int64_t last_ping = t0; bool gone = false;
         while (!gone && !s_hit_set && J.blocks_done < J.nblocks) {
             for (int i = 0; i < 8 && !s_quit; i++) vTaskDelay(pdMS_TO_TICKS(250));
-            if (s_quit && !s_hit_set) { J.stop = 1; release(L.id); say(PZ_STOPPED, "restarting: the slice went back to the pool"); s_quit_done = 1; halt(); }
+            if (s_quit && !s_hit_set) {
+                // the workers finish the group they are in (<= 2K + 1 keys) after the stop: a key hit there is still the find
+                portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux); vTaskDelay(pdMS_TO_TICKS(500));
+                if (!s_hit_set) { release(L.id); say(PZ_STOPPED, "restarting: the slice went back to the pool"); s_quit_done = 1; halt(); }
+            }
             rate_tick();
             g_pz.done = (J.blocks_done << BLOCK_BITS) + J.in_block[0] + J.in_block[1];
             if (g_pz.done > L.count) g_pz.done = L.count;
@@ -609,13 +613,14 @@ static void net_task(void *arg) {
             { static int64_t last_pool; if ((!last_pool || esp_timer_get_time() - last_pool > 30000000LL) && wifi_connected()) { last_pool = esp_timer_get_time(); pool_poll(); } }
 #endif
         }
+        if (gone) { portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux); vTaskDelay(pdMS_TO_TICKS(500)); }   // a key hit meanwhile is still the find
         if (s_hit_set) {
             // the workers stop at once; the key is the find (kept first, then sent)
             portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux);
             g_pz.rate = g_pz.rate_core[0] = g_pz.rate_core[1] = 0;   // the cores are idle while the find is sent (maybe for long)
             make_find(L.id, L.puzzle, s_hit); send_find(); halt();
         }
-        if (gone) { portENTER_CRITICAL(&s_mux); J.stop = 1; portEXIT_CRITICAL(&s_mux); vTaskDelay(pdMS_TO_TICKS(500)); say(PZ_WAIT, "the slice was taken back: the next one in 30 s"); vTaskDelay(pdMS_TO_TICKS(30000)); continue; }
+        if (gone) { say(PZ_WAIT, "the slice was taken back: the next one in 30 s"); vTaskDelay(pdMS_TO_TICKS(30000)); continue; }
         g_pz.done = L.count; g_pz.checks = s_nchecks;
         const double secs = (esp_timer_get_time() - t0) / 1e6;
         const int r = report(&L, secs);
