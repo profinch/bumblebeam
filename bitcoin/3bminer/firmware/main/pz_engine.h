@@ -12,7 +12,7 @@
 #include "sdkconfig.h"
 #endif
 #if CONFIG_IDF_TARGET_ESP32P4
-#define PZ_K 256                      // the P4 has the RAM: one inversion for 513 keys
+#define PZ_K 512                      // the P4 has the RAM: one inversion for 1025 keys (~96 KB of tables and scratch)
 #else
 #define PZ_K 128
 #endif

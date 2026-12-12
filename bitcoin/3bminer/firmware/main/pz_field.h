@@ -15,10 +15,19 @@ void pz_fe_sqr(fe_t *r, const fe_t *a);
 void fe_mul(fe_t *r, const fe_t *a, const fe_t *b);
 void fe_sqr(fe_t *r, const fe_t *a);
 #endif
+#if defined(__riscv) && defined(ESP_PLATFORM)
+// RISC-V: add and sub in assembly (pz_rv.S); r may be a or b
+void pz_fe_add(fe_t *r, const fe_t *a, const fe_t *b);
+void pz_fe_sub(fe_t *r, const fe_t *a, const fe_t *b);
+#define fe_add pz_fe_add
+#define fe_sub pz_fe_sub
+#define PZ_ADD_ASM 1
+#else
 void fe_add(fe_t *r, const fe_t *a, const fe_t *b);
 void fe_sub(fe_t *r, const fe_t *a, const fe_t *b);
+#endif
 void fe_neg(fe_t *r, const fe_t *a);
-void fe_inv(fe_t *r, const fe_t *a);                 // a^(p-2); a != 0
+void fe_inv(fe_t *r, const fe_t *a);                 // 1/a (safegcd, checked); a != 0
 bool fe_is_zero(const fe_t *a);
 bool fe_eq(const fe_t *a, const fe_t *b);
 void fe_set_be(fe_t *r, const uint8_t b[32]);        // big-endian bytes, taken mod p

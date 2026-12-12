@@ -166,7 +166,9 @@ void pz_sha33(const uint32_t w[9], uint32_t out[8]);   // pz_xt.S (tools/gen_pz_
 #else
 #define PZ_XT 0
 #endif
-#define RMD(m, h) rmd160_32(m, h)
+// one copy of the unrolled block (~7 KB of code), called from both hash paths: the walk's code must fit the instruction cache
+static HOT __attribute__((noinline)) void rmd_block(const uint32_t m[8], uint32_t h[5]) { rmd160_32(m, h); }
+#define RMD(m, h) rmd_block(m, h)
 static inline uint32_t bswap(uint32_t x) { return __builtin_bswap32(x); }
 
 // ---------------------------------------------------------------- the SHA engine for the SHA-256 block
@@ -254,6 +256,56 @@ static HOT void h160_words(const fe_t *x, bool odd, uint32_t h[5], bool hw) {
     RMD(st, h);
 }
 
+#if PZ_HW && !CONFIG_IDF_TARGET_ESP32
+#define PZ_PAIR 1
+// The message's TEXT words (its bytes as little-endian loads) straight from x's limbs X: TEXT[0] = prefix | b(X7),
+// TEXT[i] = X[8-i] & 0xFF | b(X[7-i]) (i = 1..7), TEXT[8] = X0 & 0xFF | 0x80 << 8, where b(v) = bytes 3, 2, 1 of v into
+// bytes 1, 2, 3 = (v rotated by 16) & 0xFF00FF00 | v & 0x00FF0000 (RV32 without Zbb has no byte swap: 6 instructions)
+#define PZ_TB(v) ((((v) >> 16 | (v) << 16) & 0xFF00FF00u) | ((v) & 0x00FF0000u))
+// Two keys' blocks for one hold of the engine. On the P4 a register access is ~24 cycles and stalls nothing until a load or
+// store to RAM (a store is posted): each word is worked out from the limbs held in registers while the store before it
+// drains, so the byte order costs nothing. The engine takes TEXT in when a block starts, so the second key's words go in
+// while the first block runs (as the miner's loop does, hwsha.c). One lock (~110 cycles) for both. ma, mb: the digests
+// as RIPEMD-160's message (H as read)
+static inline __attribute__((always_inline)) void hw_sha33_pair(const fe_t *xa, bool oa, const fe_t *xb, bool ob, uint32_t ma[8], uint32_t mb[8]) {
+    const uint32_t *A = xa->v, *B = xb->v;
+    const uint32_t a0 = A[0], a1 = A[1], a2 = A[2], a3 = A[3], a4 = A[4], a5 = A[5], a6 = A[6], a7 = A[7];
+    const uint32_t b0 = B[0], b1 = B[1], b2 = B[2], b3 = B[3], b4 = B[4], b5 = B[5], b6 = B[6], b7 = B[7];
+    const uint32_t pa = oa ? 3u : 2u, pb = ob ? 3u : 2u;
+    volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE, *hr = (volatile uint32_t *)SHA_H_BASE;
+    const UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
+    while (!esp_cpu_compare_and_set(&s_hw_lock, 0, 1)) { }
+    t[0] = pa | PZ_TB(a7); t[1] = (a7 & 0xFF) | PZ_TB(a6); t[2] = (a6 & 0xFF) | PZ_TB(a5); t[3] = (a5 & 0xFF) | PZ_TB(a4);
+    t[4] = (a4 & 0xFF) | PZ_TB(a3); t[5] = (a3 & 0xFF) | PZ_TB(a2); t[6] = (a2 & 0xFF) | PZ_TB(a1); t[7] = (a1 & 0xFF) | PZ_TB(a0);
+    t[8] = (a0 & 0xFF) | 0x8000u;
+    *(volatile uint32_t *)SHA_START_REG = 1;
+    t[0] = pb | PZ_TB(b7); t[1] = (b7 & 0xFF) | PZ_TB(b6); t[2] = (b6 & 0xFF) | PZ_TB(b5); t[3] = (b5 & 0xFF) | PZ_TB(b4);
+    t[4] = (b4 & 0xFF) | PZ_TB(b3); t[5] = (b3 & 0xFF) | PZ_TB(b2); t[6] = (b2 & 0xFF) | PZ_TB(b1); t[7] = (b1 & 0xFF) | PZ_TB(b0);
+    t[8] = (b0 & 0xFF) | 0x8000u;
+    while (*(volatile uint32_t *)SHA_BUSY_REG) { }
+    for (int i = 0; i < 8; i++) ma[i] = hr[i];
+    *(volatile uint32_t *)SHA_START_REG = 1;
+    while (*(volatile uint32_t *)SHA_BUSY_REG) { }
+    for (int i = 0; i < 8; i++) mb[i] = hr[i];
+    __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
+}
+#else
+#define PZ_PAIR 0
+#endif
+// two keys' hash160s (the walk's P - Q and P + Q); hw: the engine may be used
+static HOT void h160_pair(const fe_t *xa, bool oa, const fe_t *xb, bool ob, uint32_t ha[5], uint32_t hb[5], bool hw) {
+#if PZ_PAIR
+    if (hw && s_hw_on) {
+        uint32_t ma[8], mb[8];
+        hw_sha33_pair(xa, oa, xb, ob, ma, mb);
+        RMD(ma, ha); RMD(mb, hb);
+        return;
+    }
+#endif
+    h160_words(xa, oa, ha, hw); h160_words(xb, ob, hb, hw);
+}
+
 void pz_hw_off(void) {
 #if PZ_HW
     s_hw_on = 0;
@@ -275,9 +327,13 @@ bool pz_hw_init(void) {
     s_hw_on = 1;
     for (int n = 0; n < 64 && s_hw_on; n++) {
         fe_t k; for (int i = 0; i < 8; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; k.v[i] = n < 8 ? (n & 1 ? 0xFFFFFFFFu : 0) ^ x * (n >> 1) : x; }
-        uint32_t a[5], b[5];
+        uint32_t a[5], b[5], c[5], d[5];
         h160_words(&k, n & 1, a, true); h160_words(&k, n & 1, b, false);
         if (memcmp(a, b, 20)) s_hw_on = 0;
+        // the pair path: this key and its neighbour with the other parity, against the software one by one
+        fe_t k2 = k; k2.v[0] ^= 0x5A5A5A5Au;
+        h160_pair(&k, n & 1, &k2, !(n & 1), a, c, true); h160_words(&k2, !(n & 1), d, false);
+        if (memcmp(a, b, 20) || memcmp(c, d, 20)) s_hw_on = 0;
     }
     return s_hw_on;
 #else
@@ -295,9 +351,7 @@ void pz_hash160(const fe_t *x, bool odd, uint8_t out[20]) {
 static void sc_add(uint32_t r[8], const uint32_t a[8], uint32_t v) { uint64_t c = v; for (int i = 0; i < 8; i++) { c += a[i]; r[i] = (uint32_t)c; c >>= 32; } }
 static void sc_sub(uint32_t r[8], const uint32_t a[8], uint32_t v) { int64_t c = -(int64_t)v; for (int i = 0; i < 8; i++) { c += a[i]; r[i] = (uint32_t)c; c >>= 32; } }
 
-static inline HOT void check(const pz_walk_t *w, const fe_t *x, bool odd, const uint32_t c[8], int off) {
-    uint32_t h[5];
-    h160_words(x, odd, h, true);
+static inline HOT void hits(const pz_walk_t *w, const uint32_t h[5], const uint32_t c[8], int off) {
     const unsigned b = h[0] & 0xFFFF;
     if (!(w->t->bitmap[b >> 3] >> (b & 7) & 1)) return;
     for (int i = 0; i < w->t->ntargets; i++)
@@ -306,6 +360,16 @@ static inline HOT void check(const pz_walk_t *w, const fe_t *x, bool odd, const 
             if (off >= 0) sc_add(k, c, off); else sc_sub(k, c, -off);
             w->hit(w->arg, k, i);
         }
+}
+static inline HOT void check(const pz_walk_t *w, const fe_t *x, bool odd, const uint32_t c[8], int off) {
+    uint32_t h[5];
+    h160_words(x, odd, h, true);
+    hits(w, h, c, off);
+}
+static inline HOT void check2(const pz_walk_t *w, const fe_t *xa, bool oa, int offa, const fe_t *xb, bool ob, int offb, const uint32_t c[8]) {
+    uint32_t ha[5], hb[5];
+    h160_pair(xa, oa, xb, ob, ha, hb, true);
+    hits(w, ha, c, offa); hits(w, hb, c, offb);
 }
 
 HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count) {
@@ -337,21 +401,24 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
         const uint32_t left = count - done;       // keys from c - K on
         const int hi = left >= PZ_GROUP ? PZ_K : (int)left - PZ_K - 1;   // c + i for i <= hi (may be < 0)
         if (left > PZ_K) check(w, &P.x, P.y.v[0] & 1, c, 0);
-        fe_t l, x3, y3, t;
+        fe_t l, x3, y3, t, xs, xa, ya;
         for (int i = 0; i < PZ_K; i++) {
             const ge_t *Q = &TB[i];
-            // P - Q: the key c - (i+1), always inside (the range starts at c - K)
-            fe_add(&l, &Q->y, &P.y); fe_neg(&l, &l); fe_mul(&l, &l, &inv[i]);
-            fe_sqr(&x3, &l); fe_sub(&x3, &x3, &P.x); fe_sub(&x3, &x3, &Q->x);
-            fe_sub(&t, &P.x, &x3); fe_mul(&y3, &l, &t); fe_sub(&y3, &y3, &P.y);
-            if ((uint32_t)(PZ_K - i - 1) < left) check(w, &x3, y3.v[0] & 1, c, -(i + 1));
+            fe_add(&xs, &P.x, &Q->x);             // x3 = l^2 - (P.x + Q.x) for both
+            // P - Q: the key c - (i+1), always inside (the range starts at c - K). Its slope is -(Q.y + P.y) / (Q.x - P.x):
+            // with l = (Q.y + P.y) / (Q.x - P.x) instead, x3 = l^2 - xs and y3 = l (x3 - P.x) - P.y
+            fe_add(&l, &Q->y, &P.y); fe_mul(&l, &l, &inv[i]);
+            fe_sqr(&xa, &l); fe_sub(&xa, &xa, &xs);
+            fe_sub(&t, &xa, &P.x); fe_mul(&ya, &l, &t); fe_sub(&ya, &ya, &P.y);
+            const bool in_a = (uint32_t)(PZ_K - i - 1) < left;
             if (i < hi) {
                 // P + Q: the key c + (i+1)
                 fe_sub(&l, &Q->y, &P.y); fe_mul(&l, &l, &inv[i]);
-                fe_sqr(&x3, &l); fe_sub(&x3, &x3, &P.x); fe_sub(&x3, &x3, &Q->x);
+                fe_sqr(&x3, &l); fe_sub(&x3, &x3, &xs);
                 fe_sub(&t, &P.x, &x3); fe_mul(&y3, &l, &t); fe_sub(&y3, &y3, &P.y);
-                check(w, &x3, y3.v[0] & 1, c, i + 1);
-            }
+                if (in_a) check2(w, &xa, ya.v[0] & 1, -(i + 1), &x3, y3.v[0] & 1, i + 1, c);
+                else check(w, &x3, y3.v[0] & 1, c, i + 1);
+            } else if (in_a) check(w, &xa, ya.v[0] & 1, c, -(i + 1));
         }
         done += left >= PZ_GROUP ? PZ_GROUP : left;
         *w->done = done;

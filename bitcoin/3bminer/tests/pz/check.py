@@ -53,6 +53,18 @@ for cnt in [1, 2, K, K + 1, K + 2, G2 - 1, G2, G2 + 1, 2 * G2, 2 * G2 + K, 3 * G
         if hits != want or out[-1] != 'done %d' % cnt:
             bad += 1; print('walk %d from %x: hits %s want %s, %s' % (cnt, base, hits[:8], want[:8], out[-1]))
 print('walks checked')
+# the safegcd inverse on its own (fe_inv falls back to the addition chain when its check fails, which would hide a bug)
+inv = os.path.join(HERE, 'inv_host')
+subprocess.check_call(['gcc', '-O2', '-I', MAIN, '-o', inv, os.path.join(HERE, 'inv_host.c')])
+xs = [1, 2, 3, 977, 2**32, 2**32 + 977, 2**255, (P - 1) // 2, (P + 1) // 2] + [P - k for k in range(1, 5)]
+xs += [2**k for k in range(256)] + [P - 2**k for k in range(256)] + [2**k - 1 for k in range(2, 256)]
+xs += [sum(rnd.choice([0, 1, 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFC2F, 0x3FFFFFFF, 0x40000000, rnd.getrandbits(32)]) << (32 * i) for i in range(8)) % P for _ in range(5000)]
+xs += [rnd.randrange(1, P) for _ in range(10000)] + [rnd.randrange(1, 2**40) for _ in range(1000)] + [P - rnd.randrange(1, 2**40) for _ in range(1000)]
+xs = [x for x in xs if x % P]
+out = subprocess.run([inv], input=''.join('%064x\n' % x for x in xs), capture_output=True, text=True).stdout.split()
+wrong = sum(1 for x, o in zip(xs, out) if int(o, 16) != pow(x, P - 2, P)) + abs(len(out) - len(xs))
+if wrong: bad += 1; print('safegcd inverse: %d of %d wrong' % (wrong, len(xs)))
+else: print('safegcd inverse checked (%d values)' % len(xs))
 print(ask('b 200000', 'bench')[0])
 p.stdin.close(); p.wait()
 print('FAILED %d' % bad if bad else 'ALL OK'); sys.exit(1 if bad else 0)

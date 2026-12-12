@@ -34,7 +34,7 @@ static inline void sub_p(uint32_t r[8]) {
 
 #if !PZ_FE_ASM
 // a 512-bit product t to r < p
-static HOT void reduce(uint32_t r[8], const uint32_t t[16]) {
+static inline __attribute__((always_inline)) void reduce(uint32_t r[8], const uint32_t t[16]) {
     uint64_t c = 0;
     uint32_t s[8];
     // s = L + H*977 + (H << 32), what passes 2^256 kept in c
@@ -93,6 +93,7 @@ HOT void fe_sqr(fe_t *r, const fe_t *a) {
 
 #endif
 
+#if !PZ_ADD_ASM
 HOT void fe_add(fe_t *r, const fe_t *a, const fe_t *b) {
     uint64_t c = 0;
     UNROLL
@@ -110,6 +111,7 @@ HOT void fe_sub(fe_t *r, const fe_t *a, const fe_t *b) {
         for (int i = 2; i < 8 && c; i++) { c += r->v[i]; r->v[i] = (uint32_t)c; c >>= 32; }
     }
 }
+#endif
 
 void fe_neg(fe_t *r, const fe_t *a) { fe_t z = { { 0 } }; fe_sub(r, &z, a); }
 
@@ -118,8 +120,8 @@ bool fe_eq(const fe_t *a, const fe_t *b) { return !memcmp(a->v, b->v, 32); }
 
 static void sqrn(fe_t *r, const fe_t *a, int n) { *r = *a; while (n--) fe_sqr(r, r); }
 
-// a^(p-2) by libsecp256k1's addition chain (the blocks of ones in p-2: 223, 22, then 1, 2, 1)
-void fe_inv(fe_t *r, const fe_t *a) {
+// a^(p-2) by libsecp256k1's addition chain: the check on the safegcd below (the blocks of ones in p-2: 223, 22, then 1, 2, 1)
+static void fe_inv_fermat(fe_t *r, const fe_t *a) {
     fe_t x2, x3, x6, x9, x11, x22, x44, x88, x176, x220, x223, t;
     fe_sqr(&x2, a); fe_mul(&x2, &x2, a);
     fe_sqr(&x3, &x2); fe_mul(&x3, &x3, a);
@@ -136,6 +138,155 @@ void fe_inv(fe_t *r, const fe_t *a) {
     sqrn(&t, &t, 5); fe_mul(&t, &t, a);
     sqrn(&t, &t, 3); fe_mul(&t, &t, &x2);
     sqrn(&t, &t, 2); fe_mul(r, &t, a);
+}
+
+// The inverse by safegcd (Bernstein-Yang divsteps, variable time: nothing secret here), libsecp256k1's modinv32_var
+// (src/modinv32_impl.h, MIT licence, Peter Dettman, Pieter Wuille et al.) as it is: signed 30-bit limbs, 30 divsteps at
+// a time on the bottom words, then the 2x2 matrix applied to d, e and to f, g (shortened as they shrink). ~5 times fewer
+// cycles than the addition chain (255 squares) with its check: the classic ESP32 241,000 -> 48,600, the P4 151,000 ->
+// 29,000. At K = 128 the batch's one inversion was ~10% of a key. tests/pz/check.py checks it alone against Python
+typedef struct { int32_t v[9]; } s30_t;
+typedef struct { int32_t u, v, q, r; } t2x2_t;
+#define M30 ((int32_t)(UINT32_MAX >> 2))
+static const s30_t MOD_P = { { -0x3D1, -4, 0, 0, 0, 0, 0, 0, 65536 } };
+#define MOD_P_INV30 0x2DDACACFu                       // p^-1 mod 2^30
+static int32_t divsteps_30_var(int32_t eta, uint32_t f0, uint32_t g0, t2x2_t *t) {
+    static const uint8_t inv256[128] = {           // -(2i + 1)^-1 mod 256
+        0xFF,0x55,0x33,0x49,0xC7,0x5D,0x3B,0x11,0x0F,0xE5,0xC3,0x59,0xD7,0xED,0xCB,0x21,0x1F,0x75,0x53,0x69,0xE7,0x7D,0x5B,0x31,
+        0x2F,0x05,0xE3,0x79,0xF7,0x0D,0xEB,0x41,0x3F,0x95,0x73,0x89,0x07,0x9D,0x7B,0x51,0x4F,0x25,0x03,0x99,0x17,0x2D,0x0B,0x61,
+        0x5F,0xB5,0x93,0xA9,0x27,0xBD,0x9B,0x71,0x6F,0x45,0x23,0xB9,0x37,0x4D,0x2B,0x81,0x7F,0xD5,0xB3,0xC9,0x47,0xDD,0xBB,0x91,
+        0x8F,0x65,0x43,0xD9,0x57,0x6D,0x4B,0xA1,0x9F,0xF5,0xD3,0xE9,0x67,0xFD,0xDB,0xB1,0xAF,0x85,0x63,0xF9,0x77,0x8D,0x6B,0xC1,
+        0xBF,0x15,0xF3,0x09,0x87,0x1D,0xFB,0xD1,0xCF,0xA5,0x83,0x19,0x97,0xAD,0x8B,0xE1,0xDF,0x35,0x13,0x29,0xA7,0x3D,0x1B,0xF1,
+        0xEF,0xC5,0xA3,0x39,0xB7,0xCD,0xAB,0x01 };
+    uint32_t u = 1, v = 0, q = 0, r = 1, f = f0, g = g0, m, w;
+    int i = 30, limit, zeros;
+    for (;;) {
+        zeros = __builtin_ctz(g | (UINT32_MAX << i));  // a sentinel bit: at most i zeros
+        g >>= zeros; u <<= zeros; v <<= zeros; eta -= zeros; i -= zeros;
+        if (i == 0) break;
+        if (eta < 0) {                                // f, g = g, -f
+            uint32_t tmp;
+            eta = -eta;
+            tmp = f; f = g; g = -tmp;
+            tmp = u; u = q; q = -tmp;
+            tmp = v; v = r; r = -tmp;
+        }
+        // cancel the bottom min(eta + 1, i, 8) bits of g with a multiple of f
+        limit = ((int)eta + 1) > i ? i : ((int)eta + 1);
+        m = (UINT32_MAX >> (32 - limit)) & 255U;
+        w = (g * inv256[(f >> 1) & 127]) & m;
+        g += f * w; q += u * w; r += v * w;
+    }
+    t->u = (int32_t)u; t->v = (int32_t)v; t->q = (int32_t)q; t->r = (int32_t)r;
+    return eta;
+}
+static void update_de_30(s30_t *d, s30_t *e, const t2x2_t *t) {
+    const int32_t u = t->u, v = t->v, q = t->q, r = t->r;
+    int32_t di, ei, md, me, sd, se;
+    int64_t cd, ce;
+    sd = d->v[8] >> 31; se = e->v[8] >> 31;          // [md, me]: [u, q] if d < 0, plus [v, r] if e < 0
+    md = (u & sd) + (v & se); me = (q & sd) + (r & se);
+    di = d->v[0]; ei = e->v[0];
+    cd = (int64_t)u * di + (int64_t)v * ei;
+    ce = (int64_t)q * di + (int64_t)r * ei;
+    md -= (MOD_P_INV30 * (uint32_t)cd + md) & M30;   // t [d, e] + p [md, me] has 30 zero bottom bits
+    me -= (MOD_P_INV30 * (uint32_t)ce + me) & M30;
+    cd += (int64_t)MOD_P.v[0] * md; ce += (int64_t)MOD_P.v[0] * me;
+    cd >>= 30; ce >>= 30;
+    for (int i = 1; i < 9; i++) {
+        di = d->v[i]; ei = e->v[i];
+        cd += (int64_t)u * di + (int64_t)v * ei;
+        ce += (int64_t)q * di + (int64_t)r * ei;
+        cd += (int64_t)MOD_P.v[i] * md; ce += (int64_t)MOD_P.v[i] * me;
+        d->v[i - 1] = (int32_t)cd & M30; cd >>= 30;
+        e->v[i - 1] = (int32_t)ce & M30; ce >>= 30;
+    }
+    d->v[8] = (int32_t)cd; e->v[8] = (int32_t)ce;
+}
+static void update_fg_30_var(int len, s30_t *f, s30_t *g, const t2x2_t *t) {
+    const int32_t u = t->u, v = t->v, q = t->q, r = t->r;
+    int32_t fi = f->v[0], gi = g->v[0];
+    int64_t cf = (int64_t)u * fi + (int64_t)v * gi, cg = (int64_t)q * fi + (int64_t)r * gi;
+    cf >>= 30; cg >>= 30;
+    for (int i = 1; i < len; i++) {
+        fi = f->v[i]; gi = g->v[i];
+        cf += (int64_t)u * fi + (int64_t)v * gi;
+        cg += (int64_t)q * fi + (int64_t)r * gi;
+        f->v[i - 1] = (int32_t)cf & M30; cf >>= 30;
+        g->v[i - 1] = (int32_t)cg & M30; cg >>= 30;
+    }
+    f->v[len - 1] = (int32_t)cf; g->v[len - 1] = (int32_t)cg;
+}
+// r in (-2p, p) to [0, p), negated first if sign < 0
+static void normalize_30(s30_t *r, int32_t sign) {
+    int32_t x[9];
+    for (int i = 0; i < 9; i++) x[i] = r->v[i];
+    int32_t cond_add = x[8] >> 31, cond_neg = sign >> 31;
+    for (int i = 0; i < 9; i++) { x[i] += MOD_P.v[i] & cond_add; x[i] = (x[i] ^ cond_neg) - cond_neg; }
+    for (int i = 0; i < 8; i++) { x[i + 1] += x[i] >> 30; x[i] &= M30; }
+    cond_add = x[8] >> 31;
+    for (int i = 0; i < 9; i++) x[i] += MOD_P.v[i] & cond_add;
+    for (int i = 0; i < 8; i++) { x[i + 1] += x[i] >> 30; x[i] &= M30; }
+    for (int i = 0; i < 9; i++) r->v[i] = x[i];
+}
+static void fe_inv_var(fe_t *r, const fe_t *a) {
+    s30_t d = { { 0 } }, e = { { 1 } }, f = MOD_P, g;
+    const uint32_t *A = a->v;
+    // 8 x 32 bits to 9 x 30
+    g.v[0] = A[0] & M30;
+    g.v[1] = (A[0] >> 30 | A[1] << 2) & M30;
+    g.v[2] = (A[1] >> 28 | A[2] << 4) & M30;
+    g.v[3] = (A[2] >> 26 | A[3] << 6) & M30;
+    g.v[4] = (A[3] >> 24 | A[4] << 8) & M30;
+    g.v[5] = (A[4] >> 22 | A[5] << 10) & M30;
+    g.v[6] = (A[5] >> 20 | A[6] << 12) & M30;
+    g.v[7] = (A[6] >> 18 | A[7] << 14) & M30;
+    g.v[8] = A[7] >> 16;
+    int len = 9;
+    int32_t eta = -1, cond, fn, gn;                   // eta = -delta, delta = 1 at the start
+    for (;;) {
+        t2x2_t t;
+        eta = divsteps_30_var(eta, f.v[0], g.v[0], &t);
+        update_de_30(&d, &e, &t);
+        update_fg_30_var(len, &f, &g, &t);
+        if (g.v[0] == 0) {                            // maybe g = 0: done
+            cond = 0;
+            for (int j = 1; j < len; j++) cond |= g.v[j];
+            if (cond == 0) break;
+        }
+        // len > 1 and the top limbs of f and g both 0 or -1: one limb shorter, the sign into the limb below
+        fn = f.v[len - 1]; gn = g.v[len - 1];
+        cond = ((int32_t)len - 2) >> 31;
+        cond |= fn ^ (fn >> 31);
+        cond |= gn ^ (gn >> 31);
+        if (cond == 0) {
+            f.v[len - 2] |= (uint32_t)fn << 30;
+            g.v[len - 2] |= (uint32_t)gn << 30;
+            len--;
+        }
+    }
+    normalize_30(&d, f.v[len - 1]);                   // f = +-1: d = +-1/a
+    // 9 x 30 bits back to 8 x 32
+    const uint32_t *D = (const uint32_t *)d.v;
+    r->v[0] = D[0] | D[1] << 30;
+    r->v[1] = D[1] >> 2 | D[2] << 28;
+    r->v[2] = D[2] >> 4 | D[3] << 26;
+    r->v[3] = D[3] >> 6 | D[4] << 24;
+    r->v[4] = D[4] >> 8 | D[5] << 22;
+    r->v[5] = D[5] >> 10 | D[6] << 20;
+    r->v[6] = D[6] >> 12 | D[7] << 18;
+    r->v[7] = D[7] >> 14 | D[8] << 16;
+}
+
+// a^-1 (a != 0; 0 for 0): the safegcd, checked by one product (a port's rare path gone wrong would cost keys), the
+// addition chain if the check fails
+void fe_inv(fe_t *r, const fe_t *a) {
+    fe_t x, c;
+    fe_inv_var(&x, a);
+    fe_mul(&c, &x, a);
+    bool one = c.v[0] == 1;
+    for (int i = 1; i < 8; i++) one &= c.v[i] == 0;
+    if (one) *r = x; else fe_inv_fermat(r, a);
 }
 
 void fe_set_be(fe_t *r, const uint8_t b[32]) {

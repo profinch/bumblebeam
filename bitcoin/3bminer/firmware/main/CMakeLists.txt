@@ -3,6 +3,8 @@ if(CONFIG_PUZZLE)
     list(APPEND srcs "puzzle.c" "pz_field.c" "pz_engine.c")   # puzzle mode (Kconfig PUZZLE)
     if(IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3")
         list(APPEND srcs "pz_xt.S")   # its hot pieces in Xtensa (tools/gen_pz_xt.py)
+    else()
+        list(APPEND srcs "pz_rv.S")   # RISC-V: the field's add and sub
     endif()
 endif()
 if(IDF_TARGET STREQUAL "esp32")
