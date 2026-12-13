@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bitcoin Puzzle Pool Rules: the Prize but 1 BTC to the Finder | BumbleBeam</title>
-<meta name="description" content="How the BumbleBeam puzzle pool works: pieces, check keys, the fixed split (6 of 7.1 BTC to the finder on #71), how a find is sealed for the pool and claimed, the public proof of every find, what is stored, and what is not promised.">
+<meta name="description" content="How the BumbleBeam puzzle pool works: pieces and slices, check keys, the fixed split (6 of 7.1 BTC to the finder on #71), how a find is sealed for the pool and claimed, the public proof of every find, what is stored, and what is not promised.">
 <!-- og:image is drawn by brand/src/og_puzzle.py -->
 <link rel="canonical" href="https://puzzle.bumblebeam.org/rules">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="BumbleBeam Puzzle">
 <meta property="og:url" content="https://puzzle.bumblebeam.org/rules">
 <meta property="og:title" content="Bitcoin Puzzle Pool Rules: the Prize but 1 BTC to the Finder">
-<meta property="og:description" content="How the BumbleBeam puzzle pool works: pieces, check keys, the fixed split (6 of 7.1 BTC to the finder on #71), how a find is sealed for the pool and claimed, the public proof of every find, what is stored, and what is not promised.">
+<meta property="og:description" content="How the BumbleBeam puzzle pool works: pieces and slices, check keys, the fixed split (6 of 7.1 BTC to the finder on #71), how a find is sealed for the pool and claimed, the public proof of every find, what is stored, and what is not promised.">
 <meta property="og:image" content="https://puzzle.bumblebeam.org/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="/ui/components.css?v=dev">
 <link rel="stylesheet" href="/puzzle.css?v=dev">
 <script src="/ui/components/bb.js?v=dev"></script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Rules of the BumbleBeam puzzle pool","url":"https://puzzle.bumblebeam.org/rules","description":"How the pool works: pieces, check keys, the fixed split of a prize, how a find is sealed and claimed, the public proof of every find, what is stored, and what is not promised.","inLanguage":"en","publisher":{"@type":"Organization","name":"BumbleBeam","url":"https://bumblebeam.org","email":"support@bumblebeam.org"},"isPartOf":{"@type":"WebSite","name":"BumbleBeam Puzzle","url":"https://puzzle.bumblebeam.org/"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Rules of the BumbleBeam puzzle pool","url":"https://puzzle.bumblebeam.org/rules","description":"How the pool works: pieces and slices, check keys, the fixed split of a prize, how a find is sealed and claimed, the public proof of every find, what is stored, and what is not promised.","inLanguage":"en","publisher":{"@type":"Organization","name":"BumbleBeam","url":"https://bumblebeam.org","email":"support@bumblebeam.org"},"isPartOf":{"@type":"WebSite","name":"BumbleBeam Puzzle","url":"https://puzzle.bumblebeam.org/"}}</script>
 </head>
 <body>
 <header class="top">
@@ -57,7 +57,7 @@
   <section class="panel about-body rules">
     <h2 class="panel-title">The short version</h2>
     <ul>
-      <li>Your browser searches a piece of the range of the puzzle that nobody else gets. By default it works only while the tab is in front. A switch lets it go on in the background, but never after the tab is closed.</li>
+      <li>Your browser searches a piece of the range of the puzzle that nobody else gets (a slow device such as a 3BMiner board, a slice of one). By default it works only while the tab is in front. A switch lets it go on in the background, but never after the tab is closed.</li>
       <li>You search under your own Bitcoin address: it is needed to start, because it goes into the find the moment the key is found.</li>
       <li>Your share is fixed before you start: <b>the whole bitcoins of the prize but one</b> to your address (6 of 7.1 BTC on #71, 6 of 7.2 on #72). Everything else goes to the pool, which pays the transaction fees from its part.</li>
       <li>If your browser finds the key, it seals it for our server at once and sends it. Our server sends the claim; you get a signed receipt and a timestamped commitment, and the key is published once the claim is six blocks deep.</li>
@@ -70,6 +70,7 @@
     <h2 class="panel-title">How the work is shared</h2>
     <p>The current target is the smallest open puzzle whose public key is hidden: #71 today, the next one when it falls. Its range of 2⁷⁰ keys is cut into pieces of 2³³ (8.6 billion) keys. The server hands them out in a secret pseudo-random order, so nobody can tell which parts are done. Every 210 blocks (about 35 hours) the order is reshuffled from the hash of a new block, and pieces already given out are never given out again. 210 blocks is a thousandth of the 210,000 between two halvings, so each halving era has 1000 Shuffles, counted from its first block.</p>
     <p>A piece is yours for 90 minutes. Stop keeps it: Start continues it where it stopped. Pieces not finished in time, given back or failed go back to the pool and are handed out again first, in a random order. A piece you gave back is someone else's from then on: a key found in it later is not taken as your find. Pieces that go back unsearched may outnumber the pieces searched to the end by up to 21 a day for one payout address, and by 210 for one network (an office is many searchers); beyond that the pool hands out no more to them until the day is over.</p>
+    <p>Devices too slow for a whole piece, such as the <a href="https://bumblebeam.org/3bminer/">3BMiner</a> board, search slices instead: a slice is 1/512 of a piece, 2²⁴ (16.8 million) keys. A slice follows the rules of a piece: it is yours for the same time, hides its own check keys and is credited only when the report names every real one, and a key found in it is a find like any other, with the same split. Slices go only to a device that has not finished a whole piece in the last 30 minutes. Keys checked count both, so the ranking is by keys: 512 slices are worth one piece. A slice that goes back unsearched counts as 1/32 of a piece against the daily limit above.</p>
     <p>Every piece hides check keys among decoys, 256 addresses in all with that of the puzzle. How many are real is drawn at random for each piece: at least one, 192 on average, so the keys found so far never tell how many are left. The server credits a piece only when the report names every real one. Skip a fiftieth of a piece and it is almost never credited; skip a hundredth and it fails six times out of seven. If a report misses a check key, that piece goes back to the pool, and so do the last 64 pieces the same browser was credited for in the last 30 days (all of them at a second miss within a week): they are searched again by others, so a graphics card that drops keys leaves no holes behind.</p>
     <p>The page also checks its own graphics card: every couple of seconds each of its thousands of threads must stand exactly where its steps should have taken it, and a span that does not is searched again before the piece is reported. What none of this proves: that a searcher who found the key reported it.</p>
   </section>
@@ -103,7 +104,7 @@
     <h2 class="panel-title">What is stored</h2>
     <ul>
       <li>Your Bitcoin address, from your first finished piece, with your pieces, keys checked and who invited you. The top of the table is public.</li>
-      <li>For each piece: when it was given out, done or returned, and the speed you reported. Pieces returned, run out or failed are kept for 30 days, finished ones for good.</li>
+      <li>For each piece and slice: when it was given out, done or returned, and the speed you reported. Those returned, run out or failed are kept for 30 days, finished pieces for good. Finished slices are kept one by one for 30 days, then only as a count for each address.</li>
       <li>No IP addresses: only a keyed hash of each, for the rate limits.</li>
       <li>A random number your browser makes and keeps (<code>bb-who</code>), sent with each piece; the server keeps a keyed hash of it with the piece, so that a missed check key sends back only that browser's recent pieces. Clearing the site's data makes a new one.</li>
       <li>When a key is found: the piece, the payout address, the commitment and its timestamp, the receipt of the pool and the transaction ids. The key, the salt and the signed claim are kept sealed on the server until the claim is six blocks deep; then they are published. In your browser: the sealed find, the commitment and the salt, never the key, until it is published.</li>

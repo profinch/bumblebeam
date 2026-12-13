@@ -80,7 +80,7 @@
           <div><div class="k"><span class="tipped" title="The Bitcoin address that holds the prize of this puzzle. Whoever has its private key can move the coins.">Address</span></div><div class="mono addr" id="target-addr"><!--ssr:target-addr-->…<!--/ssr--></div></div>
           <div><div class="k"><span class="tipped" title="What the address holds right now, and what that is worth at the BTC price today.">Prize</span></div><div class="mono accent-text" id="target-prize"><!--ssr:target-prize-->…<!--/ssr--></div></div>
           <div><div class="k"><span class="tipped" title="The private key is a number somewhere between these two values, written in hexadecimal.">Key range</span></div><div class="mono" id="target-range"><!--ssr:target-range-->…<!--/ssr--></div></div>
-          <div><div class="k"><span class="tipped" title="How many numbers lie in the range. Every one may have to be tried before the right one turns up.">Keys to check</span></div><div class="mono" id="target-keys"><!--ssr:target-keys-->…<!--/ssr--></div></div>
+          <div><div class="k"><span class="tipped" id="target-keys-tip" title="How many numbers lie in the range: about 1.2 sextillion. Every one may have to be tried before the right one turns up.">Keys to check</span></div><div class="mono" id="target-keys"><!--ssr:target-keys-->…<!--/ssr--></div></div>
         </div>
         <div class="actions-row target-actions">
           <a class="btn solid" href="/pool">Join the search</a>
@@ -93,10 +93,10 @@
         <div class="key-sq" id="key-sq" aria-hidden="true"></div>
       </div>
       <aside class="target-side">
-        <div class="k"><span class="tipped" title="How many keys all the browsers in the pool check per second together, as they report it. The scale grows ten times at each mark.">Pool speed</span></div>
+        <div class="k"><span class="tipped" title="How many keys all the browsers and devices in the pool check per second together, as they report it. The scale grows ten times at each mark.">Pool speed</span></div>
         <div class="gauge" id="pl-gauge"></div>
         <div class="target-facts">
-          <div><span class="k"><span class="tipped" title="Browsers searching a piece of the range right now: each one has reported its work in the last 30 seconds.">Searching now</span></span><b id="pl-active"><!--ssr:pl-active--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></b><div class="dim small-s" id="pl-active-s"><!--ssr:pl-active-s-->&nbsp;<!--/ssr--></div></div>
+          <div><span class="k"><span class="tipped" title="Browsers and devices searching a piece or a slice of the range right now: each one has reported its work in the last 30 seconds.">Searching now</span></span><b id="pl-active"><!--ssr:pl-active--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></b><div class="dim small-s" id="pl-active-s"><!--ssr:pl-active-s-->&nbsp;<!--/ssr--></div></div>
           <div><span class="k"><span class="tipped" title="Every key the pool has checked on this puzzle so far, against all the keys in its range.">Keys checked</span></span><b id="pl-keys"><!--ssr:pl-keys--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></b><div class="dim small-s" id="pl-of"><!--ssr:pl-of-->&nbsp;<!--/ssr--></div></div>
         </div>
       </aside>

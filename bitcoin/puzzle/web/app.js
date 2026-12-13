@@ -9,7 +9,7 @@
   // a value still on the loader (.bb-wait) fades in the first time (head.js)
   function put(id, text) { window.BB.put($(id), text); }
   var esc = window.BB.esc;
-  var fmtBtc = R.fmtBtc, words = R.words, RTX4090 = R.RTX4090;
+  var fmtBtc = R.fmtBtc, words = R.words;
 
   var data = null, events = [], knockList = [], pool = null, filter = 'open', seenKnocks = null;
   document.querySelectorAll('#filter button').forEach(function (b) {
@@ -36,6 +36,8 @@
     seenKnocks = R.radarIds(knockList, events);
     var t = d.target && ps[d.target - 1];
     if (t) keyView(t.n);
+    var kt = $('target-keys-tip');
+    if (t && kt) { kt.removeAttribute('title'); kt.setAttribute('data-tip', R.keysTip(t.n)); }
     poolLine(pool);
     radarArgs = true;
     fadeEnd($('knock-scroll')); fadeEnd($('solves-scroll'));
@@ -226,8 +228,7 @@
     if (!p || !$('pl-gauge') || !window.BB || !BB.gauge) return;
     if (!gauge) gauge = BB.gauge($('pl-gauge'), {
       min: 1e6, max: 1e14, log: true,
-      ticks: [[1e6, '1M'], [1e7, '10M'], [1e8, '100M'], [1e9, '1G'], [1e10, '10G'], [1e11, '100G'], [1e12, '1T'], [1e13, '10T'], [1e14, '100T']],
-      marks: [[RTX4090, 'one RTX 4090']]
+      ticks: [[1e6, '1M'], [1e7, '10M'], [1e8, '100M'], [1e9, '1G'], [1e10, '10G'], [1e11, '100G'], [1e12, '1T'], [1e13, '10T'], [1e14, '100T']]
     });
     var on = p.speed && p.active;
     var r = on ? R.rate(p.speed).split(' ') : null;

@@ -145,13 +145,23 @@
     html.rows = rows(d);
     return { text: text, html: html, solved: solved };
   }
+  // a share of the range as a percentage with two significant digits, never in exponent form ("0.00026%")
+  function rangePct(x) {
+    var v = Math.max(0, Number(x) || 0) * 100;
+    if (!v) return '0%';
+    if (v >= 10) return (Math.round(v * 10) / 10) + '%';
+    var d = Math.min(20, 1 - Math.floor(Math.log10(v)));
+    return v.toFixed(d).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') + '%';
+  }
+  // the tip of the home page's "Keys to check": the size of the target's range in words
+  function keysTip(n) { return 'How many numbers lie in the range: about ' + words(Math.pow(2, n - 1)) + '. Every one may have to be tried before the right one turns up.'; }
   function poolFacts(p) {
     var on = p.speed && p.active;
     return {
       'pl-active': on ? String(p.active) : 'nobody',
       'pl-active-s': on ? (p.active === 1 ? 'browser' : 'browsers') : 'yet: be the first',
       'pl-keys': words(p.keys_done || 0),
-      'pl-of': 'of ' + words(Math.pow(2, (p.puzzle || 71) - 1)),
+      'pl-of': rangePct(p.share_done != null ? p.share_done : (p.keys_done || 0) / Math.pow(2, (p.puzzle || 71) - 1)) + ' of the range',
     };
   }
   function radarNow(ps) {
@@ -362,7 +372,7 @@
 
   root.BBRender = {
     STR: STR, esc: esc, fmtBtc: fmtBtc, fmtInt: fmtInt, sup: sup, sci: sci, date: date, rate: rate, words: words, hexStart: hexStart, hexEnd: hexEnd,
-    cardYears: cardYears, RTX4090: RTX4090, C: C, txLink: txLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
+    cardYears: cardYears, RTX4090: RTX4090, rangePct: rangePct, keysTip: keysTip, C: C, txLink: txLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
     home: home, poolFacts: poolFacts, radarList: radarList, radarIds: radarIds, rows: rows, bySort: bySort,
     poolTiles: poolTiles, benchRows: benchRows, proof: proof, proofCard: proofCard, noPiece: noPiece, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
   };

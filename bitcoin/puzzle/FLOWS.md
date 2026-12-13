@@ -936,8 +936,8 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 
 A piece cut into 512 slices of 2^(CHUNK_BITS − 9) keys (2^24 in production) for devices too slow for a piece: the CPU
 search, a board. A piece is 2^33 keys and the pool holds it at most `LEASE_MAX` = 6 h, so a piece needs ≥ ~398k keys/s;
-a slice needs ≥ ~777. Off until `POOL_SLICES=1`; nothing asks for a slice yet (the CPU mode of the page and the board
-come next). Code: `api/pool.js` (`SLICE_*`, `nextSlice`, `splitMark`, `giveBack`, `credit`, `recount`, `closePiece`,
+a slice needs ≥ ~777. Off until `POOL_SLICES=1`; the 3BMiner board's puzzle mode (firmware 1.3.0) asks for slices, the CPU mode of the page
+comes next. Code: `api/pool.js` (`SLICE_*`, `nextSlice`, `splitMark`, `giveBack`, `credit`, `recount`, `closePiece`,
 `prune`), `api/slices.js` (the state, read only); tests `tests/slices.test.js`.
 
 ```
