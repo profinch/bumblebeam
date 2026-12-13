@@ -1,7 +1,8 @@
 name: bbsearch
-# bbsearch, the puzzle pool's native client for NVIDIA cards and Apple silicon Macs: the kernels (CUDA 11.8), the Linux
-# binary (Ubuntu 20.04, glibc 2.25+), the Windows binary (mingw-w64), the HiveOS package and the macOS binary (Metal,
-# its kernels compiled at run time; macos-latest, arm64), built here on every change. A tag
+# bbsearch, the puzzle pool's native client for NVIDIA cards and Apple silicon Macs: the kernels (CUDA 11.8, and
+# Blackwell's own module with CUDA 12.8), the Linux binary (Ubuntu 20.04, glibc 2.25+), the Windows binary (mingw-w64),
+# the HiveOS package and the macOS binary (Metal, its kernels compiled at run time; macos-latest, arm64), built here on
+# every change. A tag
 # bbsearch-vX.Y.Z publishes the release, its notes taken from bitcoin/bbsearch/CHANGELOG.md. No GPU on the runners:
 # the cards' own tests (--selftest, the end-to-end runs) are made on real cards before a tag.
 on:
@@ -46,8 +47,20 @@ jobs:
           name: kernel.fatbin
           path: bitcoin/bbsearch/kernel/build/kernel.fatbin
 
+  kernels-bw:
+    runs-on: ubuntu-22.04
+    container: nvidia/cuda:12.8.1-devel-ubuntu22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blackwell's module (PTX compute_100)
+        run: make fatbin-bw && test -s kernel/build/kernel-blackwell.fatbin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-blackwell.fatbin
+          path: bitcoin/bbsearch/kernel/build/kernel-blackwell.fatbin
+
   linux:
-    needs: [version, kernels]
+    needs: [version, kernels, kernels-bw]
     runs-on: ubuntu-22.04
     container: ubuntu:20.04
     env:
@@ -62,6 +75,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kernel.fatbin
+          path: bitcoin/bbsearch/kernel/build
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-blackwell.fatbin
           path: bitcoin/bbsearch/kernel/build
       - name: Build
         run: make linux VERSION=$VER
@@ -86,7 +103,7 @@ jobs:
             bitcoin/bbsearch/bbsearch-${{ env.VER }}.tar.gz
 
   windows:
-    needs: [version, kernels]
+    needs: [version, kernels, kernels-bw]
     runs-on: ubuntu-22.04
     env:
       VER: ${{ needs.version.outputs.ver }}
@@ -97,6 +114,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kernel.fatbin
+          path: bitcoin/bbsearch/kernel/build
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-blackwell.fatbin
           path: bitcoin/bbsearch/kernel/build
       - name: Build
         run: make windows VERSION=$VER

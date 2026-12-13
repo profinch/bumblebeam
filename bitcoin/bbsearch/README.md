@@ -88,7 +88,10 @@ in local memory (~4 GB on an RTX 3090, per resident thread, whatever the grid).
 
 Measured (v0.2.2, pool pieces of 2^33 keys): RTX 3090 2.19-2.29 G keys/s at a 260 W limit (350 W adds ~3%; it draws
 ~280 W), RTX 3060 Laptop ~0.70 G keys/s. On a card without a display 32 blocks per multiprocessor are ~2% faster than 8,
-but one pass of the kernel lasts ~0.6 s, too long for a desktop.
+but one pass of the kernel lasts ~0.6 s, too long for a desktop. v0.3.1 (a dedicated square, Blackwell's own module):
+RTX 3090 2.28 (0.3.0: 2.21), RTX 5090 7.62 G keys/s in the bench (0.3.0: 7.13; ~7.4 sustained at a 400 W limit). On the
+5090 BATCH 960, MINB 2 and grid 32 stay the best of those tried, and the driver's own compile of the PTX beats CUDA
+12.8's sm_120 SASS by ~4%: so Blackwell gets PTX only.
 
 **On a Mac.** The same search on the Apple GPU: 8 x 32-bit limbs with the carries in 64-bit sums (no carry flag),
 windows of 2B+1 = 1025 keys, the prefix products in a buffer of their own (16 KB a thread), threadgroups of 256. Apple's
@@ -114,7 +117,7 @@ browser keeps its own.
 
 | Step | |
 |---|---|
-| `tools/fatbin.sh` | the kernels: CUDA 11.8 in docker, SASS for sm_61..sm_90 and PTX compute_75 for newer cards; they load on any driver from 450.80 (CUDA 12's kernels would need 525, and rigs often run 470 or 510) |
+| `tools/fatbin.sh` | the kernels: CUDA 11.8 in docker, SASS for sm_61..sm_90 and PTX compute_75 for newer cards; they load on any driver from 450.80 (CUDA 12's kernels would need 525, and rigs often run 470 or 510). Then Blackwell's own module with CUDA 12.8 (`kernel-blackwell.fatbin`, PTX compute_100, plain adds in the hashes): a compute 10.0+ card with a 12.8+ driver loads it first and falls back to the other if it fails; `make fatbin-none` builds without it |
 | `tools/release-linux.sh` | the Linux binary, built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.31 (now 2.25) and no other library is needed |
 | `make windows` | the Windows binary, cross-built with mingw-w64 (posix threads), static: WinHTTP, CNG and the system's DLLs only |
 | `make mac` | the macOS binary (`bbsearch-mac`, arm64, macOS 12+), on a Mac with Xcode's command line tools: Metal, CryptoKit and the system's libcurl, nothing else; no CUDA, no Metal toolchain |
@@ -122,7 +125,8 @@ browser keeps its own.
 
 CI ([`bbsearch.yml`](../../.github/workflows/bbsearch.yml)) does the same on every change; a tag `bbsearch-vX.Y.Z`
 publishes the release, its notes taken from the CHANGELOG. The kernels are linked into the program (`host/fatbin.cpp`)
-and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/build/kernel.fatbin` exists.
+and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/build/kernel.fatbin` and
+`kernel/build/kernel-blackwell.fatbin` exist.
 
 ## Tests
 

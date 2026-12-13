@@ -1,11 +1,12 @@
 #include "gpu.hpp"
+#include <stdint.h>
 #include <string.h>
 #include <algorithm>
 #include <stdexcept>
 #include "util.hpp"
 
-// the kernels' fatbin, linked in by fatbin.cpp
-extern "C" const unsigned char bb_fatbin[];
+// the kernels' fatbins, linked in by fatbin.cpp: every card's, and Blackwell's (empty if the build had no CUDA 12.8)
+extern "C" const unsigned char bb_fatbin[], bb_fatbin_bw[], bb_fatbin_bw_end[];
 
 struct Hit { uint32_t iter, tid; int32_t delta; uint32_t target; };
 
@@ -64,7 +65,14 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
         CUdevice d;
         ck(cu.DeviceGet(&d, g.index), "cuDeviceGet");
         ck(cu.CtxCreate(&ctx, CU_CTX_SCHED_BLOCKING_SYNC, d), "cuCtxCreate");
-        if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin, 0, nullptr, nullptr)) {
+        // Blackwell (compute 10.0+) with a driver for CUDA 12.8+: its own module first (PTX compute_100, tuned for it);
+        // anything else, or that module failing to load, takes the module every card can run
+        int drv = 0;
+        const size_t bwBytes = (size_t)((uintptr_t)bb_fatbin_bw_end - (uintptr_t)bb_fatbin_bw);   // 0: built without one
+        if (g.major >= 10 && bwBytes && !cu.DriverGetVersion(&drv) && drv >= 12080 &&
+            !cu.ModuleLoadDataEx(&mod, bb_fatbin_bw, 0, nullptr, nullptr))
+            blackwell = true;
+        else if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin, 0, nullptr, nullptr)) {
             if (r == 209 || r == 222)   // no kernel image for this card / PTX newer than the driver
                 throw std::runtime_error("this build has no kernels this card and driver can run (" + cu_err(r) + "): a newer NVIDIA driver may help; else tell support@bumblebeam.org");
             ck(r, "loading the kernels");

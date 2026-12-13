@@ -3,6 +3,22 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## 0.3.1 (unreleased)
+
+Faster on every NVIDIA card, most on Blackwell (RTX 50xx); measured in the bench, pool pieces of 2^33 keys:
+
+| Card | 0.3.0 | 0.3.1 |
+|---|---|---|
+| RTX 3090 | 2.21 G keys/s | 2.28 (+3%) |
+| RTX 5090 | 7.13 G keys/s | 7.62 (+7%) |
+
+- A dedicated field square (`fe_sqr`): the 28 cross products once, doubled, then the diagonal, ~94 multiply-adds
+  where a multiplication takes ~136. `tests/field_test.cu` checks it against the multiplication.
+- Blackwell's own module, `kernel-blackwell.fatbin` (CUDA 12.8, PTX compute_100), with plain adds in the hashes where
+  the older cards keep the IMAD trick (on a 5090 plain adds are 2% faster, on a 3090 2% slower). A compute 10.0+ card
+  with a 12.8+ driver loads it (the log says "the kernels tuned for Blackwell"); any other card, driver or a failed
+  load takes the same module as before, so older drivers (from 450.80) and cards are unchanged.
+
 ## 0.3.0 (2026-12-10)
 
 macOS on Apple silicon (M1 or later, macOS 12+): `bbsearch-<version>-macos-arm64.tar.gz`.

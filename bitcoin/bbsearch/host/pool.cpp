@@ -730,6 +730,7 @@ static bool open_gpu(const Options &o, Worker &w) {
     const double t0 = now_s();
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
     if (now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
+    if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
     return true;
 }
 

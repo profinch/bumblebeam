@@ -1,6 +1,7 @@
 # bbsearch: the BumbleBeam puzzle pool's native GPU client.
 #   make fatbin          the kernels (needs nvcc: run where the CUDA toolkit is, e.g. the Linux build box);
-#                        tools/fatbin.sh for a release: CUDA 11.8 in a container (drivers from 450.80 on)
+#                        tools/fatbin.sh for a release: CUDA 11.8 in a container (drivers from 450.80 on), and
+#                        CUDA 12.8 for Blackwell's own module (make fatbin-bw; make fatbin-none without one)
 #   make linux           ./bbsearch        (g++, OpenSSL's libcrypto.a; libcurl is opened at run time)
 #   make windows         ./bbsearch.exe    (x86_64-w64-mingw32 cross compiler, no other libraries)
 #   make mac             ./bbsearch-mac    (macOS on Apple silicon: Metal, CryptoKit, the system's libcurl; needs only
@@ -9,7 +10,7 @@
 #   tools/release-linux.sh           the Linux release, built on Ubuntu 20.04 (glibc 2.31) in a container
 # The program loads the NVIDIA driver at run time: users need only the driver, never the CUDA toolkit. The Mac build
 # needs no CUDA: its kernels are kernel/search.metal, compiled by the system's Metal framework at the first start.
-# The host builds take the fatbin as it is (order-only): `make fatbin` after a kernel change.
+# The host builds take the fatbins as they are (order-only): `make fatbin fatbin-bw` after a kernel change.
 
 NVCC     ?= nvcc
 HOSTCC   ?= $(shell command -v g++-12 >/dev/null 2>&1 && echo g++-12 || echo g++)
@@ -20,12 +21,17 @@ GENCODE  ?= -gencode arch=compute_61,code=sm_61 -gencode arch=compute_70,code=sm
             -gencode arch=compute_75,code=sm_75 -gencode arch=compute_80,code=sm_80 \
             -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 \
             -gencode arch=compute_90,code=sm_90 -gencode arch=compute_75,code=compute_75
-VERSION  ?= 0.3.0
+VERSION  ?= 0.3.1
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
 HSRC = host/main.cpp host/gpu.cpp host/gpu_common.cpp host/secp.cpp host/cudrv.cpp host/util.cpp host/pool.cpp host/seal.cpp host/fatbin.cpp
 HDRS = $(wildcard host/*.hpp)
 FATBIN = kernel/build/kernel.fatbin
+# Blackwell's own module: PTX compute_100 (any compute 10.0+ card; the driver compiles it once), the code chosen for
+# that architecture by __CUDA_ARCH__ (plain adds in the hashes: +2% on an RTX 5090). Needs nvcc 12.8+;
+# `make fatbin-none` writes it empty for a build without one (then Blackwell cards run kernel.fatbin's PTX)
+FATBIN_BW = kernel/build/kernel-blackwell.fatbin
+GENCODE_BW ?= -gencode arch=compute_100,code=compute_100
 
 hash: tools/gen_hash.py
 	python3 tools/gen_hash.py > kernel/hash.cuh
@@ -34,6 +40,14 @@ hash: tools/gen_hash.py
 fatbin: $(KSRC)
 	mkdir -p kernel/build
 	$(NVCC) -O3 -std=c++17 -ccbin $(HOSTCC) -fatbin $(GENCODE) -DBATCH=$(BATCH) -DMINB=$(MINB) -Xptxas -O3 -o $(FATBIN) kernel/search.cu
+
+fatbin-bw: $(KSRC)
+	mkdir -p kernel/build
+	$(NVCC) -O3 -std=c++17 -ccbin $(HOSTCC) -fatbin $(GENCODE_BW) -DBATCH=$(BATCH) -DMINB=$(MINB) -Xptxas -O3 -o $(FATBIN_BW) kernel/search.cu
+
+fatbin-none:
+	mkdir -p kernel/build
+	: > $(FATBIN_BW)
 
 regs: $(KSRC)
 	$(NVCC) -O3 -std=c++17 -ccbin $(HOSTCC) -cubin -arch=sm_86 -DBATCH=$(BATCH) -DMINB=$(MINB) -Xptxas -v -o /dev/null kernel/search.cu
@@ -46,17 +60,17 @@ WIN_SRC = $(HSRC) host/net_win.cpp host/seal_cng.cpp
 WIN_LIBS = -static -lwinhttp -lbcrypt -ladvapi32
 
 linux: bbsearch
-bbsearch: $(LINUX_SRC) $(HDRS) | $(FATBIN)
+bbsearch: $(LINUX_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
 	g++ $(CXXFLAGS) -o $@ $(LINUX_SRC) $(LINUX_LIBS)
 test-linux: bbsearch-test
-bbsearch-test: $(LINUX_SRC) $(HDRS) | $(FATBIN)
+bbsearch-test: $(LINUX_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
 	g++ $(CXXFLAGS) -DBB_TEST -o $@ $(LINUX_SRC) $(LINUX_LIBS)
 
 windows: bbsearch.exe
-bbsearch.exe: $(WIN_SRC) $(HDRS) | $(FATBIN)
+bbsearch.exe: $(WIN_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
 	$(MINGW) $(CXXFLAGS) -o $@ $(WIN_SRC) $(WIN_LIBS)
 test-windows: bbsearch-test.exe
-bbsearch-test.exe: $(WIN_SRC) $(HDRS) | $(FATBIN)
+bbsearch-test.exe: $(WIN_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
 	$(MINGW) $(CXXFLAGS) -DBB_TEST -o $@ $(WIN_SRC) $(WIN_LIBS)
 
 # macOS: the CUDA parts (gpu.cpp, cudrv.cpp, fatbin.cpp) give way to gpu_metal.mm and the Metal source; the seal is
@@ -90,4 +104,4 @@ bbsearch-mac-test: $(MAC_SRC) host/gpu_metal.mm $(HDRS) $(METALSRC) kernel/build
 clean:
 	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe bbsearch-mac bbsearch-mac-test
 
-.PHONY: hash fatbin regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

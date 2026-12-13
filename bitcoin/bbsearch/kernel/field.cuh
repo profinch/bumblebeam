@@ -284,7 +284,112 @@ __device__ __forceinline__ void fe_mul(fe &r, const fe &a, const fe &b) {
 }
 #endif
 
+#ifndef BB_SQR
+#define BB_SQR 1
+#endif
+#if BB_SQR
+// a dedicated square: the 28 cross products once (PTX carry chains, rows as in mul_row), doubled by funnel shifts,
+// then the 8 squares on the diagonal in one chain: ~94 multiply-adds and shifts where fe_mul(a, a) takes ~136.
+// +3.2% keys/s on an RTX 3090, +3.7% on an RTX 5090 (2026-12-13); tests/field_test.cu checks it against fe_mul
+__device__ __forceinline__ void fe_sqr(fe &r, const fe &a) {
+    uint32_t t[16];
+#pragma unroll
+    for (int i = 0; i < 16; i++) t[i] = 0;
+    asm(
+        "mad.lo.cc.u32 %1, %16, %17, %1;\n\t"
+        "madc.lo.cc.u32 %2, %16, %18, %2;\n\t"
+        "madc.lo.cc.u32 %3, %16, %19, %3;\n\t"
+        "madc.lo.cc.u32 %4, %16, %20, %4;\n\t"
+        "madc.lo.cc.u32 %5, %16, %21, %5;\n\t"
+        "madc.lo.cc.u32 %6, %16, %22, %6;\n\t"
+        "madc.lo.cc.u32 %7, %16, %23, %7;\n\t"
+        "addc.u32 %8, 0, 0;\n\t"
+        "mad.hi.cc.u32 %2, %16, %17, %2;\n\t"
+        "madc.hi.cc.u32 %3, %16, %18, %3;\n\t"
+        "madc.hi.cc.u32 %4, %16, %19, %4;\n\t"
+        "madc.hi.cc.u32 %5, %16, %20, %5;\n\t"
+        "madc.hi.cc.u32 %6, %16, %21, %6;\n\t"
+        "madc.hi.cc.u32 %7, %16, %22, %7;\n\t"
+        "madc.hi.u32 %8, %16, %23, %8;\n\t"
+        "mad.lo.cc.u32 %3, %17, %18, %3;\n\t"
+        "madc.lo.cc.u32 %4, %17, %19, %4;\n\t"
+        "madc.lo.cc.u32 %5, %17, %20, %5;\n\t"
+        "madc.lo.cc.u32 %6, %17, %21, %6;\n\t"
+        "madc.lo.cc.u32 %7, %17, %22, %7;\n\t"
+        "madc.lo.cc.u32 %8, %17, %23, %8;\n\t"
+        "addc.u32 %9, 0, 0;\n\t"
+        "mad.hi.cc.u32 %4, %17, %18, %4;\n\t"
+        "madc.hi.cc.u32 %5, %17, %19, %5;\n\t"
+        "madc.hi.cc.u32 %6, %17, %20, %6;\n\t"
+        "madc.hi.cc.u32 %7, %17, %21, %7;\n\t"
+        "madc.hi.cc.u32 %8, %17, %22, %8;\n\t"
+        "madc.hi.u32 %9, %17, %23, %9;\n\t"
+        "mad.lo.cc.u32 %5, %18, %19, %5;\n\t"
+        "madc.lo.cc.u32 %6, %18, %20, %6;\n\t"
+        "madc.lo.cc.u32 %7, %18, %21, %7;\n\t"
+        "madc.lo.cc.u32 %8, %18, %22, %8;\n\t"
+        "madc.lo.cc.u32 %9, %18, %23, %9;\n\t"
+        "addc.u32 %10, 0, 0;\n\t"
+        "mad.hi.cc.u32 %6, %18, %19, %6;\n\t"
+        "madc.hi.cc.u32 %7, %18, %20, %7;\n\t"
+        "madc.hi.cc.u32 %8, %18, %21, %8;\n\t"
+        "madc.hi.cc.u32 %9, %18, %22, %9;\n\t"
+        "madc.hi.u32 %10, %18, %23, %10;\n\t"
+        "mad.lo.cc.u32 %7, %19, %20, %7;\n\t"
+        "madc.lo.cc.u32 %8, %19, %21, %8;\n\t"
+        "madc.lo.cc.u32 %9, %19, %22, %9;\n\t"
+        "madc.lo.cc.u32 %10, %19, %23, %10;\n\t"
+        "addc.u32 %11, 0, 0;\n\t"
+        "mad.hi.cc.u32 %8, %19, %20, %8;\n\t"
+        "madc.hi.cc.u32 %9, %19, %21, %9;\n\t"
+        "madc.hi.cc.u32 %10, %19, %22, %10;\n\t"
+        "madc.hi.u32 %11, %19, %23, %11;\n\t"
+        "mad.lo.cc.u32 %9, %20, %21, %9;\n\t"
+        "madc.lo.cc.u32 %10, %20, %22, %10;\n\t"
+        "madc.lo.cc.u32 %11, %20, %23, %11;\n\t"
+        "addc.u32 %12, 0, 0;\n\t"
+        "mad.hi.cc.u32 %10, %20, %21, %10;\n\t"
+        "madc.hi.cc.u32 %11, %20, %22, %11;\n\t"
+        "madc.hi.u32 %12, %20, %23, %12;\n\t"
+        "mad.lo.cc.u32 %11, %21, %22, %11;\n\t"
+        "madc.lo.cc.u32 %12, %21, %23, %12;\n\t"
+        "addc.u32 %13, 0, 0;\n\t"
+        "mad.hi.cc.u32 %12, %21, %22, %12;\n\t"
+        "madc.hi.u32 %13, %21, %23, %13;\n\t"
+        "mad.lo.cc.u32 %13, %22, %23, %13;\n\t"
+        "addc.u32 %14, 0, 0;\n\t"
+        "mad.hi.u32 %14, %22, %23, %14;\n\t"
+        : "+r"(t[0]), "+r"(t[1]), "+r"(t[2]), "+r"(t[3]), "+r"(t[4]), "+r"(t[5]), "+r"(t[6]), "+r"(t[7]), "+r"(t[8]), "+r"(t[9]), "+r"(t[10]), "+r"(t[11]), "+r"(t[12]), "+r"(t[13]), "+r"(t[14]), "+r"(t[15])
+        : "r"(a.w[0]), "r"(a.w[1]), "r"(a.w[2]), "r"(a.w[3]), "r"(a.w[4]), "r"(a.w[5]), "r"(a.w[6]), "r"(a.w[7]));
+#pragma unroll
+    for (int i = 15; i > 0; i--) t[i] = __funnelshift_l(t[i - 1], t[i], 1);
+    t[0] = 0;
+    asm(
+        "mad.lo.cc.u32 %0, %16, %16, %0;\n\t"
+        "madc.hi.cc.u32 %1, %16, %16, %1;\n\t"
+        "madc.lo.cc.u32 %2, %17, %17, %2;\n\t"
+        "madc.hi.cc.u32 %3, %17, %17, %3;\n\t"
+        "madc.lo.cc.u32 %4, %18, %18, %4;\n\t"
+        "madc.hi.cc.u32 %5, %18, %18, %5;\n\t"
+        "madc.lo.cc.u32 %6, %19, %19, %6;\n\t"
+        "madc.hi.cc.u32 %7, %19, %19, %7;\n\t"
+        "madc.lo.cc.u32 %8, %20, %20, %8;\n\t"
+        "madc.hi.cc.u32 %9, %20, %20, %9;\n\t"
+        "madc.lo.cc.u32 %10, %21, %21, %10;\n\t"
+        "madc.hi.cc.u32 %11, %21, %21, %11;\n\t"
+        "madc.lo.cc.u32 %12, %22, %22, %12;\n\t"
+        "madc.hi.cc.u32 %13, %22, %22, %13;\n\t"
+        "madc.lo.cc.u32 %14, %23, %23, %14;\n\t"
+        "madc.hi.u32 %15, %23, %23, %15;\n\t"
+        : "+r"(t[0]), "+r"(t[1]), "+r"(t[2]), "+r"(t[3]), "+r"(t[4]), "+r"(t[5]), "+r"(t[6]), "+r"(t[7]), "+r"(t[8]), "+r"(t[9]), "+r"(t[10]), "+r"(t[11]), "+r"(t[12]), "+r"(t[13]), "+r"(t[14]), "+r"(t[15])
+        : "r"(a.w[0]), "r"(a.w[1]), "r"(a.w[2]), "r"(a.w[3]), "r"(a.w[4]), "r"(a.w[5]), "r"(a.w[6]), "r"(a.w[7]));
+    uint32_t q[10];
+    reduce512(q, t);
+    fold_top(r, q);
+}
+#else
 __device__ __forceinline__ void fe_sqr(fe &r, const fe &a) { fe_mul(r, a, a); }
+#endif
 
 // canonical form: subtract p once if a >= p  (a >= p  <=>  a + C carries out of 2^256)
 __device__ __forceinline__ void fe_norm(fe &a) {
