@@ -21,7 +21,7 @@ The API described for people: https://puzzle.bumblebeam.org/api; as JSON: https:
 - [One puzzle, with every transaction of its address](https://puzzle.bumblebeam.org/api/puzzles/71): the same as one entry of `/api/puzzles`, and `history[]`: `txid`, `time`, `height`, `in`, `out` (BTC), `note` (a knock's approved note)
 - [The radar: the last 100 solves, spends waiting in the mempool, public keys revealed, top-ups](https://puzzle.bumblebeam.org/api/events): `events[]`: `time`, `kind` (solved, claiming, exposed, topup, target), `n`, and what the kind adds (`txid`, `delta`, `from`, `to`)
 - [Knocks: small payments into open puzzle addresses, with the notes approved to show](https://puzzle.bumblebeam.org/api/knocks?limit=20): `total`, `offset`, `knocks[]`: `n`, `time`, `sats`, `txid`, `note`
-- [The pool: the puzzle it searches, keys and pieces done, speed, searchers, the split of a prize](https://puzzle.bumblebeam.org/api/pool): `puzzle`, `address`, `chunk_keys`, `chunks_total`, `chunks_done` (whole pieces), `slices_done` (slices of a piece searched by slow devices), `slice_keys`, `keys_done` (both), `share_done`, `speed` (keys/s), `active` (browsers searching), `players`, `players_week`, `found`, `shuffle`, `prize_btc`, `finder_btc` (the finder's share), `payout_address` (the pool's), `checks_mean`, `lease_minutes`, `release`
+- [The pool: the puzzle it searches, keys and pieces done, speed, searchers, the split of a prize](https://puzzle.bumblebeam.org/api/pool): `puzzle`, `address`, `chunk_keys`, `chunks_total`, `chunks_done` (whole pieces), `slices_done` (slices of a piece searched by slow devices), `slice_keys`, `keys_done` (both), `share_done`, `speed` (keys/s), `active` (browsers searching), `players`, `players_week`, `found`, `shuffle`, `prize_btc`, `finder_btc` (the finder's share), `payout_address` (the pool's, which also takes donations: /donate), `checks_mean`, `lease_minutes`, `release`
 - [The top 50 searchers by keys checked](https://puzzle.bumblebeam.org/api/pool/top): `players[]`: `addr`, `chunks` (pieces), `slices`, `keys`, `refs` (invited), `last`
 - [The pool's speed over time, from finished pieces](https://puzzle.bumblebeam.org/api/pool/history?range=7d): `range`, `step` (s), `points[]`: [unix time, keys/s]
 - [The latest pieces finished or failed, slices finished (one row a searcher and hour) and new searchers](https://puzzle.bumblebeam.org/api/pool/recent): `events[]`: `t`, `kind` (piece, slices, failed, joined), `addr`, `puzzle`, `keys`, `rate`, `n` (slices)
@@ -43,6 +43,7 @@ The API described for people: https://puzzle.bumblebeam.org/api; as JSON: https:
 - [Search in the browser](https://puzzle.bumblebeam.org/play) and [the benchmark](https://puzzle.bumblebeam.org/bench)
 - [Send a sealed find](https://puzzle.bumblebeam.org/send): a finder's saved .bbfind file, posted to the pool's server from any device
 - [The API and the MCP server](https://puzzle.bumblebeam.org/api)
+- [Donate](https://puzzle.bumblebeam.org/donate): the pool's Bitcoin address, for those who want to support the site
 - [Verify the release](https://puzzle.bumblebeam.org/verify): every file of the site compared with its source on GitHub
 
 ## Optional

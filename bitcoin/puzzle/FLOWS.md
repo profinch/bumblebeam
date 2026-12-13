@@ -17,7 +17,7 @@ Contents: [1 Actors and data](#1-actors-and-data) · [2 State machines](#2-state
 
 | Actor | Code | Role |
 |---|---|---|
-| Page (a browser tab) | `web/*.html` + page scripts | `/` (`app.js`: table, radar, lucky key), `/pool` (`pooldash.js`: way in, feed), `/pool/<addr>` (`pool.js`: the search), `/play` (`play.js`), `/puzzle/<n>`, `/learn`, `/bench`, `/rules`, `/proof`, `/send`. Every page carries `head.js`, `nav.js`, `keep.js` (T: found-e2e "every page of the site carries keep.js") |
+| Page (a browser tab) | `web/*.html` + page scripts | `/` (`app.js`: table, radar, lucky key), `/pool` (`pooldash.js`: way in, feed), `/pool/<addr>` (`pool.js`: the search), `/play` (`play.js`), `/puzzle/<n>`, `/learn`, `/bench`, `/rules`, `/proof`, `/send`, `/donate`. Every page carries `head.js`, `nav.js`, `keep.js` (T: found-e2e "every page of the site carries keep.js") |
 | Engine | `web/engine/gpu.js` (WebGPU), `cpu-worker.js` | Brute force of a range with up to 256 targets; self-test; tune |
 | Keeper | `web/keep.js` | Seals, keeps and delivers a found key; the find's record in storage |
 | Card | `web/found.js`, `findview.js`, `claim.js` | Shows a find's state; OpenTimestamps stamp; WIF |

@@ -27,7 +27,7 @@
       fields: '`total`, `offset`, `knocks[]`: `n`, `time`, `sats`, `txid`, `note`',
       params: [p('offset', 'query', 'integer', 'skip this many, newest first (default 0)'), p('limit', 'query', 'integer', '1 to 1000 (default 1000)')], cache: 30, example: '/api/knocks?limit=20', tool: 'puzzle_knocks' },
     { group: 'Pool', path: '/api/pool', what: 'The pool: the puzzle it searches, keys and pieces done, speed, searchers, the split of a prize',
-      fields: '`puzzle`, `address`, `chunk_keys`, `chunks_total`, `chunks_done` (whole pieces), `slices_done` (slices of a piece searched by slow devices), `slice_keys`, `keys_done` (both), `share_done`, `speed` (keys/s), `active` (browsers searching), `players`, `players_week`, `found`, `shuffle`, `prize_btc`, `finder_btc` (the finder\'s share), `payout_address` (the pool\'s), `checks_mean`, `lease_minutes`, `release`',
+      fields: '`puzzle`, `address`, `chunk_keys`, `chunks_total`, `chunks_done` (whole pieces), `slices_done` (slices of a piece searched by slow devices), `slice_keys`, `keys_done` (both), `share_done`, `speed` (keys/s), `active` (browsers searching), `players`, `players_week`, `found`, `shuffle`, `prize_btc`, `finder_btc` (the finder\'s share), `payout_address` (the pool\'s, which also takes donations: /donate), `checks_mean`, `lease_minutes`, `release`',
       params: [], cache: 5, example: '/api/pool', tool: 'puzzle_pool' },
     { group: 'Pool', path: '/api/pool/top', what: 'The top 50 searchers by keys checked',
       fields: '`players[]`: `addr`, `chunks` (pieces), `slices`, `keys`, `refs` (invited), `last`', params: [], cache: 30, example: '/api/pool/top', tool: 'puzzle_pool_top' },
