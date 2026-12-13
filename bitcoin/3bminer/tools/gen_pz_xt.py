@@ -304,6 +304,73 @@ def check_fe(body, sqr, n):
         if got != a * b % P or R['a0'] != 0xdead: print('pz_fe_%s MISMATCH' % ('sqr' if sqr else 'mul'), hex(a), hex(b), hex(got), hex(a * b % P)); sys.exit(1)
     return len(cases), seen
 
+# ---- the field's add and sub (the classic ESP32): pz_fe_add / pz_fe_sub (r, a, b), r may be a or b; a, b < p.
+# No carry flag: the carry is the path taken, a limb's code twice (carry in or not, each falling through to its own next
+# limb and branching across when the carry changes). ~75 cycles against the C's ~135 and ~160
+def gen_addsub(sub):
+    out = []; e = lambda s: out.append('    ' + s); L = lambda: f'.Lpzr{_lab()}'
+    N = [L() for _ in range(9)]; C = [L() for _ in range(9)]; ret, loop, ge, one = L(), L(), L(), L()
+    op = 'sub' if sub else 'add'
+    e('entry   a1, 32')
+    for i in range(8):                               # no carry (borrow) in
+        if i: out.append(N[i] + ':')
+        e(f'l32i    a5, a3, {4 * i}'); e(f'l32i    a6, a4, {4 * i}'); e(f'{op}     a7, a5, a6'); e(f's32i    a7, a2, {4 * i}')
+        e(f'bltu    a5, a6, {C[i + 1]}' if sub else f'bltu    a7, a5, {C[i + 1]}')
+    out.append(N[8] + ':')
+    if not sub: e('addi    a5, a7, 1'); e(f'beqz    a5, {ge}')     # no carry out: r >= p needs the top limb all ones
+    e('retw')
+    for i in range(1, 8):                            # carry (borrow) in
+        out.append(C[i] + ':')
+        e(f'l32i    a5, a3, {4 * i}'); e(f'l32i    a6, a4, {4 * i}'); e(f'{op}     a7, a5, a6'); e(f'addi    a7, a7, {-1 if sub else 1}'); e(f's32i    a7, a2, {4 * i}')
+        e(f'bltu    a6, a5, {N[i + 1]}' if sub else f'bltu    a5, a7, {N[i + 1]}')
+    out.append(C[8] + ':')                           # r -= p (add) or r += p (sub): 0x1000003D1 added or taken, mod 2^256
+    e('l32i    a5, a2, 0'); e('movi    a6, 977'); e(f'{op}     a7, a5, a6'); e('s32i    a7, a2, 0'); e('movi    a8, 1')
+    e(f'bgeu    a5, a6, {one}' if sub else f'bgeu    a7, a5, {one}'); e('movi    a8, 2')
+    out.append(one + ':')
+    e('l32i    a5, a2, 4'); e(f'{op}     a7, a5, a8'); e('s32i    a7, a2, 4')
+    e(f'bgeu    a5, a8, {ret}' if sub else f'bgeu    a7, a5, {ret}')
+    e('addi    a3, a2, 8'); e('addi    a7, a2, 32')  # rare: the carry (borrow) runs on from limb 2 (out of the top after r >= p)
+    out.append(loop + ':')
+    e('l32i    a5, a3, 0'); e(f'addi    a6, a5, {-1 if sub else 1}'); e('s32i    a6, a3, 0'); e('addi    a3, a3, 4')
+    e(f'bnez    {"a5" if sub else "a6"}, {ret}'); e(f'bne     a3, a7, {loop}')
+    out.append(ret + ':'); e('retw')
+    if not sub:                                      # rare: limbs 2..7 all ones and limbs 1, 0 >= p's
+        out.append(ge + ':')
+        for i in range(6, 1, -1): e(f'l32i    a5, a2, {4 * i}'); e('addi    a5, a5, 1'); e(f'bnez    a5, {ret}')
+        e('l32i    a5, a2, 4'); e('addi    a6, a5, 1'); e(f'beqz    a6, {C[8]}'); e('addi    a6, a5, 2'); e(f'bnez    a6, {ret}')
+        e('l32i    a5, a2, 0'); e('movi    a6, -977'); e(f'bltu    a5, a6, {ret}'); e(f'j       {C[8]}')
+    return out
+
+def check_addsub(body, sub, n):
+    rnd = random.Random(5); seen = set(); F = 2**256; cases = []
+    for t in range(n): cases.append((rnd.randrange(P), rnd.randrange(P)))
+    for t in range(n): cases.append((rnd.randrange(P) & rnd.getrandbits(256), rnd.randrange(2**rnd.randrange(1, 256))))
+    edge = [0, 1, 2, 976, 977, 978, 2**32 - 1, 2**32, 2**32 + 976, 2**32 + 977, 2**32 + 978, 2**64 - 1, 2**64, 2**255, P - 1, P - 2, P - 977, P - 978, P - 2**32, P - 2**32 - 1, P - 2**64, (P - 1) // 2, (P + 1) // 2]
+    cases += [(a, b) for a in edge for b in edge]
+    if sub:   # a - b + 2^256 = d for chosen d (the borrow's run after + p)
+        for d in [2**255 + 5, 2**255 + 2**32 + 5, 2**255 + 2**32 + 1000, 2**255 + 1000, F - P + 1, F - P + 2**32, 2**200 + 2**64 + 976, 2**200 + 2**33]:
+            for a in (0, 1, 12345): cases.append((a, a + F - d))
+    else:     # a + b = s for chosen s: at and past p without a carry out, and the carry's run after - p
+        top = F - 2**64
+        for s in [P, P + 1, P + 976, F - 1, P - 1, P - 2, top + 5, top + (0xFFFFFFFE << 32), top + (0xFFFFFFFD << 32) + 7, F - 2**224 + 3, F - 2**96, (0xFFFFFFFF << 224) + 99,
+                  F + (0xFFFFFFFF << 32) + 5, F + (0xFFFFFFFE << 32) + 0xFFFFFFF0, F + (0xFFFFFFFF << 96) + (0xFFFFFFFFFFFFFFFF << 32) + 1, F + (0xFFFFFFFE << 32) + 5, F + 2**64 - 1]:
+            for a in (P - 1, P - 12345, (s + 1) // 2): cases.append((a, s - a))
+    cases = [(a, b) for a, b in cases if 0 <= a < P and 0 <= b < P]
+    for alias in (0, 1, 2):                          # r apart, r = a, r = b
+        for a, b in cases:
+            mem = {}
+            for i in range(8): mem[0x200 + 4 * i] = (a >> (32 * i)) & MASK; mem[0x300 + 4 * i] = (b >> (32 * i)) & MASK
+            if alias == 2 and a == b: continue
+            ra = (0x400, 0x200, 0x300)[alias]
+            if alias == 0:
+                for i in range(8): mem[0x400 + 4 * i] = 0xdeadbeef
+            R, ins = simulate(body, [], {'a2': ra, 'a3': 0x200, 'a4': 0x300, 'a0': 0xdead}, mem, seen)
+            got = sum(mem[ra + 4 * i] << (32 * i) for i in range(8)); want = (a - b if sub else a + b) % P
+            if got != want or R['a0'] != 0xdead: print('pz_fe_%s MISMATCH' % ('sub' if sub else 'add'), hex(a), hex(b), hex(got), hex(want)); sys.exit(1)
+    labs = {l[:-1] for l in body if l.endswith(':')}
+    if seen != labs: print('pz_fe_%s: paths never taken:' % ('sub' if sub else 'add'), sorted(labs - seen)); sys.exit(1)
+    return 3 * len(cases)
+
 def emit():
     sha, cs = gen_sha33()
     s = ['// generated by tools/gen_pz_xt.py - do not edit', '// the puzzle engine\'s hot pieces in Xtensa: see the generator for how and why', '',
@@ -320,8 +387,10 @@ def emit():
     s += ['    .macro pz_field sfx']
     for name, sq in (('pz_fe_mul', False), ('pz_fe_sqr', True)):
         s += fn(name + '\\sfx', [re.sub(r'(\.Lpzr\w+)(:?)$', r'\1\\sfx\2', l) for l in gen_mul512(sq, True)])
-    s += ['    .endm', '    .macro pz_rmd sfx'] + fn('pz_rmd32\\sfx', gen_rmd()) + ['    .endm']
-    s += ['    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    pz_rmd', '    .section .pzb, "ax"', '    pz_field _b', '    pz_rmd _b', '#endif', '']
+    s += ['    .endm', '    .macro pz_classic sfx'] + fn('pz_rmd32\\sfx', gen_rmd())
+    for name, sub in (('pz_fe_add', False), ('pz_fe_sub', True)): s += fn(name + '\\sfx', [re.sub(r'(\.Lpzr\w+)(:?)$', r'\1\\sfx\2', l) for l in gen_addsub(sub)])
+    s += ['    .endm']
+    s += ['    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    pz_classic', '    .section .pzb, "ax"', '    pz_field _b', '    pz_classic _b', '#endif', '']
     return '\n'.join(s), sha, cs
 
 # ---- the simulator (the instructions the code above uses)
@@ -394,6 +463,7 @@ if __name__ == '__main__':
             _, ins_fe = simulate(body, [], {'a2': 0x400, 'a3': 0x200, 'a4': 0x300}, {0x200 + 4 * i: 0x12345678 * (i + 1) for i in range(8)} | {0x300 + 4 * i: 0x9abcdef1 * (i + 3) & MASK for i in range(8)})
             print(f'pz_fe_{"sqr" if sq else "mul"}: {nc} products mod p OK, every path taken, {ins_fe} instructions on the common path')
         print(f'pz_rmd32: {n} hashes OK, {check_rmd(gen_rmd(), n)} instructions')
+        for sub in (False, True): print(f'pz_fe_{"sub" if sub else "add"}: {check_addsub(gen_addsub(sub), sub, 40 * n)} sums mod p OK, every path taken')
         print(f'pz_xt.S: pz_sha33 {n} hashes OK, {ins} instructions; {len(cs)} constants; 512-bit products ({im}, {isq} instructions) OK')
     else:
         open(os.path.join(M, 'pz_xt.S'), 'w').write(text); print('wrote pz_xt.S,', len(sha), 'instructions in pz_sha33')

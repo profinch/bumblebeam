@@ -435,7 +435,7 @@ static inline __attribute__((always_inline)) bool odd_diff(const fe_t *m, const 
 
 #if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32
 // The classic ESP32's two cores stall each other when both run code from the same 16 KB block of IRAM (~15% a key):
-// core 1 walks in a second copy of the hot code (pz_core1.c: this file and the field's add and sub again; pz_xt.S)
+// core 1 walks in a second copy of the hot code (pz_core1.c: this file again; pz_xt.S: the field and RIPEMD-160 twice)
 uint32_t pz_walk_b(const pz_walk_t *w, const uint32_t from[8], uint32_t count);
 #if PZ_B
 #define pz_walk pz_walk_b

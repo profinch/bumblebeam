@@ -15,8 +15,11 @@ void pz_fe_sqr(fe_t *r, const fe_t *a);
 void fe_mul(fe_t *r, const fe_t *a, const fe_t *b);
 void fe_sqr(fe_t *r, const fe_t *a);
 #endif
-#if defined(__riscv) && defined(ESP_PLATFORM)
-// RISC-V: add and sub in assembly (pz_rv.S); r may be a or b
+#if defined(ESP_PLATFORM)
+#include "sdkconfig.h"
+#endif
+#if defined(ESP_PLATFORM) && (defined(__riscv) || CONFIG_IDF_TARGET_ESP32)
+// RISC-V and the classic ESP32: add and sub in assembly (pz_rv.S, pz_xt.S); r may be a or b
 void pz_fe_add(fe_t *r, const fe_t *a, const fe_t *b);
 void pz_fe_sub(fe_t *r, const fe_t *a, const fe_t *b);
 #define fe_add pz_fe_add
