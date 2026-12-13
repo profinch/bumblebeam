@@ -57,11 +57,11 @@
 
   <section class="panel" id="dn-panel">
     <div class="panel-head"><h2 class="panel-title">The pool's address</h2><div class="panel-meta tagline">Bitcoin (BTC) only</div></div>
-    <div class="invite donate" id="dn">
+    <div class="invite" id="dn">
       <div class="qr" id="dn-qr"></div>
       <div class="inv-side">
-        <div class="code"><pre id="dn-addr"><span class="bb-wait"><i></i><i></i><i></i></span></pre><button class="btn small swap" type="button" id="dn-copy" disabled><span>Copy</span><span>Copied</span></button></div>
-        <div class="actions-row"><a class="btn solid" id="dn-open" href="/api/pool" hidden>Open in a wallet</a><a class="btn ghost" id="dn-explorer" href="/api/pool" target="_blank" rel="noopener" hidden>See it on the explorer</a></div>
+        <div class="code"><pre id="dn-addr" class="dn-addr"><span class="bb-wait"><i></i><i></i><i></i></span></pre><button class="btn small swap" type="button" id="dn-copy" disabled><span>Copy</span><span>Copied</span></button></div>
+        <div class="actions-row"><a class="btn solid dn-wait" id="dn-open" href="/api/pool" aria-hidden="true" tabindex="-1">Open in a wallet</a><a class="btn ghost dn-wait" id="dn-explorer" href="/api/pool" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1">See it on the explorer</a></div>
         <aside class="tile key-info inv-info"><span class="key-info-badge" aria-hidden="true">i</span>Send bitcoin on the Bitcoin network only: coins of other chains or tokens sent here are lost. The address is the <code class="mark">payout_address</code> of <a href="/api/pool" target="_blank" rel="noopener">our API</a>, so you can check that this page shows the same one. Any amount is welcome, but a few thousand sats or more is worth the network fee.</aside>
       </div>
     </div>

@@ -919,3 +919,6 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .api-params { margin-top: 4px; color: var(--text-dim); }
 .api-fields { margin-top: 4px; color: var(--muted); }
 .api-cmd { margin: 0 0 12px; }
+/* /donate (donate.js): the wallet and explorer buttons keep their room until the address comes; a long address wraps */
+.dn-wait { visibility: hidden; }
+.code pre.dn-addr { white-space: pre-wrap; word-break: break-all; }

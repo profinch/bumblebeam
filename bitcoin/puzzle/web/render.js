@@ -149,7 +149,8 @@
   function rangePct(x) {
     var v = Math.max(0, Number(x) || 0) * 100;
     if (!v) return '0%';
-    if (v >= 10) return (Math.round(v * 10) / 10) + '%';
+    if (v >= 100) return '100%';
+    if (v >= 10) return (Math.floor(v * 10) / 10) + '%'; // never 100% before the whole range is done
     var d = Math.min(20, 1 - Math.floor(Math.log10(v)));
     return v.toFixed(d).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') + '%';
   }
@@ -159,7 +160,7 @@
     var on = p.speed && p.active;
     return {
       'pl-active': on ? String(p.active) : 'nobody',
-      'pl-active-s': on ? (p.active === 1 ? 'browser' : 'browsers') : 'yet: be the first',
+      'pl-active-s': on ? (p.active === 1 ? 'searcher' : 'searchers') : 'yet: be the first',
       'pl-keys': words(p.keys_done || 0),
       'pl-of': rangePct(p.share_done != null ? p.share_done : (p.keys_done || 0) / Math.pow(2, (p.puzzle || 71) - 1)) + ' of the range',
     };

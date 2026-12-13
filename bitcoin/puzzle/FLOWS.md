@@ -996,6 +996,6 @@ open split waits for the next time (a pause in its coverage, not a hole). Never 
 ran: it would take every credited slice for its whole piece (credit, totals, `back()` and a redo all wrong) and pass
 over a split piece whose slice lease found a key past its end. `node api/slices.js` shows the state.
 
-**Not yet:** the CPU mode of the page and the board (they ask for slices), `gpuname.js` names for them, the rules page
-text, a "first slice" badge. Sharing searched ranges with other pools (BPRX, a draft) would publish a split piece only
+**Not yet:** the CPU mode of the page (it would ask for slices; the board does since firmware 1.3.0), `gpuname.js` names
+for them, a "first slice" badge. Sharing searched ranges with other pools (BPRX, a draft) would publish a split piece only
 whole.

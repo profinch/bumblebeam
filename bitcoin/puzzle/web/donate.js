@@ -15,17 +15,22 @@
       document.head.appendChild(s);
     });
   }
-  function fail() {
-    $('dn-addr').textContent = 'Our server cannot be reached right now: try again in a minute.';
+  var left = false, retry = 0;
+  function fail(none) {
+    if (left || !$('dn-addr')) return;
+    $('dn-addr').textContent = none ? 'The pool has no address set right now: please come back later.' : 'Our server cannot be reached right now: try again in a minute.';
+    $('dn-qr').hidden = true;
   }
+  function on(el, href) { el.href = href; el.classList.remove('dn-wait'); el.removeAttribute('aria-hidden'); el.removeAttribute('tabindex'); }
   function show(a) {
+    if (left || !$('dn-addr')) return;
     var uri = 'bitcoin:' + a;
     $('dn-addr').textContent = a;
     $('dn-copy').disabled = false;
-    $('dn-open').href = uri; $('dn-open').hidden = false;
-    $('dn-explorer').href = '/api/go/address/' + encodeURIComponent(a); $('dn-explorer').hidden = false;
+    on($('dn-open'), uri);
+    on($('dn-explorer'), '/api/go/address/' + encodeURIComponent(a));
     if (window.BB && BB.qr) {
-      qrLib().then(function () { BB.qr($('dn-qr'), uri, BB.qrSizes.s); }, function () { $('dn-qr').textContent = 'QR code unavailable'; });
+      qrLib().then(function () { if (!left && $('dn-qr')) BB.qr($('dn-qr'), uri, BB.qrSizes.s); }, function () { if (!left && $('dn-qr')) $('dn-qr').textContent = 'QR code unavailable'; });
     }
   }
   function load(tries) {
@@ -34,10 +39,11 @@
       return r.json();
     }).then(function (p) {
       var a = p && typeof p.payout_address === 'string' ? p.payout_address.trim() : '';
-      if (!ADDR.test(a)) throw new Error('no address');
+      if (!ADDR.test(a)) return fail(true);
       show(a);
     }).catch(function () {
-      if (tries > 0) setTimeout(function () { load(tries - 1); }, 5000); else fail();
+      if (left) return;
+      if (tries > 0) retry = setTimeout(function () { load(tries - 1); }, 5000); else fail(false);
     });
   }
   $('dn-copy').addEventListener('click', function () {
@@ -46,5 +52,7 @@
       b.classList.add('done'); clearTimeout(b._t); b._t = setTimeout(function () { b.classList.remove('done'); }, 2000);
     }).catch(function () { /* not allowed here */ });
   });
+  // in-page navigation (nav.js): this page's work ends when it is left
+  window.addEventListener('bb:leave', function () { left = true; clearTimeout(retry); }, { once: true });
   load(3);
 })();
