@@ -9,7 +9,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
 
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-pool-'));
-  Object.assign(process.env, { POOL_CHUNK_BITS: '16', POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '22'.repeat(32), FOUND_CHECK_SECONDS: '3600' });
+  Object.assign(process.env, { POOL_EARLY_BIRD_PIECES: '3', POOL_CHUNK_BITS: '16', POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '22'.repeat(32), FOUND_CHECK_SECONDS: '3600' });
   let clock = 1_800_000_000, targets = [24, 25];
   const solved = new Set(); // the radar's solved puzzles
   const realNow = Date.now;
@@ -619,9 +619,13 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     await credit(tF, Y, 3, INV);
     eq(pool.me(INV)[1].refs, 1, 'invited by INV, three pieces credited');
     // Early bird (POOL_EARLY_BIRD, on by default): given with the first credited piece, kept; off: nobody new
-    ok(pool.me(Y)[1].early === clock || pool.me(Y)[1].early > 0, 'Early bird: given with a credited piece', pool.me(Y)[1].early);
+    ok(pool.me(Y)[1].early === clock, 'Early bird: given at the credit that brings the work to the work reaches POOL_EARLY_BIRD_PIECES (3 here)', pool.me(Y)[1].early);
+    { const W = A(804), Lw = await take('b8'.repeat(16), W); pool.ping({ lease: Lw.lease, rate: 1e8 });
+      const sw = pool.me(W)[1].speed; pool.release({ lease: Lw.lease });
+      ok(Math.abs(sw - 1e8) < 1 && pool.me(W)[1].speed === 0, "an address's live speed: its tab's pinged rate while it searches, 0 once it stops", sw); }
+    { const Z = A(803); await credit('a7'.repeat(16), Z, 2); ok(pool.me(Z)[1].chunks === 2 && pool.me(Z)[1].early === null && (await get(pool, '/api/pool')).early_bird_keys === 3 * 65536, '... not with 2 pieces of 3'); }
     { const tp = (await get(pool, '/api/pool/top')).players;
-      ok(tp.length && tp.every((x) => 'early' in x) && tp.some((x) => x.early > 0) && (await get(pool, '/api/pool')).early_bird === true, '... the top carries it, and /api/pool says it is still given'); }
+      ok(tp.length && tp.every((x) => 'early' in x && Number.isFinite(x.speed) && x.speed >= 0) && typeof pool.me(Y)[1].speed === 'number' && tp.some((x) => x.early > 0) && (await get(pool, '/api/pool')).early_bird === true, '... the top carries it (and each address\'s live speed), and /api/pool says it is still given'); }
     {
       const mkE = (on) => { process.env.POOL_EARLY_BIRD = on; const f = require('../api/pool.js').createPool({
         dataDir: dir, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node in these tests'); },
@@ -633,7 +637,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       ok(off.me(X)[1].early === null && off.me(Y)[1].early === had && (await get(off, '/api/pool')).early_bird === false, 'POOL_EARLY_BIRD=0: an address without it gets none at start, one with it keeps it; /api/pool says it is no longer given');
       off.stop(); off.db.close();
       const on = mkE('1');
-      ok(on.me(X)[1].early > 0, 'on again: every credited searcher without it gets it at start');
+      ok(on.me(X)[1].early > 0 && on.me(A(803))[1].early === null, 'on again: every searcher with the work and without it gets it at start, one short of it does not');
       on.stop(); on.db.close();
     }
     ok((await get(pool, '/api/pool/recent')).events.some((e) => e.addr === Y && e.kind === 'joined'), '... a "joined" line in the recent list');

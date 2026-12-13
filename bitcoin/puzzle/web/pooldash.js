@@ -199,14 +199,14 @@
     var k = topSort.key, d = topSort.dir, mine = window.BB.addr();
     var rows = topRows.slice().sort(function (a, b) { return (a[k] - b[k]) * d || a.rank - b.rank; });
     var row = function (p, cls) {
-      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + (p.early ? ' <span class="early-mark" title="Early bird: searched for the pool while it was young" aria-label="early bird">🐦</span>' : '') + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + (p.early ? ' <span class="early-mark" title="Early bird: searched for the pool while it was young" aria-label="early bird">🐦</span>' : '') + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num' + (p.speed ? '' : ' dim') + '">' + (p.speed ? P.rate(p.speed) : 'offline') + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
     };
-    var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="7" class="dim">Nobody yet: be the first.</td></tr>';
+    var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="8" class="dim">Nobody yet: be the first.</td></tr>';
     // the viewer's own row after a gap, when the browser knows their address and it is below the top 50
     // (not when /me already places them in the top: they have just come in, the top is a little older)
     if (myRow && myRow.addr === mine && myRow.rank > topRows.length && !topRows.some(function (p) { return p.addr === mine; })) {
       // the dots as wide as the ranks above them
-      var gap = '<tr class="gap"><td class="num name"><span style="width:' + String(topRows[topRows.length - 1].rank).length + 'ch">…</span></td><td colspan="6"></td></tr>';
+      var gap = '<tr class="gap"><td class="num name"><span style="width:' + String(topRows[topRows.length - 1].rank).length + 'ch">…</span></td><td colspan="7"></td></tr>';
       // first when the column's order puts it before the first row shown (ranks downwards, fewest keys upwards…), else last
       var first = rows.length && ((myRow[k] - rows[0][k]) * d || myRow.rank - rows[0].rank) < 0;
       html = first ? row(myRow, 'ours you') + gap + html : html + gap + row(myRow, 'ours you');

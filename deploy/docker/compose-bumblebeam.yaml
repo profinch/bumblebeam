@@ -136,6 +136,7 @@ services:
       POOL_SLICES_PER_MINUTE: ${PUZZLE_POOL_SLICES_PER_MINUTE:-}
       POOL_SLICES_PER_MINUTE_CAP: ${PUZZLE_POOL_SLICES_PER_MINUTE_CAP:-}
       POOL_EARLY_BIRD: ${PUZZLE_POOL_EARLY_BIRD:-}
+      POOL_EARLY_BIRD_PIECES: ${PUZZLE_POOL_EARLY_BIRD_PIECES:-}
       # the dash stats (GET /dash/stats; POST /dash/knocks/approve: the owner's decision on a knock note; bearer token)
       # on a listener of their own; an empty token = off
       DASH_PORT: 8095
