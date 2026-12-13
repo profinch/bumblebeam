@@ -6,6 +6,8 @@
 #include "sdkconfig.h"
 #if CONFIG_IDF_TARGET_ESP32S3
 #define HOT   // the S3 runs the C from flash (its IRAM is internal RAM that TLS and the screen need); pz_xt.S's field is in IRAM
+#elif PZ_B
+#define HOT __attribute__((section(".pzb")))   // the second copy (pz_core1.c)
 #else
 #define HOT IRAM_ATTR
 #endif
@@ -13,6 +15,7 @@
 #define HOT
 #endif
 
+#if !PZ_B
 static const fe_t GX = { { 0x16F81798, 0x59F2815B, 0x2DCE28D9, 0x029BFCDB, 0xCE870B07, 0x55A06295, 0xF9DCBBAC, 0x79BE667E } };
 static const fe_t GY = { { 0xFB10D4B8, 0x9C47D08F, 0xA6855419, 0xFD17B448, 0x0E1108A8, 0x5DA4FBFC, 0x26A3C465, 0x483ADA77 } };
 
@@ -98,6 +101,8 @@ void pz_targets_set(pz_tables_t *t, const uint8_t (*h160)[20], int n) {
     }
     t->ntargets = n;
 }
+
+#endif
 
 // ---------------------------------------------------------------- hash160 of a compressed public key
 
@@ -192,8 +197,13 @@ static inline uint32_t bswap(uint32_t x) { return __builtin_bswap32(x); }
 #define SHA_TEXT_BASE SHA_M_MEM
 #endif
 #endif
-static volatile uint32_t s_hw_lock;
-static volatile int s_hw_on;
+#if PZ_B
+extern volatile uint32_t s_hw_lock;
+extern volatile int s_hw_on;
+#else
+volatile uint32_t s_hw_lock;             // both copies of the walk
+volatile int s_hw_on;
+#endif
 #if CONFIG_IDF_TARGET_ESP32
 #include "xt_utils.h"
 #define PZ_SHA_WAIT 68                // cycles from START to the first BUSY poll (its read lands ~20 later)
@@ -342,6 +352,7 @@ static HOT void h160_pair(const fe_t *xa, bool oa, const fe_t *xb, bool ob, uint
     h160_words(xa, oa, ha, hw); h160_words(xb, ob, hb, hw);
 }
 
+#if !PZ_B
 void pz_hw_off(void) {
 #if PZ_HW
     s_hw_on = 0;
@@ -385,6 +396,8 @@ void pz_hash160(const fe_t *x, bool odd, uint8_t out[20]) {
 
 // ---------------------------------------------------------------- the walk
 
+#endif
+
 static void sc_add(uint32_t r[8], const uint32_t a[8], uint32_t v) { uint64_t c = v; for (int i = 0; i < 8; i++) { c += a[i]; r[i] = (uint32_t)c; c >>= 32; } }
 static void sc_sub(uint32_t r[8], const uint32_t a[8], uint32_t v) { int64_t c = -(int64_t)v; for (int i = 0; i < 8; i++) { c += a[i]; r[i] = (uint32_t)c; c >>= 32; } }
 
@@ -415,6 +428,18 @@ static inline __attribute__((always_inline)) bool odd_diff(const fe_t *m, const 
     return ((m->v[0] ^ y->v[0]) & 1) ^ (m->v[i] < y->v[i]);
 }
 
+#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32
+// The classic ESP32's two cores stall each other when both run code from the same 16 KB block of IRAM (~15% a key):
+// core 1 walks in a second copy of the hot code (pz_core1.c: this file and the field's add and sub again; pz_xt.S)
+uint32_t pz_walk_b(const pz_walk_t *w, const uint32_t from[8], uint32_t count);
+#if PZ_B
+#define pz_walk pz_walk_b
+#else
+static uint32_t pz_walk_a(const pz_walk_t *w, const uint32_t from[8], uint32_t count);
+uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count) { return (esp_cpu_get_core_id() ? pz_walk_b : pz_walk_a)(w, from, count); }
+#define pz_walk pz_walk_a
+#endif
+#endif
 HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count) {
     const pz_tables_t *T = w->t;
     const ge_t *TB = w->tbl ? w->tbl : T->tbl, *JP = w->tbl ? &w->tbl[PZ_K] : &T->jump;
@@ -478,7 +503,7 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
     return done;
 }
 
-#if PZ_BENCH
+#if PZ_BENCH && !PZ_B
 // mean cycles of the walk's pieces, interrupts off: mul, sqr, add, sub, inv, hash160 (engine), RIPEMD-160, SHA engine block
 void pz_bench_micro(uint32_t out[8]) {
     fe_t a = GX, b = GY, r; uint32_t h[5], m[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }, w[16] = { 0x02000000, 1, 2, 3, 4, 5, 6, 7, 0x00800000 };

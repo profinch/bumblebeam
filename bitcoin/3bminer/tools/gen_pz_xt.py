@@ -5,7 +5,7 @@
 #       the key and its padding byte, 9..14 zero, 15 the length (264). The rounds and the schedule are gen_sha_s3.py's
 #       (31 instructions a round, the schedule two words at a time, padding words folded into constants)
 # --check runs the code in the simulator and checks that pz_xt.S is this script's output (tests/run.sh does).
-import os, sys, struct, hashlib, random
+import os, sys, struct, hashlib, random, re
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import gen_sha_s3 as g
 
@@ -316,8 +316,12 @@ def emit():
     fn = lambda name, body: ['    .align 4', f'    .global {name}', f'    .type {name}, @function', f'{name}:'] + body + [f'    .size {name}, . - {name}', '']
     s += ['', '#include "sdkconfig.h"', '    .section .text.pz_xt_hash, "ax"']
     s += fn('pz_sha33', sha)   # pz_rmd32 (gen_rmd) not emitted: faster alone, slower with both cores busy than the C
-    s += ['    .section .iram1.pz_xt_fe, "ax"']
-    for name, sq in (('pz_fe_mul', False), ('pz_fe_sqr', True)): s += fn(name, gen_mul512(sq, True))
+    # The field as a macro: on the classic ESP32 a second copy (_b, section .pzb: linker.lf) for core 1. Its two cores stall
+    # each other when both run code from the same 16 KB block of IRAM
+    s += ['    .macro pz_field sfx']
+    for name, sq in (('pz_fe_mul', False), ('pz_fe_sqr', True)):
+        s += fn(name + '\\sfx', [re.sub(r'(\.Lpzr\w+)(:?)$', r'\1\\sfx\2', l) for l in gen_mul512(sq, True)])
+    s += ['    .endm', '    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    .section .pzb, "ax"', '    pz_field _b', '#endif', '']
     return '\n'.join(s), sha, cs
 
 # ---- the simulator (the instructions the code above uses)

@@ -1,0 +1,17 @@
+# the walk's second copy (pz_core1.c, pz_xt.S) from a 16 KB boundary of IRAM on: see pz_walk in pz_engine.c
+[sections:pzb]
+entries:
+    .pzb+
+
+[scheme:pzb_iram]
+entries:
+    pzb -> iram0_text
+
+[mapping:pzb]
+archive: libmain.a
+entries:
+    if IDF_TARGET_ESP32 = y:
+        * (pzb_iram);
+            pzb -> iram0_text ALIGN(16384)
+    else:
+        * (default)

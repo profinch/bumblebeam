@@ -2846,11 +2846,11 @@ pz_sha33:
     retw
     .size pz_sha33, . - pz_sha33
 
-    .section .iram1.pz_xt_fe, "ax"
+    .macro pz_field sfx
     .align 4
-    .global pz_fe_mul
-    .type pz_fe_mul, @function
-pz_fe_mul:
+    .global pz_fe_mul\sfx
+    .type pz_fe_mul\sfx, @function
+pz_fe_mul\sfx:
     entry   a1, 112
     s32i    a0, a1, 0
     l32i    a12, a3, 0
@@ -3903,48 +3903,48 @@ pz_fe_mul:
     s32i    a14, a2, 0
     s32i    a15, a2, 4
     s32i    a0, a2, 8
-    bltu    a0, a10, .Lpzr1
+    bltu    a0, a10, .Lpzr1\sfx
     and     a13, a13, a0
     addi    a11, a13, 1
-    beqz    a11, .Lpzr2
-    j       .Lpzr4
-.Lpzr1:
+    beqz    a11, .Lpzr2\sfx
+    j       .Lpzr4\sfx
+.Lpzr1\sfx:
     l32i    a11, a2, 12
     addi    a11, a11, 1
     s32i    a11, a2, 12
-    bnez    a11, .Lpzr2
+    bnez    a11, .Lpzr2\sfx
     l32i    a11, a2, 16
     addi    a11, a11, 1
     s32i    a11, a2, 16
-    bnez    a11, .Lpzr2
+    bnez    a11, .Lpzr2\sfx
     l32i    a11, a2, 20
     addi    a11, a11, 1
     s32i    a11, a2, 20
-    bnez    a11, .Lpzr2
+    bnez    a11, .Lpzr2\sfx
     l32i    a11, a2, 24
     addi    a11, a11, 1
     s32i    a11, a2, 24
-    bnez    a11, .Lpzr2
+    bnez    a11, .Lpzr2\sfx
     l32i    a11, a2, 28
     addi    a11, a11, 1
     s32i    a11, a2, 28
-    bnez    a11, .Lpzr2
+    bnez    a11, .Lpzr2\sfx
     l32i    a11, a2, 0
     movi    a12, 977
     add     a11, a11, a12
     s32i    a11, a2, 0
     movi    a10, 1
-    bgeu    a11, a12, .Lpzr3
+    bgeu    a11, a12, .Lpzr3\sfx
     movi    a10, 2
-.Lpzr3:
+.Lpzr3\sfx:
     l32i    a5, a2, 4
     add     a5, a5, a10
     s32i    a5, a2, 4
-    bgeu    a5, a10, .Lpzr2
+    bgeu    a5, a10, .Lpzr2\sfx
     l32i    a11, a2, 8
     addi    a11, a11, 1
     s32i    a11, a2, 8
-.Lpzr2:
+.Lpzr2\sfx:
     l32i    a13, a2, 8
     l32i    a11, a2, 12
     and     a13, a13, a11
@@ -3957,22 +3957,22 @@ pz_fe_mul:
     l32i    a11, a2, 28
     and     a13, a13, a11
     addi    a11, a13, 1
-    bnez    a11, .Lpzr4
+    bnez    a11, .Lpzr4\sfx
     l32i    a4, a2, 0
     l32i    a5, a2, 4
     movi    a12, -2
-    bltu    a5, a12, .Lpzr4
-    bne     a5, a12, .Lpzr3x
+    bltu    a5, a12, .Lpzr4\sfx
+    bne     a5, a12, .Lpzr3x\sfx
     movi    a12, -977
-    bltu    a4, a12, .Lpzr4
-.Lpzr3x:
+    bltu    a4, a12, .Lpzr4\sfx
+.Lpzr3x\sfx:
     movi    a12, 977
     add     a4, a4, a12
     s32i    a4, a2, 0
     addi    a5, a5, 1
-    bgeu    a4, a12, .Lpzr3y
+    bgeu    a4, a12, .Lpzr3y\sfx
     addi    a5, a5, 1
-.Lpzr3y:
+.Lpzr3y\sfx:
     s32i    a5, a2, 4
     movi    a11, 0
     s32i    a11, a2, 8
@@ -3981,15 +3981,15 @@ pz_fe_mul:
     s32i    a11, a2, 20
     s32i    a11, a2, 24
     s32i    a11, a2, 28
-.Lpzr4:
+.Lpzr4\sfx:
     l32i    a0, a1, 0
     retw
-    .size pz_fe_mul, . - pz_fe_mul
+    .size pz_fe_mul\sfx, . - pz_fe_mul\sfx
 
     .align 4
-    .global pz_fe_sqr
-    .type pz_fe_sqr, @function
-pz_fe_sqr:
+    .global pz_fe_sqr\sfx
+    .type pz_fe_sqr\sfx, @function
+pz_fe_sqr\sfx:
     entry   a1, 112
     s32i    a0, a1, 0
     l32i    a14, a3, 0
@@ -4750,48 +4750,48 @@ pz_fe_sqr:
     s32i    a14, a2, 0
     s32i    a15, a2, 4
     s32i    a0, a2, 8
-    bltu    a0, a10, .Lpzr5
+    bltu    a0, a10, .Lpzr5\sfx
     and     a13, a13, a0
     addi    a11, a13, 1
-    beqz    a11, .Lpzr6
-    j       .Lpzr8
-.Lpzr5:
+    beqz    a11, .Lpzr6\sfx
+    j       .Lpzr8\sfx
+.Lpzr5\sfx:
     l32i    a11, a2, 12
     addi    a11, a11, 1
     s32i    a11, a2, 12
-    bnez    a11, .Lpzr6
+    bnez    a11, .Lpzr6\sfx
     l32i    a11, a2, 16
     addi    a11, a11, 1
     s32i    a11, a2, 16
-    bnez    a11, .Lpzr6
+    bnez    a11, .Lpzr6\sfx
     l32i    a11, a2, 20
     addi    a11, a11, 1
     s32i    a11, a2, 20
-    bnez    a11, .Lpzr6
+    bnez    a11, .Lpzr6\sfx
     l32i    a11, a2, 24
     addi    a11, a11, 1
     s32i    a11, a2, 24
-    bnez    a11, .Lpzr6
+    bnez    a11, .Lpzr6\sfx
     l32i    a11, a2, 28
     addi    a11, a11, 1
     s32i    a11, a2, 28
-    bnez    a11, .Lpzr6
+    bnez    a11, .Lpzr6\sfx
     l32i    a11, a2, 0
     movi    a12, 977
     add     a11, a11, a12
     s32i    a11, a2, 0
     movi    a10, 1
-    bgeu    a11, a12, .Lpzr7
+    bgeu    a11, a12, .Lpzr7\sfx
     movi    a10, 2
-.Lpzr7:
+.Lpzr7\sfx:
     l32i    a5, a2, 4
     add     a5, a5, a10
     s32i    a5, a2, 4
-    bgeu    a5, a10, .Lpzr6
+    bgeu    a5, a10, .Lpzr6\sfx
     l32i    a11, a2, 8
     addi    a11, a11, 1
     s32i    a11, a2, 8
-.Lpzr6:
+.Lpzr6\sfx:
     l32i    a13, a2, 8
     l32i    a11, a2, 12
     and     a13, a13, a11
@@ -4804,22 +4804,22 @@ pz_fe_sqr:
     l32i    a11, a2, 28
     and     a13, a13, a11
     addi    a11, a13, 1
-    bnez    a11, .Lpzr8
+    bnez    a11, .Lpzr8\sfx
     l32i    a4, a2, 0
     l32i    a5, a2, 4
     movi    a12, -2
-    bltu    a5, a12, .Lpzr8
-    bne     a5, a12, .Lpzr7x
+    bltu    a5, a12, .Lpzr8\sfx
+    bne     a5, a12, .Lpzr7x\sfx
     movi    a12, -977
-    bltu    a4, a12, .Lpzr8
-.Lpzr7x:
+    bltu    a4, a12, .Lpzr8\sfx
+.Lpzr7x\sfx:
     movi    a12, 977
     add     a4, a4, a12
     s32i    a4, a2, 0
     addi    a5, a5, 1
-    bgeu    a4, a12, .Lpzr7y
+    bgeu    a4, a12, .Lpzr7y\sfx
     addi    a5, a5, 1
-.Lpzr7y:
+.Lpzr7y\sfx:
     s32i    a5, a2, 4
     movi    a11, 0
     s32i    a11, a2, 8
@@ -4828,7 +4828,15 @@ pz_fe_sqr:
     s32i    a11, a2, 20
     s32i    a11, a2, 24
     s32i    a11, a2, 28
-.Lpzr8:
+.Lpzr8\sfx:
     l32i    a0, a1, 0
     retw
-    .size pz_fe_sqr, . - pz_fe_sqr
+    .size pz_fe_sqr\sfx, . - pz_fe_sqr\sfx
+
+    .endm
+    .section .iram1.pz_xt_fe, "ax"
+    pz_field
+#if CONFIG_IDF_TARGET_ESP32
+    .section .pzb, "ax"
+    pz_field _b
+#endif

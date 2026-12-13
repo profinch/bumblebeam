@@ -14,6 +14,8 @@
 #include "sdkconfig.h"
 #if CONFIG_IDF_TARGET_ESP32S3
 #define HOT   // the S3 runs the C from flash (its IRAM is internal RAM that TLS and the screen need); pz_xt.S's field is in IRAM
+#elif PZ_B
+#define HOT __attribute__((section(".pzb")))   // the second copy (pz_core1.c)
 #else
 #define HOT IRAM_ATTR
 #endif
@@ -113,6 +115,7 @@ HOT void fe_sub(fe_t *r, const fe_t *a, const fe_t *b) {
 }
 #endif
 
+#if !PZ_B
 void fe_neg(fe_t *r, const fe_t *a) { fe_t z = { { 0 } }; fe_sub(r, &z, a); }
 
 bool fe_is_zero(const fe_t *a) { uint32_t o = 0; for (int i = 0; i < 8; i++) o |= a->v[i]; return !o; }
@@ -296,3 +299,4 @@ void fe_set_be(fe_t *r, const uint8_t b[32]) {
 void fe_get_be(uint8_t b[32], const fe_t *a) {
     for (int i = 0; i < 8; i++) { uint32_t w = a->v[i]; b[31 - 4 * i] = w; b[30 - 4 * i] = w >> 8; b[29 - 4 * i] = w >> 16; b[28 - 4 * i] = w >> 24; }
 }
+#endif
