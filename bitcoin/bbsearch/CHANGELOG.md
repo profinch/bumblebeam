@@ -17,7 +17,9 @@ Faster on every NVIDIA card, most on Blackwell (RTX 50xx); measured in the bench
 - Blackwell's own module, `kernel-blackwell.fatbin` (CUDA 12.8, PTX compute_100), with plain adds in the hashes where
   the older cards keep the IMAD trick (on a 5090 plain adds are 2% faster, on a 3090 2% slower). A compute 10.0+ card
   with a 12.8+ driver loads it (the log says "the kernels tuned for Blackwell"); any other card, driver or a failed
-  load takes the same module as before, so older drivers (from 450.80) and cards are unchanged.
+  load takes the same module as before (with the new square), so older cards and drivers (from 450.80) still work. A
+  Blackwell module that fails its self-test gives way to the common one, and the log says why a Blackwell card runs
+  the common kernels (a driver older than 12.8, a failed load).
 
 ## 0.3.0 (2026-12-10)
 

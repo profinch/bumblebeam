@@ -69,6 +69,9 @@ public:
     uint64_t keys_per_iter() const { return (uint64_t)threads * (2 * B + 1); }
     double last_rate = 0;
     bool blackwell = false;             // CUDA: the card runs the Blackwell module (kernel-blackwell.fatbin)
+    bool allow_blackwell = true;        // CUDA: false before open() takes the common module on any card
+    std::string bw_note;                // CUDA: why a Blackwell card runs the common module (empty: it does not, or no
+                                        // Blackwell module was built in)
 private:
     GpuInfo gi{};
     uint32_t B = 0, threads = 0, blocks = 0, tpb = 256;

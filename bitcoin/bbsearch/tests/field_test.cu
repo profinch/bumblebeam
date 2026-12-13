@@ -1,6 +1,6 @@
 // Field arithmetic against exact integers: tests/field_test.py writes pairs, this computes norm(a+b), norm(a-b),
 // norm(a*b), norm(a) on the GPU; fe_sqr(a) and fe_sqr(b) are checked against fe_mul here (exit 1 on a difference).
-// nvcc -O3 -arch=sm_86 -o field_test tests/field_test.cu (add -DBB_SQR=1 for the dedicated square)
+// nvcc -O3 -arch=sm_86 -o field_test tests/field_test.cu (-DBB_SQR=0: the square as fe_mul(a, a), as before 0.3.1)
 #include <stdio.h>
 #include <stdlib.h>
 #include <vector>

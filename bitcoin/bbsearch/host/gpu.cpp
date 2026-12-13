@@ -69,13 +69,20 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
         // anything else, or that module failing to load, takes the module every card can run
         int drv = 0;
         const size_t bwBytes = (size_t)((uintptr_t)bb_fatbin_bw_end - (uintptr_t)bb_fatbin_bw);   // 0: built without one
-        if (g.major >= 10 && bwBytes && !cu.DriverGetVersion(&drv) && drv >= 12080 &&
-            !cu.ModuleLoadDataEx(&mod, bb_fatbin_bw, 0, nullptr, nullptr))
-            blackwell = true;
-        else if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin, 0, nullptr, nullptr)) {
-            if (r == 209 || r == 222)   // no kernel image for this card / PTX newer than the driver
-                throw std::runtime_error("this build has no kernels this card and driver can run (" + cu_err(r) + "): a newer NVIDIA driver may help; else tell support@bumblebeam.org");
-            ck(r, "loading the kernels");
+        if (g.major >= 10 && bwBytes && allow_blackwell) {
+            if (cu.DriverGetVersion(&drv) || drv < 12080)
+                bw_note = "the driver is older than CUDA 12.8: the common kernels (a newer driver is ~7% faster)";
+            else if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin_bw, 0, nullptr, nullptr))
+                bw_note = "the Blackwell kernels did not load (" + cu_err(r) + "): the common ones";
+            else
+                blackwell = true;
+        }
+        if (!blackwell) {
+            if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin, 0, nullptr, nullptr)) {
+                if (r == 209 || r == 222)   // no kernel image for this card / PTX newer than the driver
+                    throw std::runtime_error("this build has no kernels this card and driver can run (" + cu_err(r) + "): a newer NVIDIA driver may help; else tell support@bumblebeam.org");
+                ck(r, "loading the kernels");
+            }
         }
         ck(cu.ModuleGetFunction(&fInit, mod, "init"), "init");
         ck(cu.ModuleGetFunction(&fWalk, mod, "walk"), "walk");

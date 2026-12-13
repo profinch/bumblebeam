@@ -724,14 +724,27 @@ int run_list() {
     return 0;
 }
 
-static bool open_gpu(const Options &o, Worker &w) {
+static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
     std::string why;
+    w.gpu.reset();                      // the old context goes before the new one is made
     w.gpu.reset(new Gpu());
+    w.gpu->allow_blackwell = allowBlackwell;
     const double t0 = now_s();
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
     if (now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
     if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
+    if (!w.gpu->bw_note.empty()) say(w.tag() + ": " + w.gpu->bw_note + ".");
     return true;
+}
+
+// open and self-test a card; a Blackwell module that fails its self-test (the driver's compile of it gone wrong) gives
+// way to the common one, tested afresh
+static bool open_tested(const Options &o, Worker &w) {
+    if (!open_gpu(o, w)) return false;
+    if (card_test(w)) return true;
+    if (!w.gpu->blackwell) return false;
+    say(w.tag() + ": trying the common kernels instead of Blackwell's.");
+    return open_gpu(o, w, false) && card_test(w);
 }
 
 int run_selftest(const Options &o, bool bench) {
@@ -742,7 +755,7 @@ int run_selftest(const Options &o, bool bench) {
         Worker w;
         w.gi = g;
         say(describe(g));
-        if (!open_gpu(o, w) || !card_test(w)) { bad++; continue; }
+        if (!open_tested(o, w)) { bad++; continue; }
         if (!bench) continue;
         U256 from;
         uint8_t rnd[16];
@@ -799,7 +812,7 @@ int run_pool(const Options &o) {
         w->gi = g;
         w->who = who_of(o, g);
         say(describe(g));
-        if (!open_gpu(o, *w) || !card_test(*w)) { say(w->tag() + ": left out."); continue; }
+        if (!open_tested(o, *w)) { say(w->tag() + ": left out."); continue; }
         ws.push_back(std::move(w));
     }
     if (ws.empty()) { say("No card passed its self-test: nothing to search with."); if (resend.joinable()) resend.join(); return 1; }

@@ -82,7 +82,7 @@ client (an old version, a bad address), 4 the pool refused a find.
 | `hiveos/` | the HiveOS custom miner scripts (`h-config.sh` from the flight sheet, `h-run.sh`, `h-stats.sh` from `--stats`) |
 
 The kernel is bound by the ALU pipe (~82% busy on an RTX 3090 in Nsight Compute; the FMA pipe ~30%), so the hash
-additions run as IMAD x*1+y on the FMA pipe and the field's add/sub/normalise take their second pass only on a rare
+additions run as IMAD x*1+y on the FMA pipe (up to Hopper; Blackwell's module keeps plain adds, faster there) and the field's add/sub/normalise take their second pass only on a rare
 branch. The tables of i*G and 2^k*G sit in constant memory; each thread keeps the ~30 KB prefix products of its window
 in local memory (~4 GB on an RTX 3090, per resident thread, whatever the grid).
 
@@ -132,8 +132,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
 
 - `bbsearch --selftest` on each card (planted keys at the edges of threads, iterations and the range's end, one in
   every block; on a Mac also the chain check of every thread) and `tests/field_test.py` (the field operations exact at
-  their edge values, on a CUDA machine; on a Mac with `tests/field_test.mm`, which also checks the Metal squaring
-  against the product).
+  their edge values, on a CUDA machine with `tests/field_test.cu`, which also checks the dedicated square against the
+  product; on a Mac with `tests/field_test.mm`, which does the same for the Metal squaring).
 - End to end against the puzzle site's local stack ([`../puzzle/tests/`](../puzzle/tests), puzzle #20 in pieces of
   2^14): leases, 30 pieces credited by the server's checks, the find sealed and taken, on Linux and Windows builds, at
   full and reduced power, and started without options through its first-start questions. `make test-linux` /

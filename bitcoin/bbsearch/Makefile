@@ -10,7 +10,8 @@
 #   tools/release-linux.sh           the Linux release, built on Ubuntu 20.04 (glibc 2.31) in a container
 # The program loads the NVIDIA driver at run time: users need only the driver, never the CUDA toolkit. The Mac build
 # needs no CUDA: its kernels are kernel/search.metal, compiled by the system's Metal framework at the first start.
-# The host builds take the fatbins as they are (order-only): `make fatbin fatbin-bw` after a kernel change.
+# The host builds link the fatbins in and are redone when one is newer; they never run nvcc themselves: `make fatbin
+# fatbin-bw` (or tools/fatbin.sh) after a kernel change.
 
 NVCC     ?= nvcc
 HOSTCC   ?= $(shell command -v g++-12 >/dev/null 2>&1 && echo g++-12 || echo g++)
@@ -49,6 +50,12 @@ fatbin-none:
 	mkdir -p kernel/build
 	: > $(FATBIN_BW)
 
+# a missing fatbin: say how to get it (these rules never build one)
+$(FATBIN):
+	@echo "no $@: make fatbin (nvcc), or tools/fatbin.sh (docker) for a release" >&2; exit 1
+$(FATBIN_BW):
+	@echo "no $@: make fatbin-bw (nvcc 12.8+), tools/fatbin.sh, or make fatbin-none to build without it" >&2; exit 1
+
 regs: $(KSRC)
 	$(NVCC) -O3 -std=c++17 -ccbin $(HOSTCC) -cubin -arch=sm_86 -DBATCH=$(BATCH) -DMINB=$(MINB) -Xptxas -v -o /dev/null kernel/search.cu
 
@@ -60,17 +67,17 @@ WIN_SRC = $(HSRC) host/net_win.cpp host/seal_cng.cpp
 WIN_LIBS = -static -lwinhttp -lbcrypt -ladvapi32
 
 linux: bbsearch
-bbsearch: $(LINUX_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
+bbsearch: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
 	g++ $(CXXFLAGS) -o $@ $(LINUX_SRC) $(LINUX_LIBS)
 test-linux: bbsearch-test
-bbsearch-test: $(LINUX_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
+bbsearch-test: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
 	g++ $(CXXFLAGS) -DBB_TEST -o $@ $(LINUX_SRC) $(LINUX_LIBS)
 
 windows: bbsearch.exe
-bbsearch.exe: $(WIN_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
+bbsearch.exe: $(WIN_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
 	$(MINGW) $(CXXFLAGS) -o $@ $(WIN_SRC) $(WIN_LIBS)
 test-windows: bbsearch-test.exe
-bbsearch-test.exe: $(WIN_SRC) $(HDRS) | $(FATBIN) $(FATBIN_BW)
+bbsearch-test.exe: $(WIN_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
 	$(MINGW) $(CXXFLAGS) -DBB_TEST -o $@ $(WIN_SRC) $(WIN_LIBS)
 
 # macOS: the CUDA parts (gpu.cpp, cudrv.cpp, fatbin.cpp) give way to gpu_metal.mm and the Metal source; the seal is
