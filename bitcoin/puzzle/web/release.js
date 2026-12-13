@@ -44,6 +44,7 @@
     { url: '/puzzle/71', file: '/puzzle.html', live: true },
     { url: '/play', file: '/play.html' }, { url: '/learn', file: '/learn.html' }, { url: '/rules', file: '/rules.html' },
     { url: '/send', file: '/send.html' }, { url: '/verify', file: '/verify.html' }, { url: '/api', file: '/api.html' },
+    { url: '/donate', file: '/donate.html' },
     { url: '/pool/' + EXAMPLE, file: '/searcher.html' }, { url: '/no-such-page', file: '/404.html', status: 404 },
   ];
   // a page's pinned tags, in order ("path integrity", "-" for none)

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en" data-chain="bitcoin">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Donate | BumbleBeam</title>
+<meta name="description" content="Support the BumbleBeam puzzle pool: a donation in bitcoin to the pool's address pays for the server, the Bitcoin node and the work on this free, open-source site.">
+<!-- og:image is drawn by brand/src/og_puzzle.py -->
+<link rel="canonical" href="https://puzzle.bumblebeam.org/donate">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="BumbleBeam Puzzle">
+<meta property="og:url" content="https://puzzle.bumblebeam.org/donate">
+<meta property="og:title" content="Donate to the BumbleBeam puzzle pool">
+<meta property="og:description" content="Support the BumbleBeam puzzle pool: a donation in bitcoin to the pool's address pays for the server, the Bitcoin node and the work on this free, open-source site.">
+<meta property="og:image" content="https://puzzle.bumblebeam.org/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#042548">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/ui/tokens.css?v=dev">
+<link rel="stylesheet" href="/ui/base.css?v=dev">
+<link rel="stylesheet" href="/ui/components.css?v=dev">
+<link rel="stylesheet" href="/puzzle.css?v=dev">
+<script src="/ui/components/bb.js?v=dev"></script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Donate to the BumbleBeam puzzle pool","url":"https://puzzle.bumblebeam.org/donate","description":"Support the BumbleBeam puzzle pool: a donation in bitcoin to the pool's address pays for the server, the Bitcoin node and the work on this free, open-source site.","inLanguage":"en","publisher":{"@type":"Organization","name":"BumbleBeam","url":"https://bumblebeam.org","email":"support@bumblebeam.org"},"isPartOf":{"@type":"WebSite","name":"BumbleBeam Puzzle","url":"https://puzzle.bumblebeam.org/"}}</script>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="/" aria-label="BumbleBeam Puzzle, home"><bb-logo></bb-logo><span class="word">Bumble<b>Beam</b> <i class="sub-word">Puzzle</i></span></a>
+    <a class="btn cta-top" href="/pool" data-route="pool">Start puzzle</a>
+    <form class="search" id="search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
+      <kbd title="Press / to search">/</kbd>
+    </form>
+    <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
+    <nav class="main-nav" aria-label="Main">
+      <a href="/">Puzzles</a>
+      <a href="/learn">Learn</a>
+      <a href="/play">Play</a>
+      <a href="/bench">Benchmark</a>
+      <a href="/rules">Rules</a>
+      <a href="/pool">Pool</a>
+      <a href="/" id="nav-my" hidden>My stats</a>
+    </nav>
+  </div>
+</header>
+<script src="/head.js?v=dev"></script>
+<script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
+
+<main>
+  <div class="page-head"><h1 class="page-title">Donate</h1></div>
+  <p class="intro"><b>This site is free, open source and has no ads.</b> A server, a Bitcoin node of our own and the work on the search engine, the pool and the pages all cost money. If you like what is here, a donation in bitcoin helps keep it running. It goes to the pool's own address, the one that also takes the pool's part of a prize: it buys nothing and gives no extra chance or rank, it just says thank you.</p>
+
+  <section class="panel" id="dn-panel">
+    <div class="panel-head"><h2 class="panel-title">The pool's address</h2><div class="panel-meta tagline">Bitcoin (BTC) only</div></div>
+    <div class="invite donate" id="dn">
+      <div class="qr" id="dn-qr"></div>
+      <div class="inv-side">
+        <div class="code"><pre id="dn-addr"><span class="bb-wait"><i></i><i></i><i></i></span></pre><button class="btn small swap" type="button" id="dn-copy" disabled><span>Copy</span><span>Copied</span></button></div>
+        <div class="actions-row"><a class="btn solid" id="dn-open" href="/api/pool" hidden>Open in a wallet</a><a class="btn ghost" id="dn-explorer" href="/api/pool" target="_blank" rel="noopener" hidden>See it on the explorer</a></div>
+        <aside class="tile key-info inv-info"><span class="key-info-badge" aria-hidden="true">i</span>Send bitcoin on the Bitcoin network only: coins of other chains or tokens sent here are lost. The address is the <code class="mark">payout_address</code> of <a href="/api/pool" target="_blank" rel="noopener">our API</a>, so you can check that this page shows the same one. Any amount is welcome, but a few thousand sats or more is worth the network fee.</aside>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <a href="https://explorer.bumblebeam.org" target="_blank" rel="noopener">Explorer</a>
+  <a href="https://pool.bumblebeam.org" target="_blank" rel="noopener">Beam pool</a>
+  <a href="/api">API</a>
+  <a href="mailto:support@bumblebeam.org">Support</a>
+  <a href="/donate">Donate</a>
+  <span class="pill-status" id="foot-status"><i></i><span id="foot-status-text">connecting…</span></span>
+  <bb-socials only="telegram x youtube instagram substack github"></bb-socials>
+  <p class="foot-copy"><span class="fp">© 2026 <a href="https://bumblebeam.org" target="_blank" rel="noopener">BumbleBeam</a></span><span class="fd d1"> · </span><span class="fp">a community search for the <a href="https://bitcoin.org" target="_blank" rel="noopener">Bitcoin (BTC)</a> puzzle</span><span class="fd d2"> · </span><span class="fp">open source under Apache-2.0 on <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/puzzle" target="_blank" rel="noopener">GitHub</a>, <a href="/verify" id="foot-ver" title="The release of the site you are running. Open it to check every file of this site against the public source code on GitHub.">verify the release</a></span></p>
+</footer>
+
+<script src="/ui/components/qr.js?v=dev"></script>
+<script src="/donate.js?v=dev"></script>
+<script src="/ui/components/tips.js?v=dev"></script>
+<script src="/ui/components/keys.js?v=dev"></script>
+</body>
+</html>

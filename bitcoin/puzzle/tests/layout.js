@@ -54,7 +54,7 @@ async function publishedFind(st) {
   const cases = [
     ['/', null], ['/play', null], ['/learn', null], ['/bench', null], ['/rules', null], ['/proof', null], ['/proof', null, 'a find published', st2], ['/pool', null], ['/puzzle/20', null], ['/puzzle/71', null, 'a find published', st2],
     ['/pool/' + FINDER, f.waiting, 'a find sent, waiting'], ['/pool/' + FINDER, f.spent, 'a find published'],
-    ['/send', null],
+    ['/send', null], ['/donate', null],
   ];
   let moved = 0;
   for (const w of [390, 820, 1100]) {
