@@ -3,7 +3,7 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
-## 0.3.1 (unreleased)
+## 0.3.1 (2026-12-13)
 
 Faster on every NVIDIA card, most on Blackwell (RTX 50xx); measured in the bench, pool pieces of 2^33 keys:
 
