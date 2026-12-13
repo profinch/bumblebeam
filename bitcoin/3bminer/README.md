@@ -59,7 +59,7 @@ A live board: `tools/boardtest.py <ip> [--find] [--bench] [--ota]` (changes noth
 ```
 firmware/   the ESP-IDF project: main/ (C, the kernels, www/ = the built page), boards/<id>/, sdkconfig.defaults, partitions.csv
 web/        the page: index.html (served by the board), display.html (screen layouts, a review page), build.py -> web/out/
-tools/      build.sh, boardtest.py (checks a live board), gen_mine2.py (kernel generator), compare.py + benchreport.py
+tools/      build.sh, flash.sh (the first flash over USB), boardtest.py (checks a live board), gen_mine2.py (kernel generator), compare.py + benchreport.py
             (runs against NMMiner), gzip_www.py (used by the build), serlog.py + esptool_ch340fix.py + ch340.py (serial on Windows)
 tests/      host tests (gcc), run.sh
 bench/      measured runs; docs/ notes
@@ -75,7 +75,9 @@ an empty network name, a password of under 8 characters or a Bitcoin address wit
 
 ## Flash
 
-First time, over USB:
+First time, over USB: `tools/flash.sh <board> [port] [--no-puzzle]` (needs `pip install esptool`; it takes the files from
+`dist/`, or from the current directory when a release's files were downloaded into one folder, and picks the chip and
+the bootloader's offset for the board). By hand:
 
 ```sh
 esptool.py --port <port> --baud 460800 write_flash 0x1000 dist/bootloader-<board>.bin 0x8000 dist/partition-table.bin \
