@@ -14,7 +14,7 @@ typedef struct {
     bool pz, pz_found, pz_pool_ok; int pz_puzzle, pz_pool_active; double pz_rate, pz_pool_speed; float pz_slice;
     // and for page 1 in puzzle mode: the state (PZ_*), slices credited / refused and their keys since start, the time
     // since the last credit (-1 none yet)
-    int pz_state, pz_ok_ago; uint32_t pz_slices, pz_failed; double pz_keys;
+    int pz_state, pz_ok_ago; uint32_t pz_slices, pz_failed; double pz_keys; char pz_server[48];   // pz_server: its host
 } scr_t;
 #define SCR_PAGES 4   // 0 the big number, 1 the board, 2 blocks, 3 price; in puzzle mode 4 the pool's speedometer too
 #define SCR_PZ_PAGE SCR_PAGES

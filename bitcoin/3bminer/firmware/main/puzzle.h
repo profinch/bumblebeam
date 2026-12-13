@@ -45,6 +45,7 @@ bool puzzle_pub_ok(const char *hex);        // a test server's transport key: 04
 bool puzzle_set_test_pub(const char *hex);
 uint32_t puzzle_seconds_ever(void);       // running seconds in puzzle mode across restarts
 bool puzzle_running(void);
+const char *puzzle_server(void);   // the puzzle pool's URL (https://puzzle.bumblebeam.org)
 bool puzzle_send_pending(void);             // a find its pool has not taken yet: sent by itself (any work); true if there is one
 size_t puzzle_searcher_json(char *b, size_t n);   // the "searcher" block of /api/system/info (the Swarm reads it)
 #else   // a build without puzzle mode (Kconfig PUZZLE off): nothing runs, nothing is offered
@@ -53,5 +54,6 @@ static inline void puzzle_before_restart(int ms) { (void)ms; }
 static inline void puzzle_keep_find(void) {}
 static inline uint32_t puzzle_seconds_ever(void) { return 0; }
 static inline bool puzzle_running(void) { return false; }
+static inline const char *puzzle_server(void) { return ""; }
 static inline bool puzzle_send_pending(void) { return false; }
 #endif

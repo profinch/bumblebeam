@@ -81,7 +81,7 @@ static void snapshot(scr_t *d) {
     int64_t s = g_stratum.share_us; d->share_ago = s ? (int)((esp_timer_get_time() - s) / 1000000) : -1;
     d->height = g_stratum.height; d->wifi = wifi_connected(); d->rssi = wifi_rssi(); d->temp = s_temp; d->bat_mv = s_bat_mv;
     { uint32_t n, w; double h = stratum_share_hps(&n, &w); d->share_hps = n >= 50 ? h : 0; }   // the pool's view, once 50 shares make it worth showing (as the page)
-    d->up_ever = history_all_seconds(); d->mem_free_kb = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024; d->mem_total_kb = heap_caps_get_total_size(MALLOC_CAP_INTERNAL) / 1024;
+    { uint32_t e = history_mining_seconds() + puzzle_seconds_ever(); d->up_ever = e > d->up ? e : d->up; }   // all running time, mining and puzzle (as uptimeEver) d->mem_free_kb = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024; d->mem_total_kb = heap_caps_get_total_size(MALLOC_CAP_INTERNAL) / 1024;
     d->solo = g_stratum.solo; strncpy(d->ip, wifi_ip(), sizeof d->ip - 1);
     d->connected = g_stratum.connected; d->tls = g_stratum.tls; d->fallback = g_stratum.fallback;
     strncpy(d->pool, g_stratum.pool_desc, sizeof d->pool - 1); d->now = time(NULL); mpool_get(&d->mp);
@@ -91,6 +91,7 @@ static void snapshot(scr_t *d) {
         d->pz_slice = g_pz.count ? (float)g_pz.done / g_pz.count : 0;
         d->pz_pool_ok = g_pz.pool_us && esp_timer_get_time() - g_pz.pool_us < 180000000LL;
         d->pz_pool_speed = g_pz.pool_speed; d->pz_pool_active = g_pz.pool_active;
+        { const char *u = puzzle_server(), *h = strstr(u, "://"); strncpy(d->pz_server, h ? h + 3 : u, sizeof d->pz_server - 1); char *sl = strchr(d->pz_server, '/'); if (sl) *sl = 0; }
         d->pz_state = g_pz.state; d->pz_slices = g_pz.slices; d->pz_failed = g_pz.slices_failed; d->pz_keys = (double)g_pz.keys;
         d->pz_ok_ago = g_pz.slice_ok_us ? (int)((esp_timer_get_time() - g_pz.slice_ok_us) / 1000000) : -1;
     }

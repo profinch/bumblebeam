@@ -34,6 +34,9 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   keys/s big (K/s), the puzzle, slices credited (and refused, in red), the slice's progress as a bar, uptime, the keys
   of credited slices and the time since the last credit; the header's dot is the puzzle's state (green searching,
   yellow waiting, red stopped). Mining mode's page is unchanged.
+- T-Display-S3, puzzle mode: the second page shows the puzzle pool's host and the puzzle instead of the idle miner's
+  "not connected", and LIFETIME counts puzzle time too (it counted mining time only). In the 1.3.2 release's
+  T-Display-S3 image (rebuilt after the tag).
 - `tests/pz/check.py` also checks the safegcd inverse alone against Python (`tests/pz/inv_host.c`).
 
 ## 1.3.1 (not released alone: in 1.3.2)

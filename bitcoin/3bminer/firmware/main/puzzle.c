@@ -219,6 +219,7 @@ static uint32_t secs_ever(void) { return s_secs_saved + (g_pz.started_us ? (uint
 static void totals_save(void) { char b[64]; snprintf(b, sizeof b, "%u %llu %u", (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever, (unsigned)secs_ever()); nvs_put("totals", b); }
 uint32_t puzzle_seconds_ever(void) { totals_load(); return secs_ever(); }
 bool puzzle_running(void) { return g_pz.started_us != 0; }
+const char *puzzle_server(void) { return s_url; }
 size_t puzzle_searcher_json(char *b, size_t n) {
     const char *host = strstr(s_url, "://"); host = host ? host + 3 : s_url;
     return snprintf(b, n, "{\"pool\":\"%s\",\"puzzle\":%d,\"state\":\"%s\",\"keysRate\":%.0f,\"slices\":%u,\"slicesEver\":%u,\"keys\":%llu,\"keysEver\":%llu,\"found\":%s}",

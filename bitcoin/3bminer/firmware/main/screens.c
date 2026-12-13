@@ -135,8 +135,14 @@ static void ring(int cx, int cy, float f, uint16_t c, const char *val, const cha
 static void page_board(const scr_t *d) {
     gfx_fill(BG); header(d);
     // the pool above the rings (its state is the header's dot): the address, solo or not
-    gfx_text(&mono12, d->connected ? d->pool : "not connected", 10, 41, d->connected ? DIM : RED, GFX_L);
-    if (d->connected && d->solo >= 0) gfx_text(&mono12, d->solo ? "solo" : "shared", 310, 41, MUT, GFX_R);
+    // in puzzle mode the puzzle pool instead (the miner is off then): its host, the puzzle, red when stopped
+    if (d->pz) {
+        gfx_text(&mono12, d->pz_server[0] ? d->pz_server : "-", 10, 41, d->pz_state == PZ_STOPPED ? RED : DIM, GFX_L);
+        if (d->pz_puzzle) { char p[16]; snprintf(p, sizeof p, "puzzle #%d", d->pz_puzzle); gfx_text(&mono12, p, 310, 41, MUT, GFX_R); }
+    } else {
+        gfx_text(&mono12, d->connected ? d->pool : "not connected", 10, 41, d->connected ? DIM : RED, GFX_L);
+        if (d->connected && d->solo >= 0) gfx_text(&mono12, d->solo ? "solo" : "shared", 310, 41, MUT, GFX_R);
+    }
     char v[24]; const int cy = 73, X[4] = { 40, 120, 200, 280 };
     if (!isnan(d->temp)) snprintf(v, sizeof v, "%d\xb0", (int)lroundf(d->temp)); else strcpy(v, "-");
     ring(X[0], cy, isnan(d->temp) ? 0 : d->temp / 100, isnan(d->temp) ? MUT : d->temp >= 80 ? RED : d->temp >= 70 ? YEL : GRN, v, "C", "CHIP");
