@@ -4,7 +4,7 @@
 # Out: ./bbsearch (checked: no glibc symbol newer than 2.31, no libcrypto/libcurl/libstdc++ needed).
 set -eu
 cd "$(dirname "$0")/.."
-test -f kernel/build/kernel.fatbin || { echo "no kernel/build/kernel.fatbin: make fatbin first" >&2; exit 1; }
+test -s kernel/build/kernel.fatbin || { echo "no (or an empty) kernel/build/kernel.fatbin: tools/fatbin.sh first" >&2; exit 1; }
 test -s kernel/build/kernel-blackwell.fatbin || { echo "no (or an empty) kernel/build/kernel-blackwell.fatbin: tools/fatbin.sh first" >&2; exit 1; }
 docker run --rm -v "$PWD":/src -w /src -u 0 ubuntu:20.04 sh -c '
   export DEBIAN_FRONTEND=noninteractive

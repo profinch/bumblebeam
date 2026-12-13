@@ -82,9 +82,10 @@ client (an old version, a bad address), 4 the pool refused a find.
 | `hiveos/` | the HiveOS custom miner scripts (`h-config.sh` from the flight sheet, `h-run.sh`, `h-stats.sh` from `--stats`) |
 
 The kernel is bound by the ALU pipe (~82% busy on an RTX 3090 in Nsight Compute; the FMA pipe ~30%), so the hash
-additions run as IMAD x*1+y on the FMA pipe (up to Hopper; Blackwell's module keeps plain adds, faster there) and the field's add/sub/normalise take their second pass only on a rare
-branch. The tables of i*G and 2^k*G sit in constant memory; each thread keeps the ~30 KB prefix products of its window
-in local memory (~4 GB on an RTX 3090, per resident thread, whatever the grid).
+additions run as IMAD x*1+y on the FMA pipe (up to Hopper; Blackwell's module keeps plain adds, faster there) and the
+field's add/sub/normalise take their second pass only on a rare branch. The tables of i*G and 2^k*G sit in constant
+memory; each thread keeps the ~30 KB prefix products of its window in local memory (~4 GB on an RTX 3090, per resident
+thread, whatever the grid).
 
 Measured (v0.2.2, pool pieces of 2^33 keys): RTX 3090 2.19-2.29 G keys/s at a 260 W limit (350 W adds ~3%; it draws
 ~280 W), RTX 3060 Laptop ~0.70 G keys/s. On a card without a display 32 blocks per multiprocessor are ~2% faster than 8,
