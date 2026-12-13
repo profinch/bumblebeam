@@ -8,7 +8,7 @@
 #include <time.h>
 #include "pz_engine.h"
 static pz_tables_t T;
-static fe_t scratch[PZ_K + 1];
+static fe_t scratch[PZ_SCRATCH_FE];
 static void hexkey(const char *s, uint32_t k[8]) {
     memset(k, 0, 32); size_t n = strlen(s);
     for (size_t i = 0; i < n; i++) { char ch = s[n - 1 - i]; unsigned v = ch <= '9' ? ch - '0' : (ch | 32) - 'a' + 10; k[i / 8] |= v << (4 * (i % 8)); }
