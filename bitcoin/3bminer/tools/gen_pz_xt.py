@@ -45,12 +45,13 @@ def gen_sha33():
     return g.hoist(g.out), list(g.consts)
 
 # ---- 256x256 -> 512-bit products (t = a*b, t = a*a), the field's hot path (pz_field.c reduces t mod p).
-# No carry flag on Xtensa (nor SALTU on the classic ESP32): a 64-bit accumulate costs compares and branches, so each 32x32
-# product's two halves go in as 16-bit digits instead: column k's products add their low halves' digits into the
-# column's X0, X1 and their high halves' into Y0, Y1 (the next column's). A column has at most 8 products, so a digit
-# sum stays under 2^20 and nothing carries until the column is joined, 16 bits at a time: no branches at all.
-# Per product: 2 loads, MULL, MULUH, 8 ALU (fewer for a column's first); per column 8 more to join it.
-# Registers: a2 t, a3 a, a4 b; a0 (saved) and a5..a15 the digits, the carry, temporaries and operands.
+# No carry flag on Xtensa (nor SALTU on the classic ESP32): a 64-bit accumulate costs compares and branches. Instead a
+# column keeps two sums of its 32-bit values v (its products' low halves and the column before's high halves, at most 16
+# of them, twice over in the square): M, their sum mod 2^32, and U, the sum of their upper 16 bits (v >> 16, under 2^21).
+# The sum of the lower 16 bits is then M - (U << 16) exactly (it is under 2^21 too), so nothing carries until the column
+# is joined and there are no branches at all. Per product: 2 loads, MULL, MULUH, 6 ALU (fewer for a column's first); per
+# column 8 more to join it.
+# Registers: a2 t, a3 a, a4 b; a0 (saved) and a5..a15 the sums, the carry, temporaries and operands.
 
 def gen_mul512(sqr, fused=False):
     # fused: t on the stack, then reduced mod p into r (a2): pz_fe_mul(r, a, b), pz_fe_sqr(r, a)
@@ -61,52 +62,44 @@ def gen_mul512(sqr, fused=False):
     e('entry   a1, 112' if fused else 'entry   a1, 48')
     e('s32i    a0, a1, 0')
     T, L, H, C = 'a0', 'a10', 'a11', 'a9'
+    ai, bj = 'a14', 'a15'
+    def load(p):
+        i, j = p; e(f'l32i    {ai}, a3, {4 * i}')
+        if not sqr: e(f'l32i    {bj}, a4, {4 * j}')
+        elif i != j: e(f'l32i    {bj}, a3, {4 * j}')
+    def prod(p, nxt, X, Y, fx, fy):
+        # one product into X = [M, U] (its low half) and Y (its high half); fx, fy: the sum starts with it. The next
+        # product's loads between the multiplies and their results' first use (the multiplier's latency)
+        b = ai if sqr and p[0] == p[1] else bj
+        e(f'mull    {X[0] if fx else L}, {ai}, {b}'); e(f'muluh   {Y[0] if fy else H}, {ai}, {b}')
+        if nxt: load(nxt)
+        if fx: e(f'srli    {X[1]}, {X[0]}, 16')
+        else: e(f'add     {X[0]}, {X[0]}, {L}'); e(f'srli    {L}, {L}, 16'); e(f'add     {X[1]}, {X[1]}, {L}')
+        if fy: e(f'srli    {Y[1]}, {Y[0]}, 16')
+        else: e(f'add     {Y[0]}, {Y[0]}, {H}'); e(f'srli    {H}, {H}, 16'); e(f'add     {Y[1]}, {Y[1]}, {H}')
+    X = ['a5', 'a6']; Y = ['a7', 'a8']       # column k's sums (the previous column's high halves first), the next column's
     if not sqr:
-        ops = [('a12', 'a13'), ('a14', 'a15')]   # operand pairs, alternating: the next product's loads go in early
         prods = [[(i, k - i) for i in range(max(0, k - 7), min(k, 7) + 1)] for k in range(15)]
         flat = [(k, n, ij) for k in range(15) for n, ij in enumerate(prods[k])]
-        def load(p, pr):
-            i, j = p; e(f'l32i    {pr[0]}, a3, {4 * i}'); e(f'l32i    {pr[1]}, a4, {4 * j}')
-        X = ['a5', 'a6']; Y = ['a7', 'a8']   # column k's digits 2k, 2k+1 (the previous column's high halves first)
-        load(flat[0][2], ops[0])
+        load(flat[0][2])
         for idx, (k, n, ij) in enumerate(flat):
-            ai, bj = ops[idx & 1]
-            e(f'mull    {L}, {ai}, {bj}'); e(f'muluh   {H}, {ai}, {bj}')
-            if idx + 1 < len(flat): load(flat[idx + 1][2], ops[(idx + 1) & 1])
-            if k == 0 and n == 0:
-                e(f'extui   {X[0]}, {L}, 0, 16'); e(f'srli    {X[1]}, {L}, 16')
-            else:
-                e(f'extui   {T}, {L}, 0, 16'); e(f'add     {X[0]}, {X[0]}, {T}'); e(f'srli    {L}, {L}, 16'); e(f'add     {X[1]}, {X[1]}, {L}')
-            if n == 0:
-                e(f'extui   {Y[0]}, {H}, 0, 16'); e(f'srli    {Y[1]}, {H}, 16')
-            else:
-                e(f'extui   {T}, {H}, 0, 16'); e(f'add     {Y[0]}, {Y[0]}, {T}'); e(f'srli    {H}, {H}, 16'); e(f'add     {Y[1]}, {Y[1]}, {H}')
+            prod(ij, flat[idx + 1][2] if idx + 1 < len(flat) else None, X, Y, k == 0 and n == 0, n == 0)
             if n == len(prods[k]) - 1:
                 join(e, X, C, T, k, k == 0)
                 X, Y = Y, X
         join(e, X, C, T, 15, False)
     else:
-        X = ['a5', 'a6']; Y = ['a7', 'a8']; PY = ['a12', 'a13']; ai, aj = 'a14', 'a15'
+        PY = ['a12', 'a13']
+        cols = [[(i, k - i) for i in range(max(0, k - 7), 8) if i < k - i] + ([(k // 2, k // 2)] if k % 2 == 0 else []) for k in range(15)]
+        flat = [p for c in cols for p in c]; idx = 0
+        load(flat[0])
         for k in range(15):
-            cross = [(i, k - i) for i in range(max(0, k - 7), 8) if i < k - i]
-            for n, (i, j) in enumerate(cross):
-                e(f'l32i    {ai}, a3, {4 * i}'); e(f'l32i    {aj}, a3, {4 * j}')
-                e(f'mull    {L}, {ai}, {aj}'); e(f'muluh   {H}, {ai}, {aj}')
-                if n == 0:
-                    e(f'extui   {X[0]}, {L}, 0, 16'); e(f'srli    {X[1]}, {L}, 16'); e(f'extui   {Y[0]}, {H}, 0, 16'); e(f'srli    {Y[1]}, {H}, 16')
-                else:
-                    e(f'extui   {T}, {L}, 0, 16'); e(f'add     {X[0]}, {X[0]}, {T}'); e(f'srli    {L}, {L}, 16'); e(f'add     {X[1]}, {X[1]}, {L}')
-                    e(f'extui   {T}, {H}, 0, 16'); e(f'add     {Y[0]}, {Y[0]}, {T}'); e(f'srli    {H}, {H}, 16'); e(f'add     {Y[1]}, {Y[1]}, {H}')
-            if cross:
+            for n, p in enumerate(cols[k]):
+                if p[0] == p[1] and n:               # the cross products twice, then the square
+                    for r in X + Y: e(f'slli    {r}, {r}, 1')
+                idx += 1; prod(p, flat[idx] if idx < len(flat) else None, X, Y, n == 0, n == 0)
+            if k % 2:
                 for r in X + Y: e(f'slli    {r}, {r}, 1')
-            if k % 2 == 0:
-                e(f'l32i    {ai}, a3, {4 * (k // 2)}')
-                e(f'mull    {L}, {ai}, {ai}'); e(f'muluh   {H}, {ai}, {ai}')
-                if not cross:
-                    e(f'extui   {X[0]}, {L}, 0, 16'); e(f'srli    {X[1]}, {L}, 16'); e(f'extui   {Y[0]}, {H}, 0, 16'); e(f'srli    {Y[1]}, {H}, 16')
-                else:
-                    e(f'extui   {T}, {L}, 0, 16'); e(f'add     {X[0]}, {X[0]}, {T}'); e(f'srli    {L}, {L}, 16'); e(f'add     {X[1]}, {X[1]}, {L}')
-                    e(f'extui   {T}, {H}, 0, 16'); e(f'add     {Y[0]}, {Y[0]}, {T}'); e(f'srli    {H}, {H}, 16'); e(f'add     {Y[1]}, {Y[1]}, {H}')
             if k > 0:
                 e(f'add     {X[0]}, {X[0]}, {PY[0]}'); e(f'add     {X[1]}, {X[1]}, {PY[1]}')
             join(e, X, C, T, k, k == 0)
@@ -118,12 +111,11 @@ def gen_mul512(sqr, fused=False):
     return out
 
 def join(e, X, C, T, k, first):
-    # t[k] = the column's digits X0 + X1 << 16 with the carry in; the carry out (16-bit) to the next column
-    if not first: e(f'add     {X[0]}, {X[0]}, {C}')
-    e(f'srli    {C}, {X[0]}, 16'); e(f'add     {X[1]}, {X[1]}, {C}')
-    e(f'extui   {X[0]}, {X[0]}, 0, 16'); e(f'slli    {T}, {X[1]}, 16'); e(f'or      {T}, {T}, {X[0]}')
-    if k < 15: e(f'srli    {C}, {X[1]}, 16')
-    e(f's32i    {T}, {TB[0]}, {TB[1] + 4 * k}')
+    # t[k] = the column's sum M (X0) with the carry in; the carry out = (the lower halves' sum + carry in >> 16) + U (X1) >> 16
+    e(f'slli    {T}, {X[1]}, 16'); e(f'sub     {T}, {X[0]}, {T}')
+    if not first: e(f'add     {T}, {T}, {C}'); e(f'add     {X[0]}, {X[0]}, {C}')
+    if k < 15: e(f'srli    {T}, {T}, 16'); e(f'add     {T}, {T}, {X[1]}'); e(f'srli    {C}, {T}, 16')
+    e(f's32i    {X[0]}, {TB[0]}, {TB[1] + 4 * k}')
 
 # t (16 words at a1+16) mod p into r (a2). 2^256 = 2^32 + 977 (mod p): word i of r gets t[i] + 977 t[8+i] + t[7+i], all
 # as 16-bit digits again (977 times a 16-bit digit stays under 2^26, so the digit sums stay under 2^28: no carries). What

@@ -2853,868 +2853,737 @@ pz_sha33:
 pz_fe_mul\sfx:
     entry   a1, 112
     s32i    a0, a1, 0
-    l32i    a12, a3, 0
-    l32i    a13, a4, 0
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    l32i    a14, a3, 0
+    l32i    a15, a4, 0
+    mull    a5, a14, a15
+    muluh   a7, a14, a15
     l32i    a14, a3, 0
     l32i    a15, a4, 4
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 16
+    sub     a0, a5, a0
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 16
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    l32i    a12, a3, 4
-    l32i    a13, a4, 0
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    muluh   a5, a14, a15
+    l32i    a14, a3, 4
+    l32i    a15, a4, 0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a5, a11, 0, 16
-    srli    a6, a11, 16
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    srli    a6, a5, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 0
     l32i    a15, a4, 8
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
     slli    a0, a8, 16
-    or      a0, a0, a7
-    srli    a9, a8, 16
-    s32i    a0, a1, 20
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    srli    a0, a0, 16
+    add     a0, a0, a8
+    srli    a9, a0, 16
+    s32i    a7, a1, 20
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    l32i    a12, a3, 4
-    l32i    a13, a4, 4
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    muluh   a7, a14, a15
+    l32i    a14, a3, 4
+    l32i    a15, a4, 4
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    srli    a8, a7, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 8
     l32i    a15, a4, 0
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 0
-    l32i    a13, a4, 12
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 0
+    l32i    a15, a4, 12
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 24
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 24
+    mull    a10, a14, a15
+    muluh   a5, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a4, 8
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a5, a11, 0, 16
-    srli    a6, a11, 16
+    srli    a6, a5, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 8
-    l32i    a13, a4, 4
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 8
+    l32i    a15, a4, 4
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 12
     l32i    a15, a4, 0
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 0
-    l32i    a13, a4, 16
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 0
+    l32i    a15, a4, 16
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
     slli    a0, a8, 16
-    or      a0, a0, a7
-    srli    a9, a8, 16
-    s32i    a0, a1, 28
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    srli    a0, a0, 16
+    add     a0, a0, a8
+    srli    a9, a0, 16
+    s32i    a7, a1, 28
+    mull    a10, a14, a15
+    muluh   a7, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a4, 12
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    srli    a8, a7, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 8
-    l32i    a13, a4, 8
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 8
+    l32i    a15, a4, 8
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 12
     l32i    a15, a4, 4
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 16
-    l32i    a13, a4, 0
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 16
+    l32i    a15, a4, 0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 0
     l32i    a15, a4, 20
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 32
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 32
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    l32i    a12, a3, 4
-    l32i    a13, a4, 16
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    muluh   a5, a14, a15
+    l32i    a14, a3, 4
+    l32i    a15, a4, 16
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a5, a11, 0, 16
-    srli    a6, a11, 16
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    srli    a6, a5, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 8
     l32i    a15, a4, 12
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 12
-    l32i    a13, a4, 8
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 12
+    l32i    a15, a4, 8
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 16
     l32i    a15, a4, 4
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 20
-    l32i    a13, a4, 0
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 20
+    l32i    a15, a4, 0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 0
     l32i    a15, a4, 24
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
     slli    a0, a8, 16
-    or      a0, a0, a7
-    srli    a9, a8, 16
-    s32i    a0, a1, 36
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    srli    a0, a0, 16
+    add     a0, a0, a8
+    srli    a9, a0, 16
+    s32i    a7, a1, 36
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    l32i    a12, a3, 4
-    l32i    a13, a4, 20
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    muluh   a7, a14, a15
+    l32i    a14, a3, 4
+    l32i    a15, a4, 20
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    srli    a8, a7, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 8
     l32i    a15, a4, 16
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 12
-    l32i    a13, a4, 12
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 12
+    l32i    a15, a4, 12
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 16
     l32i    a15, a4, 8
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 20
-    l32i    a13, a4, 4
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 20
+    l32i    a15, a4, 4
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 24
     l32i    a15, a4, 0
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 0
-    l32i    a13, a4, 28
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 0
+    l32i    a15, a4, 28
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 40
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 40
+    mull    a10, a14, a15
+    muluh   a5, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a4, 24
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a5, a11, 0, 16
-    srli    a6, a11, 16
+    srli    a6, a5, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 8
-    l32i    a13, a4, 20
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 8
+    l32i    a15, a4, 20
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 12
     l32i    a15, a4, 16
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 16
-    l32i    a13, a4, 12
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 16
+    l32i    a15, a4, 12
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 20
     l32i    a15, a4, 8
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 24
-    l32i    a13, a4, 4
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 24
+    l32i    a15, a4, 4
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 28
     l32i    a15, a4, 0
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 4
-    l32i    a13, a4, 28
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 4
+    l32i    a15, a4, 28
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
     slli    a0, a8, 16
-    or      a0, a0, a7
-    srli    a9, a8, 16
-    s32i    a0, a1, 44
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    srli    a0, a0, 16
+    add     a0, a0, a8
+    srli    a9, a0, 16
+    s32i    a7, a1, 44
+    mull    a10, a14, a15
+    muluh   a7, a14, a15
     l32i    a14, a3, 8
     l32i    a15, a4, 24
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    srli    a8, a7, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 12
-    l32i    a13, a4, 20
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 12
+    l32i    a15, a4, 20
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 16
     l32i    a15, a4, 16
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 20
-    l32i    a13, a4, 12
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 20
+    l32i    a15, a4, 12
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 24
     l32i    a15, a4, 8
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 28
-    l32i    a13, a4, 4
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 28
+    l32i    a15, a4, 4
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 8
     l32i    a15, a4, 28
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 48
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 48
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    l32i    a12, a3, 12
-    l32i    a13, a4, 24
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    muluh   a5, a14, a15
+    l32i    a14, a3, 12
+    l32i    a15, a4, 24
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a5, a11, 0, 16
-    srli    a6, a11, 16
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    srli    a6, a5, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 16
     l32i    a15, a4, 20
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 20
-    l32i    a13, a4, 16
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 20
+    l32i    a15, a4, 16
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 24
     l32i    a15, a4, 12
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 28
-    l32i    a13, a4, 8
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 28
+    l32i    a15, a4, 8
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 12
     l32i    a15, a4, 28
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
     slli    a0, a8, 16
-    or      a0, a0, a7
-    srli    a9, a8, 16
-    s32i    a0, a1, 52
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    srli    a0, a0, 16
+    add     a0, a0, a8
+    srli    a9, a0, 16
+    s32i    a7, a1, 52
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    l32i    a12, a3, 16
-    l32i    a13, a4, 24
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    muluh   a7, a14, a15
+    l32i    a14, a3, 16
+    l32i    a15, a4, 24
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    srli    a8, a7, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 20
     l32i    a15, a4, 20
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 24
-    l32i    a13, a4, 16
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 24
+    l32i    a15, a4, 16
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 28
     l32i    a15, a4, 12
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 16
-    l32i    a13, a4, 28
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 16
+    l32i    a15, a4, 28
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 56
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 56
+    mull    a10, a14, a15
+    muluh   a5, a14, a15
     l32i    a14, a3, 20
     l32i    a15, a4, 24
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a5, a11, 0, 16
-    srli    a6, a11, 16
+    srli    a6, a5, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 24
-    l32i    a13, a4, 20
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 24
+    l32i    a15, a4, 20
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 28
     l32i    a15, a4, 16
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 20
-    l32i    a13, a4, 28
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    l32i    a14, a3, 20
+    l32i    a15, a4, 28
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
     slli    a0, a8, 16
-    or      a0, a0, a7
-    srli    a9, a8, 16
-    s32i    a0, a1, 60
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    srli    a0, a0, 16
+    add     a0, a0, a8
+    srli    a9, a0, 16
+    s32i    a7, a1, 60
+    mull    a10, a14, a15
+    muluh   a7, a14, a15
     l32i    a14, a3, 24
     l32i    a15, a4, 24
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    srli    a8, a7, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    l32i    a12, a3, 28
-    l32i    a13, a4, 20
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 28
+    l32i    a15, a4, 20
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 24
     l32i    a15, a4, 28
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 64
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 64
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    l32i    a12, a3, 28
-    l32i    a13, a4, 24
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    muluh   a5, a14, a15
+    l32i    a14, a3, 28
+    l32i    a15, a4, 24
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a5, a11, 0, 16
-    srli    a6, a11, 16
-    mull    a10, a12, a13
-    muluh   a11, a12, a13
+    srli    a6, a5, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 28
     l32i    a15, a4, 28
-    extui   a0, a10, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a10
     srli    a10, a10, 16
     add     a8, a8, a10
-    extui   a0, a11, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a11
     srli    a11, a11, 16
     add     a6, a6, a11
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
     slli    a0, a8, 16
-    or      a0, a0, a7
-    srli    a9, a8, 16
-    s32i    a0, a1, 68
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    srli    a0, a0, 16
+    add     a0, a0, a8
+    srli    a9, a0, 16
+    s32i    a7, a1, 68
     mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    muluh   a7, a14, a15
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
+    srli    a8, a7, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 72
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 72
     slli    a0, a8, 16
-    or      a0, a0, a7
-    s32i    a0, a1, 76
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    s32i    a7, a1, 76
     movi    a3, 977
     l32i    a11, a1, 16
     l32i    a12, a1, 48
@@ -3993,92 +3862,81 @@ pz_fe_sqr\sfx:
     entry   a1, 112
     s32i    a0, a1, 0
     l32i    a14, a3, 0
-    mull    a10, a14, a14
-    muluh   a11, a14, a14
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
-    slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 16
+    mull    a5, a14, a14
+    muluh   a7, a14, a14
     l32i    a14, a3, 0
     l32i    a15, a3, 4
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a12, a11, 0, 16
-    srli    a13, a11, 16
-    slli    a5, a5, 1
-    slli    a6, a6, 1
-    slli    a12, a12, 1
-    slli    a13, a13, 1
-    add     a5, a5, a7
-    add     a6, a6, a8
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 20
+    sub     a0, a5, a0
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 16
+    mull    a5, a14, a15
+    muluh   a12, a14, a15
     l32i    a14, a3, 0
     l32i    a15, a3, 8
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    srli    a6, a5, 16
+    srli    a13, a12, 16
+    slli    a5, a5, 1
+    slli    a6, a6, 1
+    slli    a12, a12, 1
+    slli    a13, a13, 1
+    add     a5, a5, a7
+    add     a6, a6, a8
+    slli    a0, a6, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 20
+    mull    a5, a14, a15
+    muluh   a7, a14, a15
+    l32i    a14, a3, 4
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     slli    a5, a5, 1
     slli    a6, a6, 1
     slli    a7, a7, 1
     slli    a8, a8, 1
-    l32i    a14, a3, 4
     mull    a10, a14, a14
     muluh   a11, a14, a14
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 0
+    l32i    a15, a3, 12
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     add     a5, a5, a12
     add     a6, a6, a13
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 24
-    l32i    a14, a3, 0
-    l32i    a15, a3, 12
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a12, a11, 0, 16
-    srli    a13, a11, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 24
+    mull    a5, a14, a15
+    muluh   a12, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a3, 8
+    srli    a6, a5, 16
+    srli    a13, a12, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 0
+    l32i    a15, a3, 16
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
+    add     a12, a12, a11
     srli    a11, a11, 16
     add     a13, a13, a11
     slli    a5, a5, 1
@@ -4087,386 +3945,265 @@ pz_fe_sqr\sfx:
     slli    a13, a13, 1
     add     a5, a5, a7
     add     a6, a6, a8
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 28
-    l32i    a14, a3, 0
-    l32i    a15, a3, 16
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 28
+    mull    a5, a14, a15
+    muluh   a7, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a3, 12
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 8
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     slli    a5, a5, 1
     slli    a6, a6, 1
     slli    a7, a7, 1
     slli    a8, a8, 1
-    l32i    a14, a3, 8
     mull    a10, a14, a14
     muluh   a11, a14, a14
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 0
+    l32i    a15, a3, 20
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     add     a5, a5, a12
     add     a6, a6, a13
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 32
-    l32i    a14, a3, 0
-    l32i    a15, a3, 20
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a12, a11, 0, 16
-    srli    a13, a11, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 32
+    mull    a5, a14, a15
+    muluh   a12, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a3, 16
+    srli    a6, a5, 16
+    srli    a13, a12, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
-    srli    a11, a11, 16
-    add     a13, a13, a11
     l32i    a14, a3, 8
     l32i    a15, a3, 12
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
+    add     a12, a12, a11
     srli    a11, a11, 16
     add     a13, a13, a11
-    slli    a5, a5, 1
-    slli    a6, a6, 1
-    slli    a12, a12, 1
-    slli    a13, a13, 1
-    add     a5, a5, a7
-    add     a6, a6, a8
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
-    slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 36
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 0
     l32i    a15, a3, 24
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a12, a12, a11
+    srli    a11, a11, 16
+    add     a13, a13, a11
+    slli    a5, a5, 1
+    slli    a6, a6, 1
+    slli    a12, a12, 1
+    slli    a13, a13, 1
+    add     a5, a5, a7
+    add     a6, a6, a8
+    slli    a0, a6, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 36
+    mull    a5, a14, a15
+    muluh   a7, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a3, 20
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
-    srli    a11, a11, 16
-    add     a8, a8, a11
     l32i    a14, a3, 8
     l32i    a15, a3, 16
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
+    srli    a11, a11, 16
+    add     a8, a8, a11
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
+    l32i    a14, a3, 12
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     slli    a5, a5, 1
     slli    a6, a6, 1
     slli    a7, a7, 1
     slli    a8, a8, 1
-    l32i    a14, a3, 12
     mull    a10, a14, a14
     muluh   a11, a14, a14
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
-    srli    a11, a11, 16
-    add     a8, a8, a11
-    add     a5, a5, a12
-    add     a6, a6, a13
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
-    slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 40
     l32i    a14, a3, 0
     l32i    a15, a3, 28
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a12, a11, 0, 16
-    srli    a13, a11, 16
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a7, a7, a11
+    srli    a11, a11, 16
+    add     a8, a8, a11
+    add     a5, a5, a12
+    add     a6, a6, a13
+    slli    a0, a6, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 40
+    mull    a5, a14, a15
+    muluh   a12, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a3, 24
+    srli    a6, a5, 16
+    srli    a13, a12, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
-    srli    a11, a11, 16
-    add     a13, a13, a11
     l32i    a14, a3, 8
     l32i    a15, a3, 20
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
+    add     a12, a12, a11
     srli    a11, a11, 16
     add     a13, a13, a11
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 12
     l32i    a15, a3, 16
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
+    add     a12, a12, a11
     srli    a11, a11, 16
     add     a13, a13, a11
-    slli    a5, a5, 1
-    slli    a6, a6, 1
-    slli    a12, a12, 1
-    slli    a13, a13, 1
-    add     a5, a5, a7
-    add     a6, a6, a8
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
-    slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 44
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 4
     l32i    a15, a3, 28
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a12, a12, a11
+    srli    a11, a11, 16
+    add     a13, a13, a11
+    slli    a5, a5, 1
+    slli    a6, a6, 1
+    slli    a12, a12, 1
+    slli    a13, a13, 1
+    add     a5, a5, a7
+    add     a6, a6, a8
+    slli    a0, a6, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 44
+    mull    a5, a14, a15
+    muluh   a7, a14, a15
     l32i    a14, a3, 8
     l32i    a15, a3, 24
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
-    srli    a11, a11, 16
-    add     a8, a8, a11
     l32i    a14, a3, 12
     l32i    a15, a3, 20
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
+    srli    a11, a11, 16
+    add     a8, a8, a11
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
+    l32i    a14, a3, 16
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     slli    a5, a5, 1
     slli    a6, a6, 1
     slli    a7, a7, 1
     slli    a8, a8, 1
-    l32i    a14, a3, 16
     mull    a10, a14, a14
     muluh   a11, a14, a14
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
-    srli    a11, a11, 16
-    add     a8, a8, a11
-    add     a5, a5, a12
-    add     a6, a6, a13
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
-    slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 48
     l32i    a14, a3, 8
     l32i    a15, a3, 28
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a12, a11, 0, 16
-    srli    a13, a11, 16
-    l32i    a14, a3, 12
-    l32i    a15, a3, 24
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
-    add     a13, a13, a11
+    add     a8, a8, a11
+    add     a5, a5, a12
+    add     a6, a6, a13
+    slli    a0, a6, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 48
+    mull    a5, a14, a15
+    muluh   a12, a14, a15
+    l32i    a14, a3, 12
+    l32i    a15, a3, 24
+    srli    a6, a5, 16
+    srli    a13, a12, 16
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 16
     l32i    a15, a3, 20
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
+    add     a12, a12, a11
     srli    a11, a11, 16
     add     a13, a13, a11
-    slli    a5, a5, 1
-    slli    a6, a6, 1
-    slli    a12, a12, 1
-    slli    a13, a13, 1
-    add     a5, a5, a7
-    add     a6, a6, a8
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
-    slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 52
+    mull    a10, a14, a15
+    muluh   a11, a14, a15
     l32i    a14, a3, 12
     l32i    a15, a3, 28
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
-    l32i    a14, a3, 16
-    l32i    a15, a3, 24
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
-    srli    a11, a11, 16
-    add     a8, a8, a11
-    slli    a5, a5, 1
-    slli    a6, a6, 1
-    slli    a7, a7, 1
-    slli    a8, a8, 1
-    l32i    a14, a3, 20
-    mull    a10, a14, a14
-    muluh   a11, a14, a14
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
-    srli    a11, a11, 16
-    add     a8, a8, a11
-    add     a5, a5, a12
-    add     a6, a6, a13
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
-    slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 56
-    l32i    a14, a3, 16
-    l32i    a15, a3, 28
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a12, a11, 0, 16
-    srli    a13, a11, 16
-    l32i    a14, a3, 20
-    l32i    a15, a3, 24
-    mull    a10, a14, a15
-    muluh   a11, a14, a15
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
-    srli    a10, a10, 16
-    add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a12, a12, a0
+    add     a12, a12, a11
     srli    a11, a11, 16
     add     a13, a13, a11
     slli    a5, a5, 1
@@ -4475,93 +4212,150 @@ pz_fe_sqr\sfx:
     slli    a13, a13, 1
     add     a5, a5, a7
     add     a6, a6, a8
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 60
-    l32i    a14, a3, 20
-    l32i    a15, a3, 28
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 52
+    mull    a5, a14, a15
+    muluh   a7, a14, a15
+    l32i    a14, a3, 16
+    l32i    a15, a3, 24
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    l32i    a14, a3, 20
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a7, a7, a11
+    srli    a11, a11, 16
+    add     a8, a8, a11
     slli    a5, a5, 1
     slli    a6, a6, 1
     slli    a7, a7, 1
     slli    a8, a8, 1
-    l32i    a14, a3, 24
     mull    a10, a14, a14
     muluh   a11, a14, a14
-    extui   a0, a10, 0, 16
-    add     a5, a5, a0
+    l32i    a14, a3, 16
+    l32i    a15, a3, 28
+    add     a5, a5, a10
     srli    a10, a10, 16
     add     a6, a6, a10
-    extui   a0, a11, 0, 16
-    add     a7, a7, a0
+    add     a7, a7, a11
     srli    a11, a11, 16
     add     a8, a8, a11
     add     a5, a5, a12
     add     a6, a6, a13
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 64
-    l32i    a14, a3, 24
-    l32i    a15, a3, 28
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 56
+    mull    a5, a14, a15
+    muluh   a12, a14, a15
+    l32i    a14, a3, 20
+    l32i    a15, a3, 24
+    srli    a6, a5, 16
+    srli    a13, a12, 16
     mull    a10, a14, a15
     muluh   a11, a14, a15
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a12, a11, 0, 16
-    srli    a13, a11, 16
+    l32i    a14, a3, 20
+    l32i    a15, a3, 28
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a12, a12, a11
+    srli    a11, a11, 16
+    add     a13, a13, a11
     slli    a5, a5, 1
     slli    a6, a6, 1
     slli    a12, a12, 1
     slli    a13, a13, 1
     add     a5, a5, a7
     add     a6, a6, a8
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 68
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 60
+    mull    a5, a14, a15
+    muluh   a7, a14, a15
+    l32i    a14, a3, 24
+    srli    a6, a5, 16
+    srli    a8, a7, 16
+    slli    a5, a5, 1
+    slli    a6, a6, 1
+    slli    a7, a7, 1
+    slli    a8, a8, 1
+    mull    a10, a14, a14
+    muluh   a11, a14, a14
+    l32i    a14, a3, 24
+    l32i    a15, a3, 28
+    add     a5, a5, a10
+    srli    a10, a10, 16
+    add     a6, a6, a10
+    add     a7, a7, a11
+    srli    a11, a11, 16
+    add     a8, a8, a11
+    add     a5, a5, a12
+    add     a6, a6, a13
+    slli    a0, a6, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 64
+    mull    a5, a14, a15
+    muluh   a12, a14, a15
     l32i    a14, a3, 28
-    mull    a10, a14, a14
-    muluh   a11, a14, a14
-    extui   a5, a10, 0, 16
-    srli    a6, a10, 16
-    extui   a7, a11, 0, 16
-    srli    a8, a11, 16
+    srli    a6, a5, 16
+    srli    a13, a12, 16
+    slli    a5, a5, 1
+    slli    a6, a6, 1
+    slli    a12, a12, 1
+    slli    a13, a13, 1
+    add     a5, a5, a7
+    add     a6, a6, a8
+    slli    a0, a6, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 68
+    mull    a5, a14, a14
+    muluh   a7, a14, a14
+    srli    a6, a5, 16
+    srli    a8, a7, 16
     add     a5, a5, a12
     add     a6, a6, a13
-    add     a5, a5, a9
-    srli    a9, a5, 16
-    add     a6, a6, a9
-    extui   a5, a5, 0, 16
     slli    a0, a6, 16
-    or      a0, a0, a5
-    srli    a9, a6, 16
-    s32i    a0, a1, 72
-    add     a7, a7, a9
-    srli    a9, a7, 16
-    add     a8, a8, a9
-    extui   a7, a7, 0, 16
+    sub     a0, a5, a0
+    add     a0, a0, a9
+    add     a5, a5, a9
+    srli    a0, a0, 16
+    add     a0, a0, a6
+    srli    a9, a0, 16
+    s32i    a5, a1, 72
     slli    a0, a8, 16
-    or      a0, a0, a7
-    s32i    a0, a1, 76
+    sub     a0, a7, a0
+    add     a0, a0, a9
+    add     a7, a7, a9
+    s32i    a7, a1, 76
     movi    a3, 977
     l32i    a11, a1, 16
     l32i    a12, a1, 48
