@@ -194,25 +194,56 @@ static inline uint32_t bswap(uint32_t x) { return __builtin_bswap32(x); }
 #endif
 static volatile uint32_t s_hw_lock;
 static volatile int s_hw_on;
-// m = the digest's words byte-swapped (RIPEMD-160's message)
-static inline __attribute__((always_inline)) void hw_sha33(const uint32_t w[9], uint32_t m[8]) {
 #if CONFIG_IDF_TARGET_ESP32
-    // the classic ESP32: TEXT holds the words as values, the digest comes back there after LOAD. Its DPORT reads take
-    // IDF's workaround (an APB read just before, interrupts off) against the other core's APB accesses
+#include "xt_utils.h"
+#define PZ_SHA_WAIT 68                // cycles from START to the first BUSY poll (its read lands ~20 later)
+// A DPORT register read with interrupts off. Where the chip needs IDF's workaround (two cores, revision below 2) an APB
+// register is read right before it, as esp_dport_access_sequence_reg_read does, without the call
+static inline __attribute__((always_inline)) uint32_t dport_rd(uint32_t reg) {
+#if defined(CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE) || !SOC_DPORT_WORKAROUND
+    return _DPORT_REG_READ(reg);
+#else
+    uint32_t apb;
+    __asm__ __volatile__("l32i %[APB], %[A], 0\n\tl32i %[REG], %[REG], 0" : [APB]"=&a"(apb), [REG]"+a"(reg) : [A]"a"(0x3ff40078) : "memory");
+    return reg;
+#endif
+}
+// TEXT words 9..15 of every key's block (zeros and the length): the engine reads TEXT and writes back only the digest
+// (words 0..7, at LOAD), so they are written once, and again at the start of every walk
+static void hw_prime(void) {
     DPORT_INTERRUPT_DISABLE();
-    while (!esp_cpu_compare_and_set(&s_hw_lock, 0, 1)) { }
+    while (!xt_utils_compare_and_set(&s_hw_lock, 0, 1)) { }
     volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE;
-    for (int i = 0; i < 9; i++) t[i] = w[i];
     for (int i = 9; i < 15; i++) t[i] = 0;
     t[15] = 264;
-    DPORT_REG_WRITE(SHA_256_START_REG, 1);
-    while (DPORT_SEQUENCE_REG_READ(SHA_256_BUSY_REG)) { }
-    DPORT_REG_WRITE(SHA_256_LOAD_REG, 1);
-    while (DPORT_SEQUENCE_REG_READ(SHA_256_BUSY_REG)) { }
-    for (int i = 0; i < 8; i++) m[i] = __builtin_bswap32(DPORT_SEQUENCE_REG_READ(SHA_TEXT_BASE + 4 * i));
     s_hw_lock = 0;
     DPORT_INTERRUPT_RESTORE();
+}
+// the block of the compressed key (x's limbs X, the parity) on the classic ESP32: TEXT holds the words as values, the
+// digest comes back there after LOAD. m = the digest's words byte-swapped (RIPEMD-160's message)
+static inline __attribute__((always_inline)) void hw_sha33x(const uint32_t *X, bool odd, uint32_t m[8]) {
+    const uint32_t w0 = (odd ? 0x03000000u : 0x02000000u) | X[7] >> 8, w1 = X[7] << 24 | X[6] >> 8, w2 = X[6] << 24 | X[5] >> 8,
+        w3 = X[5] << 24 | X[4] >> 8, w4 = X[4] << 24 | X[3] >> 8, w5 = X[3] << 24 | X[2] >> 8, w6 = X[2] << 24 | X[1] >> 8,
+        w7 = X[1] << 24 | X[0] >> 8, w8 = X[0] << 24 | 0x00800000u;
+    volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE;
+    DPORT_INTERRUPT_DISABLE();
+    while (!xt_utils_compare_and_set(&s_hw_lock, 0, 1)) { }
+    t[0] = w0; t[1] = w1; t[2] = w2; t[3] = w3; t[4] = w4; t[5] = w5; t[6] = w6; t[7] = w7; t[8] = w8;
+    // The block takes the engine ~80 cycles, and BUSY reads 1 only from some cycles after START on: the first poll comes
+    // when the block is about done (earlier polls are register reads for nothing, a poll right after START reads 0)
+    const uint32_t s = esp_cpu_get_cycle_count();
+    DPORT_REG_WRITE(SHA_256_START_REG, 1);
+    while (esp_cpu_get_cycle_count() - s < PZ_SHA_WAIT) { }
+    while (dport_rd(SHA_256_BUSY_REG)) { }
+    DPORT_REG_WRITE(SHA_256_LOAD_REG, 1);
+    while (dport_rd(SHA_256_BUSY_REG)) { }       // never read as 1 after LOAD: the digest's settling time
+    for (int i = 0; i < 8; i++) m[i] = __builtin_bswap32(dport_rd(SHA_TEXT_BASE + 4 * i));
+    s_hw_lock = 0;
+    DPORT_INTERRUPT_RESTORE();
+}
 #else
+// m = the digest's words as RIPEMD-160's message (H as read)
+static inline __attribute__((always_inline)) void hw_sha33(const uint32_t w[9], uint32_t m[8]) {
     // the S3, C3, C6, P4: TEXT and H as the message's bytes (little-endian loads), words 9..15 written once (pz_hw_init)
     const UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
     while (!esp_cpu_compare_and_set(&s_hw_lock, 0, 1)) { }
@@ -224,8 +255,8 @@ static inline __attribute__((always_inline)) void hw_sha33(const uint32_t w[9], 
     __sync_synchronize();   // the digest's register reads (I/O: not ordered by the release store alone) done first
     __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
-#endif
 }
+#endif
 #else
 #define PZ_HW 0
 #endif
@@ -245,10 +276,13 @@ static __attribute__((noinline)) void sw_sha33(uint32_t w[16], uint32_t st[8]) {
 static HOT void h160_words(const fe_t *x, bool odd, uint32_t h[5], bool hw) {
     uint32_t w[16], st[8];
     const uint32_t *X = x->v;                     // big-endian word j of x is X[7 - j]
+#if PZ_HW && CONFIG_IDF_TARGET_ESP32
+    if (hw && s_hw_on) { hw_sha33x(X, odd, st); RMD(st, h); return; }
+#endif
     w[0] = (odd ? 0x03000000u : 0x02000000u) | X[7] >> 8;
     for (int i = 1; i < 8; i++) w[i] = X[8 - i] << 24 | X[7 - i] >> 8;
     w[8] = X[0] << 24 | 0x00800000u;
-#if PZ_HW
+#if PZ_HW && !CONFIG_IDF_TARGET_ESP32
     if (hw && s_hw_on) hw_sha33(w, st); else
 #else
     (void)hw;
@@ -318,6 +352,7 @@ bool pz_hw_init(void) {
 #if PZ_HW
 #if CONFIG_IDF_TARGET_ESP32
     periph_module_enable(PERIPH_SHA_MODULE);
+    hw_prime();
 #else
     hwsha_init();
     volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE;
@@ -386,6 +421,9 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
     fe_t *inv = w->scratch;                       // K + 1: the products, then the inverses
     fe_t *dd = inv + PZ_K + 1;                    // K + 1: the x differences, kept for the way back
     uint32_t c[8];
+#if PZ_HW && CONFIG_IDF_TARGET_ESP32
+    if (s_hw_on) hw_prime();
+#endif
     sc_add(c, from, PZ_K);                        // the first centre: keys from .. from + 2K
     ge_t P;
     pz_mul_g(&P, c);
@@ -448,6 +486,11 @@ void pz_bench_micro(uint32_t out[8]) {
         const uint32_t t = esp_cpu_get_cycle_count() - t0; portCLEAR_INTERRUPT_MASK_FROM_ISR(q); sum += t; } out[idx] = (uint32_t)(sum / (n)); }
     TM(0, 400, fe_mul(&a, &a, &b)) TM(1, 400, fe_sqr(&a, &a)) TM(2, 400, fe_add(&a, &a, &b)) TM(3, 400, fe_sub(&a, &a, &b))
     TM(4, 20, fe_inv(&r, &a)) TM(5, 400, h160_words(&a, true, h, true); a.v[0] ^= h[0]) TM(6, 400, rmd_block(m, h); m[0] = h[1])
+
+#if CONFIG_IDF_TARGET_ESP32
+    (void)w; TM(7, 400, hw_sha33x(a.v, true, m); a.v[1] ^= m[0])
+#else
     TM(7, 400, hw_sha33(w, m); w[1] = m[0])
+#endif
 }
 #endif
