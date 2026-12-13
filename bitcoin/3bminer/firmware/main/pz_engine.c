@@ -434,3 +434,15 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
     }
     return done;
 }
+
+#if PZ_BENCH
+// mean cycles of the walk's pieces, interrupts off: mul, sqr, add, sub, inv, hash160 (engine), RIPEMD-160, SHA engine block
+void pz_bench_micro(uint32_t out[8]) {
+    fe_t a = GX, b = GY, r; uint32_t h[5], m[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }, w[16] = { 0x02000000, 1, 2, 3, 4, 5, 6, 7, 0x00800000 };
+#define TM(idx, n, stmt) { uint64_t sum = 0; for (int i_ = 0; i_ < (n); i_++) { const UBaseType_t q = portSET_INTERRUPT_MASK_FROM_ISR(); const uint32_t t0 = esp_cpu_get_cycle_count(); stmt; \
+        const uint32_t t = esp_cpu_get_cycle_count() - t0; portCLEAR_INTERRUPT_MASK_FROM_ISR(q); sum += t; } out[idx] = (uint32_t)(sum / (n)); }
+    TM(0, 400, fe_mul(&a, &a, &b)) TM(1, 400, fe_sqr(&a, &a)) TM(2, 400, fe_add(&a, &a, &b)) TM(3, 400, fe_sub(&a, &a, &b))
+    TM(4, 20, fe_inv(&r, &a)) TM(5, 400, h160_words(&a, true, h, true); a.v[0] ^= h[0]) TM(6, 400, rmd_block(m, h); m[0] = h[1])
+    TM(7, 400, hw_sha33(w, m); w[1] = m[0])
+}
+#endif

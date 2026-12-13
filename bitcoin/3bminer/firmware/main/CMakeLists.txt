@@ -17,9 +17,15 @@ endif()
 if(CONFIG_BOARD_HAS_DISPLAY)
     list(APPEND srcs "display.c" "screens.c" "gfx.c" "fonts.c" "bee.c" "mpool.c")   # the screen and the mempool data it shows
 endif()
+if(DEFINED ENV{PZ_BENCH})
+    list(APPEND srcs "pz_bench.c")   # bench build: the walk timed, no pool
+endif()
 idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "."
                        REQUIRES espressif__esp32-camera nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update json esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc)
+if(DEFINED ENV{PZ_BENCH})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PZ_BENCH=1)
+endif()
 # web pages: www/index.html (built from ../../web/ by web/build.py) and the favicon, gzipped at build time and served with Content-Encoding: gzip
 foreach(f index.html favicon.svg)
     set(out "${CMAKE_CURRENT_BINARY_DIR}/${f}.gz")

@@ -798,7 +798,13 @@ bool puzzle_send_pending(void) {
     xTaskCreatePinnedToCore(sender, "pzsend", 8192, NULL, 5, NULL, APP_CORE);
     return true;
 }
+#if PZ_BENCH
+void pz_bench_start(void);
+#endif
 void puzzle_start(void) {
+#if PZ_BENCH
+    pz_bench_start(); return;
+#endif
     g_pz.started_us = esp_timer_get_time();
     snprintf(s_url, sizeof s_url, "%s", g_cfg.pzurl[0] ? g_cfg.pzurl : PZ_URL_DEFAULT);
     // the payout address: the puzzle's own setting, else the mining wallet (without a worker suffix)

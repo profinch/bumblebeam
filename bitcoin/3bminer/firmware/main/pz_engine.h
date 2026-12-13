@@ -18,6 +18,7 @@
 #endif
 #endif
 #define PZ_GROUP (2 * PZ_K + 1)
+#define PZ_SCRATCH_FE (PZ_K + 1)          // field elements of scratch a walk needs
 #define PZ_MAX_TARGETS 256
 typedef struct { fe_t x, y; } ge_t;
 typedef struct {
