@@ -3609,11 +3609,11 @@ pz_fe_mul\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -3628,11 +3628,11 @@ pz_fe_mul\sfx:
     srli    a7, a12, 16
     mull    a12, a6, a3
     mull    a11, a7, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a8
     add     a5, a5, a9
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -3647,11 +3647,11 @@ pz_fe_mul\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -3668,11 +3668,11 @@ pz_fe_mul\sfx:
     srli    a7, a12, 16
     mull    a12, a6, a3
     mull    a11, a7, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a8
     add     a5, a5, a9
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -3689,11 +3689,11 @@ pz_fe_mul\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -3710,11 +3710,11 @@ pz_fe_mul\sfx:
     srli    a7, a12, 16
     mull    a12, a6, a3
     mull    a11, a7, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a8
     add     a5, a5, a9
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -3731,11 +3731,11 @@ pz_fe_mul\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -4381,11 +4381,11 @@ pz_fe_sqr\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -4400,11 +4400,11 @@ pz_fe_sqr\sfx:
     srli    a7, a12, 16
     mull    a12, a6, a3
     mull    a11, a7, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a8
     add     a5, a5, a9
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -4419,11 +4419,11 @@ pz_fe_sqr\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -4440,11 +4440,11 @@ pz_fe_sqr\sfx:
     srli    a7, a12, 16
     mull    a12, a6, a3
     mull    a11, a7, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a8
     add     a5, a5, a9
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -4461,11 +4461,11 @@ pz_fe_sqr\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -4482,11 +4482,11 @@ pz_fe_sqr\sfx:
     srli    a7, a12, 16
     mull    a12, a6, a3
     mull    a11, a7, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a8
     add     a5, a5, a9
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -4503,11 +4503,11 @@ pz_fe_sqr\sfx:
     srli    a9, a12, 16
     mull    a12, a8, a3
     mull    a11, a9, a3
-    add     a4, a4, a12
-    add     a5, a5, a11
     add     a4, a4, a6
     add     a5, a5, a7
     add     a4, a4, a10
+    add     a4, a4, a12
+    add     a5, a5, a11
     srli    a10, a4, 16
     add     a5, a5, a10
     extui   a4, a4, 0, 16
@@ -6349,104 +6349,102 @@ pz_fe_add\sfx:
     entry   a1, 32
     l32i    a5, a3, 0
     l32i    a6, a4, 0
+    l32i    a8, a3, 4
+    l32i    a9, a4, 4
     add     a7, a5, a6
     s32i    a7, a2, 0
     bltu    a7, a5, .Lpzr19\sfx
 .Lpzr10\sfx:
-    l32i    a5, a3, 4
-    l32i    a6, a4, 4
-    add     a7, a5, a6
-    s32i    a7, a2, 4
-    bltu    a7, a5, .Lpzr20\sfx
-.Lpzr11\sfx:
     l32i    a5, a3, 8
     l32i    a6, a4, 8
+    add     a7, a8, a9
+    s32i    a7, a2, 4
+    bltu    a7, a8, .Lpzr20\sfx
+.Lpzr11\sfx:
+    l32i    a8, a3, 12
+    l32i    a9, a4, 12
     add     a7, a5, a6
     s32i    a7, a2, 8
     bltu    a7, a5, .Lpzr21\sfx
 .Lpzr12\sfx:
-    l32i    a5, a3, 12
-    l32i    a6, a4, 12
-    add     a7, a5, a6
-    s32i    a7, a2, 12
-    bltu    a7, a5, .Lpzr22\sfx
-.Lpzr13\sfx:
     l32i    a5, a3, 16
     l32i    a6, a4, 16
+    add     a7, a8, a9
+    s32i    a7, a2, 12
+    bltu    a7, a8, .Lpzr22\sfx
+.Lpzr13\sfx:
+    l32i    a8, a3, 20
+    l32i    a9, a4, 20
     add     a7, a5, a6
     s32i    a7, a2, 16
     bltu    a7, a5, .Lpzr23\sfx
 .Lpzr14\sfx:
-    l32i    a5, a3, 20
-    l32i    a6, a4, 20
-    add     a7, a5, a6
-    s32i    a7, a2, 20
-    bltu    a7, a5, .Lpzr24\sfx
-.Lpzr15\sfx:
     l32i    a5, a3, 24
     l32i    a6, a4, 24
+    add     a7, a8, a9
+    s32i    a7, a2, 20
+    bltu    a7, a8, .Lpzr24\sfx
+.Lpzr15\sfx:
+    l32i    a8, a3, 28
+    l32i    a9, a4, 28
     add     a7, a5, a6
     s32i    a7, a2, 24
     bltu    a7, a5, .Lpzr25\sfx
 .Lpzr16\sfx:
-    l32i    a5, a3, 28
-    l32i    a6, a4, 28
-    add     a7, a5, a6
+    add     a7, a8, a9
     s32i    a7, a2, 28
-    bltu    a7, a5, .Lpzr26\sfx
+    bltu    a7, a8, .Lpzr26\sfx
 .Lpzr17\sfx:
     addi    a5, a7, 1
     beqz    a5, .Lpzr29\sfx
     retw
 .Lpzr19\sfx:
-    l32i    a5, a3, 4
-    l32i    a6, a4, 4
-    add     a7, a5, a6
-    addi    a7, a7, 1
-    s32i    a7, a2, 4
-    bltu    a5, a7, .Lpzr11\sfx
-.Lpzr20\sfx:
     l32i    a5, a3, 8
     l32i    a6, a4, 8
+    add     a7, a8, a9
+    addi    a7, a7, 1
+    s32i    a7, a2, 4
+    bltu    a8, a7, .Lpzr11\sfx
+.Lpzr20\sfx:
+    l32i    a8, a3, 12
+    l32i    a9, a4, 12
     add     a7, a5, a6
     addi    a7, a7, 1
     s32i    a7, a2, 8
     bltu    a5, a7, .Lpzr12\sfx
 .Lpzr21\sfx:
-    l32i    a5, a3, 12
-    l32i    a6, a4, 12
-    add     a7, a5, a6
-    addi    a7, a7, 1
-    s32i    a7, a2, 12
-    bltu    a5, a7, .Lpzr13\sfx
-.Lpzr22\sfx:
     l32i    a5, a3, 16
     l32i    a6, a4, 16
+    add     a7, a8, a9
+    addi    a7, a7, 1
+    s32i    a7, a2, 12
+    bltu    a8, a7, .Lpzr13\sfx
+.Lpzr22\sfx:
+    l32i    a8, a3, 20
+    l32i    a9, a4, 20
     add     a7, a5, a6
     addi    a7, a7, 1
     s32i    a7, a2, 16
     bltu    a5, a7, .Lpzr14\sfx
 .Lpzr23\sfx:
-    l32i    a5, a3, 20
-    l32i    a6, a4, 20
-    add     a7, a5, a6
-    addi    a7, a7, 1
-    s32i    a7, a2, 20
-    bltu    a5, a7, .Lpzr15\sfx
-.Lpzr24\sfx:
     l32i    a5, a3, 24
     l32i    a6, a4, 24
+    add     a7, a8, a9
+    addi    a7, a7, 1
+    s32i    a7, a2, 20
+    bltu    a8, a7, .Lpzr15\sfx
+.Lpzr24\sfx:
+    l32i    a8, a3, 28
+    l32i    a9, a4, 28
     add     a7, a5, a6
     addi    a7, a7, 1
     s32i    a7, a2, 24
     bltu    a5, a7, .Lpzr16\sfx
 .Lpzr25\sfx:
-    l32i    a5, a3, 28
-    l32i    a6, a4, 28
-    add     a7, a5, a6
+    add     a7, a8, a9
     addi    a7, a7, 1
     s32i    a7, a2, 28
-    bltu    a5, a7, .Lpzr17\sfx
+    bltu    a8, a7, .Lpzr17\sfx
 .Lpzr26\sfx:
     l32i    a5, a2, 0
     movi    a6, 977
@@ -6505,102 +6503,100 @@ pz_fe_sub\sfx:
     entry   a1, 32
     l32i    a5, a3, 0
     l32i    a6, a4, 0
+    l32i    a8, a3, 4
+    l32i    a9, a4, 4
     sub     a7, a5, a6
     s32i    a7, a2, 0
     bltu    a5, a6, .Lpzr41\sfx
 .Lpzr32\sfx:
-    l32i    a5, a3, 4
-    l32i    a6, a4, 4
-    sub     a7, a5, a6
-    s32i    a7, a2, 4
-    bltu    a5, a6, .Lpzr42\sfx
-.Lpzr33\sfx:
     l32i    a5, a3, 8
     l32i    a6, a4, 8
+    sub     a7, a8, a9
+    s32i    a7, a2, 4
+    bltu    a8, a9, .Lpzr42\sfx
+.Lpzr33\sfx:
+    l32i    a8, a3, 12
+    l32i    a9, a4, 12
     sub     a7, a5, a6
     s32i    a7, a2, 8
     bltu    a5, a6, .Lpzr43\sfx
 .Lpzr34\sfx:
-    l32i    a5, a3, 12
-    l32i    a6, a4, 12
-    sub     a7, a5, a6
-    s32i    a7, a2, 12
-    bltu    a5, a6, .Lpzr44\sfx
-.Lpzr35\sfx:
     l32i    a5, a3, 16
     l32i    a6, a4, 16
+    sub     a7, a8, a9
+    s32i    a7, a2, 12
+    bltu    a8, a9, .Lpzr44\sfx
+.Lpzr35\sfx:
+    l32i    a8, a3, 20
+    l32i    a9, a4, 20
     sub     a7, a5, a6
     s32i    a7, a2, 16
     bltu    a5, a6, .Lpzr45\sfx
 .Lpzr36\sfx:
-    l32i    a5, a3, 20
-    l32i    a6, a4, 20
-    sub     a7, a5, a6
-    s32i    a7, a2, 20
-    bltu    a5, a6, .Lpzr46\sfx
-.Lpzr37\sfx:
     l32i    a5, a3, 24
     l32i    a6, a4, 24
+    sub     a7, a8, a9
+    s32i    a7, a2, 20
+    bltu    a8, a9, .Lpzr46\sfx
+.Lpzr37\sfx:
+    l32i    a8, a3, 28
+    l32i    a9, a4, 28
     sub     a7, a5, a6
     s32i    a7, a2, 24
     bltu    a5, a6, .Lpzr47\sfx
 .Lpzr38\sfx:
-    l32i    a5, a3, 28
-    l32i    a6, a4, 28
-    sub     a7, a5, a6
+    sub     a7, a8, a9
     s32i    a7, a2, 28
-    bltu    a5, a6, .Lpzr48\sfx
+    bltu    a8, a9, .Lpzr48\sfx
 .Lpzr39\sfx:
     retw
 .Lpzr41\sfx:
-    l32i    a5, a3, 4
-    l32i    a6, a4, 4
-    sub     a7, a5, a6
-    addi    a7, a7, -1
-    s32i    a7, a2, 4
-    bltu    a6, a5, .Lpzr33\sfx
-.Lpzr42\sfx:
     l32i    a5, a3, 8
     l32i    a6, a4, 8
+    sub     a7, a8, a9
+    addi    a7, a7, -1
+    s32i    a7, a2, 4
+    bltu    a9, a8, .Lpzr33\sfx
+.Lpzr42\sfx:
+    l32i    a8, a3, 12
+    l32i    a9, a4, 12
     sub     a7, a5, a6
     addi    a7, a7, -1
     s32i    a7, a2, 8
     bltu    a6, a5, .Lpzr34\sfx
 .Lpzr43\sfx:
-    l32i    a5, a3, 12
-    l32i    a6, a4, 12
-    sub     a7, a5, a6
-    addi    a7, a7, -1
-    s32i    a7, a2, 12
-    bltu    a6, a5, .Lpzr35\sfx
-.Lpzr44\sfx:
     l32i    a5, a3, 16
     l32i    a6, a4, 16
+    sub     a7, a8, a9
+    addi    a7, a7, -1
+    s32i    a7, a2, 12
+    bltu    a9, a8, .Lpzr35\sfx
+.Lpzr44\sfx:
+    l32i    a8, a3, 20
+    l32i    a9, a4, 20
     sub     a7, a5, a6
     addi    a7, a7, -1
     s32i    a7, a2, 16
     bltu    a6, a5, .Lpzr36\sfx
 .Lpzr45\sfx:
-    l32i    a5, a3, 20
-    l32i    a6, a4, 20
-    sub     a7, a5, a6
-    addi    a7, a7, -1
-    s32i    a7, a2, 20
-    bltu    a6, a5, .Lpzr37\sfx
-.Lpzr46\sfx:
     l32i    a5, a3, 24
     l32i    a6, a4, 24
+    sub     a7, a8, a9
+    addi    a7, a7, -1
+    s32i    a7, a2, 20
+    bltu    a9, a8, .Lpzr37\sfx
+.Lpzr46\sfx:
+    l32i    a8, a3, 28
+    l32i    a9, a4, 28
     sub     a7, a5, a6
     addi    a7, a7, -1
     s32i    a7, a2, 24
     bltu    a6, a5, .Lpzr38\sfx
 .Lpzr47\sfx:
-    l32i    a5, a3, 28
-    l32i    a6, a4, 28
-    sub     a7, a5, a6
+    sub     a7, a8, a9
     addi    a7, a7, -1
     s32i    a7, a2, 28
-    bltu    a6, a5, .Lpzr39\sfx
+    bltu    a9, a8, .Lpzr39\sfx
 .Lpzr48\sfx:
     l32i    a5, a2, 0
     movi    a6, 977

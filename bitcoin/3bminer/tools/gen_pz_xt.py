@@ -132,9 +132,9 @@ def reduce_asm(e, out):
         e(f'extui   {D0}, {X}, 0, 16'); e(f'srli    {D1}, {X}, 16')
         e(f'extui   {U[0]}, {M}, 0, 16'); e(f'srli    {U[1]}, {M}, 16')
         e(f'mull    {M}, {U[0]}, {R977}'); e(f'mull    {X}, {U[1]}, {R977}')
-        e(f'add     {D0}, {D0}, {M}'); e(f'add     {D1}, {D1}, {X}')
-        if i > 0:
+        if i > 0:                                # between the multiplies and their results' use (the multiplier's latency)
             e(f'add     {D0}, {D0}, {PU[0]}'); e(f'add     {D1}, {D1}, {PU[1]}'); e(f'add     {D0}, {D0}, {C}')
+        e(f'add     {D0}, {D0}, {M}'); e(f'add     {D1}, {D1}, {X}')
         e(f'srli    {C}, {D0}, 16'); e(f'add     {D1}, {D1}, {C}'); e(f'extui   {D0}, {D0}, 0, 16')
         dst = {0: R0, 1: R1, 2: R2}.get(i, M)
         e(f'slli    {dst}, {D1}, 16'); e(f'or      {dst}, {dst}, {D0}'); e(f'srli    {C}, {D1}, 16')
@@ -304,17 +304,25 @@ def gen_addsub(sub):
     N = [L() for _ in range(9)]; C = [L() for _ in range(9)]; ret, loop, ge, one = L(), L(), L(), L()
     op = 'sub' if sub else 'add'
     e('entry   a1, 32')
+    P = [('a5', 'a6'), ('a8', 'a9')]                 # a limb's operands, loaded a limb ahead (a load's latency)
+    e('l32i    a5, a3, 0'); e('l32i    a6, a4, 0')
+    def limb(i, carry):
+        x, y = P[i & 1]
+        if i < 7: e(f'l32i    {P[~i & 1][0]}, a3, {4 * i + 4}'); e(f'l32i    {P[~i & 1][1]}, a4, {4 * i + 4}')
+        e(f'{op}     a7, {x}, {y}')
+        if carry: e(f'addi    a7, a7, {-1 if sub else 1}')
+        e(f's32i    a7, a2, {4 * i}')
+        if carry: e(f'bltu    {y}, {x}, {N[i + 1]}' if sub else f'bltu    {x}, a7, {N[i + 1]}')
+        else: e(f'bltu    {x}, {y}, {C[i + 1]}' if sub else f'bltu    a7, {x}, {C[i + 1]}')
     for i in range(8):                               # no carry (borrow) in
         if i: out.append(N[i] + ':')
-        e(f'l32i    a5, a3, {4 * i}'); e(f'l32i    a6, a4, {4 * i}'); e(f'{op}     a7, a5, a6'); e(f's32i    a7, a2, {4 * i}')
-        e(f'bltu    a5, a6, {C[i + 1]}' if sub else f'bltu    a7, a5, {C[i + 1]}')
+        limb(i, False)
     out.append(N[8] + ':')
     if not sub: e('addi    a5, a7, 1'); e(f'beqz    a5, {ge}')     # no carry out: r >= p needs the top limb all ones
     e('retw')
     for i in range(1, 8):                            # carry (borrow) in
         out.append(C[i] + ':')
-        e(f'l32i    a5, a3, {4 * i}'); e(f'l32i    a6, a4, {4 * i}'); e(f'{op}     a7, a5, a6'); e(f'addi    a7, a7, {-1 if sub else 1}'); e(f's32i    a7, a2, {4 * i}')
-        e(f'bltu    a6, a5, {N[i + 1]}' if sub else f'bltu    a5, a7, {N[i + 1]}')
+        limb(i, True)
     out.append(C[8] + ':')                           # r -= p (add) or r += p (sub): 0x1000003D1 added or taken, mod 2^256
     e('l32i    a5, a2, 0'); e('movi    a6, 977'); e(f'{op}     a7, a5, a6'); e('s32i    a7, a2, 0'); e('movi    a8, 1')
     e(f'bgeu    a5, a6, {one}' if sub else f'bgeu    a7, a5, {one}'); e('movi    a8, 2')
