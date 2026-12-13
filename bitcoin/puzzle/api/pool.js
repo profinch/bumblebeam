@@ -1059,39 +1059,59 @@ function createPool(o) {
     statsCache = { t: tc, v: Object.assign(statsNow(), o.release ? { release: o.release() } : {}) };
     return statsCache.v;
   }
-  // liveRates: the pool's live speed and searching tabs (statsNow), and each payout address's live speed (the top's Speed): an
-  // address's own tabs as the pool counts them, without the per-network cap
-  function liveRates(puzzle, tn) {
+  // liveRates: the pool's live speed and searching tabs (statsNow), and each payout address's live speed (the top's
+  // Speed, /me). A network's speed is capped (3 cards' worth); an address gets its share of each network's capped speed
+  // by what its leases there brought before the cap, so no address can show more than its networks, and the addresses
+  // add up to the pool. A browser's (`who`) tabs are counted as before; their speed is split over its addresses by
+  // their leases there. fresh: walked now (statsNow, which stats() caches itself); else a walk of the last 2 s is reused
+  // (top() and every searcher page's /me)
+  let lrMemo = null;
+  function liveRates(puzzle, tn, fresh) {
+    if (!fresh && lrMemo && lrMemo.puzzle === puzzle && tn >= lrMemo.tn && tn - lrMemo.tn < 2) return lrMemo.v;
     let speed = 0, active = 0;
     const byClient = new Map(), byWho = new Map(), byAddr = new Map();
-    const addAddr = (a, v) => { if (a) byAddr.set(a, (byAddr.get(a) || 0) + v); };
-    if (!puzzle) return { speed, active, byAddr };
-    // at most 3 cards' worth per network
-    const addTo = (client, v) => byClient.set(client, Math.min(3 * RATE_MAX, (byClient.get(client) || 0) + v));
-    // a network's or browser's proven rate, read once a call
-    const provens = new Map();
-    const proven = (client, who) => {
-      const k = client + '/' + (who || '');
-      if (!provens.has(k)) provens.set(k, provenRate(client, who));
-      return provens.get(k);
-    };
-    for (const r of db.prepare("SELECT id, client, issued, who, addr FROM leases WHERE puzzle = ? AND status = 'open' AND expires > ?").all(puzzle, tn)) {
-      const b = beats.get(r.id);
-      if (b ? b.idle || b.seen <= tn - ALIVE : r.issued <= tn - ALIVE) continue;
-      const v = (b && b.rate) || 0;
-      if (!r.who) { active++; const x = v || proven(r.client); addTo(r.client, x); addAddr(r.addr, x); continue; }
-      const k = r.client + '/' + r.who + '/' + (r.addr || ''), g = byWho.get(k) || { client: r.client, who: r.who, addr: r.addr, rates: [], n: 0 };
-      g.n++; if (v) g.rates.push(v);
-      byWho.set(k, g);
+    // raw: a network's speed before its cap; rawCA: its addresses' parts of it
+    const raw = new Map(), rawCA = new Map();
+    // the network's speed (raw) and an address's part of it (part): a browser's speed goes into raw once, then into
+    // its addresses' parts
+    const part = (client, addr, v) => { if (!addr) return; let m = rawCA.get(client); if (!m) rawCA.set(client, m = new Map()); m.set(addr, (m.get(addr) || 0) + v); };
+    const add = (client, addr, v) => { raw.set(client, (raw.get(client) || 0) + v); part(client, addr, v); };
+    if (puzzle) {
+      // a network's or browser's proven rate, read once a call
+      const provens = new Map();
+      const proven = (client, who) => {
+        const k = client + '/' + (who || '');
+        if (!provens.has(k)) provens.set(k, provenRate(client, who));
+        return provens.get(k);
+      };
+      for (const r of db.prepare("SELECT id, client, issued, who, addr FROM leases WHERE puzzle = ? AND status = 'open' AND expires > ?").all(puzzle, tn)) {
+        const b = beats.get(r.id);
+        if (b ? b.idle || b.seen <= tn - ALIVE : r.issued <= tn - ALIVE) continue;
+        const v = (b && b.rate) || 0;
+        if (!r.who) { active++; add(r.client, r.addr, v || proven(r.client)); continue; }
+        const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0, addrs: new Map() };
+        g.n++; if (v) g.rates.push(v);
+        if (r.addr) g.addrs.set(r.addr, (g.addrs.get(r.addr) || 0) + 1);
+        byWho.set(k, g);
+      }
+      for (const g of byWho.values()) {
+        const tabs = Math.max(g.rates.length, Math.ceil(g.n / 2));
+        active += tabs;
+        const x = g.rates.reduce((a, y) => a + y, 0) + (tabs - g.rates.length) * (tabs > g.rates.length ? proven(g.client, g.who) : 0);
+        add(g.client, null, x);
+        for (const [a, n] of g.addrs) part(g.client, a, x * n / g.n);
+      }
+      // at most 3 cards' worth per network
+      for (const [c, v] of raw) byClient.set(c, Math.min(3 * RATE_MAX, v));
+      for (const v of byClient.values()) speed += v;
+      for (const [c, m] of rawCA) {
+        const f = raw.get(c) > 0 ? byClient.get(c) / raw.get(c) : 0;
+        for (const [a, v] of m) byAddr.set(a, (byAddr.get(a) || 0) + v * f);
+      }
     }
-    for (const g of byWho.values()) {
-      const tabs = Math.max(g.rates.length, Math.ceil(g.n / 2));
-      active += tabs;
-      const x = g.rates.reduce((a, y) => a + y, 0) + (tabs - g.rates.length) * (tabs > g.rates.length ? proven(g.client, g.who) : 0);
-      addTo(g.client, x); addAddr(g.addr, x);
-    }
-    for (const v of byClient.values()) speed += v;
-    return { speed, active, byAddr };
+    const v = { speed, active, byAddr };
+    lrMemo = { puzzle, tn, v };
+    return v;
   }
   let playersCache = null;
   function statsNow() {
@@ -1102,7 +1122,7 @@ function createPool(o) {
     // until searched; a fast card finishes a piece before its first ping, 5 s), so they count as max(pinged, half of
     // all) tabs, each at its pinged speed or else the browser's proven one
     const tn = now();
-    const { speed, active } = liveRates(puzzle, tn);
+    const { speed, active } = liveRates(puzzle, tn, true);
     // searcher counts walk the whole table: once a minute
     if (!playersCache || playersCache.t <= tn - 60) {
       playersCache = { t: tn, players: db.prepare('SELECT COUNT(*) AS n FROM players WHERE chunks > 0 OR slices > 0').get().n,

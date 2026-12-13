@@ -102,7 +102,7 @@
   function early(m) {
     if (m.early) return '<span class="badge early ok tipped" title="Searched for the pool while it was young: since ' + esc(day(m.early)) + '. Kept for good.">🐦 early bird</span>';
     if (stats && stats.early_bird === false) return '';
-    return '<span class="badge early dimmed tipped" title="' + esc('Given to every searcher who has checked ' + P.sci(stats && stats.early_bird_keys || 1000 * Math.pow(2, 33)) + ' keys (as many as 1,000 pieces) while the pool is young. It stops being given some day, and whoever has it keeps it.') + '">🐦 early bird</span>';
+    return '<span class="badge early dimmed tipped" title="' + esc('Given to every searcher who has checked ' + (stats && stats.early_bird_keys ? P.sci(stats.early_bird_keys) + ' keys (as many as ' + P.int(Math.round(stats.early_bird_keys / (stats.chunk_keys || Math.pow(2, 33)))) + ' pieces)' : 'as many keys as 1,000 pieces') + ' while the pool is young. It stops being given some day, and whoever has it keeps it.') + '">🐦 early bird</span>';
   }
   // the first value fades in over the loader (head.js)
   function put(id, text) { window.BB.put($(id), text); }
@@ -126,7 +126,7 @@
       }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: share your link or the QR code.</td></tr>';
       $('j-ref').textContent = mode === 'own' && m.ref ? 'invited by ' + m.ref : '';
       lastMe = m; lastMeFor = a;
-      $('me-badges').innerHTML = early(m) + BADGES.map(function (b) { var ok = (m[b[0]] || 0) >= b[1]; return '<span class="badge ' + (ok ? 'ok' : 'dimmed') + '">' + esc(b[2]) + '</span>'; }).join('');
+      badges();
     }).catch(function (err) {
       if (a !== pageAddr) return;
       // too many requests (nginx's zone for a network's reads: a farm's tabs): the numbers shown stay, asked again

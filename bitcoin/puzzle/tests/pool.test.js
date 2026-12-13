@@ -619,10 +619,10 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     await credit(tF, Y, 3, INV);
     eq(pool.me(INV)[1].refs, 1, 'invited by INV, three pieces credited');
     // Early bird (POOL_EARLY_BIRD, on by default): given with the first credited piece, kept; off: nobody new
-    ok(pool.me(Y)[1].early === clock, 'Early bird: given at the credit that brings the work to the work reaches POOL_EARLY_BIRD_PIECES (3 here)', pool.me(Y)[1].early);
+    ok(pool.me(Y)[1].early === clock, 'Early bird: given at the credit that brings its keys to POOL_EARLY_BIRD_PIECES pieces\' worth (3 here)', pool.me(Y)[1].early);
     { const W = A(804), Lw = await take('b8'.repeat(16), W); pool.ping({ lease: Lw.lease, rate: 1e8 });
-      const sw = pool.me(W)[1].speed; pool.release({ lease: Lw.lease });
-      ok(Math.abs(sw - 1e8) < 1 && pool.me(W)[1].speed === 0, "an address's live speed: its tab's pinged rate while it searches, 0 once it stops", sw); }
+      clock += 3; const sw = pool.me(W)[1].speed, sp = pool.stats().speed; pool.release({ lease: Lw.lease }); clock += 3;
+      ok(Math.abs(sw - 1e8) < 1 && sw <= sp + 1 && pool.me(W)[1].speed === 0, "an address's live speed: its tab's pinged rate while it searches, 0 once it stops", sw); }
     { const Z = A(803); await credit('a7'.repeat(16), Z, 2); ok(pool.me(Z)[1].chunks === 2 && pool.me(Z)[1].early === null && (await get(pool, '/api/pool')).early_bird_keys === 3 * 65536, '... not with 2 pieces of 3'); }
     { const tp = (await get(pool, '/api/pool/top')).players;
       ok(tp.length && tp.every((x) => 'early' in x && Number.isFinite(x.speed) && x.speed >= 0) && typeof pool.me(Y)[1].speed === 'number' && tp.some((x) => x.early > 0) && (await get(pool, '/api/pool')).early_bird === true, '... the top carries it (and each address\'s live speed), and /api/pool says it is still given'); }

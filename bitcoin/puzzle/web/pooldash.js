@@ -224,7 +224,7 @@
     var addr = window.BB.addr();
     if (!addr || !topRows || topRows.some(function (p) { return p.addr === addr; })) { myRow = null; return; }
     P.get('/api/pool/me?addr=' + encodeURIComponent(addr)).then(function (m) {
-      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks || 0, slices: m.slices || 0, refs: m.refs, last: m.last } : null;
+      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks || 0, slices: m.slices || 0, refs: m.refs, last: m.last, speed: m.speed || 0, early: m.early || null } : null;
       drawTop(); hive();
     }).catch(function () { /* keep */ });
   }
