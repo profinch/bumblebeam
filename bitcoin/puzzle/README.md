@@ -164,6 +164,7 @@ taken only where it means something: `POOL_MAX_BACK_ADDR`/`_NET` (no piece given
 | `POOL_SLICES` | 0 | 1: a lease that asks `size: 'slice'` gets a slice of its piece (2^24 keys, 512 a piece; FLOWS §10) |
 | `POOL_SLICES_PER_MINUTE` | 120 | slice leases a minute per network, plus 2 for each slice it was credited a minute over the last 5 minutes |
 | `POOL_SLICES_PER_MINUTE_CAP` | 600 | slice leases a minute per network at most |
+| `POOL_EARLY_BIRD` | 1 | the Early bird badge: 1 gives it with every credited piece or slice (and at start to every searcher already credited); 0: nobody new gets it, those who have it keep it (`players.early`) |
 | `POOL_SWEEP_MS` | 60000 | tests only (a stack whose clock is moved, `tests/clock.js`): how often leases run out or gone silent are swept, 1000 to 3600000. The outage rule looks at the window since the sweep before, and a sweep more than two periods late counts as time the API did not run |
 | `RELAY_SLIPSTREAM_URL` | `https://slipstream.mara.com` | the relay |
 | `FOUND_CHECK_SECONDS` | 60 | how often a pending find is looked at |

@@ -91,6 +91,13 @@
     ['pieces', 1, 'first piece'], ['pieces', 10, '10 pieces'], ['pieces', 100, '100 pieces'], ['pieces', 1000, '1,000 pieces'],
     ['refs', 1, 'first invite'], ['refs', 10, '10 invited'], ['refs', 100, '100 invited'],
   ];
+  // Early bird (api/pool.js POOL_EARLY_BIRD): given with a credited piece or slice while the pool is young, kept for
+  // good; once the pool stops giving it (/api/pool early_bird false) an address without it shows none
+  function early(m) {
+    if (m.early) return '<span class="badge early ok tipped" title="Searched for the pool while it was young: since ' + esc(day(m.early)) + '. Kept for good.">🐦 early bird</span>';
+    if (stats && stats.early_bird === false) return '';
+    return '<span class="badge early dimmed tipped" title="Given to every searcher with a finished piece or slice while the pool is young. It stops being given some day, and whoever has it keeps it.">🐦 early bird</span>';
+  }
   // the first value fades in over the loader (head.js)
   function put(id, text) { window.BB.put($(id), text); }
   // local time: 20.11.2026
@@ -112,7 +119,7 @@
         return '<tr><td><a class="mono" href="/pool/' + encodeURIComponent(r.addr) + '" title="' + esc(r.addr) + '">' + esc(short(r.addr)) + '</a></td><td class="num">' + (r.chunks || r.slices ? P.sci(r.keys) : '<span class="dim">no piece yet</span>') + '</td><td class="num">' + P.int(r.chunks || 0) + '</td><td class="num' + (r.slices ? '' : ' dim') + '">' + P.int(r.slices || 0) + '</td><td class="dim">' + day(r.first) + '</td><td class="dim">' + ago(r.last) + '</td></tr>';
       }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: share your link or the QR code.</td></tr>';
       $('j-ref').textContent = mode === 'own' && m.ref ? 'invited by ' + m.ref : '';
-      $('me-badges').innerHTML = BADGES.map(function (b) { var ok = (m[b[0]] || 0) >= b[1]; return '<span class="badge ' + (ok ? 'ok' : 'dimmed') + '">' + esc(b[2]) + '</span>'; }).join('');
+      $('me-badges').innerHTML = early(m) + BADGES.map(function (b) { var ok = (m[b[0]] || 0) >= b[1]; return '<span class="badge ' + (ok ? 'ok' : 'dimmed') + '">' + esc(b[2]) + '</span>'; }).join('');
     }).catch(function (err) {
       if (a !== pageAddr) return;
       // too many requests (nginx's zone for a network's reads: a farm's tabs): the numbers shown stay, asked again

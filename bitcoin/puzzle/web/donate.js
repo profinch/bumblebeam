@@ -20,6 +20,7 @@
     if (left || !$('dn-addr')) return;
     $('dn-addr').textContent = none ? 'The pool has no address set right now: please come back later.' : 'Our server cannot be reached right now: try again in a minute.';
     $('dn-qr').hidden = true;
+    $('dn-open').parentNode.hidden = true;
   }
   function on(el, href) { el.href = href; el.classList.remove('dn-wait'); el.removeAttribute('aria-hidden'); el.removeAttribute('tabindex'); }
   function show(a) {

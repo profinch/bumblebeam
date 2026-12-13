@@ -618,6 +618,24 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     const Y = A(801), INV = A(802), tF = 'f6'.repeat(16);
     await credit(tF, Y, 3, INV);
     eq(pool.me(INV)[1].refs, 1, 'invited by INV, three pieces credited');
+    // Early bird (POOL_EARLY_BIRD, on by default): given with the first credited piece, kept; off: nobody new
+    ok(pool.me(Y)[1].early === clock || pool.me(Y)[1].early > 0, 'Early bird: given with a credited piece', pool.me(Y)[1].early);
+    { const tp = (await get(pool, '/api/pool/top')).players;
+      ok(tp.length && tp.every((x) => 'early' in x) && tp.some((x) => x.early > 0) && (await get(pool, '/api/pool')).early_bird === true, '... the top carries it, and /api/pool says it is still given'); }
+    {
+      const mkE = (on) => { process.env.POOL_EARLY_BIRD = on; const f = require('../api/pool.js').createPool({
+        dataDir: dir, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node in these tests'); },
+        target: () => targets[0], targets: () => targets, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
+      }); delete process.env.POOL_EARLY_BIRD; return f; };
+      const had = db.prepare('SELECT early FROM players WHERE addr = ?').get(Y).early;
+      db.prepare('UPDATE players SET early = NULL WHERE addr = ?').run(X);
+      const off = mkE('0');
+      ok(off.me(X)[1].early === null && off.me(Y)[1].early === had && (await get(off, '/api/pool')).early_bird === false, 'POOL_EARLY_BIRD=0: an address without it gets none at start, one with it keeps it; /api/pool says it is no longer given');
+      off.stop(); off.db.close();
+      const on = mkE('1');
+      ok(on.me(X)[1].early > 0, 'on again: every credited searcher without it gets it at start');
+      on.stop(); on.db.close();
+    }
     ok((await get(pool, '/api/pool/recent')).events.some((e) => e.addr === Y && e.kind === 'joined'), '... a "joined" line in the recent list');
     for (const r of ['24h', '7d', '30d', 'all']) await get(pool, '/api/pool/history?range=' + r);
     clock += 5;

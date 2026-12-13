@@ -199,7 +199,7 @@
     var k = topSort.key, d = topSort.dir, mine = window.BB.addr();
     var rows = topRows.slice().sort(function (a, b) { return (a[k] - b[k]) * d || a.rank - b.rank; });
     var row = function (p, cls) {
-      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + (p.early ? ' <span class="early-mark" title="Early bird: searched for the pool while it was young" aria-label="early bird">🐦</span>' : '') + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
     };
     var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="7" class="dim">Nobody yet: be the first.</td></tr>';
     // the viewer's own row after a gap, when the browser knows their address and it is below the top 50
@@ -262,7 +262,7 @@
     var html = inTop ? '' : '<a class="c plus" href="#g-join" aria-label="' + esc(you) + '" title="' + esc(you) + '"><span>+</span></a>';
     html += topRows.map(function (p) {
       var o = (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2);
-      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + ', last seen ' + ago(p.last) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
+      return '<a class="c' + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + ', last seen ' + ago(p.last) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
     }).join('');
     box.innerHTML = html;
     layHive();

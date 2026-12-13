@@ -160,7 +160,7 @@
     var on = p.speed && p.active;
     return {
       'pl-active': on ? String(p.active) : 'nobody',
-      'pl-active-s': on ? (p.active === 1 ? 'searcher' : 'searchers') : 'yet: be the first',
+      'pl-active-s': on ? (p.active === 1 ? 'browser or device' : 'browsers and devices') : 'yet: be the first',
       'pl-keys': words(p.keys_done || 0),
       'pl-of': rangePct(p.share_done != null ? p.share_done : (p.keys_done || 0) / Math.pow(2, (p.puzzle || 71) - 1)) + ' of the range',
     };

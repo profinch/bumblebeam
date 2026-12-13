@@ -68,8 +68,8 @@ function createDash(o) {
   // every searcher, ranked as the public top (keys, pieces, the address): address, keys, pieces, first and last seen,
   // who invited them and how many they invited
   function searchers() {
-    const rows = o.pool.db.prepare('SELECT p.addr, p.chunks, p.slices, p.keys, p.first, p.last, p.ref, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p ORDER BY p.keys DESC, p.chunks DESC, p.addr LIMIT ?').all(SEARCHERS_MAX);
-    return { v: 1, at: Math.floor(Date.now() / 1000), searchers: rows.map((r) => ({ addr: r.addr, keys: r.keys, pieces: r.chunks, slices: r.slices || 0, first: r.first, last: r.last, ref: r.ref || null, refs: r.refs })) };
+    const rows = o.pool.db.prepare('SELECT p.addr, p.chunks, p.slices, p.keys, p.first, p.last, p.ref, p.early, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p ORDER BY p.keys DESC, p.chunks DESC, p.addr LIMIT ?').all(SEARCHERS_MAX);
+    return { v: 1, at: Math.floor(Date.now() / 1000), searchers: rows.map((r) => ({ addr: r.addr, keys: r.keys, pieces: r.chunks, slices: r.slices || 0, first: r.first, last: r.last, ref: r.ref || null, refs: r.refs, early: r.early || null })) };
   }
   let cache = null, cacheS = null;
   function send(res, status, text, extra) {

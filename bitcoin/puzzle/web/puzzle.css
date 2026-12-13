@@ -922,3 +922,6 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 /* /donate (donate.js): the wallet and explorer buttons keep their room until the address comes; a long address wraps */
 .dn-wait { visibility: hidden; }
 .code pre.dn-addr { white-space: pre-wrap; word-break: break-all; }
+/* Early bird (pool.js early(), pooldash.js top): the earned badge in yellow, apart from the counted ones; the mark by an address in the top */
+.badge.early.ok { color: var(--color-yellow); background: rgba(var(--yellow-rgb), 0.12); }
+.early-mark { font-size: 12px; cursor: help; }
