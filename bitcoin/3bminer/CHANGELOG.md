@@ -2,7 +2,7 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.3.2 (unreleased)
+## 1.3.2 (2026-12-13)
 - Puzzle mode faster: P4 Mini ~94,700 -> ~112,300 keys/s, ESP32 devkit ~41,800 -> ~45,800 (sustained, slice ends included); mining unchanged (P4 366 + 51 = ~417 KH/s, kernel 988 cycles).
   The SHA engine takes two keys' blocks for one hold (S3, C3, C6, P4: the second key's words go in while the first block
   runs, their byte order worked out between the register stores); the batch's inversion by safegcd (libsecp256k1's
@@ -36,7 +36,7 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   yellow waiting, red stopped). Mining mode's page is unchanged.
 - `tests/pz/check.py` also checks the safegcd inverse alone against Python (`tests/pz/inv_host.c`).
 
-## 1.3.1 (unreleased)
+## 1.3.1 (not released alone: in 1.3.2)
 - T-Display-S3: in puzzle mode a fifth screen page, the whole pool's speed as a speedometer in the look of
   puzzle.bumblebeam.org's gauge (log scale 1M..100T keys/s, one colour, the accent), with this board's keys/s, the
   searchers now, the slice's progress (or the find) and the puzzle in the corners. It is there only while the board
