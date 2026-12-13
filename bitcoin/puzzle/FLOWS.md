@@ -74,13 +74,14 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 
 | Table | Written by | Holds |
 |---|---|---|
-| `leases` | pool.js | id, puzzle, chunk, addr, client (keyed net hash), who (hashed), issued(_ms), expires, checks (hex offsets, NULL once ended), status, rate, done_at(_ms), ref, open_client, open_addr, ext, silent, over, pinged, gpu, held, held_to |
+| `leases` | pool.js | id, puzzle, chunk, addr, client (keyed net hash), who (hashed), issued(_ms), expires, checks (no longer written, NULL: `lease_checks`), status, rate, done_at(_ms), ref, open_client, open_addr, ext, silent, over, pinged, gpu, held, held_to |
+| `lease_checks` | `lease`; emptied by the triggers `leases_checks_upd` / `_del`, `checksSweep` | (id, checks): the hex offsets of an open lease's check keys (JSON, ~2 KB), from its lease to its end only: the row goes with every way out of `open` (any write of `leases.status`, a row deleted). In the lease's own row they left every credited piece ~2 KB of file for good (SQLite merges no page emptied by an UPDATE); here the pages a row leaves are taken by the next, so the table stays the size of the leases open at once |
 | `shuffles` | `shuffleAt` | (puzzle, idx, height, hash, counter) |
 | `issued` | `nextChunk`, `closePiece` | every chunk ever handed out from a permutation (or keyed) |
 | `retry` | `giveBack`, `nextChunk` | chunks given back, handed out first |
 | `keyed` | `closePiece` | chunks holding a find's key outside its lease's chunk |
 | `players`, `totals` | `credit`, `recount` | searchers (from the first credited piece), per-puzzle totals |
-| `back_counts` + triggers, `meta` | pool.js:189-222 | per-minute sums for the given-back limit; `meta`: `fingerprint`, `back_from`, `back_version`, `issued`, `hearing` |
+| `back_counts` + triggers, `meta` | pool.js:189-222 | per-minute sums for the given-back limit; `meta`: `fingerprint`, `back_from`, `back_version`, `issued`, `hearing`, `vacuum` (`due` once the check keys were moved out of the lease rows of a database from before, then `done` or `no need`: `compact`) |
 | `limit_log` | `refused()` | refusals (at most one a minute per client and kind) |
 | `fault_stats`, `suspects`, `suspect_events` | `countFaults`, `flagSuspects` | engine counters and suspect pieces (statistics only) |
 | `finds` | finds.js | one row per find (status, receipt, claim, rest, bumps, relays, watch, mined, shown, swept, committed, key/salt once published) |
@@ -106,7 +107,7 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 | `open` | `open` (expires moved) | non-idle ping when `expires < now+600`, up to `issued + 4×LEASE_MIN + held`; first, the quiet time an outage held it for past that cap is written in (`held` += it, the end set to the new cap), as the ping moves its last ping to now and would wipe it out | `ping` 711-749 | pool.test "pings extend a lease to at most four times its length", "page 1 pings first: 200, its end and cap moved on by the time the outage held it past the cap", "... its report 30 s later: credited" |
 
 Not a status: `pinged` (1 on any first ping, 2 on the first with a speed), `over`, `silent`, `ext`, `held` (s an outage
-held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1088); `done` and `found` are never dropped. T: pool.test
+held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1088); `done` and `found` are never dropped. Its check keys are in `lease_checks` only while it is `open`: every row of the table above that leaves `open`, and a lease deleted, drops them (triggers; T: db.test "every other way out of `open` drops the row"). T: pool.test
 "none of them older than 30 days: none dropped … dropped".
 
 ### 2.2 Piece (chunk)
@@ -650,13 +651,30 @@ server.test "/api/price: the node's USD price and when it was read".
 ### 5.2 Start, stop, crash, reconcile
 
 - Start: umask 077 and chmod of `DATA_DIR`; `state.json` unreadable → exit; unparsable → kept aside, start empty;
-  `createPool` (keys, DB, `fingerprint` check: another secret or chunk size → refuse, back_counts version, `issued`
-  backfill, `hearing` restore, `prune`); vault check file (`vault.js:96-121`: wrong key → refuse; damaged `.check` →
+  `createPool` (keys, DB, the check keys of a database from before moved out of the lease rows (below), `fingerprint`
+  check: another secret or chunk size → refuse, back_counts version, `issued` backfill, `hearing` restore, `prune`,
+  `checksSweep`, `compact`); vault check file (`vault.js:96-121`: wrong key → refuse; damaged `.check` →
   remade; bad files listed); `checkSettings` (payout address set/valid/not a puzzle's, vault key in env, transport and
   receipt keys equal the published ones) → `refuseStart` (log + owner notice at most every 10 min) unless testing.
   Outside testing (`TESTING`: `POOL_TEST_PUZZLE` or `POOL_ALLOW_TEST_KEYS=1`): `TG_BOT_TOKEN` or `TG_OWNER_CHAT_ID`
   empty → a loud `settings: !!!` line (the start goes on); both set → a "started" owner notice ('info': the code's
   hash, the target) once listening.
+- `lease_checks` at a start (`pool.js`, after `meta`): the table, its two triggers (made again each time, so they are
+  this build's) and the partial index `leases_checks_old` (lease rows still holding check keys: empty on a database of
+  this build, so the move reads nothing). In one transaction the open leases' check keys of a database from before are
+  copied to `lease_checks` and every row's `checks` set NULL (given-back rows kept theirs until pruned); at every
+  start, a no-op once done, and rows an older build wrote in between are moved the same way. No way back all the
+  same: an older build reads `leases.checks`, so the report of every lease this build gave fails there (500, the piece
+  back when it runs out). `checksSweep` (start, then daily with `prune`): a `lease_checks` row whose lease is not open
+  is dropped, an open lease without one is given back as `expired` (never credited: `report` answers 410 "the lease
+  expired" for one it meets first); both are said in the log, neither should happen. `compact`: after that move
+  (`meta.vacuum` = `due`), once, before the API listens: `VACUUM` (`db.js vacuum()`, its temporary copy in `DATA_DIR`,
+  not the container's memory-backed `/tmp`; the WAL cut off after it) when it frees at least `POOL_DB_VACUUM_MB` (64)
+  and a third of the file and `DATA_DIR` has twice the data's size plus 64 MB free; else the start goes on and says
+  so (no room, an error: tried again at the next start; 0: left to `node api/db.js vacuum`). The pages try again
+  meanwhile and the time the API did not run is quiet time for the leases (§3.10). T: db.test "a database from the
+  build before: moved over at the start", "the sweep that sets right what the triggers could not", "the file of a
+  database from before, rewritten once at the start".
 - `createPool`, before the first sweep, and each `reconcile`: `closeCut` (finds.js): every vault file (row `held` or
   no row at all; a row of another kind, the same key kept before as failed or refused, counts too) holding an
   unwritten pool find that checks (key, payout, salt → its commitment) → its lease closed (`closePiece`) whatever its
@@ -843,7 +861,7 @@ release…".
 
 The numeric `POOL_*`, `FOUND_*` and `LUCKY_HOURS` are read by `envNum` (finds.js, end): unset or empty is the
 default, anything else a finite number in the variable's range (whole for counts; 0 only where it means something) or
-the start is refused naming it (`createPool` throws, `server.js refuseStart`). T: pool.test "each of the 23 numbers set
+the start is refused naming it (`createPool` throws, `server.js refuseStart`). T: pool.test "each of the 24 numbers set
 to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a typo in a number of .env…".
 
 | Name | Value | Env | Where |
@@ -871,6 +889,7 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 | Shuffle | 210 blocks; wait 8 s | `POOL_SHUFFLE_WAIT_MS` | pool.js:77, 532 |
 | Outage | 2 %, HOLD_MAX 1800 s (less `held`), ≥ 10 pages, ≥ 3 networks; a sweep > 2 periods late is quiet | – | pool.js:820, 862 |
 | Keep | 30 days | `POOL_KEEP_DAYS` | pool.js:1075 |
+| pool.db rewritten at a start | once, when ≥ 64 MB and a third of the file come free (0: never) | `POOL_DB_VACUUM_MB` | pool.js `compact` |
 | Sweep | 60 s | `POOL_SWEEP_MS` (tests, 1000-3600000) | pool.js:823, 1200 |
 | Live | 5000; 16 per network; 256 KB buffer; keep-alive 25 s; push ≤ 1/s | – | pool.js:1101-1144 |
 | Suspects | 24 h, 20000 | – | pool.js:320 |
@@ -931,6 +950,17 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
    `new Worker`, and the CSP allows no blob workers); they are compared with GitHub's as files. /verify's own result
    is only as good as the site that serves it: `tools/verify.js` from one's own copy is the independent check.
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.
+8. `pool.db` grows with every piece, for good. A lease costs ~0.75 KB of file (its row ~0.2 KB, the rest its seven
+   indexes: three copies of the payout address among them), and a credited piece is never dropped: ~75 MB a day at
+   100,000 pieces a day, ~0.75 GB a day at a million (before `lease_checks` it was 2 to 4 KB a piece). And some reads
+   walk every credited piece: the speed chart made anew (`history`, the first ask of each range after a start and
+   after every redo: ~3.6 µs a piece, 1.4 s at 390,000, the API answering nobody meanwhile), `firstIssued`, a
+   redo's `recount` (every piece of the address), and the dash's pieces an hour (7 days of them). Both are bounded
+   the way slices already are (§10 "Rows"): whole pieces credited more than `POOL_REDO_DAYS` ago folded into one
+   row per address and puzzle (credit and `recount`), their keys kept per 5 minutes for the chart (every range is a
+   sum of those), their coverage staying in `issued` (every piece handed out) less `retry` and the
+   open leases. What goes then is who searched a given piece, when and at what speed, past 30 days. Not done yet: wanted
+   before a few million credited pieces.
 
 ## 10. Slices (in the code, off by default: `POOL_SLICES`)
 

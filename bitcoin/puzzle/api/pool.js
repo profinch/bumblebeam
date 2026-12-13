@@ -154,10 +154,14 @@ function createPool(o) {
   // its end (get, all, run) before the next caller
   const stmts = new Map(), compile = db.prepare.bind(db);
   db.prepare = (sql) => { let st = stmts.get(sql); if (!st) { st = compile(sql); stmts.set(sql, st); } return st; };
-  // WAL + NORMAL: a process crash loses nothing; a power cut may lose the last whole commits, never half of one
+  // WAL + NORMAL: a process crash loses nothing; a power cut may lose the last whole commits, never half of one.
+  // journal_size_limit: the WAL file is cut back to 64 MB after a checkpoint (it is never made smaller otherwise, and a
+  // long reader, a backup, or the VACUUM below lets it grow to the size of what was written meanwhile)
+  // leases.checks is no longer written (lease_checks below): the column stays, NULL, so the table is not rewritten
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
+    PRAGMA journal_size_limit = 67108864;
     CREATE TABLE IF NOT EXISTS shuffles (puzzle INTEGER, idx INTEGER, height INTEGER, hash TEXT, counter INTEGER, PRIMARY KEY (puzzle, idx));
     CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, puzzle INTEGER, chunk TEXT, addr TEXT, client TEXT, issued INTEGER,
       expires INTEGER, checks TEXT, status TEXT, rate REAL, done_at INTEGER);
@@ -211,6 +215,43 @@ function createPool(o) {
   const metaGet = (k) => (db.prepare('SELECT v FROM meta WHERE k = ?').get(k) || {}).v;
   const META_SET = 'INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v';
   const metaSet = (k, v) => db.prepare(META_SET).run(k, v);
+  // ---------- a lease's check keys: in a table of their own, only while the lease is open ----------
+  // The offsets of a lease's check keys (JSON, ~2 KB at 192 keys) are needed from the lease to its report only. In the
+  // lease's own row they made it ~2 KB at its insert, one or two rows a page; the report then cut the row to ~150
+  // bytes, and SQLite never merges pages emptied by an UPDATE (only by a DELETE): every piece ever credited kept its
+  // 2 KB of file for good (a 1.7 GB file for 200 MB of data). Here a row lives from the lease to its end and is then
+  // deleted: its pages come free whole and are taken again by the next leases, so this table stays the size of the
+  // leases open at once, and a row of `leases` is small from its first write.
+  // The triggers drop the row with every way out of `open` (done, failed, released, expired, found; a lease deleted),
+  // whatever code writes it, as back_counts' do; made again at every start, so they are this build's. checksSweep()
+  // (at start and once a day) checks both ways all the same: no row without an open lease, no open lease without one.
+  // A plain rowid table: rows are added at its end and go in about the order they came, so whole pages come free
+  // (WITHOUT ROWID, keyed by the random id, would spread each row over a leaf and an overflow page)
+  db.exec(`CREATE TABLE IF NOT EXISTS lease_checks (id TEXT PRIMARY KEY, checks TEXT NOT NULL);
+    DROP TRIGGER IF EXISTS leases_checks_upd; DROP TRIGGER IF EXISTS leases_checks_del;
+    CREATE TRIGGER leases_checks_upd AFTER UPDATE OF status ON leases WHEN new.status IS NOT 'open' BEGIN DELETE FROM lease_checks WHERE id = old.id; END;
+    CREATE TRIGGER leases_checks_del AFTER DELETE ON leases BEGIN DELETE FROM lease_checks WHERE id = old.id; END;
+    -- the rows still holding check keys the old way: none on a database of this build, so the move below reads
+    -- nothing at a start (made once, on a database from before: one walk of the table)
+    CREATE INDEX IF NOT EXISTS leases_checks_old ON leases (id) WHERE checks IS NOT NULL;`);
+  // A database from before: the open leases' check keys move over (their reports are checked as before), and every
+  // row's `checks` is set NULL (pieces given back or run out kept theirs until pruned). At every start, in one
+  // transaction: done once it is a no-op (the partial index is empty), and should an older build ever have written
+  // rows in between, they are moved the same way. There is no way back to an older build all the same: it reads
+  // leases.checks, so the report of every lease this build gave would fail there (500, the piece goes back when it
+  // runs out). The space the old rows took is given back by compact() below
+  {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const moved = db.prepare("INSERT OR IGNORE INTO lease_checks (id, checks) SELECT id, checks FROM leases INDEXED BY leases_checks_old WHERE checks IS NOT NULL AND status = 'open'").run().changes;
+      const cleared = db.prepare('UPDATE leases INDEXED BY leases_checks_old SET checks = NULL WHERE checks IS NOT NULL').run().changes;
+      if (cleared) {
+        metaSet('vacuum', 'due');
+        console.log(`pool: check keys out of the lease rows: ${moved} open leases' moved to lease_checks, ${cleared} rows cleared`);
+      }
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
   // back() reads the last day only: the counts keep the leases issued after `back_from` (meta; at least BACK_DAYS
   // back, moved on by prune(), never back). The triggers pass over older ones, so prune() dropping an old piece costs
   // one delete, not two writes into back_counts for minutes nobody reads. back() counts from the leases themselves
@@ -702,8 +743,10 @@ function createPool(o) {
         const x = i < slots + 8 ? ((rb.readBigUInt64BE(i * 16) << 64n) | rb.readBigUInt64BE(i * 16 + 8)) % size : randBelow(size);
         if (!seen.has(x)) { seen.add(x); offsets.push(x); }
       }
-      db.prepare("INSERT INTO leases (id, puzzle, chunk, sub, addr, client, issued, expires, checks, status, ref, open_client, open_addr, who, issued_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)")
-        .run(id, puzzle, nc.chunk.toString(), slice ? nc.sub : null, addr, client, Math.floor(tms / 1000), exp, JSON.stringify(offsets.slice(0, nChecks).map((x) => x.toString(16))), ref, open + 1, openAddr + 1, who, tms);
+      db.prepare("INSERT INTO leases (id, puzzle, chunk, sub, addr, client, issued, expires, status, ref, open_client, open_addr, who, issued_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)")
+        .run(id, puzzle, nc.chunk.toString(), slice ? nc.sub : null, addr, client, Math.floor(tms / 1000), exp, ref, open + 1, openAddr + 1, who, tms);
+      // its check keys' offsets, kept while it is open (lease_checks above)
+      db.prepare('INSERT INTO lease_checks (id, checks) VALUES (?, ?)').run(id, JSON.stringify(offsets.slice(0, nChecks).map((x) => x.toString(16))));
     });
     if (no) return no;
     if (!nc) return [503, { error: 'no chunk available right now' }];
@@ -781,7 +824,16 @@ function createPool(o) {
     if (over(l.puzzle)) return overLease(l);
     if (lapsed(l, now())) return [410, { error: 'the lease expired' }];
     const size = leaseSize(l), { from } = piece(l);
-    const want = JSON.parse(l.checks);
+    const ck = db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id);
+    // an open lease with no check keys (never, by the triggers and the sweep; a database written by hand): nothing to
+    // check its report against, so no credit: the piece goes back as one run out, nothing held against the browser
+    if (!ck) {
+      console.error('pool: lease ' + l.id.slice(0, 8) + '… is open with no check keys: given back, its report refused');
+      atomic(() => giveBack(l, 'expired'));
+      beats.delete(l.id);
+      return [410, { error: 'the lease expired' }];
+    }
+    const want = JSON.parse(ck.checks);
     const got = new Set();
     try { for (const k of (body.keys || []).slice(0, 1024)) got.add((BigInt(String(k).startsWith('0x') ? k : '0x' + k) - from).toString(16)); } catch (_) { got.clear(); }
     const ok = want.every((w) => got.has(w));
@@ -790,7 +842,7 @@ function createPool(o) {
     if (!ok) {
       let back = 0;
       atomic(() => {
-        giveBack(l, 'failed', { done_at: now(), checks: null });
+        giveBack(l, 'failed', { done_at: now() });
         if (l.who && REDO_WINDOW > 0) {
           const strikes = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE who = ? AND status = 'failed' AND done_at > ?").get(l.who, now() - STRIKE_DAYS * 86400).n;
           const rows = db.prepare("SELECT id, puzzle, chunk, sub, addr FROM leases WHERE who = ? AND status = 'done' AND done_at > ? ORDER BY done_at DESC LIMIT ?").all(l.who, now() - REDO_DAYS * 86400, strikes >= 2 ? 1e9 : REDO_WINDOW);
@@ -807,7 +859,7 @@ function createPool(o) {
     let gpu = null;
     try { gpu = cardOf(body, ua); } catch (e) { console.error('pool: card name:', e.message); }
     atomic(() => {
-      db.prepare("UPDATE leases SET status = 'done', done_at = ?, done_ms = ?, rate = ?, checks = NULL, gpu = ? WHERE id = ?").run(now(), Date.now(), rate, gpu, l.id);
+      db.prepare("UPDATE leases SET status = 'done', done_at = ?, done_ms = ?, rate = ?, gpu = ? WHERE id = ?").run(now(), Date.now(), rate, gpu, l.id);
       credit(l, 1);
     });
     try { countFaults(body, client, ua, gpu, l.sub != null); } catch (e) { console.error('pool: fault counters:', e.message); }
@@ -1338,8 +1390,51 @@ function createPool(o) {
     if (a + b + c + d + e) console.log(`pool: older than ${KEEP_DAYS} days dropped: ${a} pieces given back, run out or failed; ${b} limit log rows; ${c} searchers with no finished piece; ${d} fault counter rows; ${e} credited slices folded`);
     return { leases: a, limitLog: b, players: c, faultStats: d, folded: e };
   }
+  // lease_checks and the open leases, both ways (the triggers keep them so: this finds what they could not, a row
+  // written by hand or by another build): a row whose lease is not open is dropped; an open lease without its row
+  // goes back to the pool as one run out (report() does the same for one met before this)
+  function checksSweep() {
+    const r = atomic(() => {
+      const rows = db.prepare("DELETE FROM lease_checks WHERE id NOT IN (SELECT id FROM leases WHERE status = 'open')").run().changes;
+      const bare = db.prepare("SELECT id, puzzle, chunk, sub FROM leases WHERE status = 'open' AND id NOT IN (SELECT id FROM lease_checks)").all();
+      for (const l of bare) { giveBack(l, 'expired', over(l.puzzle) ? { over: 1 } : {}); beats.delete(l.id); }
+      return { rows, leases: bare.length };
+    });
+    if (r.rows + r.leases) console.error(`pool: lease_checks set right: ${r.rows} rows of leases no longer open dropped, ${r.leases} open leases with no check keys given back (neither should happen: the triggers leases_checks_* keep them)`);
+    return r;
+  }
   prune();
-  every(86400 * 1000, prune);
+  checksSweep();
+  every(86400 * 1000, () => { prune(); checksSweep(); });
+
+  // ---------- the file made small again: once, at the start after the check keys left the lease rows ----------
+  // The rows of a database from before stay ~2 KB of file each until the file is rewritten (VACUUM): done here, before
+  // the API listens (nobody waits on a lock; the pages try again, and the time the API did not run is quiet time for
+  // the leases, hearing()), after prune() so what it dropped goes too. Only when it pays: at least POOL_DB_VACUUM_MB
+  // and a third of the file to win (0: never here; `node api/db.js vacuum` with the API stopped does the same), and
+  // only with room for it in DATA_DIR. It is all or nothing; when it cannot run (no room, an error) the start goes
+  // on, says so, and the next start tries again. Never needed again by this layout: the pages a deleted row leaves
+  // are taken by the next rows
+  const VACUUM_MB = envNum('POOL_DB_VACUUM_MB', 64, 0, 1e6);
+  function compact() {
+    if (metaGet('vacuum') !== 'due') return null;
+    const DB = require('./db.js'), MB = 1048576, mb = (b) => Math.round(b / MB) + ' MB';
+    if (!VACUUM_MB) { console.log('pool: pool.db still holds the room of the old lease rows; POOL_DB_VACUUM_MB=0: left as it is (node api/db.js vacuum, the API stopped)'); return null; }
+    const file = db.prepare('PRAGMA page_count').get().page_count * db.prepare('PRAGMA page_size').get().page_size;
+    // dbstat reads every page: only for a file that can hold that much to win
+    const used = file >= VACUUM_MB * MB ? DB.sizes(db).used : file;
+    if (file - used < VACUUM_MB * MB || (file - used) * 3 < file) { metaSet('vacuum', 'no need'); return null; }
+    const free = DB.freeIn(o.dataDir);
+    if (free < DB.vacuumRoom(used)) { console.error(`pool: pool.db is ${mb(file)} for ${mb(used)} of data, but ${mb(free)} free in its directory is too little to rewrite it (${mb(DB.vacuumRoom(used))}): left as it is, tried again at the next start`); return null; }
+    console.log(`pool: pool.db is ${mb(file)} for ${mb(used)} of data: rewriting it (VACUUM) before the API listens...`);
+    try {
+      const r = DB.vacuum(db, o.dataDir);
+      metaSet('vacuum', 'done');
+      console.log(`pool: pool.db rewritten: ${mb(r.was)} -> ${mb(r.now)} in ${r.s.toFixed(1)} s`);
+      return r;
+    } catch (e) { console.error('pool: pool.db not rewritten (' + e.message + '): left as it was, tried again at the next start'); return null; }
+  }
+  const compacted = compact();
 
   // ---------- live: the pool's numbers pushed to every open page (Server-Sent Events) ----------
   // changes batched (changed()); a 5 s check catches silent browsers; a comment every 25 s keeps idle connections
@@ -1449,7 +1544,7 @@ function createPool(o) {
   function stop() { stopped = true; timers.forEach(clearInterval); }
   return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
-    _test: { limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
+    _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }
 
 module.exports = { createPool };

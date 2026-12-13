@@ -234,7 +234,7 @@ async function reportKept(b, st, mode) {
   let L = null;
   for (let i = 0; i < 100 && !L; i++) {
     const db = new DatabaseSync(st.dir + '/pool.db', { readOnly: true });
-    try { L = db.prepare("SELECT * FROM leases WHERE status = 'open'").get(); } finally { db.close(); }
+    try { L = db.prepare("SELECT l.id, l.puzzle, l.chunk, c.checks FROM leases l JOIN lease_checks c ON c.id = l.id WHERE l.status = 'open'").get(); } finally { db.close(); }
     if (!L) await sleep(100);
   }
   ok(!!L, 'a piece leased');

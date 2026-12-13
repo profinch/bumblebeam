@@ -23,10 +23,12 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
   delete process.env.POOL_MAX_OPEN;
   const db = pool.db;
   const leaseOf = (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id);
+  // an open lease's check keys' offsets (JSON), from any pool's database
+  const checksOf = (d, id) => d.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(id).checks;
   const A = (k) => require('./engine.js').p2wpkh(k);
   function checks(L) {
     const l = leaseOf(L.lease), size = 1n << 16n, from = (1n << BigInt(l.puzzle - 1)) + BigInt(l.chunk) * size;
-    return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
+    return JSON.parse(checksOf(db, l.id)).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
   }
 
   console.log('leases');
@@ -335,7 +337,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       if (p) { p.stop(); p.db.close(); }
       return threw;
     };
-    const NUMS = ['POOL_CHUNK_BITS', 'POOL_CHECKS_MEAN', 'POOL_TARGETS', 'POOL_REDO_WINDOW', 'POOL_REDO_DAYS', 'POOL_STRIKE_DAYS', 'POOL_LEASE_MINUTES', 'POOL_MAX_OPEN', 'POOL_MAX_OPEN_CAP', 'POOL_LEASES_PER_MINUTE', 'POOL_MAX_BACK_ADDR', 'POOL_MAX_BACK_NET', 'POOL_SHUFFLE_WAIT_MS', 'POOL_KEEP_DAYS', 'POOL_SWEEP_MS', 'POOL_TEST_PUZZLE',
+    const NUMS = ['POOL_CHUNK_BITS', 'POOL_CHECKS_MEAN', 'POOL_TARGETS', 'POOL_REDO_WINDOW', 'POOL_REDO_DAYS', 'POOL_STRIKE_DAYS', 'POOL_LEASE_MINUTES', 'POOL_MAX_OPEN', 'POOL_MAX_OPEN_CAP', 'POOL_LEASES_PER_MINUTE', 'POOL_MAX_BACK_ADDR', 'POOL_MAX_BACK_NET', 'POOL_SHUFFLE_WAIT_MS', 'POOL_KEEP_DAYS', 'POOL_DB_VACUUM_MB', 'POOL_SWEEP_MS', 'POOL_TEST_PUZZLE',
       'FOUND_CHECK_SECONDS', 'FOUND_RESEND_SECONDS', 'FOUND_CONFIRMATIONS', 'FOUND_KEYS_PER_MINUTE', 'FOUND_UNSIGNED_ALERT_MINUTES', 'FOUND_SMALL_HOLD_HOURS', 'LUCKY_HOURS'];
     const bad = NUMS.filter((n) => !new RegExp('^' + n + ' must be .* not "2O"$').test(tryEnv(n, '2O')));
     ok(!bad.length, 'each of the ' + NUMS.length + ' numbers set to "2O" (a letter O): refused, the message naming it', bad);
@@ -503,7 +505,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
         clock += 3;
         const L = (await pool.lease(Object.assign({ addr: A(600 + (i % 30)) }, slots ? { slots } : {}), tag + (i % 30)))[1];
         if (!L || !L.lease) continue;
-        out.push({ targets: L.targets.length, checks: JSON.parse(leaseOf(L.lease).checks).length, L });
+        out.push({ targets: L.targets.length, checks: JSON.parse(checksOf(db, L.lease)).length, L });
         if (!keep) pool.release({ lease: L.lease });
       }
       return out;
@@ -747,7 +749,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     };
     const keysOf = (p, id) => {
       const l = p.db.prepare('SELECT * FROM leases WHERE id = ?').get(id), from = (1n << 39n) + BigInt(l.chunk) * (1n << 16n);
-      return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
+      return JSON.parse(checksOf(p.db, id)).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
     };
     const openOf = (p, c) => p.db.prepare("SELECT COUNT(*) AS n FROM leases WHERE client = ? AND status = 'open'").get(c).n;
     const who = (i) => (i + 1).toString(16).padStart(32, '0');
@@ -959,7 +961,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     // and move the end and cap on by it, so the report and the piece are not lost. 12 pages from 12 networks ping for
     // 6 hours; the front goes down 5 minutes before their cap, for 20 minutes (past their end and grace by 5)
     const row = (id) => po.db.prepare('SELECT * FROM leases WHERE id = ?').get(id);
-    const keysOf = (id) => { const l = row(id), from = (1n << BigInt(l.puzzle - 1)) + BigInt(l.chunk) * (1n << 16n); return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
+    const keysOf = (id) => { const l = row(id), from = (1n << BigInt(l.puzzle - 1)) + BigInt(l.chunk) * (1n << 16n); return JSON.parse(checksOf(po.db, id)).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
     const take2 = async (n, tag, at) => { const out = []; for (let i = 0; i < n; i++) out.push((await po.lease({ addr: A(at + i), slots: 256 }, tag + i))[1]); return out; };
     const sweepQuiet = () => { console.log = (...a) => { logs.push(a.join(' ')); }; try { po.sweep(); } finally { console.log = log0; } };
     const CL = await take2(12, 'cap', 2000), C = CL.map((x) => x.lease);
@@ -1073,7 +1075,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     let p5 = mk();
     const ck = (id) => {
       const l = p5.db.prepare('SELECT * FROM leases WHERE id = ?').get(id), from = (1n << 23n) + BigInt(l.chunk) * (1n << 16n);
-      return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
+      return JSON.parse(checksOf(p5.db, id)).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
     };
     const open = [];
     let fresh = 0, leases = 0, restarts = 0, twice = 0, refused = 0;
@@ -1175,10 +1177,10 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       target: () => 160, targets: () => [160], address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
     });
     let L = null;
-    for (let i = 0; i < 40 && !L; i++) { const x = await p6.lease({ addr: FINDER, slots: 256 }, 'big' + i); if (x[0] === 200 && JSON.parse(p6.db.prepare('SELECT checks FROM leases WHERE id = ?').get(x[1].lease).checks).length >= 200) L = x[1]; }
+    for (let i = 0; i < 40 && !L; i++) { const x = await p6.lease({ addr: FINDER, slots: 256 }, 'big' + i); if (x[0] === 200 && JSON.parse(checksOf(p6.db, x[1].lease)).length >= 200) L = x[1]; }
     ok(!!L, 'a lease of #160 with 200 or more check keys');
     const l = p6.db.prepare('SELECT * FROM leases WHERE id = ?').get(L.lease), from = BigInt(L.from);
-    const keys = JSON.parse(l.checks).map((c) => '0x' + (from + BigInt('0x' + c)).toString(16));
+    const keys = JSON.parse(checksOf(p6.db, L.lease)).map((c) => '0x' + (from + BigInt('0x' + c)).toString(16));
     while (keys.length < 254) keys.push('0x' + (from + BigInt(keys.length) * 977n).toString(16)); // as many as a page may send
     const stats = { checks: 0, repairs: 0, faults: 0, pauses: 0, relapses: 0, steps: 0 };
     const body = JSON.stringify({ lease: L.lease, keys, rate: 2e9, stats, gpu: 'NVIDIA GeForce RTX 4090' });
@@ -1211,7 +1213,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     });
     const ck = (L) => {
       const l = p4.db.prepare('SELECT * FROM leases WHERE id = ?').get(L.lease), size = 1n << 16n, from = (1n << BigInt(l.puzzle - 1)) + BigInt(l.chunk) * size;
-      return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
+      return JSON.parse(checksOf(p4.db, L.lease)).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
     };
     const old = p4.db.prepare("SELECT * FROM fault_stats WHERE client = 'f0'").get();
     ok(old && old.relapses === 0 && old.faults === 2, 'an old database: the relapses column added, its row kept (relapses 0)', old);
@@ -1251,7 +1253,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     const count = (sql) => p5.db.prepare(sql).get().n;
     const ck = (L) => {
       const l = p5.db.prepare('SELECT * FROM leases WHERE id = ?').get(L.lease), from = (1n << 29n) + BigInt(l.chunk) * (1n << 16n);
-      return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
+      return JSON.parse(checksOf(p5.db, L.lease)).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
     };
     const R3090 = 'NVIDIA GeForce RTX 3090', RX = 'AMD Radeon RX 6800';
     // a piece leased and credited: the report's answer and the lease
@@ -1352,7 +1354,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       target: () => 30, targets: () => [30], address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
       gpuName: (raw) => (/RTX 3090/.test(raw) ? { name: 'NVIDIA RTX 3090', sure: true } : null),
     });
-    const ck = (L) => JSON.parse(p6.db.prepare('SELECT checks FROM leases WHERE id = ?').get(L.lease).checks).map((x) => '0x' + (BigInt(L.from) + BigInt('0x' + x)).toString(16));
+    const ck = (L) => JSON.parse(checksOf(p6.db, L.lease)).map((x) => '0x' + (BigInt(L.from) + BigInt('0x' + x)).toString(16));
     const leases = [], take = async (client, addr) => { clock += 3; const L = (await p6.lease({ addr: addr || FINDER, slots: 256, who: 'ab'.repeat(16) }, client))[1]; leases.push(L.lease); return L; };
     // 3 credited (one with a hard fault: its pieces listed as suspect), 1 failed (the 3 sent back by a redo), then 2
     // credited, 1 released, 1 open; refusals by hand in the limit log

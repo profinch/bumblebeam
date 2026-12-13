@@ -613,7 +613,7 @@ const outTo = (hex, addr) => T.parse(hex).outs.filter((x) => S.toHex(x.script) =
     ok(f.p.finds.check({ commitment: b.commitment, salt: b.salt }, true)[1].status === 'already_found', 'found/check on B\'s commitment: already_found');
     eq(JSON.stringify(f.p.finds.check({ commitment: b.commitment })[1]), '{"hidden":true}', '... in the clear: hidden (an "already found" would tell that a find exists)');
     const l = f.p.db.prepare('SELECT * FROM leases WHERE id = ?').get(B.lease), from = BigInt(B.from);
-    const keys = JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
+    const keys = JSON.parse(f.p.db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
     const rb = f.p.report({ lease: B.lease, keys });
     ok(rb[0] === 200 && rb[1].credited, 'B\'s report: credited as any other', rb);
     ok(told.some((m) => /same key came from another holder/.test(m)) && !told.join().includes(OTHER), 'the owner told, without the address', told);
@@ -1195,7 +1195,7 @@ const outTo = (hex, addr) => T.parse(hex).outs.filter((x) => S.toHex(x.script) =
     const pub = f.p.finds.list().finds[0];
     ok(pub && pub.commitment === c && pub.ots && !('key' in pub) && !('salt' in pub) && !('piece' in pub), '/api/pool/finds: the find, its commitment and .ots, no key', pub);
     const bl = f.p.db.prepare('SELECT * FROM leases WHERE id = ?').get(before.lease), bfrom = BigInt(before.from);
-    eq(f.p.report({ lease: before.lease, keys: JSON.parse(bl.checks).map((x) => '0x' + (bfrom + BigInt('0x' + x)).toString(16)), rate: 1e6 })[0], 410, 'a piece of #' + PUZZLE + ' handed out before: its report 410, the puzzle is over (it was credited)');
+    eq(f.p.report({ lease: before.lease, keys: JSON.parse(f.p.db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(bl.id).checks).map((x) => '0x' + (bfrom + BigInt('0x' + x)).toString(16)), rate: 1e6 })[0], 410, 'a piece of #' + PUZZLE + ' handed out before: its report 410, the puzzle is over (it was credited)');
     fs.rmSync(f.d, { recursive: true, force: true });
   }
 

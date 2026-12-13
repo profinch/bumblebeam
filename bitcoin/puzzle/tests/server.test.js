@@ -650,7 +650,7 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     const post = async (p, body) => { const r = await fetch(s.base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return [r.status, await r.json()]; };
     const L1 = await post('/api/pool/lease', { addr: FINDER, slots: 256 }), L2 = await post('/api/pool/lease', { addr: FINDER, slots: 256 });
     const { DatabaseSync } = require('node:sqlite'), ro = new DatabaseSync(path.join(dir, 'pool.db'), { readOnly: true });
-    const checks = JSON.parse(ro.prepare('SELECT checks FROM leases WHERE id = ?').get(L1[1].lease).checks).map((x) => '0x' + (BigInt(L1[1].from) + BigInt('0x' + x)).toString(16));
+    const checks = JSON.parse(ro.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(L1[1].lease).checks).map((x) => '0x' + (BigInt(L1[1].from) + BigInt('0x' + x)).toString(16));
     const rep = await post('/api/pool/report', { lease: L1[1].lease, keys: checks, rate: 1e6 });
     ok(L1[0] === 200 && L2[0] === 200 && rep[0] === 200, '(two leases of #20, one reported and credited)', [L1[0], L2[0], rep]);
     const A = 'http://127.0.0.1:' + ap;

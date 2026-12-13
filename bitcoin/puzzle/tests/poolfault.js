@@ -57,7 +57,7 @@ async function open(b, st, scripts, beside) {
   return { page, errors };
 }
 const db = (st, f) => { const d = new DatabaseSync(st.dir + '/pool.db', { readOnly: true }); try { return f(d); } finally { d.close(); } };
-const leases = (st) => db(st, (d) => d.prepare('SELECT id, status, puzzle, chunk, checks FROM leases').all());
+const leases = (st) => db(st, (d) => d.prepare('SELECT id, status, puzzle, chunk, (SELECT checks FROM lease_checks c WHERE c.id = leases.id) AS checks FROM leases').all());
 const ADDR = `try { localStorage.setItem('bb-addr', '${FINDER}'); } catch (_) {}`;
 const ready = (page) => waitFor(page, "!!document.getElementById('j-start') && !!window.BBPool && document.readyState === 'complete'", 15000);
 const logText = (page) => page.eval("document.getElementById('r-log').innerText");

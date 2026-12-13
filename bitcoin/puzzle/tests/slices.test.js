@@ -35,7 +35,7 @@ function makePool(env) {
   const base = { POOL_CHUNK_BITS: String(CB), POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '33'.repeat(32), FOUND_CHECK_SECONDS: '3600' };
   const { pool, box, db } = makePool(Object.assign({ POOL_SLICES: '1' }, base));
   const row = (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id);
-  const checks = (L) => { const l = row(L.lease), { from } = pool.piece(l); return JSON.parse(l.checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
+  const checks = (L) => { const l = row(L.lease), { from } = pool.piece(l); return JSON.parse(db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
   let net = 0;
   const lease = async (o = {}) => { clock += 1; return pool.lease(Object.assign({ addr: A(500), slots: 256, who: o.who || who() }, o.size ? { size: o.size } : {}, o.addr ? { addr: o.addr } : {}), o.client || 'n' + (net++ % 50)); };
   const good = (L, rate = 10) => { clock += 1; return pool.report({ lease: L.lease, keys: checks(L), rate }, 'x', ''); };
@@ -90,7 +90,7 @@ function makePool(env) {
   eq(BigInt(L1.to) - BigInt(L1.from), BigInt(NS - 1), 'and ends 2^9 - 1 keys on');
   ok(p1.from === BigInt(L1.from) && p1.to === BigInt(L1.to), 'piece(lease) says the same');
   ok(db.prepare('SELECT 1 FROM issued WHERE puzzle = 24 AND chunk = ?').get(l1.chunk), 'the split piece is in issued');
-  eq(JSON.parse(l1.checks).length >= 1 && JSON.parse(l1.checks).every((x) => BigInt('0x' + x) < BigInt(NS)), true, 'its check keys lie inside the slice');
+  eq(l1.checks === null && JSON.parse(db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l1.id).checks).length >= 1 && JSON.parse(db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l1.id).checks).every((x) => BigInt('0x' + x) < BigInt(NS)), true, 'its check keys lie inside the slice (kept in lease_checks, not in its row)');
   const P1 = (await lease())[1];
   ok(P1.size === 'piece' && P1.keys === 2 ** CB && row(P1.lease).sub === null, 'no size: a whole piece, as before');
   ok(row(P1.lease).chunk !== l1.chunk, 'never the split piece');

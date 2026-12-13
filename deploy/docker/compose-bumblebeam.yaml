@@ -132,6 +132,7 @@ services:
       POOL_MAX_BACK_NET: ${PUZZLE_POOL_MAX_BACK_NET:-}
       POOL_SHUFFLE_WAIT_MS: ${PUZZLE_POOL_SHUFFLE_WAIT_MS:-}
       POOL_KEEP_DAYS: ${PUZZLE_POOL_KEEP_DAYS:-}
+      POOL_DB_VACUUM_MB: ${PUZZLE_POOL_DB_VACUUM_MB:-}
       POOL_SLICES: ${PUZZLE_POOL_SLICES:-}
       POOL_SLICES_PER_MINUTE: ${PUZZLE_POOL_SLICES_PER_MINUTE:-}
       POOL_SLICES_PER_MINUTE_CAP: ${PUZZLE_POOL_SLICES_PER_MINUTE_CAP:-}
@@ -163,7 +164,7 @@ services:
     # nothing but /data is written (state.json, pool.db, the vault): the rest read-only, no capability, no setuid
     read_only: true
     tmpfs:
-      - /tmp                                # SQLite's temporary files, if it ever needs them
+      - /tmp                                # SQLite's temporary files, if it ever needs them (memory: a VACUUM's copy goes to /data instead)
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 1g
