@@ -30,6 +30,10 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   also gives back the slice they just finished (searched by the same engine); the finished slice and the one ahead are
   pinged during that wait; the slice ahead goes back with one try on a find, so the find is not held up; the self-test
   checks both sides of a group (P - Q and P + Q).
+- T-Display-S3: in puzzle mode the first page is the search's instead of the idle miner's (0.0 KH/s): the board's
+  keys/s big (K/s), the puzzle, slices credited (and refused, in red), the slice's progress as a bar, uptime, the keys
+  of credited slices and the time since the last credit; the header's dot is the puzzle's state (green searching,
+  yellow waiting, red stopped). Mining mode's page is unchanged.
 - `tests/pz/check.py` also checks the safegcd inverse alone against Python (`tests/pz/inv_host.c`).
 
 ## 1.3.1 (unreleased)

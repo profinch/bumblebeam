@@ -554,7 +554,7 @@ static int report_try(void) {
     else if (refused(&r)) { error("report refused: %s", w); res = -1; }
     else if (R.L.expires && time(NULL) > 1700000000 && time(NULL) > R.L.expires + 600) { error("report: %s, gave up after the slice's deadline", w); res = -1; }
     else { error("report: %s, sending again shortly", w); R.next_us = esp_timer_get_time() + (5000000LL << (R.tries < 4 ? R.tries : 4)); R.tries++; }
-    if (res == 1) { g_pz.slices++; g_pz.keys += R.L.count; g_pz.slices_ever++; g_pz.keys_ever += R.L.count; totals_save(); led_share(); free(R.body); R.body = NULL; R.on = false; }
+    if (res == 1) { g_pz.slices++; g_pz.slice_ok_us = esp_timer_get_time(); g_pz.keys += R.L.count; g_pz.slices_ever++; g_pz.keys_ever += R.L.count; totals_save(); led_share(); free(R.body); R.body = NULL; R.on = false; }
     if (res == 0 || res == -1) report_drop();
     return res;
 }

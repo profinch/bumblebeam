@@ -5,6 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include "version.h"
+#include "puzzle.h"
 // the palette of the mockups (BumbleBeam tokens, bitcoin accent)
 #define BG RGB(0x042548)
 #define BG2 RGB(0x031d35)
@@ -61,7 +62,9 @@ static void header(const scr_t *d) {
     int x = 28; x += gfx_text(&sans12b, "Bumble", x, 16, TXT, GFX_L); x += gfx_text(&sans12b, "Beam", x, 16, ACC, GFX_L); gfx_text(&sans12, " 3BMiner", x, 16, MUT, GFX_L);
     // right to left, all centred on row 11 (the digits fill rows 7..15), 6 px apart:
     // the pool's dot (green the main pool, yellow the fallback, red none), the time, the battery, Wi-Fi, the TLS lock, the chip's temperature
-    gfx_dot(310.5f, 11.5f, 5.0f, !d->connected ? RED : d->fallback ? YEL : GRN);
+    // in puzzle mode the dot is the puzzle's: green searching, yellow waiting (Wi-Fi, a lease, a retry), red stopped
+    if (d->pz) gfx_dot(310.5f, 11.5f, 5.0f, d->pz_state == PZ_SEARCH || d->pz_state == PZ_REPORT || d->pz_state == PZ_FOUND ? GRN : d->pz_state == PZ_STOPPED ? RED : YEL);
+    else gfx_dot(310.5f, 11.5f, 5.0f, !d->connected ? RED : d->fallback ? YEL : GRN);
     char t[8]; hhmm(d, t, sizeof t); int x0 = 299 - gfx_text(&mono12, t, 299, 16, TXT, GFX_R) - 6;
     if (d->bat_mv > 0) { battery(x0 - 17, d->bat_mv); x0 -= 17 + 6; }
     gfx_wifi(x0 - 11, 16, d->wifi ? d->rssi : -127, TXT, LINE2); x0 -= 11 + 6;
@@ -76,8 +79,36 @@ static void cards(int n, const int *x, const char *const *k, const char *const *
     gfx_rect(0, CARD_Y, 320, GFX_H - CARD_Y, PANEL);
     for (int i = 0; i < n; i++) { if (i) gfx_vline(x[i] - 8, CARD_Y + 8, 36, LINE2); label(k[i], x[i], CARD_Y + 18, GFX_L); gfx_text(f[i], v[i], x[i], CARD_Y + 40, col[i], GFX_L); }
 }
-// 1: the big number
+static void keys_s(double v, char *o, size_t n);
+// 1 in puzzle mode: the board's keys/s big, the puzzle; slices credited and the slice's progress; uptime, the keys of
+// credited slices, the last credit
+static void page_pz_big(const scr_t *d) {
+    gfx_fill(BG); header(d);
+    char v[24], s[32];
+    // keys/s in thousands, as the mining page's KH/s: 42.8 K/s (a P4's 112 K/s keeps one decimal off)
+    snprintf(v, sizeof v, d->pz_rate >= 1e5 ? "%.0f" : "%.1f", d->pz_rate / 1e3);
+    int w = gfx_text(&mono48, v, 10, 78, ACC, GFX_L); gfx_text(&mono14, "K/s", 16 + w, 78, MUT, GFX_L);
+    int x = 12 + label_w("KEYS/S", 12, 104) + 10;
+    if (d->pz_puzzle) { x += label_w("PUZZLE", x, 104) + 5; snprintf(s, sizeof s, "#%d", d->pz_puzzle); gfx_text(&mono12, s, x, 104, DIM, GFX_L); }
+    gfx_vline(186, 34, 74, LINE);
+    label("SLICES", 198, 46, GFX_L); commas(s, sizeof s, d->pz_slices); w = gfx_text(&mono18, s, 198, 66, TXT, GFX_L);
+    if (d->pz_failed) { snprintf(s, sizeof s, "%u failed", (unsigned)d->pz_failed); gfx_text(&mono10, s, 204 + w, 66, RED, GFX_L); }
+    if (d->pz_found) { label("FOUND", 198, 86, GFX_L); gfx_text(&mono14, "A KEY!", 198, 104, ACC, GFX_L); }
+    else {
+        label("THIS SLICE", 198, 86, GFX_L);
+        snprintf(s, sizeof s, "%.0f%%", 100 * d->pz_slice); w = gfx_text(&mono14, s, 198, 104, YEL, GFX_L);
+        gfx_bar(206 + w, 96, 304 - (206 + w), 6, d->pz_slice, YEL, PANEL);
+    }
+    char c0[24], c1[24], c2[24], a[24]; dur(d->up, c0, sizeof c0);
+    if (d->pz_keys > 0) keys_s(d->pz_keys, c1, sizeof c1); else strcpy(c1, "0");
+    ago(d->pz_ok_ago, a, sizeof a); snprintf(c2, sizeof c2, d->pz_ok_ago < 0 ? "%s" : "%s ago", a);
+    static const int cx[3] = { 12, 118, 224 }; static const char *const k[3] = { "UPTIME", "KEYS DONE", "LAST SLICE" }; static const font_t *const f[3] = { &mono14, &mono14, &mono14 };
+    const char *vv[3] = { c0, c1, c2 }; uint16_t col[3] = { TXT, TXT, d->pz_ok_ago >= 0 && d->pz_ok_ago < 600 ? GRN : MUT };
+    cards(3, cx, k, vv, col, f);
+}
+// 1: the big number (in puzzle mode the search's)
 static void page_big(const scr_t *d) {
+    if (d->pz) { page_pz_big(d); return; }
     gfx_fill(BG); header(d);
     char v[16], s[48], a[24]; const char *u = rate(d->hps, v, sizeof v);
     // the number midway between the header and the line under it: HASHRATE, or once there are enough shares the pool's view,

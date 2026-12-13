@@ -91,6 +91,8 @@ static void snapshot(scr_t *d) {
         d->pz_slice = g_pz.count ? (float)g_pz.done / g_pz.count : 0;
         d->pz_pool_ok = g_pz.pool_us && esp_timer_get_time() - g_pz.pool_us < 180000000LL;
         d->pz_pool_speed = g_pz.pool_speed; d->pz_pool_active = g_pz.pool_active;
+        d->pz_state = g_pz.state; d->pz_slices = g_pz.slices; d->pz_failed = g_pz.slices_failed; d->pz_keys = (double)g_pz.keys;
+        d->pz_ok_ago = g_pz.slice_ok_us ? (int)((esp_timer_get_time() - g_pz.slice_ok_us) / 1000000) : -1;
     }
 #endif
 }
