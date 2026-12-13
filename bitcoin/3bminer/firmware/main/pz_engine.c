@@ -384,6 +384,7 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
     const pz_tables_t *T = w->t;
     const ge_t *TB = w->tbl ? w->tbl : T->tbl, *JP = w->tbl ? &w->tbl[PZ_K] : &T->jump;
     fe_t *inv = w->scratch;                       // K + 1: the products, then the inverses
+    fe_t *dd = inv + PZ_K + 1;                    // K + 1: the x differences, kept for the way back
     uint32_t c[8];
     sc_add(c, from, PZ_K);                        // the first centre: keys from .. from + 2K
     ge_t P;
@@ -392,17 +393,15 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
     while (done < count) {
         if (*w->stop) break;
         // the x differences of the batch, multiplied up: inv[i] = d0 * .. * di
-        fe_t d, acc;
-        fe_sub(&acc, &TB[0].x, &P.x); inv[0] = acc;
-        for (int i = 1; i < PZ_K; i++) { fe_sub(&d, &TB[i].x, &P.x); fe_mul(&acc, &acc, &d); inv[i] = acc; }
-        fe_sub(&d, &JP->x, &P.x); fe_mul(&acc, &acc, &d); inv[PZ_K] = acc;
+        fe_t acc;
+        fe_sub(&dd[0], &TB[0].x, &P.x); inv[0] = dd[0];
+        for (int i = 1; i < PZ_K; i++) { fe_sub(&dd[i], &TB[i].x, &P.x); fe_mul(&inv[i], &inv[i - 1], &dd[i]); }
+        fe_sub(&dd[PZ_K], &JP->x, &P.x); fe_mul(&inv[PZ_K], &inv[PZ_K - 1], &dd[PZ_K]);
         // one inversion, then walked back: inv[i] = 1/di
-        fe_inv(&acc, &acc);
+        fe_inv(&acc, &inv[PZ_K]);
         for (int i = PZ_K; i > 0; i--) {
-            fe_t di;
-            if (i == PZ_K) fe_sub(&di, &JP->x, &P.x); else fe_sub(&di, &TB[i].x, &P.x);
             fe_mul(&inv[i], &acc, &inv[i - 1]);
-            fe_mul(&acc, &acc, &di);
+            fe_mul(&acc, &acc, &dd[i]);
         }
         inv[0] = acc;
         // the keys c - K .. c + K that are inside [from, from + count)

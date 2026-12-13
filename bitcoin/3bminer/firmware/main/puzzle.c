@@ -419,7 +419,7 @@ static void st_on_hit(void *arg, const uint32_t key[8], int target) { st_hit_t *
 static bool selftest(void) {
     static const struct { int n; uint32_t key[8]; } V[] = { { 20, { 863317 } }, { 66, { 0x2B5E35EEu, 0x832ED74Fu, 0x00000002u } } };
     say(PZ_SELFTEST, "checking the engine");
-    fe_t *scratch = malloc((PZ_K + 1) * sizeof(fe_t)); if (!scratch) return false;
+    fe_t *scratch = malloc(PZ_SCRATCH_FE * sizeof(fe_t)); if (!scratch) return false;
     volatile int stop = 0; volatile uint32_t done = 0; st_hit_t h;
     pz_walk_t w = { T, st_on_hit, &h, &stop, &done, scratch, NULL };
     bool ok = true; const int64_t t0 = esp_timer_get_time();
@@ -624,8 +624,8 @@ static void net_task(void *arg) {
     s_ph = heap_caps_calloc(PH_N, sizeof *s_ph, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!s_ph) s_ph = calloc(PH_N, sizeof *s_ph);
     if (s_ph) { const esp_timer_create_args_t a = { .callback = ph_sample, .name = "pzhist" }; esp_timer_handle_t t; if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 60ULL * 1000000); }
     for (int c = 0; c < CORES; c++) {
-        s_scratch[c] = heap_caps_malloc((PZ_K + 1) * sizeof(fe_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        if (!s_scratch[c]) s_scratch[c] = malloc((PZ_K + 1) * sizeof(fe_t));
+        s_scratch[c] = heap_caps_malloc(PZ_SCRATCH_FE * sizeof(fe_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!s_scratch[c]) s_scratch[c] = malloc(PZ_SCRATCH_FE * sizeof(fe_t));
         if (!s_scratch[c]) { say(PZ_STOPPED, "not enough memory for the search"); halt(); }
     }
     // core 1 reads its own copy of the iG table: the two cores reading the same words stall each other (on the classic

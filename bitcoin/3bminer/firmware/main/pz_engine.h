@@ -18,7 +18,7 @@
 #endif
 #endif
 #define PZ_GROUP (2 * PZ_K + 1)
-#define PZ_SCRATCH_FE (PZ_K + 1)          // field elements of scratch a walk needs
+#define PZ_SCRATCH_FE (2 * PZ_K + 2)      // field elements of scratch a walk needs
 #define PZ_MAX_TARGETS 256
 typedef struct { fe_t x, y; } ge_t;
 typedef struct {
@@ -35,7 +35,7 @@ typedef struct {
     pz_hit_fn hit; void *arg;
     volatile int *stop;               // set: the walk ends after its group
     volatile uint32_t *done;          // keys walked so far (written after each group)
-    fe_t *scratch;                    // PZ_K + 1 field elements
+    fe_t *scratch;                    // PZ_SCRATCH_FE field elements
     const ge_t *tbl;                  // NULL, or a copy of t->tbl and t->jump (PZ_K + 1 points) for this walk alone
 } pz_walk_t;
 void pz_tables_init(pz_tables_t *t);                                      // iG and the jump (~0.1 s on a board)
