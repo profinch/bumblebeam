@@ -172,8 +172,13 @@ void pz_sha33(const uint32_t w[9], uint32_t out[8]);   // pz_xt.S (tools/gen_pz_
 #define PZ_XT 0
 #endif
 // one copy of the unrolled block (~7 KB of code), called from both hash paths: the walk's code must fit the instruction cache
+#if PZ_XT && CONFIG_IDF_TARGET_ESP32
+void pz_rmd32(const uint32_t m[8], uint32_t h[5]);     // pz_xt.S: ~1,750 cycles against this C's ~2,270
+#define RMD(m, h) pz_rmd32(m, h)
+#else
 static HOT __attribute__((noinline)) void rmd_block(const uint32_t m[8], uint32_t h[5]) { rmd160_32(m, h); }
 #define RMD(m, h) rmd_block(m, h)
+#endif
 static inline uint32_t bswap(uint32_t x) { return __builtin_bswap32(x); }
 
 // ---------------------------------------------------------------- the SHA engine for the SHA-256 block
@@ -510,7 +515,7 @@ void pz_bench_micro(uint32_t out[8]) {
 #define TM(idx, n, stmt) { uint64_t sum = 0; for (int i_ = 0; i_ < (n); i_++) { const UBaseType_t q = portSET_INTERRUPT_MASK_FROM_ISR(); const uint32_t t0 = esp_cpu_get_cycle_count(); stmt; \
         const uint32_t t = esp_cpu_get_cycle_count() - t0; portCLEAR_INTERRUPT_MASK_FROM_ISR(q); sum += t; } out[idx] = (uint32_t)(sum / (n)); }
     TM(0, 400, fe_mul(&a, &a, &b)) TM(1, 400, fe_sqr(&a, &a)) TM(2, 400, fe_add(&a, &a, &b)) TM(3, 400, fe_sub(&a, &a, &b))
-    TM(4, 20, fe_inv(&r, &a)) TM(5, 400, h160_words(&a, true, h, true); a.v[0] ^= h[0]) TM(6, 400, rmd_block(m, h); m[0] = h[1])
+    TM(4, 20, fe_inv(&r, &a)) TM(5, 400, h160_words(&a, true, h, true); a.v[0] ^= h[0]) TM(6, 400, RMD(m, h); m[0] = h[1])
 
 #if CONFIG_IDF_TARGET_ESP32
     (void)w; TM(7, 400, hw_sha33x(a.v, true, m); a.v[1] ^= m[0])

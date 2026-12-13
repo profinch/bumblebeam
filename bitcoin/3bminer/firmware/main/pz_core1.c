@@ -4,5 +4,6 @@
 #define fe_sub fe_sub_b
 #define pz_fe_mul pz_fe_mul_b
 #define pz_fe_sqr pz_fe_sqr_b
+#define pz_rmd32 pz_rmd32_b
 #include "pz_field.c"
 #include "pz_engine.c"

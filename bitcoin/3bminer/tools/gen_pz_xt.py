@@ -214,8 +214,7 @@ def check_mul(body, sqr, n):
     return ins
 
 # ---- RIPEMD-160 of a 32-byte message (one block): pz_rmd32(const uint32_t m[8], uint32_t h[5]), m and h little-endian words.
-# Checked but not emitted: ~1,750 cycles against the C's ~2,270 on one core, yet ~2.5% fewer keys/s with both cores busy
-# (the classic ESP32: more IRAM fetched a key), so pz_engine.c keeps its C.
+# ~1,750 cycles against the C's ~2,270: the classic ESP32's (a copy a core, as the field).
 # The two lines interleaved a step each, so one SAR setting (22) serves both lines' c = rol(c, 10); the padding words
 # folded (0x80, 256 as immediates, the zeros dropped); ~(x) as x ^ ONES. a0 (saved) and a2..a15: the ten state words,
 # a temporary, the message word, both lines' K and the ones
@@ -315,13 +314,14 @@ def emit():
     # from flash there, its IRAM is internal RAM) these two in IRAM took it from ~26,100 to ~42,500 keys/s for ~5.6 KB
     fn = lambda name, body: ['    .align 4', f'    .global {name}', f'    .type {name}, @function', f'{name}:'] + body + [f'    .size {name}, . - {name}', '']
     s += ['', '#include "sdkconfig.h"', '    .section .text.pz_xt_hash, "ax"']
-    s += fn('pz_sha33', sha)   # pz_rmd32 (gen_rmd) not emitted: faster alone, slower with both cores busy than the C
+    s += fn('pz_sha33', sha)
     # The field as a macro: on the classic ESP32 a second copy (_b, section .pzb: linker.lf) for core 1. Its two cores stall
     # each other when both run code from the same 16 KB block of IRAM
     s += ['    .macro pz_field sfx']
     for name, sq in (('pz_fe_mul', False), ('pz_fe_sqr', True)):
         s += fn(name + '\\sfx', [re.sub(r'(\.Lpzr\w+)(:?)$', r'\1\\sfx\2', l) for l in gen_mul512(sq, True)])
-    s += ['    .endm', '    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    .section .pzb, "ax"', '    pz_field _b', '#endif', '']
+    s += ['    .endm', '    .macro pz_rmd sfx'] + fn('pz_rmd32\\sfx', gen_rmd()) + ['    .endm']
+    s += ['    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    pz_rmd', '    .section .pzb, "ax"', '    pz_field _b', '    pz_rmd _b', '#endif', '']
     return '\n'.join(s), sha, cs
 
 # ---- the simulator (the instructions the code above uses)
