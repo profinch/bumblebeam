@@ -21,8 +21,10 @@ function sizes(db) {
   return { file: one(db, 'PRAGMA page_count') * page, free: one(db, 'PRAGMA freelist_count') * page, used: one(db, 'SELECT COALESCE(SUM(pgsize - unused), 0) FROM dbstat') };
 }
 // the room a VACUUM needs in `dir`, for a database holding `used` bytes: its copy (SQLite's temporary file, put in
-// `dir`: the container's /tmp is memory) and the WAL the copy is written back through
-const vacuumRoom = (used) => 2 * used + 64 * MB;
+// `dir`: the container's /tmp is memory) and the WAL the copy is written back through. Each is somewhat more than
+// `used` (the pages made anew are not full to the last byte, the WAL adds a header a page), and a VACUUM that runs
+// out of disk halfway leaves its WAL behind until the next checkpoint: a quarter over each, and 128 MB
+const vacuumRoom = (used) => 2.5 * used + 128 * MB;
 const freeIn = (dir) => { try { const f = fs.statfsSync(dir); return f.bavail * f.bsize; } catch (_) { return Infinity; } };
 // VACUUM, its temporary file in `dir`; the WAL emptied after it. All or nothing: cut off (a stop, a full disk), the
 // database is as it was. Returns the sizes before and after, and the seconds it took
@@ -30,7 +32,11 @@ function vacuum(db, dir) {
   const page = one(db, 'PRAGMA page_size'), was = one(db, 'PRAGMA page_count') * page, t0 = process.hrtime.bigint();
   // (deprecated in SQLite, yet its only way to say where at run time: SQLITE_TMPDIR is read once, when the library starts)
   db.exec(`PRAGMA temp_store_directory = '${path.resolve(dir).replace(/'/g, "''")}'`);
-  try { db.exec('VACUUM'); } finally { db.exec("PRAGMA temp_store_directory = ''"); }
+  try { db.exec('VACUUM'); } catch (e) {
+    // cut off (a full disk): what it wrote into the WAL so far is dropped with it, the file given back at once
+    try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (_) { /* the next checkpoint does it */ }
+    throw e;
+  } finally { db.exec("PRAGMA temp_store_directory = ''"); }
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   return { was, now: one(db, 'PRAGMA page_count') * page, s: Number(process.hrtime.bigint() - t0) / 1e9 };
 }
@@ -40,7 +46,9 @@ function backup(db, file) {
   fs.rmSync(tmp, { force: true });
   const t0 = process.hrtime.bigint();
   try {
-    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    // SQLite makes the file by the umask: the owner's only from its first byte (it holds what pool.db holds)
+    const mask = process.umask(0o077);
+    try { db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); } finally { process.umask(mask); }
     const { DatabaseSync } = require('node:sqlite');
     const copy = new DatabaseSync(tmp, { readOnly: true });
     let bad;
@@ -51,6 +59,8 @@ function backup(db, file) {
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, out);
+    // the new name too (where a directory can be synced: not on every system)
+    try { const dfd = fs.openSync(path.dirname(out), 'r'); try { fs.fsyncSync(dfd); } finally { fs.closeSync(dfd); } } catch (_) { /* the copy itself is synced */ }
   } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
   return { file: out, bytes: fs.statSync(out).size, s: Number(process.hrtime.bigint() - t0) / 1e9 };
 }

@@ -237,9 +237,14 @@ function createPool(o) {
   // A database from before: the open leases' check keys move over (their reports are checked as before), and every
   // row's `checks` is set NULL (pieces given back or run out kept theirs until pruned). At every start, in one
   // transaction: done once it is a no-op (the partial index is empty), and should an older build ever have written
-  // rows in between, they are moved the same way. There is no way back to an older build all the same: it reads
-  // leases.checks, so the report of every lease this build gave would fail there (500, the piece goes back when it
-  // runs out). The space the old rows took is given back by compact() below
+  // rows in between, they are moved the same way. The build before this one reads leases.checks, so started
+  // on this database as it is, the report of every lease this build gave would fail there (500, the piece goes back
+  // when it runs out). The way back, the API stopped: UPDATE leases SET checks = (SELECT checks FROM lease_checks c
+  // WHERE c.id = leases.id) WHERE status = 'open'; that build then works as it did (it reads `checks` only of an open
+  // lease at its report; lease_checks, the triggers and the index are nothing to it), and this move runs again at
+  // the next start of this build (README, Deploy). The space the old rows took is given back by compact() below.
+  // Before the fingerprint check further down: a database of another secret is moved too, then refused as ever (the
+  // move depends on no secret and loses nothing)
   {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -826,7 +831,8 @@ function createPool(o) {
     const size = leaseSize(l), { from } = piece(l);
     const ck = db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id);
     // an open lease with no check keys (never, by the triggers and the sweep; a database written by hand): nothing to
-    // check its report against, so no credit: the piece goes back as one run out, nothing held against the browser
+    // check its report against, so no credit: the piece goes back as one run out and counts as one (no failed
+    // report, so no redo; in the limit on pieces given back as any lease run out)
     if (!ck) {
       console.error('pool: lease ' + l.id.slice(0, 8) + '… is open with no check keys: given back, its report refused');
       atomic(() => giveBack(l, 'expired'));
@@ -1420,14 +1426,15 @@ function createPool(o) {
     if (metaGet('vacuum') !== 'due') return null;
     const DB = require('./db.js'), MB = 1048576, mb = (b) => Math.round(b / MB) + ' MB';
     if (!VACUUM_MB) { console.log('pool: pool.db still holds the room of the old lease rows; POOL_DB_VACUUM_MB=0: left as it is (node api/db.js vacuum, the API stopped)'); return null; }
-    const file = db.prepare('PRAGMA page_count').get().page_count * db.prepare('PRAGMA page_size').get().page_size;
-    // dbstat reads every page: only for a file that can hold that much to win
-    const used = file >= VACUUM_MB * MB ? DB.sizes(db).used : file;
-    if (file - used < VACUUM_MB * MB || (file - used) * 3 < file) { metaSet('vacuum', 'no need'); return null; }
-    const free = DB.freeIn(o.dataDir);
-    if (free < DB.vacuumRoom(used)) { console.error(`pool: pool.db is ${mb(file)} for ${mb(used)} of data, but ${mb(free)} free in its directory is too little to rewrite it (${mb(DB.vacuumRoom(used))}): left as it is, tried again at the next start`); return null; }
-    console.log(`pool: pool.db is ${mb(file)} for ${mb(used)} of data: rewriting it (VACUUM) before the API listens...`);
+    // nothing here may stop the start (a dbstat that cannot read a page, a full disk): said, and tried again next time
     try {
+      const file = db.prepare('PRAGMA page_count').get().page_count * db.prepare('PRAGMA page_size').get().page_size;
+      // dbstat reads every page: only for a file that can hold that much to win
+      const used = file >= VACUUM_MB * MB ? DB.sizes(db).used : file;
+      if (file - used < VACUUM_MB * MB || (file - used) * 3 < file) { metaSet('vacuum', 'no need'); return null; }
+      const free = DB.freeIn(o.dataDir);
+      if (free < DB.vacuumRoom(used)) { console.error(`pool: pool.db is ${mb(file)} for ${mb(used)} of data, but ${mb(free)} free in its directory is too little to rewrite it (${mb(DB.vacuumRoom(used))}): left as it is, tried again at the next start`); return null; }
+      console.log(`pool: pool.db is ${mb(file)} for ${mb(used)} of data: rewriting it (VACUUM) before the API listens...`);
       const r = DB.vacuum(db, o.dataDir);
       metaSet('vacuum', 'done');
       console.log(`pool: pool.db rewritten: ${mb(r.was)} -> ${mb(r.now)} in ${r.s.toFixed(1)} s`);

@@ -138,6 +138,26 @@ const stop = (p) => { p.pool.stop(); p.db.close(); };
     ok(row(L1.lease).status === 'done', 'the credited piece stays');
   }
 
+  console.log('a slice lease: the same, on every way out');
+  {
+    const sl = makePool(null, { POOL_SLICES: '1' });
+    const sk = (L) => JSON.parse(sl.db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(L.lease).checks).map((x) => '0x' + (BigInt(L.from) + BigInt('0x' + x)).toString(16));
+    const has = (L) => !!sl.db.prepare('SELECT 1 FROM lease_checks WHERE id = ?').get(L.lease), srow = (L) => sl.db.prepare('SELECT * FROM leases WHERE id = ?').get(L.lease);
+    const take = async (w) => { clock += 2; const r = await sl.pool.lease({ addr: A(8), slots: 256, size: 'slice', who: w }, 's'); if (r[0] !== 200 || r[1].size !== 'slice') throw new Error('slice lease: ' + JSON.stringify(r)); return r[1]; };
+    const w = token();
+    const S1 = await take(w), S2 = await take(w), S3 = await take(w), S4 = await take(w);
+    const o1 = JSON.parse(sl.db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(S1.lease).checks);
+    ok(srow(S1).sub !== null && srow(S1).checks === null && o1.length >= 1 && o1.every((x) => BigInt('0x' + x) < BigInt(S1.keys)), `a slice lease's check keys (${o1.length}, inside its ${S1.keys} keys) are in lease_checks, not in its row`);
+    clock += 5;
+    ok(sl.pool.report({ lease: S1.lease, keys: sk(S1), rate: 10 }, 's', '')[0] === 200 && srow(S1).status === 'done' && !has(S1), 'credited: its row gone');
+    ok(sl.pool.release({ lease: S2.lease })[0] === 200 && !has(S2), 'released: gone');
+    const bad = sl.pool.report({ lease: S3.lease, keys: [], rate: 10 }, 's', '');
+    ok(bad[0] === 422 && srow(S3).status === 'failed' && !has(S3) && srow(S1).status === 'redo', 'a failed report: gone, the credited slice sent back for a redo', bad);
+    clock += 90 * 60 + 700; sl.pool.sweep();
+    ok(srow(S4).status === 'expired' && !has(S4) && sl.db.prepare('SELECT COUNT(*) AS n FROM lease_checks').get().n === 0, 'run out: gone; lease_checks is empty');
+    stop(sl);
+  }
+
   console.log('the sweep that sets right what the triggers could not');
   {
     eq(JSON.stringify(pool._test.checksSweep()), '{"rows":0,"leases":0}', 'nothing to do after all of the above');
@@ -203,13 +223,12 @@ const stop = (p) => { p.pool.stop(); p.db.close(); };
     ok(open.slice(2).every((L) => JSON.stringify(keys(L)) === JSON.stringify(want.get(L.lease))), 'the open leases\' check keys untouched');
     eq(pool.report({ lease: open[2].lease, keys: want.get(open[2].lease), rate: 1e6 }, 'x', '')[0], 200, '... credited');
 
-    // cut off between the move and its end: all or nothing. A row moved by hand but not cleared (as if half done):
-    // the start keeps the row already there and clears the lease's
+    // rows written the old way in between (the move itself is one transaction: it cannot stop halfway). One whose
+    // lease_checks row is there already (kept, the lease row's cleared) and one with its check keys in its row only
     stop(P);
     {
       const raw = new DatabaseSync(path.join(P.dir, 'pool.db'));
       raw.prepare('UPDATE leases SET checks = (SELECT checks FROM lease_checks c WHERE c.id = leases.id) WHERE id = ?').run(open[3].lease);
-      // and a lease an older build would have written in between: open, its check keys in its row only
       raw.prepare('UPDATE leases SET checks = (SELECT checks FROM lease_checks c WHERE c.id = leases.id) WHERE id = ?').run(open[4].lease);
       raw.prepare('DELETE FROM lease_checks WHERE id = ?').run(open[4].lease);
       raw.close();
@@ -275,6 +294,25 @@ const stop = (p) => { p.pool.stop(); p.db.close(); };
     eq(run(P.dir, 'backup').status, 1, 'backup with no file: refused');
     pool.release({ lease: L2.lease });
     fs.rmSync(copy);
+
+    // no room in the data directory for the rewrite: the start goes on, says so, and the next one tries again
+    stop(P);
+    {
+      const DBM = require('../api/db.js'), freeIn = DBM.freeIn, sizes = DBM.sizes;
+      DBM.freeIn = () => 100 * 1048576; // under 2.5 x the data + 128 MB, whatever the data
+      P = makePool(P.dir, { POOL_DB_VACUUM_MB: '1' }); ({ pool, db } = P);
+      DBM.freeIn = freeIn;
+      ok(pool._test.compacted === null && fileSize(P.dir) >= big && db.prepare("SELECT v FROM meta WHERE k = 'vacuum'").get().v === 'due' && P.box.log.some((l) => /100 MB free in its directory is too little to rewrite it \(\d+ MB\): left as it is, tried again at the next start/.test(l)) && sound(),
+        '100 MB free in the data directory: not rewritten, said so, still due; the pool runs', P.box.log);
+      eq(DBM.vacuumRoom(200 * 1048576), 628 * 1048576, 'the room asked: two and a half times the data plus 128 MB (628 MB for 200 MB)');
+      // the measure itself failing (dbstat): the start goes on all the same
+      stop(P);
+      DBM.sizes = () => { throw new Error('disk I/O error'); };
+      // (POOL_DB_VACUUM_MB under the file's size, so the measure is asked for)
+      P = makePool(P.dir, { POOL_DB_VACUUM_MB: '1' }); ({ pool, db } = P);
+      DBM.sizes = sizes;
+      ok(pool._test.compacted === null && db.prepare("SELECT v FROM meta WHERE k = 'vacuum'").get().v === 'due' && P.box.log.some((l) => /pool\.db not rewritten \(disk I\/O error\): left as it was/.test(l)) && sound(), 'the file\'s measure failing: the start goes on, said so, still due', P.box.log);
+    }
 
     // the next start with the default (here 1 MB to win): rewritten
     stop(P);

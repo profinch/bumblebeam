@@ -68,7 +68,7 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 | `state.json` | radar: `addr[160]` (`address`, `txs`, `checked`), `events`, `notes`, `bench`, `baseline`, `puzzleTime`; written atomically (`server.js:136-148`), a bad one kept as `state.json.bad-<t>` |
 | `telegram.json` | the hourly post book and `once` times (`server.js:372-400`) |
 | `knock-approvals.json` | the owner's decisions on knock notes from the dashboard, `{approved, hidden}` (`server.js:230-256`; written by `decideKnock` 330-346 with `writeAtomic`) |
-| `pool-secret`, `receipt-key`, `transport-key`, (`vault-key` only in testing) | made on first start when not in env (`pool.js:81-124`) |
+| `pool-secret`, `receipt-key`, `transport-key`, (`vault-key` only in testing) | made on first start when not in env (`pool.js:105-148`) |
 | `vault/<address>.key` (+ `.prev`, `.check`) | sealed key files (`vault.js`) |
 | `pool.db` (SQLite, WAL, `synchronous=NORMAL`) | the tables below |
 
@@ -81,7 +81,7 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 | `retry` | `giveBack`, `nextChunk` | chunks given back, handed out first |
 | `keyed` | `closePiece` | chunks holding a find's key outside its lease's chunk |
 | `players`, `totals` | `credit`, `recount` | searchers (from the first credited piece), per-puzzle totals |
-| `back_counts` + triggers, `meta` | pool.js:189-222 | per-minute sums for the given-back limit; `meta`: `fingerprint`, `back_from`, `back_version`, `issued`, `hearing`, `vacuum` (`due` once the check keys were moved out of the lease rows of a database from before, then `done` or `no need`: `compact`) |
+| `back_counts` + triggers, `meta` | pool.js:213-298 | per-minute sums for the given-back limit; `meta`: `fingerprint`, `back_from`, `back_version`, `issued`, `hearing`, `vacuum` (`due` once the check keys were moved out of the lease rows of a database from before, then `done` or `no need`: `compact`) |
 | `limit_log` | `refused()` | refusals (at most one a minute per client and kind) |
 | `fault_stats`, `suspects`, `suspect_events` | `countFaults`, `flagSuspects` | engine counters and suspect pieces (statistics only) |
 | `finds` | finds.js | one row per find (status, receipt, claim, rest, bumps, relays, watch, mined, shown, swept, committed, key/salt once published) |
@@ -96,34 +96,34 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 
 | From | To | Trigger | Code | Tests |
 |---|---|---|---|---|
-| – | `open` | `POST /lease` passes every check; written with its chunk in one transaction | `pool.js:533-609` | pool.test "a lease of the first target"; "a crash … counter where it was (the chunk is not lost)" |
-| `open` | `done` | report with every check key, not over, not lapsed; credited | `report` 651-690 | pool.test "its late report is credited", "the report sent again is credited" |
-| `open` | `failed` | report missing a check key; chunk → `retry` | `report` 664-680 | pool.test "a failed report…", poolfault "a piece searched again after gpu-wrong is credited only with the check keys that run found itself" |
-| `done` | `redo` | another report of the same `who` failed; the last 64 (or all of 30 days at a 2nd failure within 7) go back, credit −1, `recount` | `report` 668-677 | pool.test "the 64 marked redo", "a second failure within a week…" |
-| `open` | `released` | `POST /release` (`over=1` if the puzzle is over) | `release` 751-759 | pool.test "released without a piece: the invite does not count" |
-| `open` | `expired` | sweep: past `expires + GRACE` (quiet time let off, ≤ HOLD_MAX less `held`), or a non-idle beat silent > SILENT (`silent=1`) | `sweep` 892-907, `lapsed` 858 | pool.test "past the grace: swept", "pinged, then silent for 6 minutes: back to the pool", "the API stood still 7 minutes, then its overdue sweep: all 12 pinging leases still open" |
-| `open`/`expired`/`redo`/`done` | `found` | a genuine find recorded for the lease | `closePiece` 773-785 via `finds.record` | finds.test "the piece is closed"; expired: "B holds the piece A held" (573, 602); redo: "a find from a lease in \"redo\": taken" |
-| `open` | `open` (`over=1`) | ping/report while the puzzle is over → 410, beat dropped | `overLease` 650 | pool.test "a find of #24 with its claim in a block: a ping 410" |
-| `open` | `open` (expires moved) | non-idle ping when `expires < now+600`, up to `issued + 4×LEASE_MIN + held`; first, the quiet time an outage held it for past that cap is written in (`held` += it, the end set to the new cap), as the ping moves its last ping to now and would wipe it out | `ping` 711-749 | pool.test "pings extend a lease to at most four times its length", "page 1 pings first: 200, its end and cap moved on by the time the outage held it past the cap", "... its report 30 s later: credited" |
+| – | `open` | `POST /lease` passes every check; written with its chunk in one transaction | `pool.js:694-775` | pool.test "a lease of the first target"; "a crash … counter where it was (the chunk is not lost)" |
+| `open` | `done` | report with every check key, not over, not lapsed; credited | `report` 825-875 | pool.test "its late report is credited", "the report sent again is credited" |
+| `open` | `failed` | report missing a check key; chunk → `retry` | `report` 848-864 | pool.test "a failed report…", poolfault "a piece searched again after gpu-wrong is credited only with the check keys that run found itself" |
+| `done` | `redo` | another report of the same `who` failed; the last 64 (or all of 30 days at a 2nd failure within 7) go back, credit −1, `recount` | `report` 852-861 | pool.test "the 64 marked redo", "a second failure within a week…" |
+| `open` | `released` | `POST /release` (`over=1` if the puzzle is over) | `release` 936-944 | pool.test "released without a piece: the invite does not count" |
+| `open` | `expired` | sweep: past `expires + GRACE` (quiet time let off, ≤ HOLD_MAX less `held`), or a non-idle beat silent > SILENT (`silent=1`) | `sweep` 1092-1110, `lapsed` 1058 | pool.test "past the grace: swept", "pinged, then silent for 6 minutes: back to the pool", "the API stood still 7 minutes, then its overdue sweep: all 12 pinging leases still open" |
+| `open`/`expired`/`redo`/`done` | `found` | a genuine find recorded for the lease | `closePiece` 959-983 via `finds.record` | finds.test "the piece is closed"; expired: "B holds the piece A held" (573, 602); redo: "a find from a lease in \"redo\": taken" |
+| `open` | `open` (`over=1`) | ping/report while the puzzle is over → 410, beat dropped | `overLease` 824 | pool.test "a find of #24 with its claim in a block: a ping 410" |
+| `open` | `open` (expires moved) | non-idle ping when `expires < now+600`, up to `issued + 4×LEASE_MIN + held`; first, the quiet time an outage held it for past that cap is written in (`held` += it, the end set to the new cap), as the ping moves its last ping to now and would wipe it out | `ping` 896-934 | pool.test "pings extend a lease to at most four times its length", "page 1 pings first: 200, its end and cap moved on by the time the outage held it past the cap", "... its report 30 s later: credited" |
 
 Not a status: `pinged` (1 on any first ping, 2 on the first with a speed), `over`, `silent`, `ext`, `held` (s an outage
-held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1088); `done` and `found` are never dropped. Its check keys are in `lease_checks` only while it is `open`: every row of the table above that leaves `open`, and a lease deleted, drops them (triggers; T: db.test "every other way out of `open` drops the row"). T: pool.test
+held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1369-1398); `done` and `found` are never dropped. Its check keys are in `lease_checks` only while it is `open`: every row of the table above that leaves `open`, and a lease deleted, drops them (triggers; T: db.test "every other way out of `open` drops the row"). T: pool.test
 "none of them older than 30 days: none dropped … dropped".
 
 ### 2.2 Piece (chunk)
 
-Chunk numbers index `2^(N-1) + chunk·2^33`. `piece()` `pool.js:762`.
+Chunk numbers index `2^(N-1) + chunk·2^33`. `piece()` `pool.js:947`.
 
 | State | Meaning | Enter | Leave |
 |---|---|---|---|
-| not drawn | its permuted position not reached | – | `nextChunk` draws it: `INSERT OR IGNORE INTO issued` (425-450) |
+| not drawn | its permuted position not reached | – | `nextChunk` draws it: `INSERT OR IGNORE INTO issued` (531-556) |
 | issued + leased | an open lease holds it | lease | report/release/sweep/find |
-| in `retry` | given back (released, expired, failed, redo) | `giveBack` 612 | the next lease picks a random retry row first (426-434) |
+| in `retry` | given back (released, expired, failed, redo) | `giveBack` 780 | the next lease picks a random retry row first (532-541) |
 | done | a `done` lease, not in retry | report | `redo` puts it back in retry |
-| found | a lease of it is `found` | `closePiece` (removed from retry) | never handed out again (`nextChunk` 434 skips it) |
-| keyed | holds a find's key that came from another lease | `closePiece` 779-782 (+ `issued`, − `retry`) | never handed out again; an open lease of it ends as any |
+| found | a lease of it is `found` | `closePiece` (removed from retry) | never handed out again (`nextChunk` 540 skips it) |
+| keyed | holds a find's key that came from another lease | `closePiece` 978-980 (+ `issued`, − `retry`) | never handed out again; an open lease of it ends as any |
 
-Shuffle: one Feistel permutation per `(puzzle, idx, block hash)` (`feistel` 364, `permFor` 382), a new one at every
+Shuffle: one Feistel permutation per `(puzzle, idx, block hash)` (`feistel` 465, `permFor` 483), a new one at every
 210-block boundary (`maybeShuffle` 405): 1/1000 of a halving era, so `/api/pool` numbers them `number` of 1000 within the
 era `halving` (from its first block; the tile shows "N / 1000"); a lease at a boundary waits for the hash at most `POOL_SHUFFLE_WAIT_MS`
 then uses the old Shuffle, and re-checks the open/back limits after the wait (568-574). A chunk any Shuffle handed out
@@ -303,7 +303,7 @@ on a Mac: `gpu.js:464`). T: gpu.js (SwiftShader), pacer.test.js, checks.test.js 
 pages.js "the tuned shape is kept for the same card 7 days (bb-gpu-cfg): tried first; older, or another card's, the card
 is tuned again".
 
-### 3.3 Lease (`pool.js` page 567-595 → API `lease` 533-609)
+### 3.3 Lease (`pool.js` page 567-595 → API `lease` 694-775)
 
 Page: a kept piece first (`kept()` 493: its own address, not another tab's live one, not within 120 s of `expires`
 — those are released); else the piece asked for ahead (`next`, dropped if < 600 s left); else `POST /lease { addr,
@@ -347,7 +347,7 @@ T: checks.test.js (every message, e.g. "a piece of 2^33 keys on each of the … 
 readback with missed sentinels: the pos stays…", "… resumes … the keys found after each are exactly the ones again()
 names"), faults.js (mutants), field.test.js, gpu.js.
 
-### 3.5 Ping (page 641-653 → API `ping` 711-749)
+### 3.5 Ping (page 641-653 → API `ping` 896-934)
 
 Every 5 s while searching, with the speed over those 5 s; a resumed piece pings at once with rate 0 (621). 200 →
 `pingWait` 5 s, `unreached` false, `expires` and `hold` taken (always in the answer). API refusal (404 no such open
@@ -363,7 +363,7 @@ return (844-859). T: pool.test "a ping 10 minutes past its end, before the sweep
 puzzle is solved…", "a tab hidden mid-search pings \"idle\"…, and at once (rate 0) when shown again", "at its cap:
 a lease held past its end by an outage is still the page's after its first ping…".
 
-### 3.6 Report and credit (page `report` 298-335 → API `report` 651-690)
+### 3.6 Report and credit (page `report` 298-335 → API `report` 825-875)
 
 The page reports a finished piece at once with `{ lease, keys: checks, rate, stats: P.takeFaults(), gpu }`, saved in
 `bb-pieces` as `report` before each try. API: 404 no lease; 409 "this lease is <status>"; over → 410 (`over=1`);
@@ -432,7 +432,7 @@ T: poolfault "a piece searched again after gpu-wrong…", "gpu-wrong after a Sto
 card now…"; checks.test.js "a fault the self-test's one-step replay cannot show is a relapse to the page"; poolfault
 "the card lost mid-piece on the pool page: a fault counted, started again in 5 s, the piece continued from its place".
 
-### 3.10 Give back, expiry, silence and the outage rule (`pool.js:799-910`)
+### 3.10 Give back, expiry, silence and the outage rule (`pool.js:999-1110`)
 
 - Sweep every 60 s (`SWEEP_S`; `POOL_SWEEP_MS` for tests, 1 s to 1 h): leases past `expires + GRACE (600 s)` and
   non-idle beats silent > `SILENT (300 s)` → `expired`, chunk to `retry`; `over=1` if the puzzle is over.
@@ -663,15 +663,18 @@ server.test "/api/price: the node's USD price and when it was read".
   this build's) and the partial index `leases_checks_old` (lease rows still holding check keys: empty on a database of
   this build, so the move reads nothing). In one transaction the open leases' check keys of a database from before are
   copied to `lease_checks` and every row's `checks` set NULL (given-back rows kept theirs until pruned); at every
-  start, a no-op once done, and rows an older build wrote in between are moved the same way. No way back all the
-  same: an older build reads `leases.checks`, so the report of every lease this build gave fails there (500, the piece
-  back when it runs out). `checksSweep` (start, then daily with `prune`): a `lease_checks` row whose lease is not open
+  start, a no-op once done, and rows an older build wrote in between are moved the same way. It commits before the
+  `fingerprint` check: a database of another secret is moved too, then refused as ever (the move depends on no
+  secret and loses nothing). The build before this one reads `leases.checks`: on this database as it is, the report
+  of every lease this build gave fails there (500, the piece back when it runs out); the way back is to put the open
+  leases' check keys into their rows first, the API stopped (README, Deploy, step 4), and this move runs again at the
+  next start of this build. `checksSweep` (start, then daily with `prune`): a `lease_checks` row whose lease is not open
   is dropped, an open lease without one is given back as `expired` (never credited: `report` answers 410 "the lease
   expired" for one it meets first); both are said in the log, neither should happen. `compact`: after that move
   (`meta.vacuum` = `due`), once, before the API listens: `VACUUM` (`db.js vacuum()`, its temporary copy in `DATA_DIR`,
   not the container's memory-backed `/tmp`; the WAL cut off after it) when it frees at least `POOL_DB_VACUUM_MB` (64)
-  and a third of the file and `DATA_DIR` has twice the data's size plus 64 MB free; else the start goes on and says
-  so (no room, an error: tried again at the next start; 0: left to `node api/db.js vacuum`). The pages try again
+  and a third of the file and `DATA_DIR` has two and a half times the data's size plus 128 MB free; else the start goes on and says
+  so (no room, an error, `dbstat` failing: tried again at the next start; 0: left to `node api/db.js vacuum`). The pages try again
   meanwhile and the time the API did not run is quiet time for the leases (§3.10). T: db.test "a database from the
   build before: moved over at the start", "the sweep that sets right what the triggers could not", "the file of a
   database from before, rewritten once at the start".
@@ -805,10 +808,10 @@ release…".
 | nginx `puzzle_report` | /report (burst 60) | 20 r/s | nginx.test |
 | body caps (nginx / API) | lease, release, ping 8k/8 KB; report 32k/32 KB; found 2m/96 KB; solo 128k/96 KB; found/address 16k/16 KB; found/check 48k/48 KB; bench 4k/4 KB | | nginx.test "/api/pool/report: 32k, as the API"; finds.test "a body over 96 KB … refused"; pool.test "a ping over 8 KB: refused" |
 | Methods | `/api/` GET/HEAD only, POSTs by exact path (403 otherwise); `/api/page/` 404 from outside; bad path 400 | | nginx.test, server.test 581 |
-| Leases a minute | `limited` 502 | `POOL_LEASES_PER_MINUTE` 300 + 2 × credited/min over 5 min; only given leases count | pool.test 771-787 |
-| Open per network | `tooOpen` 510 | `POOL_MAX_OPEN` 256 + 3 × browsers credited in 2 h, ≤ `POOL_MAX_OPEN_CAP` (4×) | pool.test 38-45, 762 |
-| Given back per day | `tooBack` 268, `back` 271 | 21 per address, 210 per network, beyond pieces finished; not counted: over, unpinged (one per open pinged-with-speed piece) | pool.test 364-452 |
-| Counters | `touch` 228 | oldest of 20000 networks dropped one at a time | pool.test "asks from 20500 other networks … still refused" |
+| Leases a minute | `limited` 663 | `POOL_LEASES_PER_MINUTE` 300 + 2 × credited/min over 5 min; only given leases count | pool.test 771-787 |
+| Open per network | `tooOpen` 671 | `POOL_MAX_OPEN` 256 + 3 × browsers credited in 2 h, ≤ `POOL_MAX_OPEN_CAP` (4×) | pool.test 38-45, 762 |
+| Given back per day | `tooBack` 363, `back` 356 | 21 per address, 210 per network, beyond pieces finished; not counted: over, unpinged (one per open pinged-with-speed piece) | pool.test 364-452 |
+| Counters | `touch` 320 | oldest of 20000 networks dropped one at a time | pool.test "asks from 20500 other networks … still refused" |
 | Keys checked | `allowKey` 236, `opens` 220 | `FOUND_KEYS_PER_MINUTE` 10 per network; queue 256, 192 for keys with no lease (a lease's beyond its 2 waiting count as such) | finds.test "ten keys checked in a minute…", "300 keys at once from 150 leases: 256 checked in turn …, the other 44 answered 503", "192 lease-less keys waiting: the next /solo key and the next key of no lease answered 503", "192 lease-less keys waiting, 10 wrong keys under one lease: 2 checked (422), the 3rd on answered 503", "192 lease-less keys waiting: a key of a lease given back and one of a failed lease answered 503" |
 | Live streams | `liveOpen` 1124 | 16 per network, 5000 in all; >256 KB unread → closed | pool.test "the 17th is turned away", "a page that stopped reading (300 KB waiting)…", "the 5001st, from a network with none: turned away" |
 | /api/address | `addrLookupOk` 569 | 20/min per network, 5/s in all, cached 5 min | server.test "21 lookups … the 21st refused (429)" |
@@ -878,21 +881,21 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 | Targets | 256 | `POOL_TARGETS` | pool.js:31 |
 | Check keys | 1 + Poisson(191), mean 192 | `POOL_CHECKS_MEAN` | pool.js:30 |
 | Redo | 64 pieces / 30 days / 2nd failure in 7 days → all | `POOL_REDO_WINDOW`, `POOL_REDO_DAYS`, `POOL_STRIKE_DAYS` | pool.js:32 |
-| Lease | 90 min; pings to 4× (360 min) + `held`, in steps to now+10 min | `POOL_LEASE_MINUTES` | pool.js:41-43, 744 |
+| Lease | 90 min; pings to 4× (360 min) + `held`, in steps to now+10 min | `POOL_LEASE_MINUTES` | pool.js:41-43, 929 |
 | Grace | 600 s | – | pool.js:43 |
 | Silent | 300 s | – | pool.js:45 |
-| Alive ("searching now") | 30 s | – | pool.js:360 |
-| Rate caps | 1e10 proven; 5e9 unproven; ping ≤ 2× max of last 8 | – | pool.js:48-49, 272 |
+| Alive ("searching now") | 30 s | – | pool.js:461 |
+| Rate caps | 1e10 proven; 5e9 unproven; ping ≤ 2× max of last 8 | – | pool.js:48-49, 905 |
 | Open | 256 + 3/browser (2 h), cap 1024 | `POOL_MAX_OPEN`, `POOL_MAX_OPEN_CAP` | pool.js:65-67 |
 | Leases/min | 300 + 2 per credited/min (5 min) | `POOL_LEASES_PER_MINUTE` | pool.js:68 |
 | Given back | 21 / address, 210 / network a day | `POOL_MAX_BACK_ADDR`, `POOL_MAX_BACK_NET` | pool.js:70-71 |
-| Shuffle | 210 blocks; wait 8 s | `POOL_SHUFFLE_WAIT_MS` | pool.js:77, 532 |
-| Outage | 2 %, HOLD_MAX 1800 s (less `held`), ≥ 10 pages, ≥ 3 networks; a sweep > 2 periods late is quiet | – | pool.js:820, 862 |
-| Keep | 30 days | `POOL_KEEP_DAYS` | pool.js:1075 |
-| pool.db rewritten at a start | once, when ≥ 64 MB and a third of the file come free (0: never) | `POOL_DB_VACUUM_MB` | pool.js `compact` |
-| Sweep | 60 s | `POOL_SWEEP_MS` (tests, 1000-3600000) | pool.js:823, 1200 |
-| Live | 5000; 16 per network; 256 KB buffer; keep-alive 25 s; push ≤ 1/s | – | pool.js:1101-1144 |
-| Suspects | 24 h, 20000 | – | pool.js:320 |
+| Shuffle | 210 blocks; wait 8 s | `POOL_SHUFFLE_WAIT_MS` | pool.js:77, 693 |
+| Outage | 2 %, HOLD_MAX 1800 s (less `held`), ≥ 10 pages, ≥ 3 networks; a sweep > 2 periods late is quiet | – | pool.js:1020, 1075 |
+| Keep | 30 days | `POOL_KEEP_DAYS` | pool.js:1368 |
+| pool.db rewritten at a start | once, when ≥ 64 MB and a third of the file come free (0: never) | `POOL_DB_VACUUM_MB` | pool.js:1424-1444 |
+| Sweep | 60 s | `POOL_SWEEP_MS` (tests, 1000-3600000) | pool.js:1023, 1548 |
+| Live | 5000; 16 per network; 256 KB buffer; keep-alive 25 s; push ≤ 1/s | – | pool.js:1449-1492 |
+| Suspects | 24 h, 20000 | – | pool.js:421 |
 | Found check / resend | 60 s / 600 s | `FOUND_CHECK_SECONDS`, `FOUND_RESEND_SECONDS` | finds.js:17-18 |
 | Confirmations | 6 | `FOUND_CONFIRMATIONS` | finds.js:19 |
 | Keys / min | 10; queue 256 (`QUEUE_MAX`), 192 for keys with no lease (`QUEUE_NO_LEASE`), 2 waiting per lease (`PER_LEASE`) | `FOUND_KEYS_PER_MINUTE` | finds.js:20, 214 |

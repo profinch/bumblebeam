@@ -198,7 +198,7 @@ mempool.space, each answered as a test sets it).
 | `logmask.test.js` | the access-log masks of both nginx configs: no payout address next to an IP; the error log of the puzzle's servers at crit (its lines about a request carry the request line and referrer unmasked), the upstream's status and time in the access log instead; every server block of the puzzle's host on every port (80 too: only a move to https, logged masked) |
 | `nginx.test.js` | both nginx configs: `limit_req` by the same /48 as the API's clientNet, finds, reports, leases and pings each in a zone of their own sized for ~200 browsers behind one network, a backslash or dot segment refused, every API location with its own headers, a searcher page's reads and found/check in a zone of their own sized for a farm, the host waiting longer than puzzle-web for a find, the pool's limits passed from the server's `.env` by compose, no location of puzzle-web or the host reaching the dash stats, which compose publishes only on `PUZZLE_DASH_BIND` |
 | `pool.test.js` | the coordinator: the env's numbers (a typo or a value out of range refused, naming the variable), leases and limits, pings, grace, invites, the move past a mined claim (and one claimed or taken before the radar reads the spend), ping and report 410 for a solved puzzle (not for one only no longer the target; such pieces not counted as given back unsearched) and for a lease run out, the outage rule (an outage in front of the API, a restart in it, the API's own process standing still, a lease at its cap held past its end: its first ping after the outage keeps the hold and says the new end, and the same outage is not counted into it again after an idle ping or a restart; `hold` in the lease equal to the page's `HOLD_S`), no piece left (503), idle beats dropped, the live stream (16 a network, 5000 in all), query speed, the piece order over many Shuffles (every piece handed out once and credited once under churn; an old database's `issued` built from the counters), the fault counters and the suspect pieces (same network and card only, the window, the cap, once a piece, a failure that fails no report, `faults.js`'s counts), the dash stats' body from the pool's tables (keys, salts, commitments, addresses and lease ids planted in them never in it) |
-| `db.test.js` | `pool.db`'s storage: a lease's check keys in `lease_checks` only while it is open (a report checked against them; every way out of `open` drops the row: credited, failed and its redo, released, run out, silent, a find, a row deleted, pruned; a solved puzzle's lease keeps it until it ends), an open lease without check keys never credited (410, the piece back), the sweep that sets both right, a database from the build before moved over at the start (again and again without harm, rows written the old way in between too), its file rewritten once (`POOL_DB_VACUUM_MB`; not again), `api/db.js` (the sizes, a copy taken while the pool runs, a vacuum refused then and done once it is stopped), and the lease rows of this layout small and their pages full |
+| `db.test.js` | `pool.db`'s storage: a lease's check keys in `lease_checks` only while it is open (a report checked against them; every way out of `open` drops the row: credited, failed and its redo, released, run out, silent, a find, a row deleted, pruned; a solved puzzle's lease keeps it until it ends; a slice lease the same), an open lease without check keys never credited (410, the piece back), the sweep that sets both right, a database from the build before moved over at the start (again and again without harm, rows written the old way in between too), its file rewritten once (`POOL_DB_VACUUM_MB`; not again; not without room in the data directory or when its measure fails: the start goes on), `api/db.js` (the sizes, a copy taken while the pool runs, a vacuum refused then and done once it is stopped), and the lease rows of this layout small and their pages full |
 | `slices.test.js` | the slices: a slice lease's shape (2^24 keys in production, its check keys inside it, never without `size`, never for a puzzle without whole pieces, never with `POOL_SLICES` off, a piece for a browser that proved a piece in 30 min), the order (subretry, the open split, a new piece in `issued`), every way a slice goes back (release, run out, silent, failed, redo: never its whole piece), credit and recount, a find in a slice and a whole lease's key in a split piece (only that slice blocked; the split goes on; a slice lease that ran out before its find closed it: out of subretry, never handed out), the limit on slices given back (1/32 of a piece), the slice lease rate, folding old slices, the stats, and a churn of thousands of random steps with the coverage checked after each and every split searched to its end |
 | `bench.test.js` | the benchmark's proof, against the API in its own process |
 | `pacer.test.js` | the GPU engine's pace, and the governor of a lighter load on model cards (one that drops its clock in any gap, one that keeps it), on the numbers |
@@ -249,7 +249,8 @@ docker exec puzzle-api node --no-warnings db.js /data                           
 docker exec puzzle-api node --no-warnings db.js /data backup /data/backup/pool.db  # a copy while the API runs (make /data/backup first)
 ```
 
-**Backups.** Take them with `db.js backup` (above; inside the container only `/data` can be written) or, from the
+**Backups.** Take them with `db.js backup` (above; inside the container only `/data` can be written, so move the
+copy on from there: left in `DATA_DIR` it is copied again by any file-level backup of the directory) or, from the
 host, `sqlite3 -readonly <DATA_DIR>/pool.db "VACUUM INTO '<file>'"` (the file must not exist yet). Both read one
 snapshot in one transaction: the API's writes do not wait for it and cannot start it again, and the copy is whole and
 compact (about a second per 150 MB). Not `sqlite3 pool.db .backup`: from another process it starts again at every
@@ -262,9 +263,13 @@ database: it holds the payout addresses and the open leases' check keys.
 every piece ever credited). Its first start on a database from before does the whole move by itself, before the API
 listens:
 
-1. Before: a backup (above), and room in `DATA_DIR` for twice the data plus 64 MB (`db.js` says the data: "in use";
-   for a 1.7 GB file holding 200 MB, about 0.5 GB). Without the room the start goes on, says so, leaves the file as
-   it is and tries again at the next start.
+1. Before: a backup, and room in `DATA_DIR`. The image running until then has no `db.js`: take the backup from the
+   host, `sqlite3 -readonly <DATA_DIR>/pool.db "VACUUM INTO '<file>'"`, or with the new image beside the running API,
+   `docker run --rm -v <DATA_DIR>:/data <the new puzzle-api image> node --no-warnings db.js /data backup <file>`
+   (a `<file>` under `/data` there). A copy left inside `DATA_DIR` is taken along by every file-level backup of that
+   directory, and counts against the room below: move it elsewhere. Room: two and a half times the data plus 128 MB
+   (`db.js` says the data, "in use"; for a 1.7 GB file holding 200 MB, about 0.65 GB). Without the room the start
+   goes on, says so, leaves the file as it is and tries again at the next start.
 2. Deploy as ever (the new `puzzle-api` image, `up -d`). The start walks the lease rows once (the index of rows
    still holding check keys), moves the open leases' check keys to `lease_checks` and clears every row's in one
    transaction, prunes, then rewrites the file (`VACUUM`; its temporary copy and the WAL in `DATA_DIR`, not in the
@@ -276,8 +281,14 @@ listens:
    to lease_checks, M rows cleared`, `pool.db is … MB for … MB of data: rewriting it (VACUUM)…` and `pool.db
    rewritten: … MB -> … MB in … s`; `db.js /data` shows the `leases` table's pages over 90% full and `lease_checks`
    with as many rows as leases are open. A later start does none of it again (`meta.vacuum` is `done`).
-4. No way back: a build from before must not be started on this database again (it reads `leases.checks`: the
-   report of every lease this build gave would fail there). As with slices (FLOWS §10), fix forward.
+4. Going back to the build before this one, should it ever be needed: not on the database as it is (that build
+   reads `leases.checks`: the report of every lease this build gave would fail there, 500, the piece back when it
+   runs out). With the API stopped, put the open leases' check keys back into their rows first,
+   `sqlite3 <DATA_DIR>/pool.db "UPDATE leases SET checks = (SELECT checks FROM lease_checks c WHERE c.id = leases.id) WHERE status = 'open'"`,
+   then start the old image: it works as it did (it reads `checks` only of an open lease at its report;
+   `lease_checks`, its triggers and the index are nothing to it; its file grows the old way again). The next start
+   of this build moves everything over once more. No further back than that: a build without slices stays ruled out
+   once slices ran (FLOWS §10).
 
 To keep the rewrite out of the start (`PUZZLE_POOL_DB_VACUUM_MB=0`), or when it could not run: stop the API, then
 `docker compose run --rm --no-deps puzzle-api node --no-warnings db.js /data vacuum` (refused while any process has
