@@ -124,9 +124,9 @@ Chunk numbers index `2^(N-1) + chunk·2^33`. `piece()` `pool.js:947`.
 | keyed | holds a find's key that came from another lease | `closePiece` 978-980 (+ `issued`, − `retry`) | never handed out again; an open lease of it ends as any |
 
 Shuffle: one Feistel permutation per `(puzzle, idx, block hash)` (`feistel` 465, `permFor` 483), a new one at every
-210-block boundary (`maybeShuffle` 405): 1/1000 of a halving era, so `/api/pool` numbers them `number` of 1000 within the
+210-block boundary (`maybeShuffle` 511): 1/1000 of a halving era, so `/api/pool` numbers them `number` of 1000 within the
 era `halving` (from its first block; the tile shows "N / 1000"); a lease at a boundary waits for the hash at most `POOL_SHUFFLE_WAIT_MS`
-then uses the old Shuffle, and re-checks the open/back limits after the wait (568-574). A chunk any Shuffle handed out
+then uses the old Shuffle, and re-checks the open/back limits after the wait (inside `lease`, 694-775). A chunk any Shuffle handed out
 is skipped (`issued`). T: pool.test "a third Shuffle: the pieces of both before skipped", "every piece handed out once
 and credited once under churn" (1032-1036), "20 at once … one new Shuffle", "a lease at the first Shuffle … from the
 Shuffle before … the new Shuffle in once the hash came" (1081-1091). `retry` exhaustion and an empty Shuffle → `503 no
@@ -813,7 +813,7 @@ release…".
 | Given back per day | `tooBack` 363, `back` 356 | 21 per address, 210 per network, beyond pieces finished; not counted: over, unpinged (one per open pinged-with-speed piece) | pool.test 364-452 |
 | Counters | `touch` 320 | oldest of 20000 networks dropped one at a time | pool.test "asks from 20500 other networks … still refused" |
 | Keys checked | `allowKey` 236, `opens` 220 | `FOUND_KEYS_PER_MINUTE` 10 per network; queue 256, 192 for keys with no lease (a lease's beyond its 2 waiting count as such) | finds.test "ten keys checked in a minute…", "300 keys at once from 150 leases: 256 checked in turn …, the other 44 answered 503", "192 lease-less keys waiting: the next /solo key and the next key of no lease answered 503", "192 lease-less keys waiting, 10 wrong keys under one lease: 2 checked (422), the 3rd on answered 503", "192 lease-less keys waiting: a key of a lease given back and one of a failed lease answered 503" |
-| Live streams | `liveOpen` 1124 | 16 per network, 5000 in all; >256 KB unread → closed | pool.test "the 17th is turned away", "a page that stopped reading (300 KB waiting)…", "the 5001st, from a network with none: turned away" |
+| Live streams | `liveOpen` 1472 | 16 per network, 5000 in all; >256 KB unread → closed | pool.test "the 17th is turned away", "a page that stopped reading (300 KB waiting)…", "the 5001st, from a network with none: turned away" |
 | /api/address | `addrLookupOk` 569 | 20/min per network, 5/s in all, cached 5 min | server.test "21 lookups … the 21st refused (429)" |
 | /api/fees | 30 s cache | | server.test "five at once: the node asked once" |
 | Bench | challenge 6/min, a result a minute, 10 a day per network | | bench.test.js |

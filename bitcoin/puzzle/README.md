@@ -251,7 +251,7 @@ docker exec puzzle-api node --no-warnings db.js /data backup /data/backup/pool.d
 
 **Backups.** Take them with `db.js backup` (above; inside the container only `/data` can be written, so move the
 copy on from there: left in `DATA_DIR` it is copied again by any file-level backup of the directory) or, from the
-host, `sqlite3 -readonly <DATA_DIR>/pool.db "VACUUM INTO '<file>'"` (the file must not exist yet). Both read one
+host, `umask 077; sqlite3 -readonly <DATA_DIR>/pool.db "VACUUM INTO '<file>'"` (the file must not exist yet; the umask keeps the copy private). Both read one
 snapshot in one transaction: the API's writes do not wait for it and cannot start it again, and the copy is whole and
 compact (about a second per 150 MB). Not `sqlite3 pool.db .backup`: from another process it starts again at every
 write of the API and never ends while pieces come in. Not a plain copy of `pool.db` either: without its `-wal` it
@@ -264,7 +264,7 @@ every piece ever credited). Its first start on a database from before does the w
 listens:
 
 1. Before: a backup, and room in `DATA_DIR`. The image running until then has no `db.js`: take the backup from the
-   host, `sqlite3 -readonly <DATA_DIR>/pool.db "VACUUM INTO '<file>'"`, or with the new image beside the running API,
+   host, `umask 077; sqlite3 -readonly <DATA_DIR>/pool.db "VACUUM INTO '<file>'"`, or with the new image beside the running API,
    `docker run --rm -v <DATA_DIR>:/data <the new puzzle-api image> node --no-warnings db.js /data backup <file>`
    (a `<file>` under `/data` there). A copy left inside `DATA_DIR` is taken along by every file-level backup of that
    directory, and counts against the room below: move it elsewhere. Room: two and a half times the data plus 128 MB
@@ -284,7 +284,7 @@ listens:
 4. Going back to the build before this one, should it ever be needed: not on the database as it is (that build
    reads `leases.checks`: the report of every lease this build gave would fail there, 500, the piece back when it
    runs out). With the API stopped, put the open leases' check keys back into their rows first,
-   `sqlite3 <DATA_DIR>/pool.db "UPDATE leases SET checks = (SELECT checks FROM lease_checks c WHERE c.id = leases.id) WHERE status = 'open'"`,
+   (as the API's own user, uid 1000, so no root-owned -wal/-shm is left if it is cut off) `sqlite3 <DATA_DIR>/pool.db "UPDATE leases SET checks = (SELECT checks FROM lease_checks c WHERE c.id = leases.id) WHERE status = 'open'"`,
    then start the old image: it works as it did (it reads `checks` only of an open lease at its report;
    `lease_checks`, its triggers and the index are nothing to it; its file grows the old way again). The next start
    of this build moves everything over once more. No further back than that: a build without slices stays ruled out
