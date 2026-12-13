@@ -374,6 +374,12 @@ static inline HOT void check2(const pz_walk_t *w, const fe_t *xa, bool oa, int o
     hits(w, ha, c, offa); hits(w, hb, c, offb);
 }
 
+// the parity of (m - y) mod p for m, y < p: p is odd, so a borrow flips it (the walk needs no more of a point's y)
+static inline __attribute__((always_inline)) bool odd_diff(const fe_t *m, const fe_t *y) {
+    int i = 7; while (i > 0 && m->v[i] == y->v[i]) i--;
+    return ((m->v[0] ^ y->v[0]) & 1) ^ (m->v[i] < y->v[i]);
+}
+
 HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count) {
     const pz_tables_t *T = w->t;
     const ge_t *TB = w->tbl ? w->tbl : T->tbl, *JP = w->tbl ? &w->tbl[PZ_K] : &T->jump;
@@ -408,19 +414,19 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
             const ge_t *Q = &TB[i];
             fe_add(&xs, &P.x, &Q->x);             // x3 = l^2 - (P.x + Q.x) for both
             // P - Q: the key c - (i+1), always inside (the range starts at c - K). Its slope is -(Q.y + P.y) / (Q.x - P.x):
-            // with l = (Q.y + P.y) / (Q.x - P.x) instead, x3 = l^2 - xs and y3 = l (x3 - P.x) - P.y
+            // with l = (Q.y + P.y) / (Q.x - P.x) instead, x3 = l^2 - xs and y3 = l (x3 - P.x) - P.y (only its parity is used)
             fe_add(&l, &Q->y, &P.y); fe_mul(&l, &l, &inv[i]);
             fe_sqr(&xa, &l); fe_sub(&xa, &xa, &xs);
-            fe_sub(&t, &xa, &P.x); fe_mul(&ya, &l, &t); fe_sub(&ya, &ya, &P.y);
+            fe_sub(&t, &xa, &P.x); fe_mul(&ya, &l, &t); const bool oa = odd_diff(&ya, &P.y);
             const bool in_a = (uint32_t)(PZ_K - i - 1) < left;
             if (i < hi) {
                 // P + Q: the key c + (i+1)
                 fe_sub(&l, &Q->y, &P.y); fe_mul(&l, &l, &inv[i]);
                 fe_sqr(&x3, &l); fe_sub(&x3, &x3, &xs);
-                fe_sub(&t, &P.x, &x3); fe_mul(&y3, &l, &t); fe_sub(&y3, &y3, &P.y);
-                if (in_a) check2(w, &xa, ya.v[0] & 1, -(i + 1), &x3, y3.v[0] & 1, i + 1, c);
-                else check(w, &x3, y3.v[0] & 1, c, i + 1);
-            } else if (in_a) check(w, &xa, ya.v[0] & 1, c, -(i + 1));
+                fe_sub(&t, &P.x, &x3); fe_mul(&y3, &l, &t); const bool ob = odd_diff(&y3, &P.y);
+                if (in_a) check2(w, &xa, oa, -(i + 1), &x3, ob, i + 1, c);
+                else check(w, &x3, ob, c, i + 1);
+            } else if (in_a) check(w, &xa, oa, c, -(i + 1));
         }
         done += left >= PZ_GROUP ? PZ_GROUP : left;
         *w->done = done;
