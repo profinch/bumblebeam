@@ -310,7 +310,7 @@
     val('r-rate', view.rate);
     prop('r-done', 'textContent', view.done); prop('r-keys', 'textContent', view.keys);
     barKick();
-    $('j-dot').classList.toggle('on', running);
+    if ($('j-dot')) $('j-dot').classList.toggle('on', running);
     cta();
   }
   function set(k, v) { view[k] = v; paint(); }
@@ -383,11 +383,8 @@
   }
   function fade(box) { if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; } }
   function clockAt(ms) { var d = new Date(ms), p2 = function (n) { return ('0' + n).slice(-2); }; return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
-  // the chart's heading: what the line is
-  function chartLabel() {
-    var k = $('j-chart-k');
-    if (k) k.textContent = sRange !== 'live' ? 'Speed: all devices' : running || live.pts.length >= 2 ? 'Live: this browser' : 'Live: all devices';
-  }
+  // (the line's own title says what it is: This browser, All devices)
+  function chartLabel() {}
   // gpuname.js drops names that name no card ("ANGLE", "Mozilla": browsers that hide the model)
   var gpuSeen = '';
   function seen(name) { if (name) gpuSeen = name; device(); }
