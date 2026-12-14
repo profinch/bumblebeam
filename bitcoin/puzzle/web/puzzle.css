@@ -948,10 +948,13 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .run-top { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .run-btns { display: flex; gap: 8px; }
 .run-top .dev-line { margin: 0; }
-.run-set { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px 24px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
-.set-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* columns as wide as their content: one that does not fit moves to the next line whole, its words never wrap */
+.run-set { display: flex; flex-wrap: wrap; gap: 14px 32px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
+.set-col { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
+.set-col.field { flex: 1 0 200px; max-width: 360px; }
+.set-col .load-s { white-space: nowrap; }
 .set-k { font: 700 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .set-col .load-s { flex: none; font-size: 11px; }
 .run-set .field input { height: 32px; }
-.set-checks .check { font-size: 12px; }
-@media (max-width: 760px) { .run-set { grid-template-columns: 1fr; } }
+.set-checks .check { font-size: 12px; white-space: nowrap; }
+@media (max-width: 560px) { .set-col .load-s { white-space: normal; } } /* the load note with the card's full speed is long for a phone */
