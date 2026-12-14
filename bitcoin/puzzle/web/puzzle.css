@@ -944,5 +944,14 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .dev-t tr.dev-in td:first-child { padding-left: 18px; }
 @media (max-width: 560px) { .dev-t th:nth-child(4), .dev-t td:nth-child(4), .dev-t th:nth-child(5), .dev-t td:nth-child(5) { display: none; } }
 .hay-pieces { margin-top: 18px; } /* the range in pieces, under the haystack's scale */
-.name-row { margin-top: 14px; }
-.name-field { width: 260px; max-width: 100%; }
+/* the Search panel's top: buttons and the card on one line, the settings under them in three columns */
+.run-top { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.run-btns { display: flex; gap: 8px; }
+.run-top .dev-line { margin: 0; }
+.run-set { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px 24px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
+.set-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.set-k { font: 700 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.set-col .load-s { flex: none; font-size: 11px; }
+.run-set .field input { height: 32px; }
+.set-checks .check { font-size: 12px; }
+@media (max-width: 760px) { .run-set { grid-template-columns: 1fr; } }

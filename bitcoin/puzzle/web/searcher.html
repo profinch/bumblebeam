@@ -67,25 +67,20 @@
 
   <section class="panel" id="run-panel">
     <div class="panel-head"><h2 class="panel-title">Search</h2><div class="panel-meta" id="j-ref"></div></div>
-    <div class="row join-row">
-      <button class="btn solid" type="button" id="j-start">Start searching</button>
-      <button class="btn ghost" type="button" id="j-stop" disabled>Stop</button>
-      <label class="check bg-switch"><input type="checkbox" data-bg> <span class="tipped" title="Off: the search stops while you look at another tab, so your graphics card is never busy without you knowing. On: it keeps going in the background until you close this tab or press Stop.">Keep searching when this tab is in the background</span></label>
-      <label class="check bg-switch"><input type="checkbox" data-auto> <span class="tipped" title="On: opening this page starts the search with no click, say after the browser or the computer restarts (unless another tab of this browser is searching already). Either way, a tab that was searching goes on by itself after a reload, a new release of the site or the browser restoring it.">Start by itself when this page opens</span></label>
-    </div>
-    <!-- the graphics card's load (pool.js gpuLoad): a share of its full speed, changeable while it searches -->
-    <div class="row load-row">
-      <span class="tipped load-k" title="A browser cannot set a graphics card's power or clock, but it can let the card rest between bursts of work. Eco and Quiet do that, aiming at a share of this card's full speed; the card then runs cooler and quieter. Your pieces are credited all the same, only more slowly. Remembered in this browser, and can be changed while searching.">Graphics card load</span>
-      <div class="seg" id="j-load" role="group" aria-label="Graphics card load"><button type="button" data-load="1" title="Full speed: the card works all the time.">Full</button><button type="button" data-load="0.5" title="About half the speed at about half the power: much less heat and fan noise, nearly as many keys per watt.">Eco</button><button type="button" data-load="0.25" title="About a quarter of the speed: the coolest and quietest. A card still draws some power while it rests, so each key costs more energy than at Eco.">Quiet</button></div>
-      <span class="load-s" id="j-load-s">&nbsp;</span>
-    </div>
-    <!-- this browser's name in the Devices table (pool.js devName), optional -->
-    <div class="row name-row">
-      <label class="field name-field"><span><span class="tipped" title="Optional: a name for this browser, shown in the Devices table of this address's page (public, like the rest of the page). Letters, digits, . _ - and spaces, up to 32. Remembered in this browser; sent with the next piece.">Device name</span></span><input type="text" id="j-name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="optional, e.g. office-pc"></label>
+    <!-- the buttons and the card this browser searches on; under them the settings, each remembered in this browser -->
+    <div class="run-top">
+      <div class="run-btns"><button class="btn solid" type="button" id="j-start">Start searching</button><button class="btn ghost" type="button" id="j-stop" disabled>Stop</button></div>
+      <div class="dev-line mono" id="j-dev">&nbsp;</div>
     </div>
     <!-- why Start is off (pool.js startWhy), and the card's test while it is paused -->
     <div class="start-why" id="j-why" hidden><span id="j-why-t"></span> <button class="btn small ghost" type="button" id="j-test" hidden>Test the card now</button></div>
-    <div class="dev-line mono" id="j-dev">&nbsp;</div>
+    <div class="run-set">
+      <!-- the graphics card's load (pool.js gpuLoad): a share of its full speed, changeable while it searches -->
+      <div class="set-col"><div class="set-k"><span class="tipped" title="A browser cannot set a graphics card's power or clock, but it can let the card rest between bursts of work. Eco and Quiet do that, aiming at a share of this card's full speed; the card then runs cooler and quieter. Your pieces are credited all the same, only more slowly. Remembered in this browser, and can be changed while searching.">Graphics card load</span></div><div class="seg" id="j-load" role="group" aria-label="Graphics card load"><button type="button" data-load="1" title="Full speed: the card works all the time.">Full</button><button type="button" data-load="0.5" title="About half the speed at about half the power: much less heat and fan noise, nearly as many keys per watt.">Eco</button><button type="button" data-load="0.25" title="About a quarter of the speed: the coolest and quietest. A card still draws some power while it rests, so each key costs more energy than at Eco.">Quiet</button></div><div class="load-s" id="j-load-s">&nbsp;</div></div>
+      <!-- this browser's name in the Devices table (pool.js devName), optional -->
+      <label class="set-col field"><span><span class="tipped" title="Optional: a name for this browser, shown in the Devices table of this address's page (public, like the rest of the page). Letters, digits, . _ - and spaces, up to 32. Remembered in this browser; sent with the next piece.">Device name</span></span><input type="text" id="j-name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="optional, e.g. office-pc"></label>
+      <div class="set-col set-checks"><div class="set-k">Running</div><label class="check"><input type="checkbox" data-bg> <span class="tipped" title="Off: the search stops while you look at another tab, so your graphics card is never busy without you knowing. On: it keeps going in the background until you close this tab or press Stop.">Keep searching in a background tab</span></label><label class="check"><input type="checkbox" data-auto> <span class="tipped" title="On: opening this page starts the search with no click, say after the browser or the computer restarts (unless another tab of this browser is searching already). Either way, a tab that was searching goes on by itself after a reload, a new release of the site or the browser restoring it.">Start by itself when the page opens</span></label></div>
+    </div>
     <!-- in place from the start, so nothing jumps when the search starts -->
     <!-- one chart (pool.js chart()): Live is this browser's search second by second while it runs, else every device of
          the address; 24h..all the address's speed from what the pool credited -->
