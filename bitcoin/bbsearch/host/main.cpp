@@ -1,5 +1,6 @@
 // bbsearch: the native GPU client of the BumbleBeam puzzle pool (https://puzzle.bumblebeam.org).
 #include <signal.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,6 +54,8 @@ static void usage() {
         "\n"
         "  --addr ADDR     payout address: if one of your cards finds the key, the finder's share goes there\n"
         "  --ref ADDR      the address of whoever invited you (optional)\n"
+        "  --worker NAME   this machine's name on your page of the pool (its cards grouped under it): letters,\n"
+        "                  digits, . _ - and spaces, at most 32 (default: none)\n"
         "  --gpus 0,2      which cards (default: all; see --list)\n"
         "  --power P       10, 25, 50, 75 or 100 (default): the share of the time the cards work, so their draw and\n"
         "                  heat; keys 1..5 change it while running (1 = 10%%, 2 = 25%%, 3 = 50%%, 4 = 75%%, 5 = 100%%)\n"
@@ -169,6 +172,17 @@ static int int_arg(const std::string &name, const std::string &v, int lo, int hi
     return (int)x;
 }
 
+// --worker: the pool keeps letters, digits, . _ - and spaces, at most 32 (api/pool.js), and drops any other name, so a
+// wrong one is refused here, where it can be fixed
+static std::string worker_arg(const std::string &v) {
+    size_t a = v.find_first_not_of(' '), b = v.find_last_not_of(' ');
+    std::string w = a == std::string::npos ? "" : v.substr(a, b - a + 1);
+    bool ok = !w.empty() && w.size() <= 32;
+    for (char c : w) ok = ok && (isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-' || c == ' ');
+    if (!ok) throw ArgError("--worker: letters, digits, . _ - and spaces, 1 to 32 of them");
+    return w;
+}
+
 static int power_arg(const std::string &v) {
     const int p = int_arg("--power", v, 10, 100);
     for (int q : POWER_STEPS) if (q == p) return p;
@@ -185,6 +199,7 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
         };
         if (a == "--addr") o.addr = val("--addr");
         else if (a == "--ref") o.ref = val("--ref");
+        else if (a == "--worker") o.worker = worker_arg(val("--worker"));
         else if (a == "--server") o.server = val("--server");
         else if (a == "--out") o.outdir = val("--out");
         else if (a == "--stats") o.stats = val("--stats");
@@ -219,7 +234,7 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
 
 // "key = value" lines next to the program (# comments): the options without their "--"
 static const char CONF_NAME[] = "bbsearch.conf";
-static const char *CONF_KEYS[] = {"addr", "ref", "power", "gpus", "grid", "out", "server", "stats"};
+static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "gpus", "grid", "out", "server", "stats"};
 
 static std::string trim(const std::string &s) {
     size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
@@ -242,7 +257,7 @@ static std::vector<std::string> conf_args(const std::string &path, const std::st
         const std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "" : trim(l.substr(eq + 1));
         bool known = false;
         for (const char *c : CONF_KEYS) known = known || k == c;
-        if (!known || eq == std::string::npos) throw ArgError(path + " line " + std::to_string(line) + ": \"" + l + "\" is not one of: addr, ref, power, gpus, grid, out, server (as key = value)");
+        if (!known || eq == std::string::npos) throw ArgError(path + " line " + std::to_string(line) + ": \"" + l + "\" is not one of: addr, ref, worker, power, gpus, grid, out, server, stats (as key = value)");
         if (v.empty()) continue;
         args.push_back("--" + k);
         args.push_back(v);
@@ -286,6 +301,7 @@ static bool first_setup(const std::string &path) {
         "addr = " + addr + "\n"
         "power = " + std::to_string(power) + "\n"
         "# ref = the address of whoever invited you\n"
+        "# worker = this machine's name on your page of the pool\n"
         "# gpus = 0,1          (which cards: see bbsearch --list; default all)\n"
         "# grid = 4            (blocks per multiprocessor: lower keeps the desktop smoother)\n"
         "# out = C:\\finds      (where a found key is saved; default next to the program)\n";

@@ -31,7 +31,8 @@ needs nothing: macOS 12 or newer on Apple silicon (M1 or later).
   and the power as on Windows and keeps them in `bbsearch.conf` next to it. The Mac does not idle-sleep while it
   searches (the display may still turn off). Each start compiles the GPU kernels first (~2 s).
 - **HiveOS**: a custom miner. Flight sheet: a BTC wallet with your address; Miner: Custom; Installation URL: the
-  `bbsearch-<version>.tar.gz` asset's URL; Wallet and worker template `%WAL%`; Pool URL empty; Extra config e.g.
+  `bbsearch-<version>.tar.gz` asset's URL; Wallet and worker template `%WAL%.%WORKER_NAME%` (or `%WAL%`: the rig's name
+  is taken all the same); Pool URL empty; Extra config e.g.
   `--power 50` or `--gpus 0,1`. Hive's dashboard shows each card's speed, temperature and fan, and the pieces credited
   and refused (as accepted / rejected). Finds stay in `/home/user/bbsearch`.
 
@@ -42,6 +43,7 @@ with a self-test: keys planted across its threads must all be found and nothing 
 |---|---|
 | `--addr ADDR` | payout address: if one of your cards finds the key, the finder's share goes there |
 | `--ref ADDR` | the address of whoever invited you (optional) |
+| `--worker NAME` | this machine's name on your page of the pool, its cards grouped under it (letters, digits, `. _ -` and spaces, at most 32; default none; on HiveOS the rig's name) |
 | `--power P` | 10, 25, 50, 75 or 100 (default); keys 1..5 change it while it runs |
 | `--gpus 0,2` | which cards (default all; `--list` shows them) |
 | `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |
@@ -49,8 +51,8 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--stats FILE` | the cards' speeds and pieces as JSON every 2 s, for a rig's monitor |
 | `--list`, `--selftest`, `--bench` | the cards; their self-test; self-test and speed in pool pieces of 2^33 keys |
 
-`bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, power, gpus, grid, out,
-server, stats).
+`bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, worker, power, gpus, grid,
+out, server, stats).
 
 **Power.** Below 100 the cards work in a 60 s cycle: that share of it at full speed, then a rest. The driver keeps the
 clocks up for ~15 s after the last kernel, so short pauses save almost nothing; with the cycle an RTX 3090 at a 260 W

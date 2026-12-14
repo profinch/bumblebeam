@@ -3,6 +3,16 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## 0.3.2 (2026-12-14)
+
+Your page of the pool (`/pool/<address>`) now shows what the native client does, not only a browser's search:
+- `--worker NAME` (or `worker = ...` in `bbsearch.conf`): the machine's name, sent with every piece asked for. The
+  page's new Devices table groups the cards under it, each with its speed now, keys and pieces of the last 24 hours
+  and its last piece. Letters, digits, `. _ -` and spaces, at most 32; without it the cards are listed by name.
+- HiveOS: the worker name is the rig's own (the part after the dot of `%WAL%.%WORKER_NAME%`, else the rig's name),
+  unless the extra config gives `--worker`.
+- The search itself is the same as 0.3.1 (same kernels, same speed).
+
 ## 0.3.1 (2026-12-13)
 
 Faster on every NVIDIA card, most on Blackwell (RTX 50xx); measured in the bench, pool pieces of 2^33 keys:

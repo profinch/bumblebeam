@@ -161,6 +161,7 @@ static LeaseResult lease_once(const Options &o, const std::string &who) {
     LeaseResult r;
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
     if (!o.ref.empty()) body["ref"] = o.ref;
+    if (!o.worker.empty()) body["worker"] = o.worker;
     Answer a = api_post(o, "/api/pool/lease", body);
     if (a.ok()) {
         // an object without a lease is not a lease answer (a proxy's {}): asked again, as no answer is
@@ -826,7 +827,7 @@ int run_pool(const Options &o) {
                 std::to_string(p.value("finder_btc", 0)) + " of " + p.value("prize_btc", json(0)).dump() + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
-    say("Searching for payout address " + norm_addr(o.addr) + " on " + std::to_string(ws.size()) + " card(s). Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
+    say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + std::to_string(ws.size()) + " card(s). Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
     say("Power " + std::to_string(g_power.load()) + "% (--power; keys 1..5 in a terminal: 10, 25, 50, 75, 100%).");
     Requests rq(o);
     for (auto &w : ws) {

@@ -15,6 +15,7 @@ struct Options {
     int power = 100;                  // percent: 10, 25, 50, 75 or 100 (keys 1..5 change it while running)
     std::string outdir = ".";
     std::string stats;                // a file the cards' state is written to every 2 s (JSON), for a rig's monitor
+    std::string worker;               // this machine's name on the searcher's page (its cards grouped under it); empty: none
     std::string transport_pub;        // test builds only (BB_TEST): another server key than the pool's
     bool selftest_only = false, bench = false, list = false;
 };
