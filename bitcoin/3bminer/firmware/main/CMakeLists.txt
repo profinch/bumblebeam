@@ -1,6 +1,6 @@
 set(srcs "main.c" "netcheck.c" "cfgblob.c" "led.c" "logbuf.c" "sha256.c" "config.c" "wifi.c" "job.c" "stratum.c" "miner.c" "web.c" "camera.c" "history.c" "addr.c" "swarm.c" "chiptemp.c")
 if(CONFIG_PUZZLE)
-    list(APPEND srcs "puzzle.c" "pz_field.c" "pz_engine.c")   # puzzle mode (Kconfig PUZZLE)
+    list(APPEND srcs "puzzle.c" "pz_field.c" "pz_engine.c" "link.c")   # puzzle mode (Kconfig PUZZLE)
     if(IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3")
         list(APPEND srcs "pz_xt.S")   # its hot pieces in Xtensa (tools/gen_pz_xt.py)
         if(CONFIG_PZ_CORE1_COPY)

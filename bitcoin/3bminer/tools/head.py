@@ -1,0 +1,62 @@
+# A head on a computer (firmware/main/link.h): boards in puzzle mode on its serial ports reach the puzzle pool through it,
+# with or without Wi-Fi of their own. Each port: a hello every 10 s, the board's POSTs to /api/pool/... carried to the
+# pool and answered, its log printed (or only the head's lines with --quiet).
+#   python head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]
+# Needs pyserial. A port is opened with DTR and RTS low, so a devkit is not reset by it.
+import sys, time, threading, json, urllib.request, urllib.error, serial
+
+URL = 'https://puzzle.bumblebeam.org'
+args = [a for a in sys.argv[1:]]
+quiet = '--quiet' in args
+if '--url' in args: URL = args[args.index('--url') + 1].rstrip('/')
+ports = [a for a in args if not a.startswith('--') and a != URL]
+if not ports: sys.exit(__doc__ or 'python head.py COM6 [COM7 ...]')
+NAME = 'pc-head'
+out = threading.Lock()
+
+def say(port, text):
+    with out: print('%s %-6s %s' % (time.strftime('%H:%M:%S'), port, text), flush=True)
+
+def post(path, body):
+    req = urllib.request.Request(URL + path, data=body.encode(), method='POST', headers={'Content-Type': 'application/json', 'User-Agent': 'BumbleBeam-head/1'})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r: return r.status, r.read().decode('utf-8', 'replace')
+    except urllib.error.HTTPError as e: return e.code, e.read().decode('utf-8', 'replace')
+    except Exception as e: return 0, ''
+
+def serve(port):
+    s = serial.Serial(); s.port = port; s.baudrate = 115200; s.timeout = 0.2; s.dtr = False; s.rts = False; s.open()
+    wlock = threading.Lock()
+    def send(line):
+        with wlock: s.write((line.replace('\n', ' ').replace('\r', ' ') + '\n').encode())
+    def hellos():
+        while True: send('@3B H %d %s' % (int(time.time()), NAME)); time.sleep(10)
+    threading.Thread(target=hellos, daemon=True).start()
+    buf = b''
+    while True:
+        buf += s.read(4096)
+        while b'\n' in buf:
+            raw, buf = buf.split(b'\n', 1)
+            line = raw.decode('utf-8', 'replace').rstrip('\r')
+            if not line.startswith('@3B '):
+                if not quiet and line.strip(): say(port, line)
+                continue
+            kind, _, rest = line[4:].partition(' ')
+            if kind == 'I': say(port, 'board: ' + rest)
+            elif kind == 'P':
+                n, _, rest = rest.partition(' '); path, _, body = rest.partition(' ')
+                if not path.startswith('/api/pool/'): send('@3B R %s 0 ' % n); say(port, 'refused path ' + path); continue
+                def carry(n=n, path=path, body=body):
+                    t0 = time.time(); st, ans = post(path, body)
+                    send('@3B R %s %d %s' % (n, st, ans))
+                    extra = ''
+                    try:
+                        j = json.loads(body)
+                        if 'rate' in j: extra = ' rate %s' % j['rate']
+                    except Exception: pass
+                    say(port, '%s -> %d (%.1f s, %d bytes)%s' % (path, st, time.time() - t0, len(ans), extra))
+                threading.Thread(target=carry, daemon=True).start()
+
+for p in ports: threading.Thread(target=serve, args=(p,), daemon=True).start()
+say('head', 'serving %s for %s' % (', '.join(ports), URL))
+while True: time.sleep(3600)

@@ -8,6 +8,7 @@
 #include "pz_puzzles.h"
 #include "config.h"
 #include "wifi.h"
+#include "link.h"
 #include "led.h"
 #include "sha256.h"
 #include "version.h"
@@ -30,6 +31,8 @@
 #include <stdlib.h>
 #include <time.h>
 static const char *TAG = "puzzle";
+// the pool reachable: Wi-Fi, or a head on the console port (link.h)
+static bool net_up(void) { return wifi_connected() || link_up(); }
 pz_stats_t g_pz;
 
 #define PZ_URL_DEFAULT "https://puzzle.bumblebeam.org"
@@ -162,6 +165,7 @@ static esp_err_t on_event(esp_http_client_event_t *e) { (void)e; return ESP_OK; 
 // POST JSON; the answer's body in r->body (malloc'd, NUL-ended; the caller frees). status 0 = no answer
 static void post(const char *path, const char *body, resp_t *r, int cap) {
     r->status = 0; r->body = NULL; r->len = 0;
+    if (link_use()) { r->status = link_post(path, body, &r->body, cap); r->len = r->body ? strlen(r->body) : 0; return; }   // through the head (USB)
     char url[128]; snprintf(url, sizeof url, "%s%s", s_url, path);
     esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
                                    .event_handler = on_event, .buffer_size = 2048, .buffer_size_tx = 1024, .user_agent = "3BMiner/" FW_VERSION };
@@ -377,7 +381,7 @@ static void send_find(void) {
     g_pz.found = true; led_find(3600);
     for (int tries = 0; ; tries++) {
         say(PZ_FOUND, "a key of the puzzle! sending it to the pool (try %d)", tries + 1);
-        if (wifi_connected()) {
+        if (net_up()) {
             resp_t r; post("/api/pool/found", sealed, &r, 4096);
             cJSON *aj = r.status == 200 && r.body ? cJSON_Parse(r.body) : NULL;
             const bool taken = aj && cJSON_IsNumber(cJSON_GetObjectItem(aj, "seal")) && cJSON_IsString(cJSON_GetObjectItem(aj, "data"));   // the pool's sealed answer (keep.js isTaken)
@@ -673,7 +677,7 @@ static void net_task(void *arg) {
       } }
     char fo[64]; nvs_str("find_ok", fo, sizeof fo);
     if (fo[0]) { g_pz.found = true; snprintf(g_pz.find_status, sizeof g_pz.find_status, "%s", fo); say(PZ_FOUND, "this board found a key: %s", fo); halt(); }
-    if (nvs_has("find")) { g_pz.found = true; while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000)); send_find(); halt(); }
+    if (nvs_has("find")) { g_pz.found = true; while (!net_up()) vTaskDelay(pdMS_TO_TICKS(1000)); send_find(); halt(); }
     // The slice searched (L) and the next one, asked for ahead once the last 2^20 keys are being handed out (N, its
     // targets in tgn: in PSRAM where there is some): the workers go on to it as soon as the slice is done, and the slice
     // is reported while the next is searched. Without the room for tgn, or when the early ask fails, the next slice is
@@ -686,7 +690,7 @@ static void net_task(void *arg) {
     for (;;) {
         if (s_quit) quit_now(NULL, have_next ? &N : NULL);   // asked for between slices: the next one back, the report tried
         if (!have_next) {
-            if (!wifi_connected()) { say(PZ_WAIT_NET, "waiting for Wi-Fi"); while (!wifi_connected()) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); } }
+            if (!net_up()) { say(PZ_WAIT_NET, "waiting for Wi-Fi or a head on USB"); while (!net_up()) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); } }
             int wait = ask_lease(&L, tg, &nt, false);
             if (wait < 0) { for (;;) { vTaskDelay(pdMS_TO_TICKS(2000)); rate_tick(); if (report_try() == 0) refused_check(NULL, NULL); } }
             if (wait > 0) {
@@ -707,7 +711,7 @@ static void net_task(void *arg) {
         g_pz.lease_us = esp_timer_get_time();
         say(PZ_SEARCH, "searching a slice of puzzle #%d", L.puzzle);
         const int64_t t0 = esp_timer_get_time(); int64_t last_ping = t0; bool gone = false, refused_rep = false, asked = false;
-        if (wifi_connected() && report_try() == 0) refused_rep = true;   // the last slice's report
+        if (net_up() && report_try() == 0) refused_rep = true;   // the last slice's report
         while (!gone && !s_hit_set && !refused_rep && J.done < J.count) {
             for (int i = 0; i < 8 && !s_quit && J.done < J.count; i++) vTaskDelay(pdMS_TO_TICKS(250));
             if (s_quit && !s_hit_set) {
@@ -719,15 +723,15 @@ static void net_task(void *arg) {
             if (g_pz.done > L.count) g_pz.done = L.count;
             g_pz.checks = s_nchecks;
             if (J.done >= J.count || s_hit_set) break;
-            if (wifi_connected() && report_try() == 0) { refused_rep = true; break; }
+            if (net_up() && report_try() == 0) { refused_rep = true; break; }
             // the next slice asked for ahead once ~30 s of this one are left at the present speed (2^20 keys before
             // there is a speed); only with the room to read its answer
-            if (!asked && tgn && wifi_connected() && L.count - g_pz.done <= (g_pz.rate > 0 ? g_pz.rate * 30 : (double)(1u << 20)) && lease_room()) {
+            if (!asked && tgn && net_up() && L.count - g_pz.done <= (g_pz.rate > 0 ? g_pz.rate * 30 : (double)(1u << 20)) && lease_room()) {
                 asked = true; have_next = ask_lease(&N, tgn, &ntn, true) == 0;
             }
-            if (esp_timer_get_time() - last_ping > PING_S * 1000000LL && wifi_connected()) { last_ping = esp_timer_get_time(); ping(&L, &gone); }
+            if (esp_timer_get_time() - last_ping > PING_S * 1000000LL && net_up()) { last_ping = esp_timer_get_time(); ping(&L, &gone); }
 #ifdef CONFIG_BOARD_HAS_DISPLAY
-            { static int64_t last_pool; if ((!last_pool || esp_timer_get_time() - last_pool > 30000000LL) && wifi_connected()) { last_pool = esp_timer_get_time(); pool_poll(); } }
+            { static int64_t last_pool; if ((!last_pool || esp_timer_get_time() - last_pool > 30000000LL) && wifi_connected() && !link_use()) { last_pool = esp_timer_get_time(); pool_poll(); } }
 #endif
         }
         // given up or hit: the workers finish the group they are in and are waited for; a key hit meanwhile is the find
@@ -769,7 +773,7 @@ static void net_task(void *arg) {
             }
             if (r == 2) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); }
             // the slice done and the next one kept alive meanwhile (the pool takes back a lease silent for SILENT_S)
-            if (esp_timer_get_time() - wait_ping > PING_S * 1000000LL && wifi_connected()) {
+            if (esp_timer_get_time() - wait_ping > PING_S * 1000000LL && net_up()) {
                 wait_ping = esp_timer_get_time(); bool g = false;
                 if (body) { ping(&L, &g); if (g) { free(body); body = NULL; slice_lost(&g_pz.slices_late); } }
                 if (have_next) { g = false; ping(&N, &g); if (g) have_next = false; }
@@ -797,22 +801,23 @@ bool puzzle_pub_ok(const char *hex) { return !hex[0] || (strlen(hex) == 130 && !
 bool puzzle_set_test_pub(const char *hex) { return puzzle_pub_ok(hex) && nvs_put("pub", hex); }
 
 size_t puzzle_json(char *b, size_t n) {
+    char lk[160]; link_json(lk, sizeof lk);
     const int64_t up = (esp_timer_get_time() - g_pz.started_us) / 1000000;
     return snprintf(b, n,
         "{\"state\":\"%s\",\"msg\":\"%s\",\"puzzle\":%d,\"slice\":%u,\"count\":%u,\"done\":%u,\"checks\":%u,"
         "\"rate\":%.0f,\"rateCore\":[%.0f,%.0f],\"slices\":%u,\"slicesFailed\":%u,\"slicesMissed\":%u,\"slicesLate\":%u,\"slicesBack\":%u,\"rechecks\":%u,\"keys\":%llu,\"slicesEver\":%u,\"keysEver\":%llu,"
         "\"selftest\":%s,\"selftestMs\":%u,\"found\":%s,\"findStatus\":\"%s\",\"lastError\":\"%s\",\"lastErrorAt\":%lld,\"uptime\":%lld,"
-        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d,\"cores\":%d,\"mhz\":%d,\"shaEngine\":%s,\"shaOff\":\"%s\"}",
+        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d,\"cores\":%d,\"mhz\":%d,\"shaEngine\":%s,\"shaOff\":\"%s\",\"link\":%s}",
         puzzle_state_name(g_pz.state), g_pz.msg, g_pz.puzzle, (unsigned)g_pz.slice_no, (unsigned)g_pz.count, (unsigned)g_pz.done, (unsigned)g_pz.checks,
         g_pz.rate, g_pz.rate_core[0], g_pz.rate_core[1], (unsigned)g_pz.slices, (unsigned)g_pz.slices_failed, (unsigned)g_pz.slices_missed, (unsigned)g_pz.slices_late, (unsigned)g_pz.slices_back, (unsigned)g_pz.rechecks, (unsigned long long)g_pz.keys,
         (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever, g_pz.selftest_ok ? "true" : "false", (unsigned)g_pz.selftest_ms,
-        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K, CORES, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, s_hwsha ? "true" : "false", s_hwsha ? "" : s_sha_off);
+        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K, CORES, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, s_hwsha ? "true" : "false", s_hwsha ? "" : s_sha_off, lk);
 }
 
 // a find not yet taken by its pool: sent by itself whatever the board does now (mining, off, no payout set), to the
 // server it was found for; the board shows it on /api/puzzle. True when there is one
 static void sender(void *arg) {
-    (void)arg; while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000));
+    (void)arg; while (!net_up()) vTaskDelay(pdMS_TO_TICKS(1000));
     send_find(); vTaskDelete(NULL);
 }
 bool puzzle_send_pending(void) {

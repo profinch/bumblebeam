@@ -225,7 +225,7 @@ static esp_err_t h_find(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_O
 // GET /api/logs: the board's recent log lines as text, oldest first (logbuf.c)
 static esp_err_t h_logs(httpd_req_t *r) { char *b = malloc(LOGBUF_CAP); if (!b) return httpd_resp_send_500(r); size_t n = logbuf_read(b, LOGBUF_CAP); httpd_resp_set_type(r, "text/plain; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); web_cors(r); esp_err_t e = httpd_resp_send(r, b, n); free(b); return e; }
 #if CONFIG_PUZZLE
-static esp_err_t h_puzzle(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1280; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
+static esp_err_t h_puzzle(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1536; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 // GET /api/puzzle/find: the sealed find as a .bbfind file (only the pool's server opens it: puzzle.bumblebeam.org/send)
 static esp_err_t h_puzzle_find(httpd_req_t *r) {
     if (!web_get_allowed(r)) return ESP_OK;
@@ -249,9 +249,9 @@ void web_restart_soon(void) {
 }
 static esp_err_t h_restart(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; h_ok(r); web_restart_soon(); return ESP_OK; }
 static esp_err_t h_config_get(httpd_req_t *r) {
-    char pz[200] = "";   // the puzzle's settings: only a build with puzzle mode has them (the page shows its tab by them)
+    char pz[240] = "";   // the puzzle's settings: only a build with puzzle mode has them (the page shows its tab by them)
 #if CONFIG_PUZZLE
-    snprintf(pz, sizeof pz, ",\"work\":%u,\"pzaddr\":\"%s\",\"pzurl\":\"%s\"", g_cfg.work, g_cfg.pzaddr, g_cfg.pzurl);
+    snprintf(pz, sizeof pz, ",\"work\":%u,\"pzaddr\":\"%s\",\"pzurl\":\"%s\",\"pzlink\":%u", g_cfg.work, g_cfg.pzaddr, g_cfg.pzurl, g_cfg.pzlink);
 #endif
     char b[1400]; snprintf(b, sizeof b, "{\"ssid\":\"%s\",\"bssid\":\"%s\",\"pool\":\"%s\",\"port\":%u,\"ppass\":\"%s\",\"wallet\":\"%s\",\"worker\":\"%s\",\"suggest\":%g,\"mining\":%s,\"tz\":\"%s\","
         "\"pool2\":\"%s\",\"port2\":%u,\"ppass2\":\"%s\",\"suggest2\":%g,\"wallet2\":\"%s\",\"name\":\"%s\",\"led\":%u,\"tls\":%s,\"tls2\":%s%s}",
@@ -281,6 +281,7 @@ static esp_err_t h_config_post(httpd_req_t *r) {   // every value checked before
     #undef DIFF
     bool asked_puzzle = false;
     if (!err && (x = cJSON_GetObjectItem(j, "work"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "work: 0 (mine) or 1 (puzzle)"; else { c.work = x->valueint; asked_puzzle = c.work == 1; } }
+    if (!err && (x = cJSON_GetObjectItem(j, "pzlink"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "pzlink: 0 (Wi-Fi, a USB head only without it) or 1 (the USB head whenever there is one)"; else c.pzlink = x->valueint; }
     if (!err && (x = cJSON_GetObjectItem(j, "led"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "led: 0 (blink on share) or 1 (off)"; else c.led = x->valueint; }
     #define FLAG(k, f) if (!err && (x = cJSON_GetObjectItem(j, k))) { if (!cJSON_IsBool(x)) err = k ": true or false"; else c.f = cJSON_IsTrue(x); }
     FLAG("mining", mining) FLAG("tls", tls) FLAG("tls2", tls2)
