@@ -185,9 +185,9 @@
         var key = e.t + e.kind + (e.addr || ''), fresh = !first && !seen[key];
         now[key] = 1;
         var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
-        var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
+        var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
         if (!what) return '';
-        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
+        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
       // the last row fades only when there is more than the rows shown
       $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_SEEN);

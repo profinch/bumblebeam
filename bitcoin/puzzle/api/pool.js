@@ -1418,11 +1418,16 @@ function createPool(o) {
     for (const l of latest.sort((a, b) => b.done_at - a.done_at).slice(0, 60)) {
       ev.push({ t: l.done_at, kind: l.status === 'done' ? 'piece' : 'failed', addr: l.addr || null, puzzle: l.puzzle, keys: Number(chunkSize(l.puzzle)), rate: l.rate || 0 });
     }
-    // slices: one event an address and hour of the last day (`n` slices), at the hour's start (a fixed time, so the
-    // page does not take it for a new event at every read): a board or a CPU tab would fill the list otherwise, and
-    // single slices' times are not shown
+    // a run of slices (a processor's lease of several, every few minutes): an event of its own (kind run), at its
+    // report with its speed
     const tn = now();
-    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, SUM(COALESCE(subn, 1)) AS n FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
+    for (const r of db.prepare("SELECT puzzle, addr, done_at, subn, rate FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND subn IS NOT NULL AND done_at > ? ORDER BY done_at DESC LIMIT 30").all(tn - 86400)) {
+      ev.push({ t: r.done_at, kind: 'run', addr: r.addr || null, puzzle: r.puzzle, n: r.subn, keys: r.subn * Number(SLICE_SIZE), rate: r.rate || 0 });
+    }
+    // single slices: one event an address and hour of the last day (`n` slices), at the hour's start (a fixed time, so
+    // the page does not take it for a new event at every read): a board would fill the list otherwise, and single
+    // slices' times are not shown
+    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, COUNT(*) AS n FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND subn IS NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
       ev.push({ t: r.h * 3600, kind: 'slices', addr: r.addr || null, puzzle: r.puzzle, n: r.n, keys: r.n * Number(SLICE_SIZE) });
     }
     for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 20').all()) {

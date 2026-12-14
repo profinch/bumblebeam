@@ -372,6 +372,9 @@ function makePool(env) {
     clock += 60; eq(p2.report({ lease: L2.lease, keys: checks2(L2), rate: 10 }, 'x', '')[0], 200, 'the run reported: credited');
     const t1 = tot(), pl = d2.prepare('SELECT slices, keys FROM players WHERE addr = ?').get(ad), sp = d2.prepare('SELECT done, map FROM splits').get();
     ok(t1.s - t0.s === 17 && t1.k - t0.k === 17 * NS && pl.slices === 18 && sp.done === 18, 'credited as 17 slices: the totals, the searcher (18 in all) and the split\'s count');
+    const rec = await new Promise((res) => p2.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('http://x/api/pool/recent'), (_, code, body) => res(body)));
+    const run = rec.events.find((e) => e.kind === 'run'), one = rec.events.find((e) => e.kind === 'slices');
+    ok(run && run.n === 17 && run.keys === 17 * NS && run.addr === ad && run.rate > 0 && one && one.n === 1, 'the Live list: the run an event of its own (17 slices, its speed), the single slice in its hour\'s row');
     // given back: each of its slices back alone, counted as 4 in the limit on slices given back
     const us0 = d2.prepare("SELECT COALESCE(SUM(us), 0) AS n FROM back_counts WHERE col = 'addr'").get().n;
     p2.release({ lease: L3.lease });
