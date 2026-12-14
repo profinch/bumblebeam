@@ -220,12 +220,14 @@
       't-share': s.share_done ? rangePct(s.share_done) + ' of the range' : 'of 2' + sup(s.puzzle - 1) + ' keys',
       // whole pieces; the slices (1/512 of a piece) apart, under them
       't-pieces': C.int(s.chunks_done),
-      't-pieces-s': 'of ' + C.sci(s.chunks_total) + (s.slices_done ? ', and ' + C.int(s.slices_done) + (s.slices_done === 1 ? ' slice' : ' slices') : ''),
+      // the pieces in full below a trillion; the slices on a line of their own (both fit the tile)
+      't-pieces-s': 'of ' + (s.chunks_total >= 1e12 ? C.sci(s.chunks_total) : C.int(s.chunks_total)),
+      't-pieces-s2': s.slices_done ? 'and ' + C.int(s.slices_done) + (s.slices_done === 1 ? ' slice' : ' slices') : '',
       't-players': C.int(s.players),
       't-players-s': (s.players_week || 0) + ' this week',
       't-prize': s.finder_btc + ' BTC',
       't-prize-s': 'of ' + s.prize_btc + ' BTC',
-      't-shuffle': s.shuffle ? s.shuffle.number + ' / ' + s.shuffle.of : 'not yet',
+      't-shuffle': s.shuffle ? s.shuffle.number + '/' + s.shuffle.of : 'not yet',
       't-shuffle-s': s.shuffle ? 'next at block ' + s.shuffle.next : 'starts with the first piece',
     }, html: s.prize_btc ? { 'pl-split': '<b>' + esc(s.finder_btc) + '</b> of <b>' + esc(s.prize_btc) + '&nbsp;BTC</b>' } : {} };
   }

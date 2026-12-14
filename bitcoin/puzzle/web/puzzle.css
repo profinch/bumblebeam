@@ -236,11 +236,6 @@
   .radar-scroll { height: 300px; }
 }
 @media (max-width: 480px) {
-  /* a phone: no transaction column (the puzzle number links to it) */
-  .solves-t th:nth-child(5), .solves-t td:nth-child(5), .knocks-t th:nth-child(5), .knocks-t td:nth-child(5) { display: none; }
-  .knocks-t .c-note { width: 27%; }
-  .solves-t .c-when { width: 26%; } .solves-t .c-n { width: 13%; } .solves-t .c-prize { width: 27%; } .solves-t .c-how { width: 34%; } .solves-t .c-tx { width: 0; }
-  .knocks-t .c-when { width: 28%; } .knocks-t .c-n { width: 15%; } .knocks-t .c-amt { width: 30%; } .knocks-t .c-tx { width: 0; }
   .solves-t, .knocks-t { font-size: 11px; }
   .solves-t th, .solves-t td, .knocks-t th, .knocks-t td { padding-left: 6px; padding-right: 6px; }
 }
@@ -761,7 +756,7 @@ html.bb-gpu-busy #target-try:not(.found) i.o { opacity: 0.45; }
 .g-join .join-row .field { flex: 1 1 100%; }
 .g-go { width: 100%; justify-content: center; margin-top: 12px; }
 .g-new, .g-back { display: flex; flex-direction: column; flex: 1; }
-.g-note { margin-top: auto; padding-top: 10px; line-height: 16px; min-height: 42px; } /* at the card's foot, two lines kept */
+.g-note { margin-top: auto; padding-top: 10px; line-height: 16px; min-height: 42px; display: flex; flex-direction: column; justify-content: flex-end; } /* at the card's foot, two lines kept, its text on the bottom one */
 /* which state shows is set before the page is drawn (head.js: html[data-pool-st]) */
 html[data-pool-st="new"] .g-back, html:not([data-pool-st="new"]) .g-new { display: none; }
 html[data-pool-st="found"] .g-back { display: none; }
@@ -789,11 +784,7 @@ html[data-pool-st="found"] .g-back { display: none; }
 .feed-t .c-when { width: 14%; } .feed-t .c-who { width: 22%; } .feed-t .c-what { width: 36%; } .feed-t .c-keys { width: 14%; } .feed-t .c-rate { width: 14%; }
 .feed-t tr.failed td { color: var(--muted); }
 .feed-t tr.joined td:nth-child(3) { color: var(--color-green); }
-.feed-t tr.new { animation: knock-in 0.6s ease; }
-@media (max-width: 700px) {
-  .feed-t th:nth-child(n+4), .feed-t td:nth-child(n+4) { display: none; }
-  .feed-t .c-when { width: 22%; } .feed-t .c-who { width: 41%; } .feed-t .c-what { width: 37%; } .feed-t .c-keys, .feed-t .c-rate { width: 0; }
-}
+.feed-t tr.new { animation: knock-in 0.35s ease both; } /* each after the one above it (pooldash.js FAN_MS), hidden until its turn */
 .rows-box tr.ours td { background: rgba(var(--accent-rgb), 0.07); }
 #top-box tr.fade td { -webkit-mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); } /* more rows below: the radar's fade (.feed-scroll.more), its bottom at the box's bottom edge; on the cells of the rows there only (pooldash.js topFade), as a mask on the box or the table breaks the sticky header */
 .tile.key-info.hay-note { margin-top: 24px; min-height: 6em; } /* how to read the line (the info tile, as on /learn): room for the "i" on its top edge, its place kept while it loads */
@@ -842,7 +833,6 @@ html[data-pool="other"] #run-panel, html[data-pool="other"] #dev-panel, html[dat
 @media (max-width: 700px) { #me-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 #run-panel .run-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 560px) { #run-panel .run-tiles { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 560px) { .refs-t th:nth-child(3), .refs-t td:nth-child(3), .refs-t th:nth-child(4), .refs-t td:nth-child(4), .refs-t th:nth-child(5), .refs-t td:nth-child(5) { display: none; } }
 .rules-key { display: flex; align-items: flex-start; gap: 8px; }
 .rules-key code { font-size: 12px; overflow-wrap: anywhere; word-break: break-all; }
 .rules-key .cp { margin-top: 3px; }
@@ -937,7 +927,6 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .dev-t .dot.idle { background: var(--color-yellow); opacity: 1; }
 .dev-t tr.dev-group td { font-weight: 700; padding-top: 12px; }
 .dev-t tr.dev-in td:first-child { padding-left: 18px; }
-@media (max-width: 560px) { .dev-t th:nth-child(4), .dev-t td:nth-child(4), .dev-t th:nth-child(5), .dev-t td:nth-child(5) { display: none; } }
 .hay-pieces { margin-top: 18px; } /* the range in pieces, under the haystack's scale */
 /* the Search panel's top: buttons and the card on one line, the settings under them in three columns */
 .run-top { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
@@ -953,3 +942,11 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .run-set .field input { height: 32px; }
 .set-checks .check { font-size: 12px; white-space: nowrap; }
 .load-s { color: var(--muted); font-size: 11px; white-space: nowrap; } /* the load's note, one line */
+@media (prefers-reduced-motion: reduce) { .feed-t tr.new { animation: none; } }
+/* narrow screens: every column stays, the table scrolls sideways (ui .table-wrap's thin bar). A head and its scrolled
+   rows (.radar-x) scroll together */
+.radar-x { margin-bottom: 0; }
+@media (max-width: 700px) {
+  .radar-x > .radar-head, .radar-x > .radar-scroll { min-width: 640px; }
+  .dev-t { min-width: 680px; } .refs-t { min-width: 600px; }
+}

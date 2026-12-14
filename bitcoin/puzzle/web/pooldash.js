@@ -68,7 +68,7 @@
     if (pts.length < 2) { box.innerHTML = BBCharts.frame('the first pieces are still being counted', { labelChars: 8, height: h }); return; }
     if (!pts.some(function (p) { return p[1] > 0; })) { box.innerHTML = BBCharts.frame(range === 'all' ? 'no piece finished yet' : 'no piece finished in ' + RANGES[range], { labelChars: 8, height: h }); return; }
     if (!chartOn) { fadeIn(box); chartOn = true; }
-    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peak: true, labelChars: 8, title: 'Pool speed', height: h });
+    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, '/s').replace(/ \/s$/, ' keys/s'); }, peak: true, labelChars: 8, title: 'Pool speed', height: h });
   }
   function chart() {
     Array.prototype.forEach.call($('g-range').querySelectorAll('button'), function (b) { b.classList.toggle('on', b.dataset.r === range); });
@@ -115,7 +115,7 @@
       $('g-back-k').textContent = 'Welcome back';
       $('g-back-a').textContent = short(mine); $('g-back-a').title = mine;
       $('g-open').textContent = 'Open my page'; $('g-open').href = '/pool/' + mine;
-      $('g-back-note').innerHTML = 'Not you? <a href="#" id="g-other">Use another address</a>';
+      $('g-back-note').innerHTML = '<span>Not you? <a href="#" id="g-other">Use another address</a></span>';
       $('g-other').addEventListener('click', function (e) { e.preventDefault(); setSt('new'); st = 'edit'; $('g-join-title').textContent = 'Join'; $('g-addr').value = ''; onAddr(); $('g-addr').focus(); });
       P.get('/api/pool/me?addr=' + encodeURIComponent(mine)).then(function (m) {
         if (window.BB.addr() !== mine) return;
@@ -173,21 +173,22 @@
     return hm(at(e.t)) + '-' + hm(at(e.t + 3600)).split(' ').pop() + (u ? ' UTC' : '');
   }
   // the Live list: up to FEED_ROWS in its scroll, FEED_SEEN of them seen (puzzle.css .feed-scroll)
-  var FEED_ROWS = 30, FEED_SEEN = 7;
+  var FEED_ROWS = 30, FEED_SEEN = 7, FAN_MS = 90;
   var seen = null;
   // the Live list: pushed by the stream as it changes (event recent); read with /api/pool/recent while the stream is
   // not open (the first paint, a page past the server's live limit)
   function feed() { P.get('/api/pool/recent').then(drawFeed).catch(function () { /* keep */ }); }
   function drawFeed(r) {
     {
-      var first = !seen, now = {};
+      // new rows come in as a fan: the newest first, the others one after another, FAN_MS apart
+      var first = !seen, now = {}, fan = 0;
       $('g-feed').innerHTML = r.events.length ? r.events.slice(0, FEED_ROWS).map(function (e) {
         var key = e.t + e.kind + (e.addr || ''), fresh = !first && !seen[key];
         now[key] = 1;
         var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
         var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
         if (!what) return '';
-        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
+        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"' + (fresh ? ' style="animation-delay:' + (fan++ * FAN_MS) + 'ms"' : '') + '><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
       // the last row fades only when there is more than the rows shown
       $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_SEEN);
@@ -382,7 +383,7 @@
   // whole pieces and slices (1/512 of a piece) as one count of pieces' worth, from the keys (slices included)
   function pieces(s, worth) {
     var all = s.chunks_total || 0, left = Math.max(0, all - worth);
-    var big = function (x) { return x >= 1e7 ? P.sci(x) : P.int(Math.floor(x)); };
+    var big = function (x) { return x >= 1e12 ? P.sci(x) : P.int(Math.floor(x)); }; // in full below a trillion
     $('g-pc-all').textContent = big(all);
     $('g-pc-done').textContent = P.int(Math.floor(worth));
     $('g-pc-left').textContent = big(left);
@@ -433,8 +434,8 @@
     $('g-hay-note').textContent = !done
       ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
       : toScale
-        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
-        : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces, ' + pct(share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
+        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + (s.chunks_total >= 1e12 ? P.sci(s.chunks_total) : P.int(s.chunks_total)) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
+        : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + (s.chunks_total >= 1e12 ? P.sci(s.chunks_total) : P.int(s.chunks_total)) + ' pieces, ' + pct(share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
   }
 
   // ---------- attach ----------

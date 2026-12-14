@@ -117,7 +117,7 @@
       m.pieces = (m.chunks || 0) + (m.slices || 0) / 512; // the badges: slices as their share of a piece
       put('m-rank', m.rank ? '#' + m.rank : 'not yet'); $('m-rank-s').textContent = m.rank ? 'by keys checked' : 'after the first piece';
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
-      put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = m.slices ? 'and ' + P.int(m.slices) + (m.slices === 1 ? ' slice' : ' slices') + (m.last ? ', last on ' + day(m.last) : '') : m.last && m.chunks ? 'last on ' + day(m.last) : '\u00a0';
+      put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = m.slices ? 'and ' + P.int(m.slices) + (m.slices === 1 ? ' slice' : ' slices') : m.last && m.chunks ? 'last on ' + day(m.last) : '\u00a0';
       put('m-refs', P.int(m.refs)); $('m-refs-s').textContent = m.refs ? P.sci(m.ref_keys) + ' keys by them' : 'nobody yet';
       var R = m.referrals || [];
       $('ref-meta').textContent = R.length ? R.length + ' invited | ' + P.sci(m.ref_keys) + ' keys by them' : 'your link carries your address';
@@ -142,7 +142,8 @@
   var sRange = Object.hasOwn(S_RANGES, store('bb-me-range') || '') ? store('bb-me-range') : 'live', sHist = null;
   // every device's speed now, from the Devices reads (the last hour)
   var addrLive = { pts: [], addr: null };
-  var rateLabel = function (v) { return P.rate(v, ' ').trim(); }, pos = function (x) { return x[1] > 0; };
+  // a speed as 40.78 k/s (the tiles keep their own words)
+  var rateLabel = function (v) { return P.rate(v, '/s').replace(/ \/s$/, ' keys/s'); }, pos = function (x) { return x[1] > 0; };
   function blank(box, msg) { box.innerHTML = BBCharts.frame(msg, { labelChars: 8 }); box.dataset.on = ''; }
   function line(box, pts, title, more) {
     if (!box.dataset.on) { window.BB.fade(box); box.dataset.on = '1'; }
@@ -187,7 +188,7 @@
     var label = (d.app ? d.app + ' | ' : '') + (d.gpu || (d.app ? 'unknown device' : 'unknown card'));
     return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + DOT[st] + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
       '<td class="num">' + (d.speed > 0 ? esc(rateLabel(d.speed)) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td>' +
-      '<td class="num">' + P.int(d.pieces || 0) + (d.slices ? ' <span class="dim">+ ' + P.int(d.slices) + ' sl.</span>' : '') + '</td><td class="dim" title="' + (d.last ? esc(atTip(d.last)) : '') + '">' + (d.last ? at(d.last) : 'none yet') + '</td></tr>';
+      '<td class="num">' + P.int(d.pieces || 0) + '</td><td class="num' + (d.slices ? '' : ' dim') + '">' + P.int(d.slices || 0) + '</td><td class="dim" title="' + (d.last ? esc(atTip(d.last)) : '') + '">' + (d.last ? at(d.last) : 'none yet') + '</td></tr>';
   }
   // the Devices panel, grouped by worker name (those without one last, under a heading of their own when others have
   // one); its speeds also feed the live chart
@@ -203,10 +204,10 @@
       var heads = groups.length > 1 || (groups[0] && groups[0].name !== null);
       groups.forEach(function (g) {
         var sp = sum(g.list, 'speed');
-        if (heads) html += '<tr class="dev-group"><td>' + (g.name === null ? '<span class="dim">no worker name</span>' : esc(g.name)) + ' <span class="dim">' + g.list.length + (g.list.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + (sp > 0 ? esc(rateLabel(sp)) : '<span class="dim">0</span>') + '</td><td class="num">' + P.sci(sum(g.list, 'keys')) + '</td><td class="num">' + P.int(sum(g.list, 'pieces')) + '</td><td></td></tr>';
+        if (heads) html += '<tr class="dev-group"><td>' + (g.name === null ? '<span class="dim">no worker name</span>' : esc(g.name)) + ' <span class="dim">' + g.list.length + (g.list.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + (sp > 0 ? esc(rateLabel(sp)) : '<span class="dim">0</span>') + '</td><td class="num">' + P.sci(sum(g.list, 'keys')) + '</td><td class="num">' + P.int(sum(g.list, 'pieces')) + '</td><td class="num">' + P.int(sum(g.list, 'slices')) + '</td><td></td></tr>';
         html += g.list.map(function (d) { return devRow(d, heads); }).join('');
       });
-      $('dev-rows').innerHTML = html || '<tr><td colspan="5" class="dim">No device has searched for this address in the last 24 hours.</td></tr>';
+      $('dev-rows').innerHTML = html || '<tr><td colspan="6" class="dim">No device has searched for this address in the last 24 hours.</td></tr>';
       var on = D.filter(function (d) { return d.speed > 0; }).length;
       $('dev-meta').textContent = D.length ? on + ' of ' + D.length + ' searching now' : '';
       var t = Date.now() / 1000;

@@ -114,21 +114,21 @@
     <div class="radar-cols">
       <div class="radar-knocks">
         <h3 class="sub-title"><span class="tipped" title="Small payments into an open puzzle address, with nothing going out. Nobody knows why people send them (marks, tests, luck), but they show which puzzles are watched.">Knock knock</span></h3>
-        <div class="radar-head"><table class="knocks-t"><colgroup><col class="c-when"><col class="c-n"><col class="c-amt"><col class="c-note"><col class="c-tx"></colgroup>
+        <div class="table-wrap radar-x"><div class="radar-head"><table class="knocks-t"><colgroup><col class="c-when"><col class="c-n"><col class="c-amt"><col class="c-note"><col class="c-tx"></colgroup>
           <thead><tr><th class="sortable" data-t="knocks" data-sort="when" tabindex="0">When</th><th class="sortable" data-t="knocks" data-sort="n" tabindex="0">Puzzle #</th><th class="num">Knock</th><th><span class="tipped" title="The text some knockers write into their transaction (OP_RETURN). Shown only after a review: no threats, insults, links or ads.">Note</span></th><th>Transaction</th></tr></thead>
         </table></div>
         <div class="radar-scroll fade" id="knock-scroll"><div class="table-wrap"><table class="knocks-t"><colgroup><col class="c-when"><col class="c-n"><col class="c-amt"><col class="c-note"><col class="c-tx"></colgroup>
           <tbody id="radar-list"><!--ssr:radar-list--><!--/ssr--></tbody>
-        </table></div></div>
+        </table></div></div></div>
       </div>
       <div>
         <h3 class="sub-title"><span class="tipped" title="Every puzzle whose prize has been taken, newest first: when, how much, and how. Brute force means only the address was known and someone tried keys until one fit. Kangaroo means the public key was on the chain, which makes the search far shorter.">Recent solves</span></h3>
-        <div class="radar-head"><table class="solves-t"><colgroup><col class="c-when"><col class="c-n"><col class="c-prize"><col class="c-how"><col class="c-tx"></colgroup>
+        <div class="table-wrap radar-x"><div class="radar-head"><table class="solves-t"><colgroup><col class="c-when"><col class="c-n"><col class="c-prize"><col class="c-how"><col class="c-tx"></colgroup>
           <thead><tr><th class="sortable" data-t="solves" data-sort="when" tabindex="0">When</th><th class="sortable" data-t="solves" data-sort="n" tabindex="0">Puzzle #</th><th class="num">Prize</th><th>How</th><th>Transaction</th></tr></thead>
         </table></div>
         <div class="radar-scroll fade" id="solves-scroll"><div class="table-wrap"><table class="solves-t"><colgroup><col class="c-when"><col class="c-n"><col class="c-prize"><col class="c-how"><col class="c-tx"></colgroup>
           <tbody id="solves"><!--ssr:solves--><!--/ssr--></tbody>
-        </table></div></div>
+        </table></div></div></div>
       </div>
     </div>
   </section>

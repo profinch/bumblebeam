@@ -58,7 +58,7 @@
   <div class="tiles dash-tiles">
     <div class="tile rate-tile"><div class="k"><span class="tipped" title="How many keys all the browsers in the pool check per second together, as they report it.">Pool speed</span></div><div class="v accent" id="t-speed"><!--ssr:t-speed--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></div><div class="s" id="t-speed-s"><!--ssr:t-speed-s-->&nbsp;<!--/ssr--></div></div>
     <div class="tile"><div class="k"><span class="tipped" title="Every key the pool has checked so far on this puzzle, and what share of all its keys that is.">Keys checked</span></div><div class="v" id="t-keys"><!--ssr:t-keys--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></div><div class="s" id="t-share"><!--ssr:t-share-->&nbsp;<!--/ssr--></div></div>
-    <div class="tile"><div class="k"><span class="tipped" title="Whole pieces searched and credited: 2^33 keys (about 8.6 billion) each, and each one passed its hidden check keys. Out of all the pieces the range is cut into; under it, the slices (1/512 of a piece) slow devices searched, when there are any.">Pieces</span></div><div class="v" id="t-pieces"><!--ssr:t-pieces--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></div><div class="s" id="t-pieces-s"><!--ssr:t-pieces-s-->&nbsp;<!--/ssr--></div></div>
+    <div class="tile"><div class="k"><span class="tipped" title="Whole pieces searched and credited: 2^33 keys (about 8.6 billion) each, and each one passed its hidden check keys. Out of all the pieces the range is cut into; under it, the slices (1/512 of a piece) slow devices searched, when there are any.">Pieces</span></div><div class="v" id="t-pieces"><!--ssr:t-pieces--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></div><div class="s" id="t-pieces-s"><!--ssr:t-pieces-s-->&nbsp;<!--/ssr--></div><div class="s" id="t-pieces-s2"><!--ssr:t-pieces-s2--><!--/ssr--></div></div>
     <div class="tile"><div class="k"><span class="tipped" title="Payout addresses with at least one finished piece, and how many of them searched this week.">Searchers</span></div><div class="v" id="t-players"><!--ssr:t-players--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></div><div class="s" id="t-players-s"><!--ssr:t-players-s-->&nbsp;<!--/ssr--></div></div>
     <div class="tile"><div class="k"><span class="tipped" title="What the browser that finds the key keeps, out of the whole prize. The rest goes to the pool, and it pays the fees from it.">Prize</span></div><div class="v" id="t-prize"><!--ssr:t-prize--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></div><div class="s" id="t-prize-s"><!--ssr:t-prize-s-->&nbsp;<!--/ssr--></div></div>
     <div class="tile"><div class="k"><span class="tipped" title="The order in which pieces are handed out is a secret, and it is reshuffled every 210 Bitcoin blocks (about 35 hours) from the hash of that block: 1000 Shuffles between two halvings. No piece is ever handed out twice.">Shuffle</span></div><div class="v" id="t-shuffle"><!--ssr:t-shuffle--><span class="bb-wait"><i></i><i></i><i></i></span><!--/ssr--></div><div class="s" id="t-shuffle-s"><!--ssr:t-shuffle-s-->&nbsp;<!--/ssr--></div></div>
@@ -94,19 +94,19 @@
       <div class="g-back">
         <div class="g-who"><div class="av"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div><div class="g-who-t"><div class="k" id="g-back-k">Welcome back</div><div class="g-a mono" id="g-back-a">&nbsp;</div><div class="g-s mono" id="g-back-s">&nbsp;</div></div></div>
         <a class="btn solid g-go" href="/pool" id="g-open">Open my page</a>
-        <div class="dim mono sub g-note" id="g-back-note">Not you? <a href="#" id="g-other">Use another address</a></div>
+        <div class="dim mono sub g-note" id="g-back-note"><span>Not you? <a href="#" id="g-other">Use another address</a></span></div>
       </div>
     </section>
   </div>
 
   <section class="panel">
     <div class="panel-head"><h2 class="panel-title"><span class="live-k"><i class="live-dot" id="g-feed-dot"></i>Live</span></h2><div class="panel-meta tagline">events</div></div>
-    <div class="radar-head"><table class="feed-t"><colgroup><col class="c-when"><col class="c-who"><col class="c-what"><col class="c-keys"><col class="c-rate"></colgroup>
+    <div class="table-wrap radar-x"><div class="radar-head"><table class="feed-t"><colgroup><col class="c-when"><col class="c-who"><col class="c-what"><col class="c-keys"><col class="c-rate"></colgroup>
       <thead><tr><th>When</th><th>Searcher</th><th>What</th><th class="num">Keys</th><th class="num">Speed</th></tr></thead>
     </table></div>
     <div class="radar-scroll fade feed-scroll"><div class="table-wrap"><table class="feed-t"><colgroup><col class="c-when"><col class="c-who"><col class="c-what"><col class="c-keys"><col class="c-rate"></colgroup>
       <tbody id="g-feed"></tbody>
-    </table></div></div>
+    </table></div></div></div>
   </section>
 
   <section class="panel">
