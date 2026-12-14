@@ -117,10 +117,12 @@
       $('g-open').textContent = 'Open my page'; $('g-open').href = '/pool/' + mine;
       $('g-back-note').innerHTML = '<span>Not you? <a href="#" id="g-other">Use another address</a></span>';
       $('g-other').addEventListener('click', function (e) { e.preventDefault(); setSt('new'); st = 'edit'; $('g-join-title').textContent = 'Join'; $('g-addr').value = ''; onAddr(); $('g-addr').focus(); });
-      P.get('/api/pool/me?addr=' + encodeURIComponent(mine)).then(function (m) {
+      // the rank, the keys and the devices (of the last 24 hours), a line each
+      var q = encodeURIComponent(mine);
+      Promise.all([P.get('/api/pool/me?addr=' + q), P.get('/api/pool/me/devices?addr=' + q).catch(function () { return null; })]).then(function (r) {
         if (window.BB.addr() !== mine) return;
-        // the rank, the keys on a line of their own
-        $('g-back-s').innerHTML = m.rank ? 'rank #' + esc(m.rank) + '<br>' + esc(P.sci(m.keys)) + ' keys' : 'no piece finished yet';
+        var m = r[0], n = r[1] && r[1].devices ? r[1].devices.length : null;
+        $('g-back-s').innerHTML = (m.rank ? 'rank #' + esc(m.rank) + '<br>' + esc(P.sci(m.keys)) + ' keys' : 'no piece finished yet') + (n != null ? '<br>' + P.int(n) + (n === 1 ? ' device' : ' devices') : '');
         fadeIn($('g-back-s'));
       }).catch(function () { /* keep */ });
       return;
