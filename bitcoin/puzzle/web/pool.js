@@ -123,7 +123,7 @@
       $('ref-meta').textContent = R.length ? R.length + ' invited | ' + P.sci(m.ref_keys) + ' keys by them' : 'your link carries your address';
       $('ref-rows').innerHTML = R.length ? R.map(function (r) {
         return '<tr><td><a class="mono" href="/pool/' + encodeURIComponent(r.addr) + '" title="' + esc(r.addr) + '">' + esc(short(r.addr)) + '</a></td><td class="num">' + (r.chunks || r.slices ? P.sci(r.keys) : '<span class="dim">no piece yet</span>') + '</td><td class="num">' + P.int(r.chunks || 0) + '</td><td class="num' + (r.slices ? '' : ' dim') + '">' + P.int(r.slices || 0) + '</td><td class="dim">' + day(r.first) + '</td><td class="dim" title="' + esc(atTip(r.last)) + '">' + at(r.last) + '</td></tr>';
-      }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: share your link or the QR code.</td></tr>';
+      }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: share your link or the QR code</td></tr>';
       $('j-ref').textContent = mode === 'own' && m.ref ? 'invited by ' + m.ref : '';
       lastMe = m; lastMeFor = a;
       badges();
