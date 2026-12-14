@@ -199,7 +199,7 @@
   function device(name) {
     if (name) gpuSeen = name;
     var n = gpuSeen && BBGpuName.of(gpuSeen, navigator.userAgent);
-    var t = engine === 'gpu' ? (P.hasGpu() ? 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ' (not sure)' : '') : 'No WebGPU in this browser')
+    var t = engine === 'gpu' ? (P.hasGpu() ? 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ', not sure' : '') : 'No WebGPU in this browser')
       : 'Processor: <b>' + (navigator.hardwareConcurrency || '?') + ' threads</b> (' + P.threads() + ' used)';
     $('b-dev').innerHTML = t;
   }

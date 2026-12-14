@@ -129,6 +129,8 @@
 
     var main = series[0], last = main.points[main.points.length - 1][1];
     var showNow = opts.now !== false;
+    // peakLabel(v): the peak's own text (opt-in; default the axis label)
+    var peakLabel = opts.peakLabel || label;
     var pillText = label(last), pw = pillText.length * CHAR_W + 8;
     var widest = [yMin, yMax, last].map(function (v) { return label(v).length; }).reduce(function (a, b) { return Math.max(a, b); }, opts.labelChars || 5);  // labelChars: a fixed right column, so a live chart does not shift as its labels change
     var R = Math.ceil(4 + Math.max(pw, widest * CHAR_W + 8) + 6);
@@ -179,7 +181,7 @@
     }
     if (!vert && opts.peak && main.points.length) {
       var pk = -Infinity; main.points.forEach(function (p) { pk = Math.max(pk, p[1]); });
-      if (y(pk) - 6 < T + 22) peakTop = W - R - 4 - (('max ' + label(pk)).length * CHAR_W) - 8;
+      if (y(pk) - 6 < T + 22) peakTop = W - R - 4 - (('max ' + peakLabel(pk)).length * CHAR_W) - 8;
     }
     for (var mi = marks.length - 1; mi >= 0; mi--) {
       var m = marks[mi], mx = +f1(x(m[0])), show = false, lx = 0;
@@ -210,7 +212,7 @@
       var top = -Infinity; main.points.forEach(function (p) { top = Math.max(top, p[1]); });
       var py = y(top), ty = py - 6 < T + 8 ? py + 13 : py - 6;
       body += '<line class="now" x1="' + L + '" x2="' + (W - R) + '" y1="' + f1(py) + '" y2="' + f1(py) + '" vector-effect="non-scaling-stroke"/>' +
-        '<text class="peak-text" x="' + (W - R - 4) + '" y="' + f1(ty) + '" text-anchor="end">max ' + esc(label(top)) + '</text>';
+        '<text class="peak-text" x="' + (W - R - 4) + '" y="' + f1(ty) + '" text-anchor="end">max ' + esc(peakLabel(top)) + '</text>';
     }
     if (showNow) {
       var ly = Math.max(T + 9, Math.min(H - B - 9, y(last)));

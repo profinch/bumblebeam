@@ -765,7 +765,7 @@ html[data-pool-st="found"] .g-back { display: none; }
 .g-found[hidden] { display: none; }
 .g-found .av { font-size: 20px; }
 .g-found-p { margin: 14px 0 0; }
-.g-who { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid rgba(var(--accent-rgb), 0.35); background: rgba(var(--accent-rgb), 0.06); border-radius: 10px; }
+.g-who { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid rgba(var(--accent-rgb), 0.35); background: rgba(var(--accent-rgb), 0.06); border-radius: 10px; }
 .g-who .av { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; background: rgba(var(--accent-rgb), 0.14); color: var(--accent); }
 .g-who .av svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .g-who-t { flex: 1; min-width: 0; }
@@ -950,3 +950,5 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
   .radar-x > .radar-head, .radar-x > .radar-scroll { min-width: 640px; }
   .dev-t { min-width: 680px; } .refs-t { min-width: 600px; }
 }
+/* the home page's speed: room for 9999.99 G */
+#pl-gauge .gauge-value { font-size: 16px; }

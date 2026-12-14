@@ -68,7 +68,7 @@
     if (pts.length < 2) { box.innerHTML = BBCharts.frame('the first pieces are still being counted', { labelChars: 8, height: h }); return; }
     if (!pts.some(function (p) { return p[1] > 0; })) { box.innerHTML = BBCharts.frame(range === 'all' ? 'no piece finished yet' : 'no piece finished in ' + RANGES[range], { labelChars: 8, height: h }); return; }
     if (!chartOn) { fadeIn(box); chartOn = true; }
-    box.innerHTML = BBCharts.line(pts, { label: P.rateS, peak: true, labelChars: 8, title: 'Pool speed', height: h });
+    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peakLabel: P.rateS, peak: true, labelChars: 8, title: 'Pool speed', height: h });
   }
   function chart() {
     Array.prototype.forEach.call($('g-range').querySelectorAll('button'), function (b) { b.classList.toggle('on', b.dataset.r === range); });
@@ -119,7 +119,8 @@
       $('g-other').addEventListener('click', function (e) { e.preventDefault(); setSt('new'); st = 'edit'; $('g-join-title').textContent = 'Join'; $('g-addr').value = ''; onAddr(); $('g-addr').focus(); });
       P.get('/api/pool/me?addr=' + encodeURIComponent(mine)).then(function (m) {
         if (window.BB.addr() !== mine) return;
-        $('g-back-s').textContent = m.rank ? 'rank #' + m.rank + ', ' + P.sci(m.keys) + ' keys' : 'no piece finished yet';
+        // the rank, the keys on a line of their own
+        $('g-back-s').innerHTML = m.rank ? 'rank #' + esc(m.rank) + '<br>' + esc(P.sci(m.keys)) + ' keys' : 'no piece finished yet';
         fadeIn($('g-back-s'));
       }).catch(function () { /* keep */ });
       return;

@@ -143,11 +143,12 @@
   // every device's speed now, from the Devices reads (the last hour)
   var addrLive = { pts: [], addr: null };
   // a speed as 40.78 k/s (the tiles keep their own words)
-  var rateLabel = P.rateS, pos = function (x) { return x[1] > 0; };
+  // a chart's axis and pill as before (40.78 k), its max and the tables with /s (P.rateS)
+  var rateLabel = P.rateS, axisLabel = function (v) { return P.rate(v, ' ').trim(); }, pos = function (x) { return x[1] > 0; };
   function blank(box, msg) { box.innerHTML = BBCharts.frame(msg, { labelChars: 8 }); box.dataset.on = ''; }
   function line(box, pts, title, more) {
     if (!box.dataset.on) { window.BB.fade(box); box.dataset.on = '1'; }
-    box.innerHTML = BBCharts.line(pts, Object.assign({ label: rateLabel, peak: true, labelChars: 8, title: title }, more));
+    box.innerHTML = BBCharts.line(pts, Object.assign({ label: axisLabel, peakLabel: rateLabel, peak: true, labelChars: 8, title: title }, more));
   }
   function sChartDraw() {
     var box = $('j-chart');
@@ -405,7 +406,7 @@
     var el = $('j-dev');
     if (engKind() === 'cpu') { el.innerHTML = 'Processor: <b>' + P.threads() + ' threads</b>' + (P.hasGpu() ? '' : ' (no WebGPU here)'); return; }
     var n = gpuSeen && window.BBGpuName && BBGpuName.of(gpuSeen, navigator.userAgent);
-    el.innerHTML = 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ' (not sure)' : '') + (engine && engine.fullRate ? ' | full speed ' + esc(P.rate(engine.fullRate).trim()) : '');
+    el.innerHTML = 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ', not sure' : '') + (engine && engine.fullRate ? ' | full speed ' + esc(P.rate(engine.fullRate).trim()) : '');
   }
   if (P.hasGpu()) navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then(function (a) { if (!gpuSeen) seen(a ? P.gpuName({ info: a.info || {} }) : 'none found'); }).catch(function () { if (!gpuSeen) seen('none found'); });
 

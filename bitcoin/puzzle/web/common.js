@@ -20,10 +20,10 @@
     while (i < u.length - 1 && Number(f(x)) >= 1000) { x /= 1000; i++; }
     return (x ? f(x) : '0') + ' ' + u[i] + (unit || 'keys/s');
   }
-  // a speed in tables and charts: 40.78 k/s, 471.48 M/s, 1.72 G/s (below a thousand keys/s still in k: 0.20 k/s)
+  // a speed in tables and a chart's max: 340.00 keys/s below a thousand, then 40.78 k/s, 471.48 M/s, 1.72 G/s
   function rateS(x) {
     x = Number(x) || 0;
-    return x < 1000 ? (x ? (x / 1000).toFixed(2) : '0') + ' k/s' : rate(x, '/s');
+    return x < 1000 ? rate(x) : rate(x, '/s');
   }
   function words(x) {
     var n = ['', 'thousand', 'million', 'billion', 'trillion', 'quadrillion', 'quintillion', 'sextillion', 'septillion'], i = 0;
