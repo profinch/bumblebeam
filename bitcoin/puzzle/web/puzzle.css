@@ -778,9 +778,12 @@ html[data-pool-st="found"] .g-back { display: none; }
 .g-a { margin-top: 3px; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-s { margin-top: 3px; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* what happened lately: the radar's scrolling table */
-.radar-head:has(+ .feed-scroll) { padding-right: 0; }
-.radar-scroll.feed-scroll { height: auto; min-height: 288px; overflow: visible; padding-right: 0; -webkit-mask-image: none; mask-image: none; } /* 7 rows, no scroll box of its own (pooldash.js FEED_ROWS); their height (7 of 39 px and the wrap's padding) kept from the start, so the page below does not move when they come */
-.radar-scroll.feed-scroll.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)); mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)); } /* the last row fades: there is more than shown */
+.radar-scroll.feed-scroll { height: 444px; -webkit-mask-image: none; mask-image: none; } /* 11 rows seen (11 of 39 px and the wrap's padding), up to FEED_ROWS in its scroll (pooldash.js); the height kept from the start, so the page below does not move when they come */
+/* more than 11: the last row seen fades (the scrollbar's strip on the right kept solid) */
+.radar-scroll.feed-scroll.more {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)), linear-gradient(#000, #000); -webkit-mask-size: 100% 100%, 8px 100%; -webkit-mask-position: 0 0, right 0; -webkit-mask-repeat: no-repeat;
+  mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)), linear-gradient(#000, #000); mask-size: 100% 100%, 8px 100%; mask-position: 0 0, right 0; mask-repeat: no-repeat;
+}
 .feed-t { table-layout: fixed; }
 .feed-t td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-t .c-when { width: 14%; } .feed-t .c-who { width: 22%; } .feed-t .c-what { width: 36%; } .feed-t .c-keys { width: 14%; } .feed-t .c-rate { width: 14%; }

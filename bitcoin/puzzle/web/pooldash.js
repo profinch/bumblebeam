@@ -163,7 +163,8 @@
 
   // ---------- what happened lately ----------
   // the newest 7 only, with no scroll box of its own: a box of 60 rows caught the finger on a phone
-  var FEED_ROWS = 7;
+  // the Live list: up to FEED_ROWS in its scroll, FEED_SEEN of them seen (puzzle.css .feed-scroll)
+  var FEED_ROWS = 30, FEED_SEEN = 11;
   var seen = null;
   function feed() {
     P.get('/api/pool/recent').then(function (r) {
@@ -177,7 +178,7 @@
         return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + at(e.t) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
       // the last row fades only when there is more than the rows shown
-      $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_ROWS);
+      $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_SEEN);
       if (first) fadeIn($('g-feed'));
       seen = now;
     }).catch(function () { /* keep */ });
