@@ -104,7 +104,7 @@ What made the difference, and what did not:
   cycles a key). On the S3 IRAM is internal RAM: all of it in IRAM ran ~49,400 keys/s but left ~3 KB free, all from
   flash ~26,100 (the 16 KB instruction cache), the field alone in IRAM (~5.6 KB) ~42,500 with ~9.7 KB free
 - K = 256 on the P4: +2.5%; not on the classic ESP32 or the S3 (~24 KB more internal RAM)
-- 1.3.3 (a patch by Maxnflaxl), the classic ESP32 ~45,600 -> ~66,500 keys/s: core 1 runs a second copy of the hot
+- 1.3.3 (a patch by Maxnflaxl), the devkit ~45,600 -> ~66,500 keys/s: core 1 runs a second copy of the hot
   code (`pz_core1.c` builds `pz_engine.c` again as `pz_walk_b`, `pz_xt.S` emits the field and RIPEMD-160 twice), placed
   by `linker.lf` from a 16 KB boundary of IRAM on: two cores fetching from the same 16 KB block stall each other.
   Kconfig `PZ_CORE1_COPY`: on for the devkit and WROVER, off on the ESP32-CAM (~17 KB more IRAM it has not got). The

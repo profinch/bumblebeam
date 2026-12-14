@@ -3,7 +3,7 @@
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
 ## 1.3.3 (test images on the boards since 2026-12-14, not released yet)
-- Puzzle mode on the classic ESP32 (devkit, WROVER, ESP32-CAM) much faster: devkit ~45,600 -> ~66,500 keys/s (+45%),
+- Puzzle mode on the devkit and WROVER much faster (the ESP32-CAM a little: no room for the core-1 copy): devkit ~45,600 -> ~66,500 keys/s (+45%),
   a 2^24 slice in ~4.3 min. A speed patch by Maxnflaxl: core 1 walks in a second copy of the hot code in its own 16 KB
   block of IRAM (`pz_core1.c`, `linker.lf`: the two cores fetching from the same block stalled each other); RIPEMD-160
   in assembly (`pz_rmd32`, one copy a core: ~1,750 cycles against ~2,270 in C, a loss in 1.3.1 while both cores shared
