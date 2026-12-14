@@ -116,20 +116,38 @@ static void on_event(const cdc_acm_host_dev_event_data_t *e, void *arg) {
 // ---------------------------------------------------------------- the pool
 
 static const char *pool_url(void) { return g_cfg.pzurl[0] ? g_cfg.pzurl : PZ_URL_DEFAULT; }
+// One HTTPS connection to the pool kept open for every board's requests (the relay is one task: one request at a time).
+// A TLS handshake a request cost the P4 ~18% of a core with four boards pinging every 20 s, taken from its own search.
+// A connection idle for 30 s is not trusted (the server may have dropped it): a new one. A request that fails on a kept
+// connection before its answer's headers is tried once more on a new one (the server closed it in between)
+static esp_http_client_handle_t s_http; static int64_t s_http_us;
+static void http_drop(void) { if (s_http) { esp_http_client_close(s_http); esp_http_client_cleanup(s_http); s_http = NULL; } }
 static int pool_post(const char *path, const char *body, char *ans, int cap, int *len) {
     char url[128]; snprintf(url, sizeof url, "%s%s", pool_url(), path);
     *len = 0; ans[0] = 0;
-    esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
-                                   .buffer_size = 2048, .buffer_size_tx = 1024, .user_agent = "3BMiner-head/" FW_VERSION };
-    esp_http_client_handle_t h = esp_http_client_init(&c); if (!h) return 0;
-    esp_http_client_set_header(h, "Content-Type", "application/json");
-    int st = 0; const int n = strlen(body);
-    if (esp_http_client_open(h, n) == ESP_OK && esp_http_client_write(h, body, n) == n && esp_http_client_fetch_headers(h) >= 0) {
-        int got = 0, k; while (got < cap && (k = esp_http_client_read(h, ans + got, cap - got)) > 0) got += k;
-        ans[got] = 0; *len = got; st = esp_http_client_get_status_code(h);
+    if (s_http && esp_timer_get_time() - s_http_us > 30000000LL) http_drop();
+    const int n = strlen(body);
+    for (int attempt = 0; attempt < 2; attempt++) {
+        const bool kept = s_http != NULL;
+        if (!s_http) {
+            esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
+                                           .buffer_size = 2048, .buffer_size_tx = 1024, .user_agent = "3BMiner-head/" FW_VERSION };
+            if (!(s_http = esp_http_client_init(&c))) return 0;
+            esp_http_client_set_header(s_http, "Content-Type", "application/json");
+        } else esp_http_client_set_url(s_http, url);
+        esp_http_client_set_method(s_http, HTTP_METHOD_POST);
+        if (esp_http_client_open(s_http, n) == ESP_OK && esp_http_client_write(s_http, body, n) == n && esp_http_client_fetch_headers(s_http) >= 0) {
+            int got = 0, k; while (got < cap && (k = esp_http_client_read(s_http, ans + got, cap - got)) > 0) got += k;
+            ans[got] = 0; *len = got;
+            const int st = esp_http_client_get_status_code(s_http);
+            // an answer not read to its end (over cap) or not complete leaves the connection unusable
+            if (!esp_http_client_is_complete_data_received(s_http)) http_drop(); else s_http_us = esp_timer_get_time();
+            return st;
+        }
+        http_drop();
+        if (!kept) break;   // a new connection failed: no second try
     }
-    esp_http_client_close(h); esp_http_client_cleanup(h);
-    return st;
+    return 0;
 }
 static void relay_task(void *arg) {
     char *ans = heap_caps_malloc(ANSWER_CAP + 64, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

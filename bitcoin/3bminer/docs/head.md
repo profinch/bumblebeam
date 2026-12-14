@@ -1,0 +1,71 @@
+# Head mode
+
+Boards in puzzle mode can reach puzzle.bumblebeam.org through a *head* instead of their own Wi-Fi: the ESP32-P4 Mini
+with the USB hub on its EXT board, or a computer (`tools/head.py`). The boards plug into the hub. Their search,
+leases, pings, reports and seals stay their own; the head only carries their HTTP requests to the pool and the answers
+back. A find goes over USB sealed to the pool, the same as it goes over Wi-Fi.
+
+## The link (`firmware/main/link.c`, every board, 1.3.4)
+
+It runs on the board's console port, the one its log goes out on: USB Serial/JTAG (C3, C6, S3, P4) or UART0 behind a
+USB-UART bridge (CP2102, CH343, CH340) at 115200. Lines starting with `@3B ` among the log:
+
+| Direction | Line | What |
+|---|---|---|
+| head -> board | `@3B H <unix time> <head name>` | hello, every 10 s: the link counts as up for 30 s; a board without a clock takes the time |
+| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..}` | who answered the hello |
+| board -> head | `@3B P <n> <path> <JSON body>` | POST `<path>` on the pool (the head carries `/api/pool/...` only) |
+| head -> board | `@3B R <n> <HTTP status> <body>` | the answer on one line (newlines become spaces), status 0 = none |
+
+The board reads its USB Serial/JTAG FIFO directly, without the driver (with the driver installed, the log would block
+whenever nobody reads the port, for example on a charger). On a UART board it installs the UART driver for the receive
+side only. A line goes out in one `fwrite`, so no log line lands inside it.
+
+Setting `pzlink` (`/api/config`): 0 (default) uses the head only while the board has no Wi-Fi; 1 uses it whenever a
+head is there. A head that goes away is noticed within 30 s, and the board goes back to Wi-Fi if it has one. With a
+head up, the board neither waits for Wi-Fi nor restarts for the lack of it. `/api/puzzle` has a `link` block (up, use,
+head, posts, failed).
+
+## The head on the P4 (`firmware/main/head.c`, Kconfig `PZ_HEAD`)
+
+- The EXT board's right switch to the right ("hub"): the P4's USB 2.0 OTG port goes to its CH334 4-port hub.
+- **Full Speed only.** The CH334 is a High Speed hub and the boards are Full Speed (USB 1.1). ESP-IDF has no
+  transaction translator, so at High Speed every board behind the hub is refused. With HCFG.FSLSSupp set before the
+  root port gets power, the hub connects at Full Speed and passes the boards on. 12 Mbit/s is plenty.
+- **16 host channels**, one for each open pipe. USB Serial/JTAG boards are opened at their data interface (1) without
+  the notification pipe (3 channels each). CH343 is opened as CDC-ACM (4). CP210x is opened by USB address with its
+  UART switched on by two vendor requests (3), so two devkits on one hub both open. CH340s use the ch34x driver, so only
+  the first one on the bus opens. Four boards and the hub fit. A second hub behind the first will run out of channels.
+- Every 10 s the head sends a hello to each board. Each board's `@3B P` request goes to the relay task (one at a time,
+  the P4's own pool URL: `pzurl` or puzzle.bumblebeam.org), and the answer is written back. All of them share one kept
+  HTTPS connection. A TLS handshake for each request cost the P4 ~18% of a core with four boards (~100K instead of
+  ~114K keys/s). A connection idle for 30 s is replaced, and a request that fails on a kept connection before its
+  answer is tried once on a new one.
+- `/api/head`: per hub port the USB id, the kind, the board's answer to the hello, its requests and failures, its last
+  request and status, its keys/s from its last ping, and its last log line.
+- The P4 searches while it is the head. Measured 2026-12-14 on IDF 5.5, 7-minute averages: ~114.6K keys/s without
+  head mode, ~112.5K as the head of four boards.
+- The boards are faster behind a head: their TLS handshakes (a new one for every ping, lease and report) run on the P4.
+  WROVER and DevKitC-38 went from ~65.9K to ~68.7K keys/s, the C3 SuperMinis from ~20.5K to ~22.2K.
+- A head that goes away: within 30 s the boards with Wi-Fi go back to it. Seen with the P4 on a build without head
+  mode: four boards back on Wi-Fi, no slice lost.
+
+The P4 builds with **ESP-IDF 5.5** (external hubs came in 5.5): `firmware/boards/p4-mini/idf` names it, and
+`tools/build.sh p4-mini` uses `~/esp/esp-idf-v5.5`, builds from a copy of `firmware/` in `build/p4-mini-src` and keeps
+that board's component lock in its folder. The other boards stay on 5.3.2. Two 5.5 points:
+- The P4 Mini is chip revision v1.3: `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` (5.5 builds for v3.x otherwise).
+- At -O2, GCC inlines 5.5's IRAM clock switch (`esp_clk_cpu_freq_set_config_isolated`) into `esp_clk_init`, which
+  runs from flash. The board then dies at start ("Cache error" right after the PSRAM test). `firmware/CMakeLists.txt`
+  builds that one file with `-fno-inline`.
+- 5.5's bootloader is 16 bytes too big at the full log level (warnings only). The board runs fine with the 5.3.2
+  bootloader too.
+
+## The head on a computer
+
+`python tools/head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]` (pyserial). The ports are opened
+with DTR and RTS low, so a devkit is not reset. The board's log is printed along with each request it makes.
+
+## Test
+
+`tools/usbscan` is a separate IDF 5.5 image that lists what sits on the P4's hub and prints the boards' logs. It was
+step 1 and is kept for checking a new hub or board.
