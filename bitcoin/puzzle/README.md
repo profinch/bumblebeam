@@ -2,7 +2,7 @@
 
 [puzzle.bumblebeam.org](https://puzzle.bumblebeam.org): the Bitcoin puzzle (the 2015 transaction
 `08389f34…cd15` to 256 addresses, the key of #N in [2^(N-1), 2^N - 1]) live from a Bitcoin node, and a pool that
-searches the easiest open puzzle in visitors' browsers. Node 22.13+ (`node:sqlite` without a flag), no dependencies.
+searches the easiest open puzzle on its searchers' devices (browsers and the native client `bbsearch`). Node 22.13+ (`node:sqlite` without a flag), no dependencies.
 
 To take part, open [/pool](https://puzzle.bumblebeam.org/pool) in a browser with WebGPU (Chrome, Edge, or Safari 26),
 give a Bitcoin payout address and press Start; Full, Eco and Quiet set how hard the graphics card works. What a card

@@ -27,7 +27,7 @@
       fields: '`total`, `offset`, `knocks[]`: `n`, `time`, `sats`, `txid`, `note`',
       params: [p('offset', 'query', 'integer', 'skip this many, newest first (default 0)'), p('limit', 'query', 'integer', '1 to 1000 (default 1000)')], cache: 30, example: '/api/knocks?limit=20', tool: 'puzzle_knocks' },
     { group: 'Pool', path: '/api/pool', what: 'The pool: the puzzle it searches, keys and pieces done, speed, searchers, the split of a prize',
-      fields: '`puzzle`, `address`, `chunk_keys`, `chunks_total`, `chunks_done` (whole pieces), `slices_done` (slices of a piece searched by slow devices), `slice_keys`, `keys_done` (both), `share_done`, `speed` (keys/s), `active` (browsers searching), `players`, `players_week`, `found`, `shuffle`, `prize_btc`, `finder_btc` (the finder\'s share), `early_bird` (whether new searchers still get the Early bird badge), `early_bird_keys` (the keys checked it takes), `payout_address` (the pool\'s, which also takes donations: /donate), `checks_mean`, `lease_minutes`, `release`',
+      fields: '`puzzle`, `address`, `chunk_keys`, `chunks_total`, `chunks_done` (whole pieces), `slices_done` (slices of a piece searched by slow devices), `slice_keys`, `keys_done` (both), `share_done`, `speed` (keys/s), `active` (devices searching), `players`, `players_week`, `found`, `shuffle`, `prize_btc`, `finder_btc` (the finder\'s share), `early_bird` (whether new searchers still get the Early bird badge), `early_bird_keys` (the keys checked it takes), `payout_address` (the pool\'s, which also takes donations: /donate), `checks_mean`, `lease_minutes`, `release`',
       params: [], cache: 5, example: '/api/pool', tool: 'puzzle_pool' },
     { group: 'Pool', path: '/api/pool/top', what: 'The top 50 searchers by keys checked',
       fields: '`players[]`: `addr`, `chunks` (pieces), `slices`, `keys`, `refs` (invited), `last`, `early` (when it got the Early bird badge, or null), `speed` (keys/s now, 0 when not searching)', params: [], cache: 30, example: '/api/pool/top', tool: 'puzzle_pool_top' },
@@ -39,6 +39,12 @@
     { group: 'Pool', path: '/api/pool/me', what: 'One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited',
       fields: '`rank`, `keys`, `chunks`, `slices`, `first`, `last`, `speed` (keys/s now), `early` (when it got the Early bird badge, or null), `ref`, `refs`, `ref_keys`, `referrals[]`',
       params: [p('addr', 'query', 'string', 'the searcher\'s Bitcoin payout address', { example: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' })], cache: 0, example: '/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', tool: 'puzzle_searcher' },
+    { group: 'Pool', path: '/api/pool/me/history', what: 'One searcher\'s speed over time, from the pieces credited to the address on every device (as /api/pool/history for the pool)',
+      fields: '`range`, `step` (s), `points[]`: [time, keys/s] (a bucket still running: over the part gone by), `at`, `now`: [time, keys/s live]',
+      params: [p('addr', 'query', 'string', 'the searcher\'s Bitcoin payout address', { example: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' }), p('range', 'query', 'string', 'the chart\'s range', { enum: ['24h', '7d', '30d', 'all'], example: '24h' })], cache: 0, example: '/api/pool/me/history?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4&range=24h' },
+    { group: 'Pool', path: '/api/pool/me/devices', what: 'One searcher\'s devices (browser tabs, cards of the native client) of the last 24 hours: each one\'s card, worker name and live speed',
+      fields: '`devices[]`: `id`, `worker` (bbsearch --worker, or null), `gpu`, `speed` (keys/s now), `pieces`, `slices`, `keys` (last 24 h), `last`',
+      params: [p('addr', 'query', 'string', 'the searcher\'s Bitcoin payout address', { example: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' })], cache: 0, example: '/api/pool/me/devices?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' },
     { group: 'Pool', path: '/api/pool/finds', what: 'Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep',
       fields: '`finds[]`: `puzzle`, `address`, `payout`, `source` (pool, play, lucky), `commitment`, `created`, `status`, `ots`, and once published `key`, `salt`, `piece`, `coins`, `finder_sats`, `txids`, `spend`, `receipt`', params: [], cache: 30, example: '/api/pool/finds', tool: 'puzzle_finds' },
     { group: 'Pool', path: '/api/pool/finds/{commitment}.ots', what: 'A find\'s OpenTimestamps file (binary)',
@@ -70,7 +76,7 @@
     { name: 'puzzle_radar', about: 'The latest events of the Bitcoin puzzle: solves, spends waiting in the mempool, public keys revealed, top-ups.', args: {} },
     { name: 'puzzle_knocks', about: 'Knocks: small payments into open puzzle addresses, newest first, with the notes the site shows.',
       args: { offset: { type: 'integer', minimum: 0, description: 'skip this many (default 0)' }, limit: { type: 'integer', minimum: 1, maximum: 1000, description: 'how many (default 50)' } } },
-    { name: 'puzzle_pool', about: 'The BumbleBeam pool that searches the easiest open Bitcoin puzzle in visitors\' browsers: the puzzle, keys checked, share of the range done, speed in keys/s, browsers searching, searchers, and the split of a prize (`finder_btc` of `prize_btc` to the finder).', args: {} },
+    { name: 'puzzle_pool', about: 'The BumbleBeam pool that searches the easiest open Bitcoin puzzle on its searchers\' devices: the puzzle, keys checked, share of the range done, speed in keys/s, devices searching, searchers, and the split of a prize (`finder_btc` of `prize_btc` to the finder).', args: {} },
     { name: 'puzzle_pool_top', about: 'The top searchers of the pool by keys checked: payout address, pieces, keys, invited, last seen.',
       args: { limit: { type: 'integer', minimum: 1, maximum: 50, description: 'how many (default 50)' } } },
     { name: 'puzzle_pool_history', about: 'The pool\'s speed over time (keys/s), from finished pieces.',
@@ -83,7 +89,7 @@
     { name: 'puzzle_site', about: 'The site itself: whether its data is fresh (health), the release and commit it runs (checkable file by file on https://puzzle.bumblebeam.org/verify), and the BTC price in USD.', args: {} },
   ];
   var MCP = { url: SITE + '/mcp', name: 'bumblebeam-puzzle', title: 'BumbleBeam Puzzle: the Bitcoin puzzle and its pool',
-    instructions: 'Read-only tools for the Bitcoin puzzle (the 1000 BTC puzzle of 2015: 160 addresses, the key of #n in [2^(n-1), 2^n - 1]) read live from BumbleBeam\'s Bitcoin node, and for the BumbleBeam pool that searches the easiest open puzzle in visitors\' browsers. Amounts are in BTC unless a field says sats; times are unix seconds. Prizes and statuses change: quote them with the answer\'s `updated` time.' };
+    instructions: 'Read-only tools for the Bitcoin puzzle (the 1000 BTC puzzle of 2015: 160 addresses, the key of #n in [2^(n-1), 2^n - 1]) read live from BumbleBeam\'s Bitcoin node, and for the BumbleBeam pool that searches the easiest open puzzle on its searchers\' devices. Amounts are in BTC unless a field says sats; times are unix seconds. Prizes and statuses change: quote them with the answer\'s `updated` time.' };
   var DOCS = 'https://github.com/profinch/bumblebeam/blob/main/bitcoin/puzzle/API.md';
 
   // the index (/api/)
@@ -98,7 +104,7 @@
     ENDPOINTS.forEach(function (e) {
       if (e.path === '/api/openapi.json') return;
       paths[e.path] = { get: { summary: e.what, description: 'Fields: ' + e.fields.replace(/`/g, ''),
-        parameters: e.params.map(function (x) { var s = { type: x.type }; if (x.enum) s.enum = x.enum; return { name: x.name, in: x.in, required: x.in === 'path' || e.path === '/api/pool/me', description: x.about, schema: s }; }),
+        parameters: e.params.map(function (x) { var s = { type: x.type }; if (x.enum) s.enum = x.enum; return { name: x.name, in: x.in, required: x.in === 'path' || (/^\/api\/pool\/me/.test(e.path) && x.name === 'addr'), description: x.about, schema: s }; }),
         responses: { 200: { description: e.path === '/api/pool/live' ? 'text/event-stream' : /\.ots$/.test(e.path) ? 'the .ots file' : 'JSON' }, 400: { description: 'a bad parameter' }, 404: { description: 'not found' }, 429: { description: 'too many requests' }, 503: { description: 'starting: the node not read yet' } } } };
     });
     return { openapi: '3.1.0', info: { title: 'BumbleBeam Puzzle API', version: release || 'dev',

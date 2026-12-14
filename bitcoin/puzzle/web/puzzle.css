@@ -925,3 +925,16 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 /* Early bird (pool.js early(), pooldash.js top): the earned badge in yellow, apart from the counted ones; the mark by an address in the top */
 .badge.early.ok { color: var(--color-yellow); background: rgba(var(--yellow-rgb), 0.12); }
 .early-mark { font-size: 12px; cursor: help; }
+
+/* a searcher's speed and devices (searcher.html #sp-panel) */
+#sp-panel .panel-meta .seg { flex-wrap: nowrap; }
+.dev-meta { font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.dev-t .dev-name { display: inline-flex; align-items: center; gap: 8px; }
+.dev-t .dev-id { color: var(--muted); font: 400 11px var(--font-mono); }
+.dev-t .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.5; flex: none; }
+.dev-t .dot.on { background: var(--color-green); opacity: 1; }
+.dev-t .dot.idle { background: var(--color-yellow); opacity: 1; }
+.dev-t tr.dev-group td { font-weight: 700; padding-top: 12px; }
+.dev-t tr.dev-group td.num { font-weight: 700; }
+.dev-t tr.dev-in td:first-child { padding-left: 18px; }
+@media (max-width: 560px) { .dev-t th:nth-child(4), .dev-t td:nth-child(4), .dev-t th:nth-child(5), .dev-t td:nth-child(5) { display: none; } }

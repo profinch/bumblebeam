@@ -34,7 +34,7 @@ const MCP_CMD = 'claude mcp add --transport http ' + C.MCP.name + ' ' + C.MCP.ur
 function md() {
   const L = [];
   L.push('# BumbleBeam Puzzle: HTTP API and MCP server', '');
-  L.push('The public, read-only API of [puzzle.bumblebeam.org](' + C.SITE + '): the Bitcoin puzzle (the 1000 BTC puzzle of 2015) read live from a Bitcoin node, and the pool that searches the easiest open puzzle in visitors\' browsers. Base URL `' + C.SITE + '`, plain JSON, no key, `Access-Control-Allow-Origin: *`, about 10 requests a second per client network. Each answer is cached for the seconds given (`Cache-Control: public, max-age`): polling faster gains nothing.', '');
+  L.push('The public, read-only API of [puzzle.bumblebeam.org](' + C.SITE + '): the Bitcoin puzzle (the 1000 BTC puzzle of 2015) read live from a Bitcoin node, and the pool that searches the easiest open puzzle on its searchers\' devices (browsers and the native client). Base URL `' + C.SITE + '`, plain JSON, no key, `Access-Control-Allow-Origin: *`, about 10 requests a second per client network. Each answer is cached for the seconds given (`Cache-Control: public, max-age`): polling faster gains nothing.', '');
   L.push('The same as JSON: [`/api/`](' + C.SITE + '/api/), as OpenAPI 3.1: [`/api/openapi.json`](' + C.SITE + '/api/openapi.json). For agents: the MCP server below, [`/llms.txt`](' + C.SITE + '/llms.txt) and the skill in [`skills/bumblebeam-puzzle`](../../skills/bumblebeam-puzzle/SKILL.md). This file is written by `tools/apidoc.js` from [`web/apicat.js`](web/apicat.js).', '');
   for (const [g, about] of GROUPS) {
     L.push('## ' + g, '', about + '.', '', '| Endpoint | What | Fields | Cache |', '|---|---|---|---|');
@@ -85,7 +85,7 @@ function skill() {
   const L = ['---', 'name: bumblebeam-puzzle',
     'description: Check the Bitcoin puzzle (the 1000 BTC puzzle of 2015) live - which of the 160 puzzles are open or solved, their prizes, key ranges, addresses and public keys, solves and spends as they happen - and the BumbleBeam pool that searches the easiest open puzzle in browsers (its speed, searchers, a searcher by payout address, finds and their proofs). Use when asked about the Bitcoin puzzle, puzzle #71 or another number, its prize or status, or the BumbleBeam puzzle pool.',
     '---', '', '# BumbleBeam Puzzle', '',
-    'The Bitcoin puzzle read live from BumbleBeam\'s own Bitcoin node, and an open-source pool that searches the easiest open puzzle in visitors\' browsers (WebGPU). Site `' + C.SITE + '`, JSON API under `' + C.SITE + '/api/`, no key. The MCP server at `' + C.MCP.url + '` has `puzzle_*` tools that do the same.', '',
+    'The Bitcoin puzzle read live from BumbleBeam\'s own Bitcoin node, and an open-source pool that searches the easiest open puzzle on its searchers\' devices (WebGPU in the browser, or the native client). Site `' + C.SITE + '`, JSON API under `' + C.SITE + '/api/`, no key. The MCP server at `' + C.MCP.url + '` has `puzzle_*` tools that do the same.', '',
     '## Endpoints', '', '| need | call |', '|---|---|'];
   for (const e of C.ENDPOINTS.filter((x) => x.example && x.path !== '/api/' && x.path !== '/api/openapi.json')) L.push('| ' + cell(e.what) + ' | `' + cell(e.example) + '` |');
   L.push('', '```sh', 'curl -s ' + C.SITE + '/api/puzzles/71 | jq \'{n, address, balance, status, exposed}\'', 'curl -s ' + C.SITE + '/api/pool | jq \'{puzzle, speed, active, keys_done, finder_btc}\'', '```', '', '## Reading the answers', '');
@@ -95,7 +95,7 @@ function skill() {
 }
 
 // (not the ones robots.txt keeps crawlers from: they ask the node each time, or are one searcher's numbers)
-const NOCRAWL = ['/api/puzzles/{n}/utxos', '/api/pool/me', '/api/fees', '/api/'];
+const NOCRAWL = ['/api/puzzles/{n}/utxos', '/api/pool/me', '/api/pool/me/history', '/api/pool/me/devices', '/api/fees', '/api/'];
 function llmsBlock() {
   return C.ENDPOINTS.filter((e) => e.example && !NOCRAWL.includes(e.path)).map((e) => '- [' + e.what + '](' + C.SITE + e.example + ')' + (e.fields ? ': ' + e.fields : '')).join('\n')
     + '\n- MCP server for agents: ' + C.MCP.url + ' (`' + MCP_CMD + '`)';

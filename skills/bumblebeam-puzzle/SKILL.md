@@ -5,7 +5,7 @@ description: Check the Bitcoin puzzle (the 1000 BTC puzzle of 2015) live - which
 
 # BumbleBeam Puzzle
 
-The Bitcoin puzzle read live from BumbleBeam's own Bitcoin node, and an open-source pool that searches the easiest open puzzle in visitors' browsers (WebGPU). Site `https://puzzle.bumblebeam.org`, JSON API under `https://puzzle.bumblebeam.org/api/`, no key. The MCP server at `https://puzzle.bumblebeam.org/mcp` has `puzzle_*` tools that do the same.
+The Bitcoin puzzle read live from BumbleBeam's own Bitcoin node, and an open-source pool that searches the easiest open puzzle on its searchers' devices (WebGPU in the browser, or the native client). Site `https://puzzle.bumblebeam.org`, JSON API under `https://puzzle.bumblebeam.org/api/`, no key. The MCP server at `https://puzzle.bumblebeam.org/mcp` has `puzzle_*` tools that do the same.
 
 ## Endpoints
 
@@ -21,6 +21,8 @@ The Bitcoin puzzle read live from BumbleBeam's own Bitcoin node, and an open-sou
 | The pool's speed over time, from finished pieces | `/api/pool/history?range=7d` |
 | The latest pieces finished or failed, slices finished (one row a searcher and hour) and new searchers | `/api/pool/recent` |
 | One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited | `/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
+| One searcher's speed over time, from the pieces credited to the address on every device (as /api/pool/history for the pool) | `/api/pool/me/history?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4&range=24h` |
+| One searcher's devices (browser tabs, cards of the native client) of the last 24 hours: each one's card, worker name and live speed | `/api/pool/me/devices?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
 | Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep | `/api/pool/finds` |
 | Benchmark results by device: keys per second, timed by the server | `/api/bench` |
 | The price of one bitcoin in US dollars, from the node's price feed | `/api/price` |

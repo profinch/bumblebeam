@@ -134,6 +134,59 @@
       if (busy(err)) later('me', me); else if (window.BBNoData) window.BBNoData($('me-tiles'));
     });
   }
+  // ---------- the address's speed on all its devices, and the devices (searcher.html #sp-panel) ----------
+  // from what the pool credited (/api/pool/me/history, /me/devices): the native client's cards and other browsers show
+  // here too, not only this tab's search (the live chart in the Search panel)
+  var S_RANGES = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all the time there is' };
+  var sRange = S_RANGES[store('bb-me-range')] ? store('bb-me-range') : '24h', sHist = null, sHistFor = null;
+  function sChartDraw() {
+    var box = $('s-chart');
+    if (!box || !window.BBCharts) return;
+    if (!sHist || sHistFor !== pageAddr) { box.innerHTML = BBCharts.frame('', { labelChars: 8 }); return; }
+    // the running bucket is over the part of it gone by (the server), so it is kept; the line ends with the speed now
+    var pts = sHist.points.slice(0, -1).concat([sHist.now]);
+    if (pts.length < 2 || !pts.some(function (x) { return x[1] > 0; })) { box.innerHTML = BBCharts.frame(sRange === 'all' ? 'no piece finished yet' : 'no piece finished in ' + S_RANGES[sRange], { labelChars: 8 }); return; }
+    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peak: true, labelChars: 8, title: 'Speed, all devices' });
+  }
+  function sChart() {
+    if (!onPool() || !pageAddr || !$('s-range')) return;
+    Array.prototype.forEach.call($('s-range').querySelectorAll('button'), function (b) { b.classList.toggle('on', b.dataset.r === sRange); });
+    var a = pageAddr, want = sRange;
+    P.get('/api/pool/me/history?addr=' + encodeURIComponent(a) + '&range=' + want).then(function (h) {
+      if (a !== pageAddr || want !== sRange) return;
+      sHist = h; sHistFor = a; sChartDraw();
+    }).catch(function (err) { if (busy(err)) later('mehist', sChart); });
+  }
+  // a device: the card's name (or "a browser tab"), a dot (searching now, credited in the last 10 minutes, else
+  // quiet), its id; grouped under its worker name when it has one
+  function devRow(d, inGroup) {
+    var t = Date.now() / 1000, st = d.speed > 0 ? 'on' : d.last && t - d.last < 600 ? 'idle' : '';
+    var what = d.speed > 0 ? 'searching now' : st === 'idle' ? 'a piece credited in the last 10 minutes' : 'not searching now';
+    return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + what + '"></i>' + esc(d.gpu || 'unknown card') + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
+      '<td class="num">' + (d.speed > 0 ? esc(P.rate(d.speed, ' ').trim()) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td>' +
+      '<td class="num">' + P.int(d.pieces || 0) + (d.slices ? ' <span class="dim">+ ' + P.int(d.slices) + ' sl.</span>' : '') + '</td><td class="dim">' + (d.last ? ago(d.last) : 'none yet') + '</td></tr>';
+  }
+  function devices() {
+    if (!onPool() || !pageAddr || !$('dev-rows')) return;
+    var a = pageAddr;
+    P.get('/api/pool/me/devices?addr=' + encodeURIComponent(a)).then(function (r) {
+      if (a !== pageAddr) return;
+      var D = r.devices || [], groups = {}, order = [], loose = [], html = '';
+      D.forEach(function (d) { if (d.worker) { if (!groups[d.worker]) { groups[d.worker] = []; order.push(d.worker); } groups[d.worker].push(d); } else loose.push(d); });
+      var sum = function (L, k) { return L.reduce(function (x, d) { return x + (d[k] || 0); }, 0); };
+      // the devices with no worker name under one heading of their own, when others have one
+      if (order.length && loose.length) { groups['\u0000'] = loose; order.push('\u0000'); loose = []; }
+      order.forEach(function (w) {
+        var L = groups[w], sp = sum(L, 'speed');
+        html += '<tr class="dev-group"><td>' + (w === '\u0000' ? '<span class="dim">no worker name</span>' : esc(w)) + ' <span class="dim">' + L.length + (L.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + (sp > 0 ? esc(P.rate(sp, ' ').trim()) : '<span class="dim">0</span>') + '</td><td class="num">' + P.sci(sum(L, 'keys')) + '</td><td class="num">' + P.int(sum(L, 'pieces')) + '</td><td></td></tr>';
+        html += L.map(function (d) { return devRow(d, true); }).join('');
+      });
+      html += loose.map(function (d) { return devRow(d, order.length > 0); }).join('');
+      $('dev-rows').innerHTML = html || '<tr><td colspan="5" class="dim">No device has searched for this address in the last 24 hours.</td></tr>';
+      var on = D.filter(function (d) { return d.speed > 0; }).length;
+      $('dev-meta').textContent = D.length ? on + ' of ' + D.length + ' searching now' : '';
+    }).catch(function (err) { if (busy(err)) later('devices', devices); });
+  }
   // the prize split and puzzle number for the log
   function refresh() { P.get('/api/pool').then(function (s) { stats = s; paint(); badges(); }).catch(function (err) { if (busy(err)) later('pool', refresh); /* else later */ }); }
   // a read answered 429 (P.get's .status): asked again in 10-15 s, once per kind
@@ -289,7 +342,7 @@
   function drawLive() {
     if (!onPool() || !window.BBCharts) return;
     var box = $('j-chart');
-    if (live.pts.length < 2) { box.innerHTML = BBCharts.frame(running ? 'starting…' : 'press Start to see your speed here', { labelChars: 8 }); box.dataset.on = ''; return; }
+    if (live.pts.length < 2) { box.innerHTML = BBCharts.frame(running ? 'starting…' : 'press Start to search in this browser (all your devices: above)', { labelChars: 8 }); box.dataset.on = ''; return; }
     if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; }
     box.innerHTML = BBCharts.line(live.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: clock, peak: true, marks: live.marks, markVertical: true, labelChars: 8, title: 'Your speed' });
   }
@@ -1034,7 +1087,12 @@
       if (isPuzzle(pageAddr)) { this.parentNode.textContent = 'This is the address of puzzle #' + window.BBPuzzles.of(pageAddr) + ', not a searcher\'s: no share of a prize can go to it.'; return; }
       window.BB.addr(pageAddr);
       var nav = document.getElementById('nav-my'); if (nav) { nav.hidden = false; nav.href = '/pool/' + pageAddr; }
-      whose(); invite(); me(); paint();
+      whose(); invite(); me(); paint(); sChart(); devices();
+    });
+    $('s-range').addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('button[data-r]');
+      if (!b || b.dataset.r === sRange) return;
+      sRange = b.dataset.r; store('bb-me-range', sRange); sChartDraw(); sChart();
     });
     $('s-copy').addEventListener('click', function () {
       var b = this, ICON = b.innerHTML;
@@ -1073,10 +1131,11 @@
     $('j-test').addEventListener('click', function () { testNow().catch(function (err) { testingNow = false; log('✗ ' + (err && err.message || err)); resumeLater(); }); });
     log.attach($('r-log'));
     paint(); device(); drawLive();
-    invite(); me(); refresh();
+    invite(); me(); refresh(); sChartDraw(); sChart(); devices();
     // while the tab is seen (head.js); the search itself goes on hidden
-    var timer = window.BBLive.every(function () { me(); if (winData) refresh(); }, 30000);
-    window.addEventListener('bb:leave', function () { timer.stop(); }, { once: true });
+    var timer = window.BBLive.every(function () { me(); devices(); if (winData) refresh(); }, 30000);
+    var hTimer = window.BBLive.every(sChart, 60000);
+    window.addEventListener('bb:leave', function () { timer.stop(); hTimer.stop(); }, { once: true });
     if (winData) showFind(false);
     // the card's code, loaded in idle time before any find
     else if (mode === 'own') window.BBKeep.idle();

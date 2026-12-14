@@ -866,6 +866,59 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       for (const id of held) pn.ping({ lease: id, rate: 5000 });
       eq(sp(), 2000, 'no piece credited in the last 5 min: back to the floor');
     }
+
+    // a searcher's own chart and devices (its page): from the pieces credited, whoever searched them
+    {
+      const pd = mk();
+      const ad = A(860), get2 = (u) => new Promise((res) => pd.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL(u, 'http://x'), (_, code, body) => res([code, body])));
+      const w1 = who(70), w2 = who(71);
+      for (let i = 0; i < 6; i++) {
+        const r1 = await pd.lease({ addr: ad, slots: 256, who: w1, worker: 'rig-1' }, 'devnet');
+        const r2 = await pd.lease({ addr: ad, slots: 256, who: w2, worker: '<b>bad</b>' }, 'devnet');
+        ms += 2000;
+        pd.report({ lease: r1[1].lease, keys: keysOf(pd, r1[1].lease), rate: 32768 });
+        pd.report({ lease: r2[1].lease, keys: keysOf(pd, r2[1].lease), rate: 32768 });
+      }
+      const open1 = (await pd.lease({ addr: ad, slots: 256, who: w1, worker: 'rig-1' }, 'devnet'))[1];
+      pd.ping({ lease: open1.lease, rate: 30000 });
+      ms += 1000;
+      let [code, dv] = await get2('/api/pool/me/devices?addr=' + ad);
+      eq(code, 200, '/api/pool/me/devices answers');
+      const d1 = dv.devices.find((d) => d.worker === 'rig-1'), d2 = dv.devices.find((d) => d.worker !== 'rig-1');
+      ok(dv.devices.length === 2 && d1 && d2 && d1.pieces === 6 && d2.pieces === 6 && d1.keys === 6 * 65536, 'two devices of one address, 6 pieces each (' + JSON.stringify(dv.devices) + ')');
+      ok(d2.worker === null && d1.speed === 30000 && d2.speed === 0, '... a worker name with < > dropped; the searching one at its pinged speed, the other 0');
+      ok(/^[0-9a-f]{8}$/.test(d1.id) && !JSON.stringify(dv).includes(w1) && !JSON.stringify(dv).includes(pd.db.prepare('SELECT who FROM leases WHERE worker = ?').get('rig-1').who), '... each shown by an id of its own: neither the token nor its stored hash');
+      let [c2, hs] = await get2('/api/pool/me/history?addr=' + ad + '&range=24h');
+      const sum = hs.points.reduce((a, x) => a + x[1] * hs.step, 0);
+      ok(c2 === 200 && hs.step === 300 && hs.now[1] === 30000 && sum > 0, '/api/pool/me/history: 5-minute buckets, the live speed now (' + hs.now[1] + ')');
+      const last = hs.points[hs.points.length - 1], b0 = last[0] - 150, gone = Math.floor(ms / 1000) - b0;
+      ok(Math.abs(last[1] * Math.min(300, gone) - 12 * 65536) < 1, '... the 12 pieces\' keys all in the running bucket, over the part of it gone by (' + last[1].toFixed(1) + ' keys/s)');
+      const [c3, h7] = await get2('/api/pool/me/history?addr=' + ad + '&range=7d');
+      ok(c3 === 200 && h7.step === 3600 && Math.abs(h7.points.reduce((a, x) => a + x[1] * Math.min(h7.step, Math.floor(ms / 1000) - (x[0] - h7.step / 2)), 0) - 12 * 65536) < 1, '7d: hours, the same keys');
+      eq((await get2('/api/pool/me/history?addr=nope'))[0], 400, 'a bad address: 400');
+      // a failed report of rig-1's card: its pieces sent back come out of the chart and the device too
+      pd.release({ lease: open1.lease });
+      const bad = (await pd.lease({ addr: ad, slots: 256, who: w1, worker: 'rig-1' }, 'devnet'))[1];
+      ms += 31000;
+      eq(pd.report({ lease: bad.lease, keys: [], rate: 1 })[0], 422, 'a failed report');
+      [code, dv] = await get2('/api/pool/me/devices?addr=' + ad);
+      const d1b = dv.devices.find((d) => d.worker === 'rig-1');
+      ok(!d1b || d1b.pieces === 0, '... rig-1\'s pieces taken back from its device (' + JSON.stringify(d1b) + ')');
+      [c2, hs] = await get2('/api/pool/me/history?addr=' + ad + '&range=7d');
+      const kept = hs.points.reduce((a, x) => a + x[1] * Math.min(hs.step, Math.floor(ms / 1000) - (x[0] - hs.step / 2)), 0);
+      ok(Math.abs(kept - 6 * 65536) < 1, '... and from its chart: the other device\'s 6 pieces left (' + kept + ')');
+      // a pool from before the tables: filled once from the credited pieces
+      pd.db.exec("DELETE FROM addr_5m; DELETE FROM addr_1h; DELETE FROM addr_devices; DELETE FROM meta WHERE k = 'addr_tables'");
+      pd.stop();
+      const pe = require('../api/pool.js').createPool({
+        dataDir: made[made.length - 1][1], secp: S, tx: T, kit: K, node: async () => { throw new Error('no node'); },
+        target: () => 40, targets: () => [40], address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
+      });
+      const g3 = (u) => new Promise((res) => pe.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL(u, 'http://x'), (_, code, body) => res(body)));
+      const hb = await g3('/api/pool/me/history?addr=' + ad + '&range=7d'), db2 = await g3('/api/pool/me/devices?addr=' + ad);
+      ok(Math.abs(hb.points.reduce((a, x) => a + x[1] * Math.min(hb.step, Math.floor(ms / 1000) - (x[0] - hb.step / 2)), 0) - 6 * 65536) < 1 && db2.devices.some((d) => d.pieces === 6), 'a database from before: the tables filled from its credited pieces');
+      pe.stop(); pe.db.close();
+    }
     for (const [p, d] of made) { p.stop(); p.db.close(); fs.rmSync(d, { recursive: true, force: true }); }
     Date.now = realNow;
   }
