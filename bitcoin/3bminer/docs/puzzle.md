@@ -104,9 +104,15 @@ What made the difference, and what did not:
   cycles a key). On the S3 IRAM is internal RAM: all of it in IRAM ran ~49,400 keys/s but left ~3 KB free, all from
   flash ~26,100 (the 16 KB instruction cache), the field alone in IRAM (~5.6 KB) ~42,500 with ~9.7 KB free
 - K = 256 on the P4: +2.5%; not on the classic ESP32 or the S3 (~24 KB more internal RAM)
-- tried and dropped: RIPEMD-160 in assembly (faster alone, 1,750 against 2,270 cycles, but slower with both cores
-  busy: ~41,400 against ~42,500 keys/s, more IRAM fetched per key; `gen_rmd` in the generator, not emitted); the
-  SHA-256 block in assembly (2,840 cycles against ~4,300 in C: kept as the fallback, from flash)
+- 1.3.3 (a patch by Maxnflaxl), the classic ESP32 ~45,600 -> ~66,500 keys/s: core 1 runs a second copy of the hot
+  code (`pz_core1.c` builds `pz_engine.c` again as `pz_walk_b`, `pz_xt.S` emits the field and RIPEMD-160 twice), placed
+  by `linker.lf` from a 16 KB boundary of IRAM on: two cores fetching from the same 16 KB block stall each other. With
+  that, RIPEMD-160 in assembly (`pz_rmd32`, 1,750 against 2,270 cycles) and the field's add/sub in assembly pay off;
+  the SHA engine's constant words are written once a walk (`hw_prime`) and its BUSY first polled ~68 cycles after
+  START. A bench build: `PZ_BENCH=1 tools/build.sh devkit` (`pz_bench.c`: a guard walk over known keys, then keys/s
+  both cores, each alone, and the pieces' cycles in the log; no pool)
+- tried and dropped before 1.3.3: RIPEMD-160 in assembly with one copy for both cores (faster alone, but slower with
+  both cores busy: ~41,400 against ~42,500 keys/s, more IRAM fetched per key); the SHA-256 block in assembly (2,840 cycles against ~4,300 in C: kept as the fallback, from flash)
 
 ## Mining and the puzzle together? No
 
@@ -125,3 +131,16 @@ runs with interrupts off in chunks while core 1 code in IRAM slows it). The powe
 
 The odds stay tiny either way: one board alone would find #71's key in ~0.41 billion years on average (half the range
 at ~45,800 keys/s) (a block: ~20 billion). The pool's other searchers search other slices, so the chance adds up across the pool.
+
+## Slices not credited
+
+The page's Engine card and `/api/puzzle` (since the start, 1.3.3):
+
+| field | page | means |
+|---|---|---|
+| `slicesMissed` | Engine: missed keys | the pool refused the report with 422: check keys it hid in the slice were not reported. The only refusal that says the engine missed keys: the SHA engine is checked and the self-test runs again (`rechecks`); after a second one the SHA engine stays off until the next start (`shaOff: "missed keys"`), a failed self-test stops the search. Should stay 0 |
+| `slicesLate` | Search: late | the report refused otherwise (the lease expired, given back, unknown), not taken before the slice's deadline, or the pool took the slice back (no answer about it, a ping told it is gone): the network or the time, not the engine |
+| `slicesBack` | Search: given back | the board gave the slice back itself: no memory for its report, or it was searched by the engine just found missing keys |
+| `slicesFailed` | | the three added up (as before 1.3.3) |
+| `rechecks` | Engine: self-test, rechecked N× | engine checks after a 422 that passed |
+| `shaEngine`, `shaOff` | Engine: SHA engine | the SHA-256 block on the chip's engine; off: `unavailable` (at the start) or `missed keys` |

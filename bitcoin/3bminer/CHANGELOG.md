@@ -2,6 +2,25 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.3 (test images on the boards since 2026-12-14, not released yet)
+- Puzzle mode on the classic ESP32 (devkit, WROVER, ESP32-CAM) much faster: devkit ~45,600 -> ~66,500 keys/s (+45%),
+  a 2^24 slice in ~4.3 min. A speed patch by Maxnflaxl: core 1 walks in a second copy of the hot code in its own 16 KB
+  block of IRAM (`pz_core1.c`, `linker.lf`: the two cores fetching from the same block stalled each other); RIPEMD-160
+  in assembly (`pz_rmd32`, one copy a core: ~1,750 cycles against ~2,270 in C, a loss in 1.3.1 while both cores shared
+  one copy); the field's add and sub in assembly; the SHA engine's TEXT words 9..15 written once, the key's words
+  straight from the limbs, the DPORT reads and the lock inline, the first BUSY poll when the block is about done; the
+  field product two instructions shorter (S3 too); every walk: a point's y parity from a compare instead of a
+  subtraction and the x differences kept for the way back (twice the scratch: 2K + 2 field elements a core). A bench
+  build (`PZ_BENCH=1 tools/build.sh devkit`: the walk timed with no pool, after a guard walk over known keys). P4
+  ~112,300 -> ~113,500 keys/s.
+- Puzzle mode: slices not credited counted by why (since the start): *missed keys* (the pool's 422, check keys it
+  hid in the slice not reported: the only refusal that says the engine missed keys), *late* (refused otherwise, the
+  report not taken before the slice's deadline, the lease gone) and *given back* by the board (no memory for its
+  report, or searched just after the engine was found missing keys); the engine checks after a 422, and why the SHA
+  engine is off (`unavailable` at the start, `missed keys`). `/api/puzzle`: `slicesMissed`, `slicesLate`,
+  `slicesBack`, `rechecks`, `shaOff` (`slicesFailed` stays, their sum). The page: the Engine card shows missed keys
+  (red above 0), the SHA engine and the self-test's rechecks, the Search card late / given back.
+
 ## 1.3.2 (2026-12-13)
 - Puzzle mode faster: P4 Mini ~94,700 -> ~112,300 keys/s, ESP32 devkit ~41,800 -> ~45,800 (sustained, slice ends included); mining unchanged (P4 366 + 51 = ~417 KH/s, kernel 988 cycles).
   The SHA engine takes two keys' blocks for one hold (S3, C3, C6, P4: the second key's words go in while the first block
