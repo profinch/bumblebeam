@@ -341,6 +341,21 @@
     return { spots: placed, h: maxY + H };
   }
 
+  // ---------- the range in pieces (under the haystack) ----------
+  // whole pieces and slices (1/512 of a piece) as one count of pieces' worth, from the keys (slices included)
+  function pieces(s) {
+    var all = s.chunks_total || 0, worth = s.chunk_keys ? (s.keys_done || 0) / s.chunk_keys : (s.chunks_done || 0), left = Math.max(0, all - worth);
+    var big = function (x) { return x >= 1e7 ? P.sci(x) : P.int(Math.floor(x)); };
+    $('g-pc-all').textContent = big(all);
+    $('g-pc-all-s').textContent = 'of 2' + P.sup(Math.round(Math.log2(s.chunk_keys || Math.pow(2, 33)))) + ' keys each';
+    $('g-pc-done').textContent = P.int(Math.floor(worth));
+    $('g-pc-done-s').textContent = P.int(s.chunks_done || 0) + ' whole' + (s.slices_done ? ' + ' + P.int(s.slices_done) + (s.slices_done === 1 ? ' slice' : ' slices') : '');
+    $('g-pc-left').textContent = big(left);
+    $('g-pc-left-s').textContent = s.speed && s.chunk_keys ? 'all of them in ' + P.dur(left * s.chunk_keys / s.speed) + ' at this speed' : 'not searched yet';
+    $('g-pc-pct').textContent = window.BBRender.rangePct(all ? worth / all : 0);
+    $('g-pc-pct-s').textContent = s.speed && s.chunk_keys ? P.int(Math.round(s.speed * 60 / s.chunk_keys)) + ' pieces a minute now' : 'nobody searching now';
+  }
+
   // ---------- the haystack ----------
   // Specks are not drawn where the pieces are (the order is the pool's secret): a fixed sequence places them, so a
   // new one never moves the others. Roughly to scale: a speck is a 1-pixel line and there are as many as the share
@@ -362,12 +377,14 @@
     $('g-hay-lo').textContent = '2' + P.sup(s.puzzle - 1);
     $('g-hay-hi').textContent = '2' + P.sup(s.puzzle);
     $('g-hay-mid').textContent = 'puzzle #' + s.puzzle + ': ' + P.sci(Math.pow(2, s.puzzle - 1)) + ' keys';
-    $('g-hay-m').textContent = share ? '1 in ' + P.sci(1 / share) + ' searched' : 'nothing searched yet';
+    var pct = window.BBRender.rangePct;
+    $('g-hay-m').textContent = share ? pct(share) + ' searched' : 'nothing searched yet';
+    pieces(s);
     $('g-hay-note').textContent = !done
       ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
       : toScale
         ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
-        : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces, 1 in ' + P.sci(1 / share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
+        : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces, ' + pct(share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
   }
 
   // ---------- attach ----------

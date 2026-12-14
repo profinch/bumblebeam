@@ -896,6 +896,18 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       const [c3, h7] = await get2('/api/pool/me/history?addr=' + ad + '&range=7d');
       ok(c3 === 200 && h7.step === 3600 && Math.abs(h7.points.reduce((a, x) => a + x[1] * Math.min(h7.step, Math.floor(ms / 1000) - (x[0] - h7.step / 2)), 0) - 12 * 65536) < 1, '7d: hours, the same keys');
       eq((await get2('/api/pool/me/history?addr=nope'))[0], 400, 'a bad address: 400');
+      // what searched, from the User-Agent: the native client and a board with their versions, a board's model
+      {
+        const w3 = who(72), w4 = who(73);
+        const rb = (await pd.lease({ addr: ad, slots: 256, who: w3 }, 'devnet'))[1]; ms += 1000;
+        pd.report({ lease: rb.lease, keys: keysOf(pd, rb.lease), rate: 32768, gpu: 'NVIDIA GeForce RTX 3090' }, 'devnet', 'bbsearch/0.3.2 (linux)');
+        const rm = (await pd.lease({ addr: ad, slots: 256, who: w4, worker: 'desk board' }, 'devnet'))[1]; ms += 1000;
+        pd.report({ lease: rm.lease, keys: keysOf(pd, rm.lease), rate: 32768, gpu: '3BMiner ESP32 <DevKit>' }, 'devnet', '3BMiner/1.3.4');
+        const dl = (await get2('/api/pool/me/devices?addr=' + ad))[1].devices;
+        const nb = dl.find((d) => d.app === 'bbsearch 0.3.2'), bd = dl.find((d) => d.worker === 'desk board');
+        ok(nb && bd && bd.app === '3BMiner 1.3.4' && bd.gpu === 'ESP32 DevKit', 'the client named from its User-Agent (bbsearch 0.3.2, 3BMiner 1.3.4) and a board\'s model from its report (' + JSON.stringify([nb, bd]) + ')');
+        ok(dl.filter((d) => d.app == null).length === 2, '... a page that sent no User-Agent: no app');
+      }
       // a failed report of rig-1's card: its pieces sent back come out of the chart and the device too
       pd.release({ lease: open1.lease });
       const bad = (await pd.lease({ addr: ad, slots: 256, who: w1, worker: 'rig-1' }, 'devnet'))[1];
@@ -906,7 +918,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       ok(!d1b || d1b.pieces === 0, '... rig-1\'s pieces taken back from its device (' + JSON.stringify(d1b) + ')');
       [c2, hs] = await get2('/api/pool/me/history?addr=' + ad + '&range=7d');
       const kept = hs.points.reduce((a, x) => a + x[1] * Math.min(hs.step, Math.floor(ms / 1000) - (x[0] - hs.step / 2)), 0);
-      ok(Math.abs(kept - 6 * 65536) < 1, '... and from its chart: the other device\'s 6 pieces left (' + kept + ')');
+      ok(Math.abs(kept - 8 * 65536) < 1, '... and from its chart: the other devices\' 8 pieces left (' + kept + ')');
       // a pool from before the tables: filled once from the credited pieces
       pd.db.exec("DELETE FROM addr_5m; DELETE FROM addr_1h; DELETE FROM addr_devices; DELETE FROM meta WHERE k = 'addr_tables'");
       pd.stop();
@@ -916,7 +928,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       });
       const g3 = (u) => new Promise((res) => pe.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL(u, 'http://x'), (_, code, body) => res(body)));
       const hb = await g3('/api/pool/me/history?addr=' + ad + '&range=7d'), db2 = await g3('/api/pool/me/devices?addr=' + ad);
-      ok(Math.abs(hb.points.reduce((a, x) => a + x[1] * Math.min(hb.step, Math.floor(ms / 1000) - (x[0] - hb.step / 2)), 0) - 6 * 65536) < 1 && db2.devices.some((d) => d.pieces === 6), 'a database from before: the tables filled from its credited pieces');
+      ok(Math.abs(hb.points.reduce((a, x) => a + x[1] * Math.min(hb.step, Math.floor(ms / 1000) - (x[0] - hb.step / 2)), 0) - 8 * 65536) < 1 && db2.devices.some((d) => d.pieces === 6), 'a database from before: the tables filled from its credited pieces');
       pe.stop(); pe.db.close();
     }
     for (const [p, d] of made) { p.stop(); p.db.close(); fs.rmSync(d, { recursive: true, force: true }); }

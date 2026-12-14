@@ -938,3 +938,6 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .dev-t tr.dev-group td.num { font-weight: 700; }
 .dev-t tr.dev-in td:first-child { padding-left: 18px; }
 @media (max-width: 560px) { .dev-t th:nth-child(4), .dev-t td:nth-child(4), .dev-t th:nth-child(5), .dev-t td:nth-child(5) { display: none; } }
+.hay-pieces { margin-top: 18px; } /* the range in pieces, under the haystack's scale */
+.name-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+.name-row input { width: 240px; max-width: 100%; }

@@ -509,12 +509,32 @@ function createPool(o) {
     CREATE TABLE IF NOT EXISTS addr_1h (addr TEXT, t INTEGER, keys REAL, PRIMARY KEY (addr, t)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS addr_devices (addr TEXT, dev TEXT, h INTEGER, pieces INTEGER DEFAULT 0, slices INTEGER DEFAULT 0,
       keys REAL DEFAULT 0, last INTEGER, gpu TEXT, worker TEXT, PRIMARY KEY (addr, dev, h)) WITHOUT ROWID;`);
+  // app: what searched (bbsearch 0.3.2, 3BMiner 1.3.4, Chrome...), from the client's User-Agent at its last credit
+  addColumn(db, 'addr_devices', 'app', 'TEXT');
   const ADDR_FINE_S = 2 * 86400, DEV_HOURS = 48;
   const histUp = { addr_5m: null, addr_1h: null };
   for (const k of Object.keys(histUp)) histUp[k] = db.prepare(`INSERT INTO ${k} (addr, t, keys) VALUES (?, ?, ?) ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`);
-  const devUp = db.prepare(`INSERT INTO addr_devices (addr, dev, h, pieces, slices, keys, last, gpu, worker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const devUp = db.prepare(`INSERT INTO addr_devices (addr, dev, h, pieces, slices, keys, last, gpu, worker, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (addr, dev, h) DO UPDATE SET pieces = pieces + excluded.pieces, slices = slices + excluded.slices, keys = keys + excluded.keys,
-      last = MAX(last, excluded.last), gpu = COALESCE(excluded.gpu, gpu), worker = COALESCE(excluded.worker, worker)`);
+      last = MAX(last, excluded.last), gpu = COALESCE(excluded.gpu, gpu), worker = COALESCE(excluded.worker, worker), app = COALESCE(excluded.app, app)`);
+  // the client by its User-Agent: the native client and the board with their versions, else the browser's name
+  function appOf(ua) {
+    const u = String(ua || '').slice(0, 300);
+    let m = /^bbsearch\/(\d+(?:\.\d+){1,3})\b/.exec(u);
+    if (m) return 'bbsearch ' + m[1];
+    m = /^3BMiner\/v?(\d+(?:\.\d+){1,3})\b/.exec(u);
+    if (m) return '3BMiner ' + m[1];
+    const b = browserOf(u);
+    return b === 'other' ? null : b;
+  }
+  // a device's model for its row: the card's name (gpuname.js), a board's own (its report's "3BMiner <board>"), or
+  // CPU for a browser's slices (the CPU engine); null when none is known
+  function modelOf(body, gpu, app, slice) {
+    if (gpu) return gpu;
+    const g = String(body.gpu || '');
+    if (/^3BMiner /.test(app || '')) { const b = g.replace(/^3BMiner\s+/, '').replace(/[^A-Za-z0-9 ._()-]/g, '').trim().slice(0, 40); return b || null; }
+    return slice && app && !/^bbsearch /.test(app) ? 'CPU' : null;
+  }
   // a piece's keys spread from a to b (s) into the buckets of `table` (step st), times sign
   function spread(table, st, addr, a, b, keys, sign) {
     b = Math.max(b, a + 1);
@@ -525,13 +545,13 @@ function createPool(o) {
     }
   }
   // inside atomic: a lease credited (sign 1, done at `done`) or taken back by a redo (-1)
-  function addrCount(l, done, gpu, sign) {
+  function addrCount(l, done, gpu, sign, app) {
     if (!l.addr) return;
     const keys = Number(leaseSize(l)), a = l.issued || done;
     if (done > now() - ADDR_FINE_S - 3600) spread('addr_5m', 300, l.addr, a, done, keys, sign);
     spread('addr_1h', 3600, l.addr, a, done, keys, sign);
     const sl = l.sub != null;
-    devUp.run(l.addr, l.who || '', Math.floor(done / 3600), sl ? 0 : sign, sl ? sign : 0, sign * keys, done, sign > 0 ? gpu || null : null, sign > 0 ? l.worker || null : null);
+    devUp.run(l.addr, l.who || '', Math.floor(done / 3600), sl ? 0 : sign, sl ? sign : 0, sign * keys, done, sign > 0 ? gpu || null : null, sign > 0 ? l.worker || null : null, sign > 0 ? app || null : null);
   }
   // once: the tables filled from the pieces credited before them (hours by their report, the last 2 days spread)
   if (metaGet('addr_tables') !== '1') {
@@ -933,7 +953,8 @@ function createPool(o) {
     atomic(() => {
       db.prepare("UPDATE leases SET status = 'done', done_at = ?, done_ms = ?, rate = ?, gpu = ? WHERE id = ?").run(now(), Date.now(), rate, gpu, l.id);
       credit(l, 1);
-      addrCount(l, now(), gpu, 1);
+      const app = appOf(ua);
+      addrCount(l, now(), modelOf(body, gpu, app, l.sub != null), 1, app);
     });
     try { countFaults(body, client, ua, gpu, l.sub != null); } catch (e) { console.error('pool: fault counters:', e.message); }
     // a slice's report flags no pieces (a CPU or phone report names no card: it would flag every piece of its network)
@@ -1424,8 +1445,9 @@ function createPool(o) {
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
     const tn = now(), h0 = Math.floor(tn / 3600) - 24;
     const live = liveRates(target(), tn).byDev, devs = new Map();
-    for (const r of db.prepare('SELECT dev, h, pieces, slices, keys, last, gpu, worker FROM addr_devices WHERE addr = ? AND h >= ? ORDER BY h').iterate(addr, h0)) {
-      const d = devs.get(r.dev) || { id: devId(r.dev), worker: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null };
+    for (const r of db.prepare('SELECT dev, h, pieces, slices, keys, last, gpu, worker, app FROM addr_devices WHERE addr = ? AND h >= ? ORDER BY h').iterate(addr, h0)) {
+      const d = devs.get(r.dev) || { id: devId(r.dev), worker: null, app: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null };
+      if (r.app) d.app = r.app;
       d.pieces += r.pieces; d.slices += r.slices; d.keys += r.keys; d.last = Math.max(d.last || 0, r.last || 0) || null;
       if (r.gpu) d.gpu = r.gpu;
       if (r.worker) d.worker = r.worker;
@@ -1435,7 +1457,7 @@ function createPool(o) {
       const i = k.indexOf('\n');
       if (k.slice(0, i) !== addr) continue;
       const w = k.slice(i + 1);
-      const d = devs.get(w) || { id: devId(w), worker: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null };
+      const d = devs.get(w) || { id: devId(w), worker: null, app: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null };
       d.speed += v;
       devs.set(w, d);
     }

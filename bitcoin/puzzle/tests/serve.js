@@ -27,7 +27,7 @@ function serve(port, apiPort, host) {
     // as nginx: the filled pages only through their own addresses (with this server's headers), never as /api/page/...
     if (u.startsWith('/api/page/')) { s.writeHead(404, { 'content-type': 'application/json' }); s.end('{"error":"not found"}'); return; }
     if (u.startsWith('/api/') || u === '/mcp') {
-      const p = http.request({ host: '127.0.0.1', port: api(), path: q.url, method: q.method, headers: { 'content-type': q.headers['content-type'] || 'application/json' } }, (r) => { s.writeHead(r.statusCode, r.headers); r.pipe(s); });
+      const p = http.request({ host: '127.0.0.1', port: api(), path: q.url, method: q.method, headers: Object.assign({ 'content-type': q.headers['content-type'] || 'application/json' }, q.headers['user-agent'] ? { 'user-agent': q.headers['user-agent'] } : {}) }, (r) => { s.writeHead(r.statusCode, r.headers); r.pipe(s); });
       p.on('error', () => { s.writeHead(502); s.end('{"error":"the API is down"}'); });
       q.pipe(p);
       return;

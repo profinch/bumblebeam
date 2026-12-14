@@ -162,7 +162,8 @@
   function devRow(d, inGroup) {
     var t = Date.now() / 1000, st = d.speed > 0 ? 'on' : d.last && t - d.last < 600 ? 'idle' : '';
     var what = d.speed > 0 ? 'searching now' : st === 'idle' ? 'a piece credited in the last 10 minutes' : 'not searching now';
-    return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + what + '"></i>' + esc(d.gpu || 'unknown card') + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
+    var label = (d.app ? d.app + ' | ' : '') + (d.gpu || (d.app ? 'unknown device' : 'unknown card'));
+    return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + what + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
       '<td class="num">' + (d.speed > 0 ? esc(P.rate(d.speed, ' ').trim()) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td>' +
       '<td class="num">' + P.int(d.pieces || 0) + (d.slices ? ' <span class="dim">+ ' + P.int(d.slices) + ' sl.</span>' : '') + '</td><td class="dim">' + (d.last ? ago(d.last) : 'none yet') + '</td></tr>';
   }
@@ -383,7 +384,17 @@
     var w = store('bb-who');
     if (!/^[0-9a-f]{32}$/.test(w || '')) { w = whoMem || S.toHex(crypto.getRandomValues(new Uint8Array(16))); store('bb-who', w); }
     whoMem = w;
-    return { addr: runAddr, ref: store('bb-ref'), slots: window.BBGpu.maxTargets, who: w };
+    var b = { addr: runAddr, ref: store('bb-ref'), slots: window.BBGpu.maxTargets, who: w }, wk = devName();
+    if (wk) b.worker = wk;
+    return b;
+  }
+  // this browser's name on the searcher's page (bb-worker, optional): what the pool keeps (api/pool.js lease)
+  var WORKER = /^[A-Za-z0-9._ -]{1,32}$/;
+  function devName(v) {
+    if (v === undefined) { var x = (store('bb-worker') || '').trim(); return WORKER.test(x) ? x : ''; }
+    v = String(v).replace(/[^A-Za-z0-9._ -]/g, '-').trim().slice(0, 32);
+    store('bb-worker', v || null);
+    return v;
   }
   // the last moment the server takes a lease's report (its end + 10 minutes), ms. While this page cannot reach the API
   // (its last ping or report got no answer of the API's own: no network, a proxy's page, a 5xx: L.unreached), the
@@ -1125,6 +1136,10 @@
       if (invBlob && navigator.canShare && navigator.canShare({ files: [invBlob] })) navigator.share({ files: [invBlob], title: title, text: text + ': ' + link }).catch(function () { /* closed */ });
       else words();
     });
+    // this browser's name on the page (optional): kept as typed, cleaned on leaving the field, sent with the next piece
+    var dn = $('j-name');
+    dn.value = devName();
+    dn.addEventListener('change', function () { dn.value = devName(dn.value); });
     $('j-start').addEventListener('click', go);
     $('j-stop').addEventListener('click', function () { stop(); });
     $('j-load').addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button[data-load]'); if (b) gpuLoad(Number(b.getAttribute('data-load'))); });
