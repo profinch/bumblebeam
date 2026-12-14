@@ -36,9 +36,11 @@
     if (before && (before.chunks_done !== s.chunks_done || before.keys_done !== s.keys_done || before.players !== s.players)) lists();
   }
   var listsAt = 0, listsTimer = null;
+  // the stream brings the Live list
+  function feedLive() { return !!(es && es.open()); }
   function lists() {
     if (listsTimer) return;
-    listsTimer = setTimeout(function () { listsTimer = null; listsAt = Date.now(); feed(); top(); }, Math.max(0, 10000 - (Date.now() - listsAt)));
+    listsTimer = setTimeout(function () { listsTimer = null; listsAt = Date.now(); if (!feedLive()) feed(); top(); }, Math.max(0, 10000 - (Date.now() - listsAt)));
   }
   function refresh() {
     P.get('/api/pool').then(showStats).catch(function () {
@@ -172,8 +174,11 @@
   // the Live list: up to FEED_ROWS in its scroll, FEED_SEEN of them seen (puzzle.css .feed-scroll)
   var FEED_ROWS = 30, FEED_SEEN = 7;
   var seen = null;
-  function feed() {
-    P.get('/api/pool/recent').then(function (r) {
+  // the Live list: pushed by the stream as it changes (event recent); read with /api/pool/recent while the stream is
+  // not open (the first paint, a page past the server's live limit)
+  function feed() { P.get('/api/pool/recent').then(drawFeed).catch(function () { /* keep */ }); }
+  function drawFeed(r) {
+    {
       var first = !seen, now = {};
       $('g-feed').innerHTML = r.events.length ? r.events.slice(0, FEED_ROWS).map(function (e) {
         var key = e.t + e.kind + (e.addr || ''), fresh = !first && !seen[key];
@@ -187,7 +192,7 @@
       $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_SEEN);
       if (first) fadeIn($('g-feed'));
       seen = now;
-    }).catch(function () { /* keep */ });
+    }
   }
 
   // ---------- the top ----------
@@ -468,9 +473,10 @@
   var polling = false, live = window.BBLive;
   function poll() { if (!polling) { polling = true; timers.push(live.every(refresh, 20000)); } }
   // closed for good (the server turns away pages over its live limit): poll every 20 s
-  es = live.stream('/api/pool/live', function (m) { try { showStats(JSON.parse(m.data)); } catch (_) { /* a bad line */ } }, function (s) { if (s.readyState === 2) poll(); });
+  es = live.stream('/api/pool/live?feed=1', function (m) { try { showStats(JSON.parse(m.data)); } catch (_) { /* a bad line */ } }, function (s) { if (s.readyState === 2) poll(); },
+    { recent: function (m) { try { drawFeed(JSON.parse(m.data)); } catch (_) { /* a bad line */ } } });
   if (!es) poll();
-  timers.push(live.every(function () { feed(); top(); }, 60000));
+  timers.push(live.every(function () { if (!feedLive()) feed(); top(); }, 60000));
   timers.push(live.every(chart, 300000));
   timers.push(setInterval(function () { if (st === 'run') join(); }, 1000));
   window.addEventListener('bb:leave', function () {

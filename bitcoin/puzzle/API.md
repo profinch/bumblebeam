@@ -31,7 +31,7 @@ The pool that searches it in browsers.
 | `GET /api/pool/me/devices?addr=` | One searcher's devices (browsers, cards of the native client, boards) of the last 24 hours: each one's card, worker name and live speed. Public, as every number of an address. `addr`: the searcher's Bitcoin payout address ([try](https://puzzle.bumblebeam.org/api/pool/me/devices?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4)) | `devices[]`: `id`, `worker` (its name: bbsearch --worker, a board's name, a browser's; or null), `app` (bbsearch 0.3.2, 3BMiner 1.3.3, Chrome…), `gpu` (the card, a board's model, or CPU), `speed` (keys/s now), `pieces`, `slices`, `keys` (last 24 h), `last` | none |
 | `GET /api/pool/finds` | Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep ([try](https://puzzle.bumblebeam.org/api/pool/finds)) | `finds[]`: `puzzle`, `address`, `payout`, `source` (pool, play, lucky), `commitment`, `created`, `status`, `ots`, and once published `key`, `salt`, `piece`, `coins`, `finder_sats`, `txids`, `spend`, `receipt` | 30 s |
 | `GET /api/pool/finds/{commitment}.ots` | A find's OpenTimestamps file (binary). `commitment`: the find's commitment, 64 hex digits | the .ots file | 30 s |
-| `GET /api/pool/live` | The same as /api/pool, pushed as Server-Sent Events | an event stream of /api/pool bodies | none |
+| `GET /api/pool/live?feed=` | The same as /api/pool, pushed as Server-Sent Events; with feed=1 also the latest events as they change. `feed`: 1: also the latest events (event recent) (1) | an event stream of /api/pool bodies; with feed=1 also `event: recent` carrying /api/pool/recent's body (its latest 30 events) | none |
 
 ## Site
 

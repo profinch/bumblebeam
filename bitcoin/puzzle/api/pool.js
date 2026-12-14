@@ -410,9 +410,10 @@ function createPool(o) {
     const g = o.gpuName ? o.gpuName(String(body.gpu || '').slice(0, 300), String(ua || '').slice(0, 400)) : null;
     return (g && g.name) || null;
   }
-  function countFaults(body, client, ua, gpu, slice) {
+  // slices: the slices the report credited (0 for a whole piece; a run counts as its slices)
+  function countFaults(body, client, ua, gpu, slices) {
     const n = faultCounts(body);
-    faultSql.run(new Date(now() * 1000).toISOString().slice(0, 10), gpu || 'unknown', browserOf(String(ua || '').slice(0, 400)), String(client || ''), slice ? 0 : 1, slice ? 1 : 0, ...FAULT_KEYS.map((k) => n[k]));
+    faultSql.run(new Date(now() * 1000).toISOString().slice(0, 10), gpu || 'unknown', browserOf(String(ua || '').slice(0, 400)), String(client || ''), slices ? 0 : 1, slices || 0, ...FAULT_KEYS.map((k) => n[k]));
   }
 
   // ---------- suspect pieces: kept for the owner, nothing acts on them ----------
@@ -767,7 +768,9 @@ function createPool(o) {
     const done = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NULL").get(client, t - RATE_WINDOW).n;
     const slices = db.prepare("SELECT COALESCE(SUM(COALESCE(subn, 1)), 0) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NOT NULL").get(client, t - RATE_WINDOW).n;
     const browsers = db.prepare("SELECT COUNT(DISTINCT who) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ?").get(client, t - OPEN_WINDOW).n;
-    const v = { t, done, slices, browsers };
+    // the keys of them all, each piece at its own puzzle's size (a piece of an older target can be smaller)
+    const keys = db.prepare(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN (1 << MIN(puzzle - 1, ${CHUNK_BITS})) ELSE ${Number(SLICE_SIZE)} * COALESCE(subn, 1) END), 0) AS k FROM leases WHERE client = ? AND status = 'done' AND done_at > ?`).get(client, t - RATE_WINDOW).k;
+    const v = { t, done, slices, browsers, keys };
     touch(proven, client, v);
     return v;
   }
@@ -996,7 +999,7 @@ function createPool(o) {
       const app = appOf(ua);
       addrCount(l, td, modelOf(body, gpu, app, l.sub != null), 1, app);
     });
-    try { countFaults(body, client, ua, gpu, l.sub != null); } catch (e) { console.error('pool: fault counters:', e.message); }
+    try { countFaults(body, client, ua, gpu, subsOf(l)); } catch (e) { console.error('pool: fault counters:', e.message); }
     // a slice's report flags no pieces (a CPU or phone report names no card: it would flag every piece of its network)
     if (l.sub == null) try { flagSuspects(l, body, gpu); } catch (e) { console.error('pool: suspect pieces:', e.message); }
     return [200, { ok: true, credited: Number(size) }];
@@ -1258,8 +1261,7 @@ function createPool(o) {
   const NET_FLOOR = envNum('POOL_NET_SPEED_FLOOR', 3 * RATE_MAX, 1, 1e15, true);
   const netCap = (puzzle, client, v) => {
     if (v <= NET_FLOOR) return NET_FLOOR;
-    const p = provenOf(client);
-    return Math.max(NET_FLOOR, 2 * (p.done * Number(chunkSize(puzzle)) + p.slices * Number(SLICE_SIZE)) / RATE_WINDOW);
+    return Math.max(NET_FLOOR, 2 * provenOf(client).keys / RATE_WINDOW);
   };
   let lrMemo = null;
   function liveRates(puzzle, tn, fresh) {
@@ -1650,12 +1652,26 @@ function createPool(o) {
   // open through Cloudflare and nginx
   const LIVE_MAX = 5000, live = new Set();
   let lastLive = '', liveTimer = null;
+  // The Live list as it changes (event `recent`, the latest FEED_LIVE events) to the pages that asked for it (?feed=1:
+  // the pool page; the home page's stream carries the numbers only). Worked out at a push only while such a page is
+  // open, and sent only when it changed
+  const FEED_LIVE = 30;
+  let lastRecent = null;
+  const recentNow = () => JSON.stringify({ events: recent().events.slice(0, FEED_LIVE) });
   function push(force) {
     if (!live.size || stopped) return;
     const s = JSON.stringify(stats());
-    if (s === lastLive && !force) return;
-    lastLive = s;
-    for (const res of live) liveWrite(res, 'data: ' + s + '\n\n');
+    if (s !== lastLive || force) {
+      lastLive = s;
+      for (const res of live) liveWrite(res, 'data: ' + s + '\n\n');
+    }
+    let feeds = 0;
+    for (const res of live) if (res.bbFeed) feeds++;
+    if (!feeds) return;
+    const r = recentNow();
+    if (r === lastRecent) return;
+    lastRecent = r;
+    for (const res of live) if (res.bbFeed) liveWrite(res, 'event: recent\ndata: ' + r + '\n\n');
   }
   // a client that doesn't read would make Node buffer without limit: close it (a slow page reconnects by `retry`)
   const LIVE_BUFFER = 256 * 1024;
@@ -1677,6 +1693,8 @@ function createPool(o) {
     liveBy.set(client, mine + 1);
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', 'access-control-allow-origin': '*' });
     res.write('retry: 5000\n\ndata: ' + JSON.stringify(stats()) + '\n\n');
+    // the Live list too (the pool page): what it is now, then as it changes
+    if (new URL(req.url || '/', 'http://x').searchParams.get('feed') === '1') { res.bbFeed = true; res.write('event: recent\ndata: ' + recentNow() + '\n\n'); } // (worked out for it alone: the others are told by push())
     live.add(res);
     let gone = false;
     const bye = () => {

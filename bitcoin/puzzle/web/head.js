@@ -17,7 +17,8 @@
     arm();
     return { stop: function () { on = false; clearInterval(t); document.removeEventListener('visibilitychange', vis); } };
   }
-  function stream(url, onMessage, onError) {
+  // events: { name: fn } for the stream's named events (event: name)
+  function stream(url, onMessage, onError, events) {
     if (!window.EventSource) return null;
     var es = null, on = true;
     function sync() {
@@ -25,6 +26,7 @@
         if (es) return;
         es = new EventSource(url);
         es.onmessage = onMessage;
+        Object.keys(events || {}).forEach(function (k) { es.addEventListener(k, events[k]); });
         var mine = es;
         es.onerror = function () { if (onError && mine === es) onError(mine); };
       } else if (es) { es.close(); es = null; }

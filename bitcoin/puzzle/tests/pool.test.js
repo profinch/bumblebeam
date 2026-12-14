@@ -229,6 +229,22 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     for (const x of all.concat([again])) (x.req.ev.close || []).forEach((f) => f());
   }
   {
+    // the pool page's stream (?feed=1) carries the Live list as an event of its own; the home page's does not
+    const on = (o) => { o.ev = {}; o.on = (e, f) => { (o.ev[e] = o.ev[e] || []).push(f); return o; }; return o; };
+    const openL = (url) => {
+      const req = on({ method: 'GET', url, headers: { 'cf-connecting-ip': '198.20.0.1' }, socket: { remoteAddress: '' } });
+      const res = on({ writableLength: 0, code: 0, text: '', writeHead(c) { this.code = c; }, write(x) { this.text += x; }, end() {}, destroy() {} });
+      pool.handle(req, res, new URL('http://x' + url), () => {});
+      return { req, res };
+    };
+    const f = openL('/api/pool/live?feed=1'), n = openL('/api/pool/live');
+    await new Promise((r) => setImmediate(r));
+    const m = /event: recent\ndata: (.*)\n\n/.exec(f.res.text);
+    ok(f.res.code === 200 && m && Array.isArray(JSON.parse(m[1]).events) && JSON.parse(m[1]).events.length <= 30, '?feed=1: the Live list at once (event recent, at most 30 events)');
+    ok(n.res.code === 200 && !/event: recent/.test(n.res.text) && /^retry: 5000\n\ndata: /.test(n.res.text), 'without it: the numbers only');
+    for (const x of [f, n]) (x.req.ev.close || []).forEach((g) => g());
+  }
+  {
     const fake = (waiting) => ({ writableLength: waiting, wrote: 0, gone: false, write() { this.wrote++; }, destroy() { this.gone = true; } });
     const slow = fake(300 * 1024), fine = fake(1000);
     pool.liveWrite(slow, 'data: x\n\n'); pool.liveWrite(fine, 'data: x\n\n');
