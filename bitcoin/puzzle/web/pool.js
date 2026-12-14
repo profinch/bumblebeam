@@ -188,7 +188,7 @@
     var st = d.speed > 0 ? 'on' : d.last && Date.now() / 1000 - d.last < 600 ? 'idle' : '';
     var label = (d.app ? d.app + ' | ' : '') + (d.gpu || (d.app ? 'unknown device' : 'unknown card'));
     return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + DOT[st] + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
-      '<td class="num">' + (d.speed > 0 ? esc(rateLabel(d.speed)) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td>' +
+      '<td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.speed > 0 ? esc(rateLabel(d.speed)) : '<span class="dim">0</span>') + '</td>' +
       '<td class="num">' + P.int(d.pieces || 0) + '</td><td class="num' + (d.slices ? '' : ' dim') + '">' + P.int(d.slices || 0) + '</td><td class="dim" title="' + (d.last ? esc(atTip(d.last)) : '') + '">' + (d.last ? at(d.last) : 'none yet') + '</td></tr>';
   }
   // the Devices panel, grouped by worker name (those without one last, under a heading of their own when others have
@@ -205,7 +205,7 @@
       var heads = groups.length > 1 || (groups[0] && groups[0].name !== null);
       groups.forEach(function (g) {
         var sp = sum(g.list, 'speed');
-        if (heads) html += '<tr class="dev-group"><td>' + (g.name === null ? '<span class="dim">no worker name</span>' : esc(g.name)) + ' <span class="dim">' + g.list.length + (g.list.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + (sp > 0 ? esc(rateLabel(sp)) : '<span class="dim">0</span>') + '</td><td class="num">' + P.sci(sum(g.list, 'keys')) + '</td><td class="num">' + P.int(sum(g.list, 'pieces')) + '</td><td class="num">' + P.int(sum(g.list, 'slices')) + '</td><td></td></tr>';
+        if (heads) html += '<tr class="dev-group"><td>' + (g.name === null ? '<span class="dim">no worker name</span>' : esc(g.name)) + ' <span class="dim">' + g.list.length + (g.list.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + P.sci(sum(g.list, 'keys')) + '</td><td class="num">' + (sp > 0 ? esc(rateLabel(sp)) : '<span class="dim">0</span>') + '</td><td class="num">' + P.int(sum(g.list, 'pieces')) + '</td><td class="num">' + P.int(sum(g.list, 'slices')) + '</td><td></td></tr>';
         html += g.list.map(function (d) { return devRow(d, heads); }).join('');
       });
       $('dev-rows').innerHTML = html || '<tr><td colspan="6" class="dim">No device has searched for this address in the last 24 hours.</td></tr>';
