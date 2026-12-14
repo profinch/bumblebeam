@@ -24,6 +24,8 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   engine is off (`unavailable` at the start, `missed keys`). `/api/puzzle`: `slicesMissed`, `slicesLate`,
   `slicesBack`, `rechecks`, `shaOff` (`slicesFailed` stays, their sum). The page: the Engine card shows missed keys
   (red above 0), the SHA engine and the self-test's rechecks, the Search card late / given back.
+- The whole pool's line on the puzzle page says what it counts: *devices searching* (each board and browser tab) and
+  *addresses ever*; on the T-Display the counter is labelled DEVICES.
 
 ## 1.3.2 (2026-12-13)
 - Puzzle mode faster: P4 Mini ~94,700 -> ~112,300 keys/s, ESP32 devkit ~41,800 -> ~45,800 (sustained, slice ends included); mining unchanged (P4 366 + 51 = ~417 KH/s, kernel 988 cycles).
