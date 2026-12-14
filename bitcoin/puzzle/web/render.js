@@ -219,10 +219,11 @@
       't-keys': C.sci(s.keys_done),
       't-share': s.share_done ? rangePct(s.share_done) + ' of the range' : 'of 2' + sup(s.puzzle - 1) + ' keys',
       // whole pieces; the slices (1/512 of a piece) apart, under them
-      't-pieces': C.int(s.chunks_done),
+      // whole pieces and the slices' worth in whole pieces (512 to a piece)
+      't-pieces': C.int((s.chunks_done || 0) + Math.floor((s.slices_done || 0) / 512)),
       // the pieces in full below a trillion; the slices on a line of their own (both fit the tile)
       't-pieces-s': 'of ' + (s.chunks_total >= 1e12 ? C.sci(s.chunks_total) : C.int(s.chunks_total)),
-      't-pieces-s2': s.slices_done ? 'and ' + C.int(s.slices_done) + (s.slices_done === 1 ? ' slice' : ' slices') : '',
+
       't-players': C.int(s.players),
       't-players-s': (s.players_week || 0) + ' this week',
       't-prize': s.finder_btc + ' BTC',

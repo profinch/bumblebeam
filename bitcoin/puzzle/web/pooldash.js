@@ -68,7 +68,7 @@
     if (pts.length < 2) { box.innerHTML = BBCharts.frame('the first pieces are still being counted', { labelChars: 8, height: h }); return; }
     if (!pts.some(function (p) { return p[1] > 0; })) { box.innerHTML = BBCharts.frame(range === 'all' ? 'no piece finished yet' : 'no piece finished in ' + RANGES[range], { labelChars: 8, height: h }); return; }
     if (!chartOn) { fadeIn(box); chartOn = true; }
-    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peakLabel: P.rateS, peak: true, labelChars: 8, title: 'Pool speed', height: h });
+    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peakLabel: function (v) { return P.rate(v); }, peak: true, labelChars: 8, title: 'Pool speed', height: h });
   }
   function chart() {
     Array.prototype.forEach.call($('g-range').querySelectorAll('button'), function (b) { b.classList.toggle('on', b.dataset.r === range); });
@@ -191,7 +191,10 @@
         var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
         var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
         if (!what) return '';
-        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"' + (fresh ? ' style="animation-delay:' + (fan++ * FAN_MS) + 'ms"' : '') + '><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rateS(e.rate) : '') + '</td></tr>';
+        // (only the rows seen fan in: a busy pool brings dozens of new rows a second, and a fan of them all would
+        // keep the lower rows hidden from one update to the next)
+        var anim = fresh && fan < FEED_SEEN;
+        return '<tr class="' + esc(e.kind) + (anim ? ' new' : '') + '"' + (anim ? ' style="animation-delay:' + (fan++ * FAN_MS) + 'ms"' : '') + '><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
       // the last row fades only when there is more than the rows shown
       $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_SEEN);

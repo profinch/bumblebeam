@@ -926,8 +926,13 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .dev-t .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.5; flex: none; }
 .dev-t .dot.on { background: var(--color-green); opacity: 1; }
 .dev-t .dot.idle { background: var(--color-yellow); opacity: 1; }
-.dev-t tr.dev-group td { font-weight: 700; padding-top: 12px; }
-.dev-t tr.dev-in td:first-child { padding-left: 18px; }
+.dev-t tr.dev-group td { font-weight: 700; padding-top: 10px; padding-bottom: 10px; background: rgba(var(--accent-rgb), 0.06); } /* a worker's row stands out */
+.dev-fold { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; margin: -2px 6px 0 -4px; vertical-align: middle; border: 0; background: none; color: var(--accent); cursor: pointer; }
+.dev-fold svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+.dev-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.dev-t tr[hidden] { display: none; }
+.run-k { margin-top: 16px; }
+.dev-t tr.dev-in td:first-child { padding-left: 34px; } /* under the worker's name, past its arrow */
 .hay-pieces { margin-top: 18px; } /* the range in pieces, under the haystack's scale */
 /* the Search panel's top: buttons and the card on one line, the settings under them in three columns */
 .run-top { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }

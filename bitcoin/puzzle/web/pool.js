@@ -148,7 +148,7 @@
   function blank(box, msg) { box.innerHTML = BBCharts.frame(msg, { labelChars: 8 }); box.dataset.on = ''; }
   function line(box, pts, title, more) {
     if (!box.dataset.on) { window.BB.fade(box); box.dataset.on = '1'; }
-    box.innerHTML = BBCharts.line(pts, Object.assign({ label: axisLabel, peakLabel: rateLabel, peak: true, labelChars: 8, title: title }, more));
+    box.innerHTML = BBCharts.line(pts, Object.assign({ label: axisLabel, peakLabel: function (v) { return P.rate(v); }, peak: true, labelChars: 8, title: title }, more));
   }
   function sChartDraw() {
     var box = $('j-chart');
@@ -184,10 +184,13 @@
   // a device: what it is (client | card), a dot (searching now, a piece credited in the last 10 minutes, else
   // quiet) and its id
   var DOT = { on: 'searching now', idle: 'a piece credited in the last 10 minutes', '': 'not searching now' };
-  function devRow(d, inGroup) {
+  // the worker names whose devices are folded (bb-dev-fold, this browser)
+  function devFolded() { try { var v = JSON.parse(store('bb-dev-fold') || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
+  function devFold(key, shut) { var v = devFolded().filter(function (k) { return k !== key; }); if (shut) v.push(key); store('bb-dev-fold', v.length ? JSON.stringify(v.slice(-100)) : null); }
+  function devRow(d, inGroup, shut) {
     var st = d.speed > 0 ? 'on' : d.last && Date.now() / 1000 - d.last < 600 ? 'idle' : '';
     var label = (d.app ? d.app + ' | ' : '') + (d.gpu || (d.app ? 'unknown device' : 'unknown card'));
-    return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + DOT[st] + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
+    return '<tr' + (inGroup ? ' class="dev-in"' : '') + (shut ? ' hidden' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + DOT[st] + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
       '<td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.speed > 0 ? esc(rateLabel(d.speed)) : '<span class="dim">0</span>') + '</td>' +
       '<td class="num">' + P.int(d.pieces || 0) + '</td><td class="num' + (d.slices ? '' : ' dim') + '">' + P.int(d.slices || 0) + '</td><td class="dim" title="' + (d.last ? esc(atTip(d.last)) : '') + '">' + (d.last ? at(d.last) : 'none yet') + '</td></tr>';
   }
@@ -204,9 +207,9 @@
       var sum = function (L, k) { return L.reduce(function (x, d) { return x + (d[k] || 0); }, 0); };
       var heads = groups.length > 1 || (groups[0] && groups[0].name !== null);
       groups.forEach(function (g) {
-        var sp = sum(g.list, 'speed');
-        if (heads) html += '<tr class="dev-group"><td>' + (g.name === null ? '<span class="dim">no worker name</span>' : esc(g.name)) + ' <span class="dim">' + g.list.length + (g.list.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + P.sci(sum(g.list, 'keys')) + '</td><td class="num">' + (sp > 0 ? esc(rateLabel(sp)) : '<span class="dim">0</span>') + '</td><td class="num">' + P.int(sum(g.list, 'pieces')) + '</td><td class="num">' + P.int(sum(g.list, 'slices')) + '</td><td></td></tr>';
-        html += g.list.map(function (d) { return devRow(d, heads); }).join('');
+        var sp = sum(g.list, 'speed'), key = g.name === null ? '' : g.name, shut = heads && devFolded().indexOf(key) >= 0;
+        if (heads) html += '<tr class="dev-group" data-g="' + esc(key) + '"><td><button type="button" class="dev-fold" aria-expanded="' + !shut + '" title="' + (shut ? 'Show' : 'Hide') + ' its devices"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5"/></svg></button>' + (g.name === null ? '<span class="dim">no worker name</span>' : esc(g.name)) + ' <span class="dim">' + g.list.length + (g.list.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + P.sci(sum(g.list, 'keys')) + '</td><td class="num">' + (sp > 0 ? esc(rateLabel(sp)) : '<span class="dim">0</span>') + '</td><td class="num">' + P.int(sum(g.list, 'pieces')) + '</td><td class="num">' + P.int(sum(g.list, 'slices')) + '</td><td></td></tr>';
+        html += g.list.map(function (d) { return devRow(d, heads, shut); }).join('');
       });
       $('dev-rows').innerHTML = html || '<tr><td colspan="6" class="dim">No device has searched for this address in the last 24 hours.</td></tr>';
       var on = D.filter(function (d) { return d.speed > 0; }).length;
@@ -1212,6 +1215,15 @@
     dn.addEventListener('change', function () { dn.value = setDevName(dn.value); });
     $('j-start').addEventListener('click', go);
     $('j-stop').addEventListener('click', function () { stop(); });
+    // a worker's devices folded or shown by the arrow before its name (remembered in this browser)
+    $('dev-rows').addEventListener('click', function (e) {
+      var bt = e.target.closest && e.target.closest('.dev-fold');
+      if (!bt) return;
+      var tr = bt.closest('tr'), key = tr.getAttribute('data-g'), shut = bt.getAttribute('aria-expanded') === 'true';
+      bt.setAttribute('aria-expanded', String(!shut)); bt.title = (shut ? 'Show' : 'Hide') + ' its devices';
+      for (var r = tr.nextElementSibling; r && !r.classList.contains('dev-group'); r = r.nextElementSibling) r.hidden = shut;
+      devFold(key, shut);
+    });
     $('j-eng').addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button[data-eng]'); if (b && !running && !b.disabled) { engKind(b.getAttribute('data-eng')); tooSlow = null; device(); paint(); } });
     $('j-load').addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button[data-load]'); if (b) gpuLoad(Number(b.getAttribute('data-load'))); });
     $('j-test').addEventListener('click', function () { testNow().catch(function (err) { testingNow = false; log('✗ ' + (err && err.message || err)); resumeLater(); }); });
