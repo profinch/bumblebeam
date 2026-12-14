@@ -336,7 +336,7 @@
     // and dx the same distance turned 60 degrees (dy * sqrt(3) / 2), so the gap is the same on all six sides. With
     // W * 0.75 + G the side gaps came out wider than the vertical one, and half pixels rounded one column on and the
     // next one back: the gaps looked uneven
-    var G = 3, dy = 2 * Math.round((H + G) / 2), dx = Math.round(dy * Math.sqrt(3) / 2), cols = Math.max(2, Math.floor((bw - W) / dx) + 1);
+    var G = 2, dy = 2 * Math.round((H + G) / 2), dx = Math.round(dy * Math.sqrt(3) / 2), cols = Math.max(2, Math.floor((bw - W) / dx) + 1);
     var area = n * dx * dy;
     // growth: a quarter ellipse from the corner; it reaches for the whole width first (the long axis is the box's
     // width in pixels, so its edge moves with every change of width), and only then grows down; upright, as an
