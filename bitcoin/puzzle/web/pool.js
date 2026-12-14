@@ -374,7 +374,8 @@
         box.innerHTML = BBCharts.line(addrLive.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: function (t) { return clockAt(t * 1000); }, peak: true, labelChars: 8, title: 'All devices' });
         return;
       }
-      box.innerHTML = BBCharts.frame(mode === 'own' && addrLive.pts.length && !addrLive.pts[addrLive.pts.length - 1][1] ? 'nothing searches for this address now: press Start to search in this browser' : 'press Start to search in this browser', { labelChars: 8 }); box.dataset.on = ''; return;
+      var lastSp = addrLive.pts.length ? addrLive.pts[addrLive.pts.length - 1][1] : null;
+      box.innerHTML = BBCharts.frame(mode !== 'own' ? 'press Start to search in this browser' : lastSp === 0 ? 'nothing searches for this address now: press Start to search in this browser' : 'reading the speed of all your devices…', { labelChars: 8 }); box.dataset.on = ''; return;
     }
     if (live.pts.length < 2) { box.innerHTML = BBCharts.frame('starting…', { labelChars: 8 }); box.dataset.on = ''; return; }
     fade(box);
