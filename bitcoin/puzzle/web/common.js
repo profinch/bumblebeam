@@ -20,6 +20,11 @@
     while (i < u.length - 1 && Number(f(x)) >= 1000) { x /= 1000; i++; }
     return (x ? f(x) : '0') + ' ' + u[i] + (unit || 'keys/s');
   }
+  // a speed in tables and charts: 40.78 k/s, 471.48 M/s, 1.72 G/s (below a thousand keys/s still in k: 0.20 k/s)
+  function rateS(x) {
+    x = Number(x) || 0;
+    return x < 1000 ? (x ? (x / 1000).toFixed(2) : '0') + ' k/s' : rate(x, '/s');
+  }
   function words(x) {
     var n = ['', 'thousand', 'million', 'billion', 'trillion', 'quadrillion', 'quintillion', 'sextillion', 'septillion'], i = 0;
     x = Number(x);
@@ -398,5 +403,5 @@
       .finally(function () { clearTimeout(timer); });
   }
 
-  window.BBP = { S: S, card: card, takeFaults: takeFaults, countFault: countFault, quiet: quiet, sup: sup, int: int, sci: sci, rate: rate, words: words, dur: dur, hex: hex, hidden: hidden, background: background, gpuQuiet: gpuQuiet, keepShape: keepShape, syncBg: syncBg, logTo: logTo, gpuName: gpuName, hasGpu: hasGpu, noGpuWhy: noGpuWhy, threads: threads, cpuSearch: cpuSearch, cpuJob: cpuJob, get: get, post: post, serverNow: serverNow, noteDate: noteDate };
+  window.BBP = { S: S, card: card, takeFaults: takeFaults, countFault: countFault, quiet: quiet, sup: sup, int: int, sci: sci, rate: rate, rateS: rateS, words: words, dur: dur, hex: hex, hidden: hidden, background: background, gpuQuiet: gpuQuiet, keepShape: keepShape, syncBg: syncBg, logTo: logTo, gpuName: gpuName, hasGpu: hasGpu, noGpuWhy: noGpuWhy, threads: threads, cpuSearch: cpuSearch, cpuJob: cpuJob, get: get, post: post, serverNow: serverNow, noteDate: noteDate };
 })();

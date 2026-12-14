@@ -143,7 +143,7 @@
   // every device's speed now, from the Devices reads (the last hour)
   var addrLive = { pts: [], addr: null };
   // a speed as 40.78 k/s (the tiles keep their own words)
-  var rateLabel = function (v) { return P.rate(v, '/s').replace(/ \/s$/, ' keys/s'); }, pos = function (x) { return x[1] > 0; };
+  var rateLabel = P.rateS, pos = function (x) { return x[1] > 0; };
   function blank(box, msg) { box.innerHTML = BBCharts.frame(msg, { labelChars: 8 }); box.dataset.on = ''; }
   function line(box, pts, title, more) {
     if (!box.dataset.on) { window.BB.fade(box); box.dataset.on = '1'; }
@@ -209,7 +209,7 @@
       });
       $('dev-rows').innerHTML = html || '<tr><td colspan="6" class="dim">No device has searched for this address in the last 24 hours.</td></tr>';
       var on = D.filter(function (d) { return d.speed > 0; }).length;
-      $('dev-meta').textContent = D.length ? on + ' of ' + D.length + ' searching now' : '';
+      $('dev-meta').textContent = D.length ? on + ' of ' + D.length + ' searching now, 24 h' : '';
       var t = Date.now() / 1000;
       if (addrLive.addr !== a) addrLive = { pts: [], addr: a };
       addrLive.pts.push([t, sum(D, 'speed')]);
