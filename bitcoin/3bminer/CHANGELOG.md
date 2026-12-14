@@ -3,6 +3,10 @@
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
 ## 1.3.3 (2026-12-14)
+- Puzzle mode: each slice asked for carries the board's name (`worker`): the device name from the settings, else the
+  mining worker name (the board profile's, e.g. `devkit`, unless changed). The searcher's page of puzzle.bumblebeam.org
+  lists the address's devices grouped under it. The host name a board takes without a device name (`3BMiner-` and the
+  MAC's tail) is never sent; characters the pool does not take become `-`. (Added to the 1.3.3 images on the same day.)
 - Puzzle mode on the devkit and WROVER much faster (the ESP32-CAM a little: no room for the core-1 copy): devkit ~45,600 -> ~66,500 keys/s (+45%),
   a 2^24 slice in ~4.3 min. A speed patch by Maxnflaxl: core 1 walks in a second copy of the hot code in its own 16 KB
   block of IRAM (`pz_core1.c`, `linker.lf`: the two cores fetching from the same block stalled each other); RIPEMD-160

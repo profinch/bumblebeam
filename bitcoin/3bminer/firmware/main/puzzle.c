@@ -457,13 +457,34 @@ static void release(const char *id, int tries) {
 // quiet ask: a lease the pool gave whose answer could not be read or parsed is one the board cannot give back (no id)
 static bool lease_room(void) { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) > 16384 + 1024 && heap_caps_get_free_size(MALLOC_CAP_8BIT) > 64 * 1024; }
 
+// the board's name for the searcher's page of the pool (its devices grouped under it), as `,"worker":"<name>"`, read
+// at each ask (a name saved meanwhile counts from the next slice): the device name the owner set, else the mining
+// worker name (the board profile's, e.g. "devkit", or the owner's). Never the host name a board takes without a device
+// name (3BMiner-<MAC tail>): MAC bytes never go to a public page. The pool takes letters, digits, . _ - and spaces, at
+// most 32; anything else becomes '-'
+static void pz_worker(char *out, size_t n) {
+    char nm[sizeof g_cfg.name > sizeof g_cfg.worker ? sizeof g_cfg.name : sizeof g_cfg.worker];
+    const char *src = g_cfg.name[0] ? g_cfg.name : g_cfg.worker;
+    size_t cap = g_cfg.name[0] ? sizeof g_cfg.name : sizeof g_cfg.worker;
+    memcpy(nm, src, cap); nm[cap - 1] = 0;
+    out[0] = 0;
+    if (!nm[0] || n < 16) return;
+    size_t k = (size_t)snprintf(out, n, ",\"worker\":\"");
+    for (const char *p = nm; *p && k + 3 < n; p++) {
+        char c = *p;
+        out[k++] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') ? c : '-';
+    }
+    out[k++] = '"'; out[k] = 0;
+}
+
 // one lease, its targets into h (*nt of them; the caller sets them for the walk); >0: seconds to wait before asking
 // again; 0: got one; <0: stop for good. quiet: the next slice asked for while this one is searched (as the site's page
 // asks for its next piece ahead): the board's state and messages stay as they are, and any failure only means the
 // usual ask after the slice (which meets it again and handles it)
 static int ask_lease(lease_t *L, uint8_t (*h)[20], int *nt, bool quiet) {
-    char b[300];
-    snprintf(b, sizeof b, "{\"addr\":\"%s\",\"slots\":%d,\"who\":\"%s\",\"size\":\"slice\"}", s_addr, PZ_MAX_TARGETS, s_who);
+    char b[340], wk[48];
+    pz_worker(wk, sizeof wk);
+    snprintf(b, sizeof b, "{\"addr\":\"%s\",\"slots\":%d,\"who\":\"%s\",\"size\":\"slice\"%s}", s_addr, PZ_MAX_TARGETS, s_who, wk);
     if (!quiet) say(PZ_LEASE, "asking the pool for a slice");
     *nt = 0;
     resp_t r; post("/api/pool/lease", b, &r, 16384);
