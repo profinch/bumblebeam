@@ -262,10 +262,10 @@
     // cells kept from one read to the next (keyed by address; the "+" by its class) and only their colour, link and
     // tip changed: made anew, every cell glided in from the corner at each read (the hive jumped every few seconds)
     var html = inTop ? '' : '<a class="c plus" href="#g-join" aria-label="' + esc(you) + '" title="' + esc(you) + '"><span>+</span></a>';
-    // Searching now (a live speed): in full colour and breathing, however few its keys. Not searching: dimmed, the
-    // more keys the brighter, at most half, so any searcher at work stands out over the top ones who rest
+    // Searching now (a live speed): in full colour and breathing, however few its keys. Not searching: the more keys
+    // the brighter, as always. A cell going on or off fades (puzzle.css)
     html += topRows.map(function (p) {
-      var on = p.speed > 0, o = on ? '1' : (0.12 + 0.38 * Math.pow(p.keys / max, 0.4)).toFixed(2);
+      var on = p.speed > 0, o = on ? '1' : (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2);
       return '<a class="c' + (on ? ' busy' : '') + (p.addr === mine ? ' mine' : '') + '" data-a="' + esc(p.addr) + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + (on ? 'searching now at ' + esc(P.rate(p.speed, ' ').trim()) + ', ' : '') + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
     }).join('');
     var tmp = document.createElement('div'), old = {};
@@ -383,11 +383,19 @@
   // searched is of the line's pixels (50% searched: half the line). Below a dozen pixels' worth (all of today's
   // puzzles) a few specks stand in, so the line shows the search is on; the note says it is not to scale then.
   var HAY_MIN = 12;
-  // where speck i stands. A few stand-ins (not to scale): the golden-ratio sequence, scattered. To scale: packed from
-  // the left, one a pixel, so the lit part of the line is as long as the share searched (spread evenly, a third of
-  // the pixels lit with their glow read as a full line). Neither is where the pieces are: the order is a secret
+  // where speck i stands, never where the pieces are (their order is a secret). A few stand-ins (not to scale): the
+  // golden-ratio sequence. To scale: every pixel of the line in a fixed scattered order (by a hash of its place), one
+  // speck a pixel, so the specks lie as randomly as the pieces are handed out and n of them light exactly n pixels
+  var hayOrder = { w: 0, xs: null };
   function hayX(i, w, toScale) {
-    return toScale ? i : Math.round(((i + 1) * 0.6180339887498949 + 0.11) % 1 * (w - 1));
+    if (!toScale) return Math.round(((i + 1) * 0.6180339887498949 + 0.11) % 1 * (w - 1));
+    if (hayOrder.w !== w) {
+      var h = function (x) { x = Math.imul(x ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); return (x ^ (x >>> 16)) >>> 0; };
+      var xs = []; for (var x = 0; x < w; x++) xs.push(x);
+      xs.sort(function (p, q) { return h(p) - h(q); });
+      hayOrder = { w: w, xs: xs };
+    }
+    return hayOrder.xs[i % w];
   }
   function hay() {
     var s = stats, box = $('g-hay');
@@ -399,6 +407,8 @@
     var have = box.children.length, html = '', mode = toScale ? 's' : 'f';
     // on whole pixels (a speck between two would blur over both): drawn anew when the width or the mode changes
     if (have > n || +box.dataset.w !== w || box.dataset.m !== mode) { box.innerHTML = ''; have = 0; box.dataset.w = w; box.dataset.m = mode; }
+    // to scale: specks without their glow, so the lit share of the line looks as large as it is
+    box.classList.toggle('scale', toScale);
     for (var i = have; i < n; i++) html += '<i style="left:' + hayX(i, w, toScale) + 'px"></i>';
     if (html) box.insertAdjacentHTML('beforeend', html);
     $('g-hay-lo').textContent = '2' + P.sup(s.puzzle - 1);
@@ -410,7 +420,7 @@
     $('g-hay-note').textContent = !done
       ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
       : toScale
-        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces. It is not drawn where the pieces are, as their order is a secret.'
+        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
         : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces, ' + pct(share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
   }
 
