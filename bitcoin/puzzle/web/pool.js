@@ -139,7 +139,7 @@
   // the address (a point at each Devices read); 24h..all the address's speed from its credited pieces
   // (/api/pool/me/history). The native client's cards, boards and other browsers show, not only this tab
   var S_RANGES = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all the time there is' };
-  var sRange = S_RANGES[store('bb-me-range')] ? store('bb-me-range') : 'live', sHist = null;
+  var sRange = Object.hasOwn(S_RANGES, store('bb-me-range') || '') ? store('bb-me-range') : 'live', sHist = null;
   // every device's speed now, from the Devices reads (the last hour)
   var addrLive = { pts: [], addr: null };
   var rateLabel = function (v) { return P.rate(v, ' ').trim(); }, pos = function (x) { return x[1] > 0; };
@@ -269,8 +269,10 @@
   function cpuEngine() {
     return {
       cpu: true,
+      // a piece kept by a Stop goes on where each worker was, with as many workers (its pos says)
       search: function (from, to, targets, onProgress, o) {
-        var h = P.cpuSearch(from, to, targets, cpuThreads(), onProgress, o.onHit);
+        var r = o.resume && o.resume.cpu ? o.resume : null;
+        var h = P.cpuSearch(from, to, targets, r ? r.n : cpuThreads(), onProgress, o.onHit, r);
         return { done: h.done, stop: h.stop };
       },
     };
@@ -288,7 +290,7 @@
     loadMem = v; store('bb-load', String(v));
     // a card too slow at a lighter load may search at a heavier one
     if (tooSlow && v > (tooSlow.load || 1)) tooSlow = null;
-    if (running && v !== was) log((engKind() === 'cpu' ? 'Processor load: ' : 'Graphics card load: ') + loadOf(v)[1] + ' | ' + loadNote(v));
+    if (running && v !== was) log(engKind() === 'cpu' ? 'Processor load: ' + loadOf(v)[1] + ' | ' + loadNote(v) + ', from the next run of slices' : 'Graphics card load: ' + loadOf(v)[1] + ' | ' + loadNote(v));
     paint();
     return v;
   }
@@ -304,7 +306,8 @@
     return 'This graphics card searches about ' + P.rate(tooSlow.rate).trim() + ': a piece of the pool (' + P.words(tooSlow.keys) + ' keys) would take it ' + P.dur(tooSlow.keys / tooSlow.rate) + ', longer than the ' + P.dur(holdS()) + ' the pool holds a piece for, so it would never be finished. A faster device can search; if another program was using the graphics card (a game, video), close it and reload this page to try again.';
   }
   // the card's pause, while it lasts (once over, Start runs the test the automatic try would)
-  function pausedNow() { var u = CARD.paused(); return u > Date.now() ? u : 0; }
+  // (the card's pause: none when the processor searches)
+  function pausedNow() { if (engKind() === 'cpu') return 0; var u = CARD.paused(); return u > Date.now() ? u : 0; }
   // A find kept here holds Start (its puzzle's number) until the pool has moved past its puzzle (its claim in a block:
   // /api/pool's target is another one) or its key is published. One our server refused for good holds nothing: its
   // card stays, with the reason. 0: Start is free
@@ -485,7 +488,8 @@
         // (another tab's answer: said there)
         if (saved && err.refused && err.status === 409) return;
         log('✗ Report of ' + what + ': ' + err.message);
-        if (err.status === 422) cardFault('The pool’s hidden checks found keys missing in ' + what + ' (the pool searches it again, and the last pieces this browser was credited for): this graphics card may skip keys.');
+        // (the processor's slices: nothing of the card's; the pool searches them again)
+        if (err.status === 422 && L.size !== 'slice') cardFault('The pool’s hidden checks found keys missing in ' + what + ' (the pool searches it again, and the last pieces this browser was credited for): this graphics card may skip keys.');
       });
     })();
     function credited() {
@@ -693,6 +697,8 @@
   }
   // how often a piece being searched keeps its place in bb-pieces (tests: window.BBKeepMs)
   var KEEP_MS = window.BBKeepMs || 30000;
+  // what searched a kept piece: the processor's are slices (its pos says cpu)
+  function keptKind(k) { return (k.pos && k.pos.cpu) || k.L.size === 'slice' ? 'cpu' : 'gpu'; }
   // takes this address's piece out of the list; ones about to expire go back to the pool
   function kept() {
     var list = keptList(), mine = null, now = nowS();
@@ -704,7 +710,8 @@
       // lease). This tab's own (a reload after a crash) is continued at once
       if (k.live && Date.now() - k.live < 3 * KEEP_MS && k.live <= Date.now() && k.tab !== TAB) return true;
       if (k.L.expires < now + 120) { release(k.L.lease); return false; }
-      if (!mine && k.addr === (runAddr || '')) { mine = k; return false; }
+      // only what this engine searches: a card's piece is not for the processor, nor a processor's slices for the card
+      if (!mine && k.addr === (runAddr || '') && keptKind(k) === engKind()) { mine = k; return false; }
       return true;
     });
     keptSave(list);
@@ -810,7 +817,8 @@
     view.done = '0 pieces'; view.keys = ' '; paint();
     while (!stale()) {
       // a fault seen between pieces; a card with a fault since its last full test is tested before it searches
-      var fw = faultWhy || (CARD.suspect ? await testCard(e) : null);
+      // (the card's faults and tests are the card's: the processor searches on whatever they were)
+      var fw = e.cpu ? null : faultWhy || (CARD.suspect ? await testCard(e) : null);
       faultWhy = null;
       if (stale() || !(await recover(e, fw)) || stale()) return;
       await dropSolved();
@@ -874,7 +882,8 @@
       var busy = log.busy('Searching piece ' + pieceNo);
       h = current = e.search(from, to, L.targets, function (x) {
         frac = Number(x.checked) / Number(x.total);
-        if (frac >= 0.5 && !next && lease === L && !stale()) next = askNext();
+        // (the processor at 95%: its next run is a long one, not worth holding while this one runs)
+        if (frac >= (e.cpu ? 0.95 : 0.5) && !next && lease === L && !stale()) next = askNext();
         if (lease === L) { piece.pos = x.pos; piece.pct = Math.floor(frac * 100); }
         // its place kept every KEEP_MS while searched (Stop and closing the tab keep it too)
         if (lease === L && piece && piece.L === L && x.pos && performance.now() - lastKeep >= KEEP_MS) { lastKeep = performance.now(); keep(true); }
@@ -980,7 +989,7 @@
       }
       if (why2) {
         restartKept();
-        keepOne(restartEntry({ L: L, checks: checks, addr: runAddr || '' }, e.shape(from, to)));
+        keepOne(restartEntry({ L: L, checks: checks, addr: runAddr || '' }, e.shape ? e.shape(from, to) : undefined));
         forget(L);
         relapsed(fault);
         if (!(await recover(e, why2))) return;
@@ -988,8 +997,8 @@
       }
       if (stale()) return;
       // a fault seen as this piece ended: it is not reported until the card passes its test, then searched again
-      if (faultWhy || CARD.suspect) {
-        keepOne(restartEntry({ L: L, checks: checks, addr: runAddr || '' }, e.shape(from, to)));
+      if (!e.cpu && (faultWhy || CARD.suspect)) {
+        keepOne(restartEntry({ L: L, checks: checks, addr: runAddr || '' }, e.shape ? e.shape(from, to) : undefined));
         forget(L);
         continue;
       }

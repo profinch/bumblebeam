@@ -163,8 +163,14 @@
 
   // ---------- what happened lately ----------
   // the newest 7 only, with no scroll box of its own: a box of 60 rows caught the finger on a phone
+  // an event's time; a slices row is an hour's (its t the hour's start): 14:00-15:00
+  function whenOf(e) {
+    if (e.kind !== 'slices') return at(e.t);
+    var u = / UTC$/.test(at(e.t)), hm = function (x) { x = x.replace(/ UTC$/, ''); return /^\d\d:\d\d:\d\d$/.test(x) ? x.slice(0, 5) : x; };
+    return hm(at(e.t)) + '-' + hm(at(e.t + 3600)).split(' ').pop() + (u ? ' UTC' : '');
+  }
   // the Live list: up to FEED_ROWS in its scroll, FEED_SEEN of them seen (puzzle.css .feed-scroll)
-  var FEED_ROWS = 30, FEED_SEEN = 11;
+  var FEED_ROWS = 30, FEED_SEEN = 7;
   var seen = null;
   function feed() {
     P.get('/api/pool/recent').then(function (r) {
@@ -175,7 +181,7 @@
         var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
         var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
         if (!what) return '';
-        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + at(e.t) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
+        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
       // the last row fades only when there is more than the rows shown
       $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_SEEN);
@@ -372,13 +378,9 @@
     var all = s.chunks_total || 0, left = Math.max(0, all - worth);
     var big = function (x) { return x >= 1e7 ? P.sci(x) : P.int(Math.floor(x)); };
     $('g-pc-all').textContent = big(all);
-    $('g-pc-all-s').textContent = 'of 2' + P.sup(Math.round(Math.log2(s.chunk_keys || Math.pow(2, 33)))) + ' keys each';
     $('g-pc-done').textContent = P.int(Math.floor(worth));
-    $('g-pc-done-s').textContent = P.int(s.chunks_done || 0) + ' whole' + (s.slices_done ? ' + ' + P.int(s.slices_done) + (s.slices_done === 1 ? ' slice' : ' slices') : '');
     $('g-pc-left').textContent = big(left);
-    $('g-pc-left-s').textContent = s.speed && s.chunk_keys ? 'all of them in ' + P.dur(left * s.chunk_keys / s.speed) + ' at this speed' : 'not searched yet';
     $('g-pc-pct').textContent = window.BBRender.rangePct(all ? worth / all : 0);
-    $('g-pc-pct-s').textContent = s.speed && s.chunk_keys ? P.int(Math.round(s.speed * 60 / s.chunk_keys)) + ' pieces a minute now' : 'nobody searching now';
   }
 
   // ---------- the haystack ----------

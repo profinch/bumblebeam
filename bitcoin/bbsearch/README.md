@@ -32,7 +32,7 @@ needs nothing: macOS 12 or newer on Apple silicon (M1 or later).
   searches (the display may still turn off). Each start compiles the GPU kernels first (~2 s).
 - **HiveOS**: a custom miner. Flight sheet: a BTC wallet with your address; Miner: Custom; Installation URL: the
   `bbsearch-<version>.tar.gz` asset's URL; Wallet and worker template `%WAL%.%WORKER_NAME%` (or `%WAL%`: the rig's name
-  is taken all the same); Pool URL empty; Extra config e.g.
+  is taken all the same; the rig's name is then shown on your address's page of the pool, which anyone can open: `--worker` in the extra config sets another); Pool URL empty; Extra config e.g.
   `--power 50` or `--gpus 0,1`. Hive's dashboard shows each card's speed, temperature and fan, and the pieces credited
   and refused (as accepted / rejected). Finds stay in `/home/user/bbsearch`.
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sourced by Hive when the miner starts: the flight sheet into bbsearch's arguments.
 #   Wallet (CUSTOM_TEMPLATE): your Bitcoin address, as %WAL% or %WAL%.%WORKER_NAME%: the part after the dot (else the
-#                             rig's own name) is the worker name the pool groups this rig's cards under
+#                             rig's own name) is the worker name the pool groups this rig's cards under, shown on
+#                             the address's page of the pool, which is public (--worker in the extra config sets another)
 #   Pool URL (CUSTOM_URL):    empty, or another pool server (https://...)
 #   Extra config (CUSTOM_USER_CONFIG): more options, e.g. --power 50 --gpus 0,1 --ref <inviter's address>
 . /hive/miners/custom/bbsearch/h-manifest.conf

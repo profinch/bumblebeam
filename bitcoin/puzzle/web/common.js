@@ -285,12 +285,15 @@
   function threads() { return Math.max(1, Math.min(16, (navigator.hardwareConcurrency || 4) - 1)); }
   function worker() { return new Worker('/engine/cpu-worker.js'); }
 
-  // brute force [from, to] over n workers; handle { stop(), done: Promise<BigInt|null> }; onProgress({checked, total, rate, seconds})
-  // target: a hash160 hex or an array (first = main); onHit(key, index) for the others
-  function cpuSearch(from, to, target, n, onProgress, onHit) {
+  // brute force [from, to] over n workers; handle { stop(), done: Promise<BigInt|null> }; onProgress({checked, total, rate,
+  // seconds, pos}). target: a hash160 hex or an array (first = main); onHit(key, index) for the others. pos: where each
+  // worker is ({ cpu: 1, n, checked: [...] }); resume: such a pos, each worker going on from there (with as many
+  // workers as it had: its part of the range is theirs)
+  function cpuSearch(from, to, target, n, onProgress, onHit, resume) {
     from = BigInt(from); to = BigInt(to);
     var total = to - from + 1n, ws = [], done = 0, checked = [], t0 = performance.now(), pausedAt = 0, finished = false;
     n = Math.max(1, Math.min(n, Number(total < 1000n ? 1n : BigInt(n))));
+    var base = resume && resume.cpu && resume.n === n && resume.checked && resume.checked.length === n ? resume.checked.map(Number) : null;
     var slice = total / BigInt(n), resolve;
     var handle = { done: new Promise(function (r) { resolve = r; }) };
     function finish(key) {
@@ -300,15 +303,18 @@
     }
     handle.stop = function () { finish(null); };
     for (var i = 0; i < n; i++) {
-      var a = from + slice * BigInt(i), b = i === n - 1 ? to : a + slice - 1n, w = worker();
-      checked.push(0);
+      var a = from + slice * BigInt(i), b = i === n - 1 ? to : a + slice - 1n, b0 = base ? base[i] : 0;
+      checked.push(b0);
+      // its part searched to the end before: no worker
+      if (a + BigInt(b0) > b) { if (++done === n) setTimeout(function () { finish(null); }, 0); continue; }
+      var w = worker();
       (function (i, w) {
         w.onmessage = function (e) {
           var m = e.data;
           if (m.type === 'progress') {
-            checked[i] = m.ops;
-            var c = checked.reduce(function (s, x) { return s + x; }, 0), sec = (performance.now() - t0) / 1000;
-            if (onProgress) onProgress({ checked: BigInt(c), total: total, rate: c / sec, seconds: sec });
+            checked[i] = b0 + m.ops;
+            var c = checked.reduce(function (s, x) { return s + x; }, 0), sec = (performance.now() - t0) / 1000, c0 = base ? base.reduce(function (s, x) { return s + x; }, 0) : 0;
+            if (onProgress) onProgress({ checked: BigInt(c), total: total, rate: (c - c0) / sec, seconds: sec, pos: { cpu: 1, n: n, checked: checked.slice() } });
           } else if (m.type === 'hit') {
             if (onHit) onHit(BigInt('0x' + m.key), m.index);
           } else if (m.type === 'done') {
@@ -317,7 +323,7 @@
           }
         };
         w.onerror = function (err) { console.error(err); finish(null); };
-        w.postMessage({ mode: 'brute', from: a.toString(16), to: b.toString(16), targets: target });
+        w.postMessage({ mode: 'brute', from: (a + BigInt(b0)).toString(16), to: b.toString(16), targets: target });
       })(i, w);
       ws.push(w);
     }

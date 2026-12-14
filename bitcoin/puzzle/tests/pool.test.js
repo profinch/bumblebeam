@@ -870,7 +870,8 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     // a searcher's own chart and devices (its page): from the pieces credited, whoever searched them
     {
       const pd = mk();
-      const ad = A(860), get2 = (u) => new Promise((res) => pd.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL(u, 'http://x'), (_, code, body) => res([code, body])));
+      // (/me/devices is kept 10 s: each read here a little later)
+      const ad = A(860), get2 = (u) => { if (/devices/.test(u)) ms += 11000; return get2now(u); }, get2now = (u) => new Promise((res) => pd.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL(u, 'http://x'), (_, code, body) => res([code, body])));
       const w1 = who(70), w2 = who(71);
       for (let i = 0; i < 6; i++) {
         const r1 = await pd.lease({ addr: ad, slots: 256, who: w1, worker: 'rig-1' }, 'devnet');

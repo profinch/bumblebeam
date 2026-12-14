@@ -522,7 +522,7 @@ function createPool(o) {
       keys REAL DEFAULT 0, last INTEGER, gpu TEXT, worker TEXT, app TEXT, PRIMARY KEY (addr, dev, h)) WITHOUT ROWID;`);
   // (app: what searched - bbsearch 0.3.2, 3BMiner 1.3.3, Chrome - from the client's User-Agent at its last credit)
   // kept a little over the day the pages read (the 24h chart, the devices of the last 24 hours)
-  const ADDR_FINE_S = 26 * 3600, DEV_HOURS = 26;
+  const ADDR_FINE_S = 26 * 3600, DEV_HOURS = 26, DEV_MAX = 256;
   const histSql = (t) => db.prepare(`INSERT INTO ${t} (addr, t, keys) VALUES (?, ?, ?) ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`);
   const histUp = { addr_5m: histSql('addr_5m'), addr_1h: histSql('addr_1h') };
   const devUp = db.prepare(`INSERT INTO addr_devices (addr, dev, h, pieces, slices, keys, last, gpu, worker, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -546,6 +546,8 @@ function createPool(o) {
     if (/^3BMiner /.test(app || '')) { const b = g.replace(/^3BMiner\s+/, '').replace(/[^A-Za-z0-9 ._()-]/g, '').trim().slice(0, 40); return b || null; }
     return slice && app && !/^bbsearch /.test(app) ? 'CPU' : null;
   }
+  const devHas = db.prepare('SELECT 1 FROM addr_devices WHERE addr = ? AND dev = ? AND h = ?');
+  const devCount = db.prepare('SELECT COUNT(*) AS n FROM addr_devices WHERE addr = ? AND h = ?');
   // a piece's keys spread evenly from its issue a to its report b (s) over buckets of `step` s: fn(bucket start, keys)
   // for each one it reaches. The pool's chart (history) and the searchers' (addr_5m, addr_1h) count alike
   function spreadKeys(a, b, keys, step, fn) {
@@ -565,7 +567,14 @@ function createPool(o) {
     spread('addr_1h', 3600, l.addr, a, done, keys, sign);
     const ns = subsOf(l);
     // (a redo passes no card or app and its row no worker: COALESCE keeps the row's own)
-    devUp.run(l.addr, l.who || '', Math.floor(done / 3600), ns ? 0 : sign, sign * ns, sign * keys, done, gpu || null, l.worker || null, app || null);
+    // (a redo of a piece credited before the hours kept writes no row of its own)
+    const h = Math.floor(done / 3600);
+    if (h < Math.floor(now() / 3600) - DEV_HOURS) return;
+    // at most DEV_MAX devices an address and hour: past them, a new one counts in the row of no device (''), so new
+    // tokens by the thousand fill no one's Devices; a redo takes back from the row its credit went to
+    let dev = l.who || '';
+    if (dev && !devHas.get(l.addr, dev, h) && (sign < 0 || devCount.get(l.addr, h).n >= DEV_MAX)) dev = '';
+    devUp.run(l.addr, dev, h, ns ? 0 : sign, sign * ns, sign * keys, done, gpu || null, l.worker || null, app || null);
   }
   // once: the tables filled from the pieces credited before them
   if (metaGet('addr_tables') !== '1') {
@@ -662,7 +671,7 @@ function createPool(o) {
   const creditedBit = (puzzle, chunk, sub) => { const sp = db.prepare('SELECT map FROM splits WHERE puzzle = ? AND chunk = ?').get(puzzle, String(chunk)); return !!sp && (sp.map[sub >> 3] & (1 << (sub & 7))) !== 0; };
   const sliceGone = (puzzle, chunk, sub) => !!(db.prepare('SELECT 1 FROM subkeyed WHERE puzzle = ? AND chunk = ? AND sub = ?').get(puzzle, chunk, sub)
     || creditedBit(puzzle, chunk, sub)
-    || db.prepare("SELECT 1 FROM leases WHERE puzzle = ? AND chunk = ? AND sub <= ? AND sub + COALESCE(subn, 1) > ? AND status IN ('found', 'done', 'open')").get(puzzle, chunk, sub, sub));
+    || db.prepare(`SELECT 1 FROM leases WHERE puzzle = ? AND chunk = ? AND sub <= ? AND sub > ? AND sub + COALESCE(subn, 1) > ? AND status IN ('found', 'done', 'open')`).get(puzzle, chunk, sub, sub - BATCH_MAX, sub));
   // want: how many slices in a row (a run from the open split; a given-back slice comes alone). { chunk, sub, n }
   function nextSlice(puzzle, want) {
     const pick = () => {
@@ -980,10 +989,12 @@ function createPool(o) {
     let gpu = null;
     try { gpu = cardOf(body, ua); } catch (e) { console.error('pool: card name:', e.message); }
     atomic(() => {
-      db.prepare("UPDATE leases SET status = 'done', done_at = ?, done_ms = ?, rate = ?, gpu = ? WHERE id = ?").run(now(), Date.now(), rate, gpu, l.id);
+      // one time for the row and the address's tables (a redo takes back what was added at done_at)
+      const td = now();
+      db.prepare("UPDATE leases SET status = 'done', done_at = ?, done_ms = ?, rate = ?, gpu = ? WHERE id = ?").run(td, Date.now(), rate, gpu, l.id);
       credit(l, 1);
       const app = appOf(ua);
-      addrCount(l, now(), modelOf(body, gpu, app, l.sub != null), 1, app);
+      addrCount(l, td, modelOf(body, gpu, app, l.sub != null), 1, app);
     });
     try { countFaults(body, client, ua, gpu, l.sub != null); } catch (e) { console.error('pool: fault counters:', e.message); }
     // a slice's report flags no pieces (a CPU or phone report names no card: it would flag every piece of its network)
@@ -1463,9 +1474,19 @@ function createPool(o) {
   // last 24 hours or searches now: its card, worker name, live speed, pieces, slices and keys of the last 24 hours
   // (whole hours: up to 25), when it was last credited
   const devId = (who) => (who ? hmac('device', who).toString('hex').slice(0, 8) : '');
+  // kept 10 s per address (the least lately asked dropped first): many readers of one farm's address cost one walk
+  const meDev = new Map();
   function meDevices(addr) {
     addr = normAddr(addr);
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
+    const c = meDev.get(addr);
+    if (c && c.t > now() - 10) return [200, c.v];
+    const r = meDevicesNow(addr);
+    touch(meDev, addr, { t: now(), v: r[1] });
+    if (meDev.size > ME_HIST_MAX) meDev.delete(meDev.keys().next().value);
+    return r;
+  }
+  function meDevicesNow(addr) {
     const tn = now(), h0 = Math.floor(tn / 3600) - 24, devs = new Map();
     const devOf = (w) => { let d = devs.get(w); if (!d) devs.set(w, d = { id: devId(w), worker: null, app: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null }); return d; };
     for (const r of db.prepare('SELECT dev, h, pieces, slices, keys, last, gpu, worker, app FROM addr_devices WHERE addr = ? AND h >= ? ORDER BY h').iterate(addr, h0)) {
