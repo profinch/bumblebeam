@@ -383,14 +383,11 @@
   // searched is of the line's pixels (50% searched: half the line). Below a dozen pixels' worth (all of today's
   // puzzles) a few specks stand in, so the line shows the search is on; the note says it is not to scale then.
   var HAY_MIN = 12;
-  // where speck i stands. A few stand-ins (not to scale): the golden-ratio sequence as before. To scale: a walk that
-  // takes every pixel of the line once (steps of about 0.618 of the width, coprime with it), so n specks light
-  // exactly n pixels and the lit share of the line is the share searched
+  // where speck i stands. A few stand-ins (not to scale): the golden-ratio sequence, scattered. To scale: packed from
+  // the left, one a pixel, so the lit part of the line is as long as the share searched (spread evenly, a third of
+  // the pixels lit with their glow read as a full line). Neither is where the pieces are: the order is a secret
   function hayX(i, w, toScale) {
-    if (!toScale) return Math.round(((i + 1) * 0.6180339887498949 + 0.11) % 1 * (w - 1));
-    var gcd = function (a, b) { while (b) { var t = a % b; a = b; b = t; } return a; }, st = Math.max(1, Math.round(w * 0.6180339887498949));
-    while (gcd(st, w) !== 1) st++;
-    return (i * st + Math.round(w * 0.11)) % w;
+    return toScale ? i : Math.round(((i + 1) * 0.6180339887498949 + 0.11) % 1 * (w - 1));
   }
   function hay() {
     var s = stats, box = $('g-hay');
@@ -413,7 +410,7 @@
     $('g-hay-note').textContent = !done
       ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
       : toScale
-        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
+        ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces. It is not drawn where the pieces are, as their order is a secret.'
         : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + P.sci(s.chunks_total) + ' pieces, ' + pct(share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
   }
 
