@@ -557,18 +557,24 @@ function createPool(o) {
   if (metaGet('addr_tables') !== '1') {
     const t0 = Date.now(), tn = Math.floor(t0 / 1000);
     atomic(() => {
-      for (const r of db.prepare("SELECT addr, puzzle, sub IS NOT NULL AS sl, done_at / 3600 AS h, COUNT(*) AS n FROM leases WHERE status = 'done' AND addr IS NOT NULL AND done_at IS NOT NULL GROUP BY 1, 2, 3, 4").iterate()) {
+      // anew (a lost meta key with rows left must not double them)
+      db.exec('DELETE FROM addr_5m; DELETE FROM addr_1h; DELETE FROM addr_devices');
+      // hours: a piece within one hour (nearly all) in a group per address, puzzle and hour; one across hours spread
+      // from its issue to its report, as the live path and a redo do
+      for (const r of db.prepare("SELECT addr, puzzle, sub IS NOT NULL AS sl, done_at / 3600 AS h, COUNT(*) AS n FROM leases WHERE status = 'done' AND addr IS NOT NULL AND done_at IS NOT NULL AND issued / 3600 = done_at / 3600 GROUP BY 1, 2, 3, 4").iterate()) {
         histUp.addr_1h.run(r.addr, r.h * 3600, r.n * Number(r.sl ? SLICE_SIZE : chunkSize(r.puzzle)));
+      }
+      for (const l of db.prepare("SELECT addr, puzzle, sub, issued, done_at FROM leases WHERE status = 'done' AND addr IS NOT NULL AND done_at IS NOT NULL AND issued / 3600 <> done_at / 3600").iterate()) {
+        spread('addr_1h', 3600, l.addr, l.issued || l.done_at, l.done_at, Number(leaseSize(l)), 1);
       }
       for (const l of db.prepare("SELECT addr, puzzle, sub, issued, done_at FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND addr IS NOT NULL").iterate(tn - ADDR_FINE_S)) {
         spread('addr_5m', 300, l.addr, l.issued || l.done_at, l.done_at, Number(leaseSize(l)), 1);
       }
-      db.prepare(`INSERT INTO addr_devices (addr, dev, h, pieces, slices, keys, last, gpu, worker)
-        SELECT addr, COALESCE(who, ''), done_at / 3600, SUM(sub IS NULL), SUM(sub IS NOT NULL), 0, MAX(done_at), MAX(gpu), NULL FROM leases INDEXED BY leases_done
-        WHERE status = 'done' AND done_at > ? AND addr IS NOT NULL GROUP BY 1, 2, 3`).run(tn - DEV_HOURS * 3600);
-      // keys: pieces of the puzzle now searched (a few-second piece of an older target is the same size past #34)
-      const big = Number(1n << BigInt(CHUNK_BITS));
-      db.prepare('UPDATE addr_devices SET keys = pieces * ? + slices * ?').run(big, Number(SLICE_SIZE));
+      // devices: keys per piece of its own puzzle (as a redo takes them back)
+      for (const r of db.prepare(`SELECT addr, COALESCE(who, '') AS dev, done_at / 3600 AS h, puzzle, SUM(sub IS NULL) AS p, SUM(sub IS NOT NULL) AS sl, MAX(done_at) AS last, MAX(gpu) AS gpu
+        FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND addr IS NOT NULL GROUP BY 1, 2, 3, 4`).iterate(tn - DEV_HOURS * 3600)) {
+        devUp.run(r.addr, r.dev, r.h, r.p, r.sl, r.p * Number(chunkSize(r.puzzle)) + r.sl * Number(SLICE_SIZE), r.last, r.gpu, null, null);
+      }
       metaSet('addr_tables', '1');
     });
     const ms = Date.now() - t0;

@@ -43,7 +43,7 @@ with a self-test: keys planted across its threads must all be found and nothing 
 |---|---|
 | `--addr ADDR` | payout address: if one of your cards finds the key, the finder's share goes there |
 | `--ref ADDR` | the address of whoever invited you (optional) |
-| `--worker NAME` | this machine's name on your page of the pool, its cards grouped under it (letters, digits, `. _ -` and spaces, at most 32; default none; on HiveOS the rig's name) |
+| `--worker NAME` | this machine's name on your page of the pool, its cards grouped under it (letters, digits, `. _ -` and spaces, at most 32; default none). Shown on the address's page, which is public. On HiveOS the rig's name by default (no spaces there: the extra config is split on them); `--worker` in the extra config gives another |
 | `--power P` | 10, 25, 50, 75 or 100 (default); keys 1..5 change it while it runs |
 | `--gpus 0,2` | which cards (default all; `--list` shows them) |
 | `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |

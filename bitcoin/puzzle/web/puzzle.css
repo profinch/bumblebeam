@@ -828,7 +828,7 @@ html[data-pool-st="found"] .g-back { display: none; }
 .log .star { color: var(--accent); }
 .note.s-other { display: none; margin-bottom: 16px; }
 html[data-pool="other"] .note.s-other { display: block; }
-html[data-pool="other"] #run-panel, html[data-pool="other"] #inv-panel, html[data-pool="other"] #claim, html[data-pool="other"] #sp-panel { display: none; }
+html[data-pool="other"] #run-panel, html[data-pool="other"] #inv-panel, html[data-pool="other"] #claim { display: none; }
 .me-badges { margin: -4px 0 16px; }
 #me-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 700px) { #me-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -926,8 +926,10 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .badge.early.ok { color: var(--color-yellow); background: rgba(var(--yellow-rgb), 0.12); }
 .early-mark { font-size: 12px; cursor: help; }
 
-/* a searcher's speed and devices (searcher.html #sp-panel) */
-#sp-panel .panel-meta .seg { flex-wrap: nowrap; }
+/* a searcher's chart switch and devices (searcher.html #run-panel) */
+.live-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.live-head .live-k { margin: 0; }
+#run-panel .dev-t { margin-bottom: 6px; }
 .dev-meta { font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
 .dev-t .dev-name { display: inline-flex; align-items: center; gap: 8px; }
 .dev-t .dev-id { color: var(--muted); font: 400 11px var(--font-mono); }

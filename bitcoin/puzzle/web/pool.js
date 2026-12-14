@@ -134,24 +134,44 @@
       if (busy(err)) later('me', me); else if (window.BBNoData) window.BBNoData($('me-tiles'));
     });
   }
-  // ---------- the address's speed on all its devices, and the devices (searcher.html #sp-panel) ----------
+  // ---------- the address's speed on all its devices, and the devices (searcher.html #run-panel: one chart, the Devices table) ----------
   // from what the pool credited (/api/pool/me/history, /me/devices): the native client's cards and other browsers show
   // here too, not only this tab's search (the live chart in the Search panel)
-  var S_RANGES = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all the time there is' };
-  var sRange = S_RANGES[store('bb-me-range')] ? store('bb-me-range') : '24h', sHist = null, sHistFor = null;
+  // one chart in the Search panel: live (drawLive) or the address's history over a range
+  var S_RANGES = { live: 'live', '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all the time there is' };
+  var sRange = S_RANGES[store('bb-me-range')] ? store('bb-me-range') : 'live', sHist = null, sHistFor = null;
+  // the address's live speed on all its devices, read every 10 s while the live view shows it (not searching here)
+  var addrLive = { pts: [], addr: null };
+  function addrLiveRead() {
+    if (!onPool() || !pageAddr || mode !== 'own' || sRange !== 'live' || running) return;
+    var a = pageAddr;
+    P.get('/api/pool/me?addr=' + encodeURIComponent(a)).then(function (m) {
+      if (a !== pageAddr) return;
+      if (addrLive.addr !== a) addrLive = { pts: [], addr: a };
+      var t = Date.now() / 1000;
+      addrLive.pts.push([t, m.speed || 0]);
+      while (addrLive.pts.length && addrLive.pts[0][0] < t - 3600) addrLive.pts.shift();
+      drawLive();
+    }).catch(function () { /* the next read */ });
+  }
   function sChartDraw() {
-    var box = $('s-chart');
+    var box = $('j-chart');
     if (!box || !window.BBCharts) return;
-    if (!sHist || sHistFor !== pageAddr) { box.innerHTML = BBCharts.frame('', { labelChars: 8 }); return; }
+    if (sRange === 'live') { drawLive(); return; }
+    chartLabel();
+    if (!sHist || sHistFor !== pageAddr || sHist.range !== sRange) { box.innerHTML = BBCharts.frame('', { labelChars: 8 }); box.dataset.on = ''; return; }
     // the running bucket is over the part of it gone by (the server), so it is kept; the line ends with the speed now
     var pts = sHist.points.slice(0, -1).concat([sHist.now]);
-    if (pts.length < 2 || !pts.some(function (x) { return x[1] > 0; })) { box.innerHTML = BBCharts.frame(sRange === 'all' ? 'no piece finished yet' : 'no piece finished in ' + S_RANGES[sRange], { labelChars: 8 }); return; }
-    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peak: true, labelChars: 8, title: 'Speed, all devices' });
+    if (pts.length < 2 || !pts.some(function (x) { return x[1] > 0; })) { box.innerHTML = BBCharts.frame(sRange === 'all' ? 'no piece finished yet' : 'no piece finished in ' + S_RANGES[sRange], { labelChars: 8 }); box.dataset.on = ''; return; }
+    fade(box);
+    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peak: true, labelChars: 8, title: 'All devices' });
   }
   // only on the searcher's own page (mode own): someone else's page shows their numbers, not their devices
   function sChart() {
-    if (!onPool() || !pageAddr || mode !== 'own' || !$('s-range')) return;
+    if (!onPool() || !pageAddr || !$('s-range')) return;
     Array.prototype.forEach.call($('s-range').querySelectorAll('button'), function (b) { b.classList.toggle('on', b.dataset.r === sRange); });
+    if (sRange === 'live') { drawLive(); addrLiveRead(); return; }
+    if (mode !== 'own') return;
     var a = pageAddr, want = sRange;
     P.get('/api/pool/me/history?addr=' + encodeURIComponent(a) + '&range=' + want).then(function (h) {
       if (a !== pageAddr || want !== sRange) return;
@@ -173,7 +193,8 @@
     var a = pageAddr;
     P.get('/api/pool/me/devices?addr=' + encodeURIComponent(a)).then(function (r) {
       if (a !== pageAddr) return;
-      var D = r.devices || [], groups = {}, order = [], loose = [], html = '';
+      // (no prototype: a worker named "constructor" or "__proto__" is a name like any other)
+      var D = r.devices || [], groups = Object.create(null), order = [], loose = [], html = '';
       D.forEach(function (d) { if (d.worker) { if (!groups[d.worker]) { groups[d.worker] = []; order.push(d.worker); } groups[d.worker].push(d); } else loose.push(d); });
       var sum = function (L, k) { return L.reduce(function (x, d) { return x + (d[k] || 0); }, 0); };
       // the devices with no worker name under one heading of their own, when others have one
@@ -343,10 +364,28 @@
   function clock(t) { var d = new Date(live.w0 + t * 1000), p2 = function (n) { return ('0' + n).slice(-2); }; return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
   function drawLive() {
     if (!onPool() || !window.BBCharts) return;
+    chartLabel();
+    if (sRange !== 'live') return;
     var box = $('j-chart');
-    if (live.pts.length < 2) { box.innerHTML = BBCharts.frame(running ? 'starting…' : 'press Start to search in this browser (all your devices: above)', { labelChars: 8 }); box.dataset.on = ''; return; }
-    if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; }
-    box.innerHTML = BBCharts.line(live.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: clock, peak: true, marks: live.marks, markVertical: true, labelChars: 8, title: 'Your speed' });
+    // not searching here: every device of the address, a point each read (addrLive)
+    if (!running && live.pts.length < 2) {
+      if (mode === 'own' && addrLive.pts.length >= 2 && addrLive.pts.some(function (x) { return x[1] > 0; })) {
+        fade(box);
+        box.innerHTML = BBCharts.line(addrLive.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: function (t) { return clockAt(t * 1000); }, peak: true, labelChars: 8, title: 'All devices' });
+        return;
+      }
+      box.innerHTML = BBCharts.frame(mode === 'own' && addrLive.pts.length && !addrLive.pts[addrLive.pts.length - 1][1] ? 'nothing searches for this address now: press Start to search in this browser' : 'press Start to search in this browser', { labelChars: 8 }); box.dataset.on = ''; return;
+    }
+    if (live.pts.length < 2) { box.innerHTML = BBCharts.frame('starting…', { labelChars: 8 }); box.dataset.on = ''; return; }
+    fade(box);
+    box.innerHTML = BBCharts.line(live.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: clock, peak: true, marks: live.marks, markVertical: true, labelChars: 8, title: 'This browser' });
+  }
+  function fade(box) { if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; } }
+  function clockAt(ms) { var d = new Date(ms), p2 = function (n) { return ('0' + n).slice(-2); }; return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
+  // the chart's heading: what the line is
+  function chartLabel() {
+    var k = $('j-chart-k');
+    if (k) k.textContent = sRange !== 'live' ? 'Speed: all devices' : running || live.pts.length >= 2 ? 'Live: this browser' : 'Live: all devices';
   }
   // gpuname.js drops names that name no card ("ANGLE", "Mozilla": browsers that hide the model)
   var gpuSeen = '';
@@ -737,7 +776,10 @@
     running = true; ctaPct = -1;
     flag(true);
     // the bar stays until the piece is known
-    view.piece = ''; view.rate = ''; view.range = 'starting'; liveStart(); paint();
+    view.piece = ''; view.rate = ''; view.range = 'starting';
+    // Start shows this browser's live line (the switch is not stored: the next visit opens as chosen)
+    if (sRange !== 'live') { sRange = 'live'; sChart(); }
+    liveStart(); paint();
     CARD.unpause(); clearTimeout(resumeTimer);
     var e;
     try { e = await P.gpuQuiet(log); } catch (err) {
@@ -1150,8 +1192,9 @@
     invite(); me(); refresh(); sChartDraw(); sChart(); devices();
     // while the tab is seen (head.js); the search itself goes on hidden
     var timer = window.BBLive.every(function () { me(); devices(); if (winData) refresh(); }, 30000);
-    var hTimer = window.BBLive.every(sChart, 60000);
-    window.addEventListener('bb:leave', function () { timer.stop(); hTimer.stop(); }, { once: true });
+    var hTimer = window.BBLive.every(function () { if (sRange !== 'live') sChart(); }, 60000);
+    var lTimer = window.BBLive.every(addrLiveRead, 10000);
+    window.addEventListener('bb:leave', function () { timer.stop(); hTimer.stop(); lTimer.stop(); }, { once: true });
     if (winData) showFind(false);
     // the card's code, loaded in idle time before any find
     else if (mode === 'own') window.BBKeep.idle();

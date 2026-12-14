@@ -362,6 +362,15 @@
   // searched is of the line's pixels (50% searched: half the line). Below a dozen pixels' worth (all of today's
   // puzzles) a few specks stand in, so the line shows the search is on; the note says it is not to scale then.
   var HAY_MIN = 12;
+  // where speck i stands. A few stand-ins (not to scale): the golden-ratio sequence as before. To scale: a walk that
+  // takes every pixel of the line once (steps of about 0.618 of the width, coprime with it), so n specks light
+  // exactly n pixels and the lit share of the line is the share searched
+  function hayX(i, w, toScale) {
+    if (!toScale) return Math.round(((i + 1) * 0.6180339887498949 + 0.11) % 1 * (w - 1));
+    var gcd = function (a, b) { while (b) { var t = a % b; a = b; b = t; } return a; }, st = Math.max(1, Math.round(w * 0.6180339887498949));
+    while (gcd(st, w) !== 1) st++;
+    return (i * st + Math.round(w * 0.11)) % w;
+  }
   function hay() {
     var s = stats, box = $('g-hay');
     if (!s || !s.chunks_total) return;
@@ -369,10 +378,10 @@
     // pieces' worth searched (slices included): keys over a piece's keys
     var done = s.chunk_keys ? Math.floor((s.keys_done || 0) / s.chunk_keys) : s.chunks_done;
     var n = Math.min(done, Math.max(scaled, HAY_MIN)), toScale = scaled >= HAY_MIN;
-    var have = box.children.length, html = '';
-    // on whole pixels (a speck between two would blur over both): drawn anew when the width changes
-    if (have > n || +box.dataset.w !== w) { box.innerHTML = ''; have = 0; box.dataset.w = w; }
-    for (var i = have; i < n; i++) html += '<i style="left:' + Math.round(((i + 1) * 0.6180339887498949 + 0.11) % 1 * (w - 1)) + 'px"></i>';
+    var have = box.children.length, html = '', mode = toScale ? 's' : 'f';
+    // on whole pixels (a speck between two would blur over both): drawn anew when the width or the mode changes
+    if (have > n || +box.dataset.w !== w || box.dataset.m !== mode) { box.innerHTML = ''; have = 0; box.dataset.w = w; box.dataset.m = mode; }
+    for (var i = have; i < n; i++) html += '<i style="left:' + hayX(i, w, toScale) + 'px"></i>';
     if (html) box.insertAdjacentHTML('beforeend', html);
     $('g-hay-lo').textContent = '2' + P.sup(s.puzzle - 1);
     $('g-hay-hi').textContent = '2' + P.sup(s.puzzle);

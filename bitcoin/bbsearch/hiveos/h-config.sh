@@ -22,6 +22,8 @@ fi
 [[ -z $bb_worker ]] && bb_worker=$WORKER_NAME
 bb_worker=${bb_worker//[^A-Za-z0-9._-]/-}
 bb_worker=${bb_worker:0:32}
+# nothing of it left but dashes (a name in another alphabet): no worker name rather than "-----"
+[[ $bb_worker =~ [A-Za-z0-9] ]] || bb_worker=
 bb_args="--addr $bb_addr --out $BBSEARCH_HOME --stats $BBSEARCH_STATS"
 [[ -n $bb_worker && $CUSTOM_USER_CONFIG != *--worker* ]] && bb_args+=" --worker $bb_worker"
 [[ $CUSTOM_URL =~ ^https?:// ]] && bb_args+=" --server $CUSTOM_URL"

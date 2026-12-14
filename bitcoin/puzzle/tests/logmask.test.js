@@ -32,6 +32,7 @@ for (const [file, name] of [['puzzle-web/default.conf', 'puzzle_log_uri'], ['ngi
     const out = map(uri);
     ok(!out.includes(A) && !out.includes(LEGACY) && out.includes('<address>'), file + ': ' + uri.replace(A, '<bc1…>').replace(LEGACY, '<1…>') + ' is logged as ' + out);
   }
+  ok(['/api/pool/me/history/?addr=', '/api/pool/me/History?addr=', '/api/pool/me%2Fhistory?addr='].every((u) => !map(u + A).includes(A)), file + ': an odd /me path masked too');
   ok(map('/api/pool/me/devices?addr=' + A) === '/api/pool/me/devices?addr=<address>' && map('/api/pool/me?addr=' + A) === '/api/pool/me?addr=<address>', file + ': /me/devices keeps its path, /me its own');
   ok(map('/api/puzzles/71') === '/api/puzzles/71' && map('/api/go/tx/' + 'ab'.repeat(32)) === '/api/go/tx/' + 'ab'.repeat(32), file + ': everything else as it came');
   // an invite link (/pool?ref=<address>, web/pool.js inviteLink) and any page asked for with one
