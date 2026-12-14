@@ -74,6 +74,17 @@
   // local time from ms: 20.11.2026; when: 20.11.2026, 14:05:09
   function day(t) { var d = new Date(t); return two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear(); }
   function when(t) { var d = new Date(t); return day(t) + ', ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
+  // unix seconds as a time of this browser's clock: "14:05:09" today, "13.12 14:05" before, the year too past this
+  // one; in UTC (said so) when the browser names no time zone. tip: the whole date and time with the zone, for a title
+  var tzName = (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } })();
+  function atT(t) {
+    var d = new Date(t * 1000), utc = !tzName, now = new Date();
+    var g = function (f) { return utc ? d['getUTC' + f]() : d['get' + f](); }, gn = function (f) { return utc ? now['getUTC' + f]() : now['get' + f](); };
+    var hms = two(g('Hours')) + ':' + two(g('Minutes')), same = g('FullYear') === gn('FullYear') && g('Month') === gn('Month') && g('Date') === gn('Date');
+    var s = same ? hms + ':' + two(g('Seconds')) : two(g('Date')) + '.' + two(g('Month') + 1) + (g('FullYear') === gn('FullYear') ? '' : '.' + g('FullYear')) + ' ' + hms;
+    return utc ? s + ' UTC' : s;
+  }
+  function atTip(t) { return tzName ? when(t * 1000) + ' (' + tzName + ')' : new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'; }
   // unix seconds: "just now", "5 min ago", "3 h ago", "2 d ago"
   function agoT(t) {
     var x = Math.max(0, Date.now() / 1000 - t);
@@ -87,7 +98,7 @@
     if (el.textContent !== String(text) || first) el.textContent = text;
     if (first) fade(el);
   }
-  Object.assign(window.BB, { store: store, addr: addr, noStorage: noStorage, two: two, day: day, when: when, ago: agoT, fade: fade, put: put });
+  Object.assign(window.BB, { store: store, addr: addr, noStorage: noStorage, two: two, day: day, when: when, ago: agoT, at: atT, atTip: atTip, fade: fade, put: put });
   function ago(s) { return s < 90 ? s + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; }
 
   function showPrice() {

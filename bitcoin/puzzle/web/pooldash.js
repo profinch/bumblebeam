@@ -7,7 +7,7 @@
   if (!$('g-join')) return;
   var esc = window.BB.esc;
   // shared helpers (head.js)
-  var store = window.BB.store, short = window.BB.short, ago = window.BB.ago, fadeIn = window.BB.fade;
+  var store = window.BB.store, short = window.BB.short, at = window.BB.at, atTip = window.BB.atTip, fadeIn = window.BB.fade;
   function day(t) { return window.BB.when(t * 1000); }
   function link(a) { return '<a class="mono" href="/pool/' + encodeURIComponent(a) + '" title="' + esc(a) + '">' + esc(short(a)) + '</a>'; }
   function put(id, text) { window.BB.put($(id), text); }
@@ -174,7 +174,7 @@
         var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
         var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
         if (!what) return '';
-        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + day(e.t) + '">' + ago(e.t) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
+        return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + at(e.t) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + (e.kind === 'piece' && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
       // the last row fades only when there is more than the rows shown
       $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_ROWS);
@@ -199,7 +199,7 @@
     var k = topSort.key, d = topSort.dir, mine = window.BB.addr();
     var rows = topRows.slice().sort(function (a, b) { return (a[k] - b[k]) * d || a.rank - b.rank; });
     var row = function (p, cls) {
-      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + (p.early ? ' <span class="early-mark" title="Early bird: searched for the pool while it was young" aria-label="early bird">🐦</span>' : '') + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num' + (p.speed ? '' : ' dim') + '">' + (p.speed ? P.rate(p.speed) : 'offline') + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + day(p.last) + '">' + ago(p.last) + '</td></tr>';
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + (p.early ? ' <span class="early-mark" title="Early bird: searched for the pool while it was young" aria-label="early bird">🐦</span>' : '') + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num' + (p.speed ? '' : ' dim') + '">' + (p.speed ? P.rate(p.speed) : 'offline') + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + esc(atTip(p.last)) + '">' + at(p.last) + '</td></tr>';
     };
     var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="8" class="dim">Nobody yet: be the first.</td></tr>';
     // the viewer's own row after a gap, when the browser knows their address and it is below the top 50
@@ -265,7 +265,7 @@
       var on = p.speed > 0;
       return { k: p.addr, cls: 'c' + (on ? ' busy' : '') + (p.addr === mine ? ' mine' : ''), o: on ? '1' : (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2),
         href: '/pool/' + encodeURIComponent(p.addr), label: '#' + p.rank + ' ' + p.addr, inner: '<span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span>',
-        tip: '#' + p.rank + ' ' + short(p.addr) + ': ' + (on ? 'searching now at ' + P.rate(p.speed, ' ').trim() + ', ' : '') + P.sci(p.keys) + ' keys, ' + P.int(p.chunks) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + P.int(p.slices) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) };
+        tip: '#' + p.rank + ' ' + short(p.addr) + ': ' + (on ? 'searching now at ' + P.rate(p.speed, ' ').trim() + ', ' : '') + P.sci(p.keys) + ' keys, ' + P.int(p.chunks) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + P.int(p.slices) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + at(p.last)) };
     }));
     // cells kept from one read to the next (by address; the "+" as "+"), only what changed written: made anew, every
     // cell glided in from the corner at each read. A new one takes its place at once (no glide)

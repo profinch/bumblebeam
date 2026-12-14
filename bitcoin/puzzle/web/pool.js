@@ -108,7 +108,7 @@
   function put(id, text) { window.BB.put($(id), text); }
   // local time: 20.11.2026
   function day(t) { return window.BB.day(t * 1000); }
-  var ago = window.BB.ago;
+  var at = window.BB.at, atTip = window.BB.atTip;
   function me() {
     if (!onPool() || !pageAddr) return;
     var a = pageAddr;
@@ -122,7 +122,7 @@
       var R = m.referrals || [];
       $('ref-meta').textContent = R.length ? R.length + ' invited | ' + P.sci(m.ref_keys) + ' keys by them' : 'your link carries your address';
       $('ref-rows').innerHTML = R.length ? R.map(function (r) {
-        return '<tr><td><a class="mono" href="/pool/' + encodeURIComponent(r.addr) + '" title="' + esc(r.addr) + '">' + esc(short(r.addr)) + '</a></td><td class="num">' + (r.chunks || r.slices ? P.sci(r.keys) : '<span class="dim">no piece yet</span>') + '</td><td class="num">' + P.int(r.chunks || 0) + '</td><td class="num' + (r.slices ? '' : ' dim') + '">' + P.int(r.slices || 0) + '</td><td class="dim">' + day(r.first) + '</td><td class="dim">' + ago(r.last) + '</td></tr>';
+        return '<tr><td><a class="mono" href="/pool/' + encodeURIComponent(r.addr) + '" title="' + esc(r.addr) + '">' + esc(short(r.addr)) + '</a></td><td class="num">' + (r.chunks || r.slices ? P.sci(r.keys) : '<span class="dim">no piece yet</span>') + '</td><td class="num">' + P.int(r.chunks || 0) + '</td><td class="num' + (r.slices ? '' : ' dim') + '">' + P.int(r.slices || 0) + '</td><td class="dim">' + day(r.first) + '</td><td class="dim" title="' + esc(atTip(r.last)) + '">' + at(r.last) + '</td></tr>';
       }).join('') : '<tr><td colspan="6" class="dim">Nobody yet: share your link or the QR code.</td></tr>';
       $('j-ref').textContent = mode === 'own' && m.ref ? 'invited by ' + m.ref : '';
       lastMe = m; lastMeFor = a;
@@ -187,7 +187,7 @@
     var label = (d.app ? d.app + ' | ' : '') + (d.gpu || (d.app ? 'unknown device' : 'unknown card'));
     return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + DOT[st] + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
       '<td class="num">' + (d.speed > 0 ? esc(rateLabel(d.speed)) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td>' +
-      '<td class="num">' + P.int(d.pieces || 0) + (d.slices ? ' <span class="dim">+ ' + P.int(d.slices) + ' sl.</span>' : '') + '</td><td class="dim">' + (d.last ? ago(d.last) : 'none yet') + '</td></tr>';
+      '<td class="num">' + P.int(d.pieces || 0) + (d.slices ? ' <span class="dim">+ ' + P.int(d.slices) + ' sl.</span>' : '') + '</td><td class="dim" title="' + (d.last ? esc(atTip(d.last)) : '') + '">' + (d.last ? at(d.last) : 'none yet') + '</td></tr>';
   }
   // the Devices panel, grouped by worker name (those without one last, under a heading of their own when others have
   // one); its speeds also feed the live chart
