@@ -941,12 +941,12 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .run-btns { display: flex; gap: 8px; }
 .run-top .dev-line { margin: 0; }
 /* columns as wide as their content: one that does not fit moves to the next line whole, its words never wrap */
-.run-set { display: flex; flex-wrap: wrap; gap: 14px 32px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
+.run-set { display: flex; flex-wrap: wrap; gap: 14px 24px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
 .set-col { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
 .set-col.field { flex: 1 0 200px; max-width: 360px; }
 .set-col.set-eng { flex: 0 0 auto; } /* as wide as its buttons: the Load column after it never moves */
+.set-col.set-load { flex: 0 0 260px; max-width: 100%; } /* a fixed width: its note changes, the columns after it stay */
 .set-k { font: 700 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .run-set .field input { height: 32px; }
 .set-checks .check { font-size: 12px; white-space: nowrap; }
-.load-s { color: var(--muted); font-size: 11px; white-space: nowrap; } /* the load's note, under Full/Eco/Quiet */
-@media (max-width: 560px) { .load-s { white-space: normal; } } /* with the card's full speed it is long for a phone */
+.load-s { color: var(--muted); font-size: 11px; line-height: 1.35; min-height: 2.7em; } /* the load's note: up to two lines, their room kept */

@@ -334,7 +334,9 @@
     prop('r-gpu', 'textContent', view.gpu || '\u00a0');
     var gl = gpuLoad();
     Array.prototype.forEach.call(document.querySelectorAll('#j-load button[data-load]'), function (b) { var on = Number(b.getAttribute('data-load')) === gl; if (b.classList.contains('on') !== on) b.classList.toggle('on', on); prop2(b, 'aria-pressed', on ? 'true' : 'false'); });
-    prop('j-load-s', 'textContent', loadNote(gl) + (engine && engine.fullRate ? ' | full speed of this card: ' + P.rate(engine.fullRate).trim() : ''));
+    prop('j-load-s', 'textContent', loadNote(gl));
+    // the card's full speed, once measured, in the line naming it
+    if (engine && engine.fullRate !== shownFull) { shownFull = engine.fullRate; device(); }
     Array.prototype.forEach.call(document.querySelectorAll('#j-eng button[data-eng]'), function (b) { var on = b.getAttribute('data-eng') === engKind(); if (b.classList.contains('on') !== on) b.classList.toggle('on', on); b.disabled = running || (b.getAttribute('data-eng') === 'gpu' && !P.hasGpu()); });
     val('r-piece', view.piece); prop('r-range', 'textContent', view.range);
     val('r-rate', view.rate);
@@ -393,13 +395,13 @@
   function clockAt(ms) { var d = new Date(ms), two = window.BB.two; return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
   function clock(t) { return clockAt(live.w0 + t * 1000); }
   // gpuname.js drops names that name no card ("ANGLE", "Mozilla": browsers that hide the model)
-  var gpuSeen = '';
+  var gpuSeen = '', shownFull = null;
   function seen(name) { if (name) gpuSeen = name; device(); }
   function device() {
     var el = $('j-dev');
     if (engKind() === 'cpu') { el.innerHTML = 'Processor: <b>' + P.threads() + ' threads</b>' + (P.hasGpu() ? '' : ' (no WebGPU here)'); return; }
     var n = gpuSeen && window.BBGpuName && BBGpuName.of(gpuSeen, navigator.userAgent);
-    el.innerHTML = 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ' (not sure)' : '');
+    el.innerHTML = 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ' (not sure)' : '') + (engine && engine.fullRate ? ' | full speed ' + esc(P.rate(engine.fullRate).trim()) : '');
   }
   if (P.hasGpu()) navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then(function (a) { if (!gpuSeen) seen(a ? P.gpuName({ info: a.info || {} }) : 'none found'); }).catch(function () { if (!gpuSeen) seen('none found'); });
 
