@@ -36,7 +36,7 @@ typedef struct {
     char pzaddr[96];              // the puzzle's payout address, "" = the mining wallet
     char pzurl[64];               // the puzzle pool, "" = https://puzzle.bumblebeam.org (a test server)
     // since 1.3.4
-    uint8_t pzlink;               // the puzzle's way to its pool: 0 = Wi-Fi, through a head on USB only while there is no Wi-Fi; 1 = through the head whenever one is there (link.h)
+    uint8_t pzlink;               // the puzzle's way to its pool: 1 (default) = through a head on USB whenever one is there, else Wi-Fi; 0 = Wi-Fi, the head only while there is no Wi-Fi (link.h)
     char cfg_end[0];              // the end of the fields: new ones go above this line
 } miner_cfg_t;
 #define CFG_USED offsetof(miner_cfg_t, cfg_end)   // the bytes a blob holds: the fields, without the struct's tail padding

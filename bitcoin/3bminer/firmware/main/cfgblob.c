@@ -8,6 +8,7 @@ void cfg_defaults(miner_cfg_t *c, const char *worker, bool mining) {
     memset(c, 0, sizeof *c);
     strcpy(c->pool, "solobtc.nmminer.com"); c->port = 3333; c->port2 = 3333; c->suggest = 0.001; strcpy(c->tz, "UTC0");
     snprintf(c->worker, sizeof c->worker, "%s", worker); c->mining = mining;
+    c->pzlink = 1;   // a head on USB, when there is one, carries the puzzle's requests (faster: the TLS runs on the head)
 }
 size_t cfg_to_blob(const miner_cfg_t *c, uint8_t *blob) {
     blob[0] = CFG_VER; blob[1] = 0; blob[2] = CFG_USED & 0xff; blob[3] = CFG_USED >> 8; memcpy(blob + CFG_HDR, c, CFG_USED);

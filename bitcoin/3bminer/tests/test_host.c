@@ -60,6 +60,8 @@ int main(void) {
       cfg_defaults(&d, "x", false); CHECK(cfg_from_blob(bl, CFG_HDR + old, &d), "older blob");
       CHECK(!strcmp(d.ssid, "home") && !strcmp(d.wallet, "bc1qx") && d.mining, "older blob: its fields");
       CHECK(!d.pool2[0] && d.port2 == 3333 && !d.name[0] && d.led == 0, "older blob: new fields at their defaults");
+      { size_t o13 = offsetof(miner_cfg_t, pzlink); bl[2] = o13 & 0xff; bl[3] = o13 >> 8;   // a 1.3.3 blob: no pzlink in it
+        cfg_defaults(&d, "x", false); CHECK(cfg_from_blob(bl, CFG_HDR + o13, &d) && d.pzlink == 1, "1.3.3 blob: pzlink 1 (a head when there is one)"); }
       size_t big = CFG_USED + 40; memset(bl + CFG_HDR + CFG_USED, 0x55, 40); bl[2] = big & 0xff; bl[3] = big >> 8;
       cfg_defaults(&d, "x", false); CHECK(cfg_from_blob(bl, CFG_HDR + big, &d) && !memcmp(&a, &d, CFG_USED), "newer blob: the known part");
       bl[0] = 9; CHECK(!cfg_from_blob(bl, CFG_HDR + big, &d), "unknown version refused"); bl[0] = 1;

@@ -21,10 +21,12 @@ The board reads its USB Serial/JTAG FIFO directly, without the driver (with the 
 whenever nobody reads the port, for example on a charger). On a UART board it installs the UART driver for the receive
 side only. A line goes out in one `fwrite`, so no log line lands inside it.
 
-Setting `pzlink` (`/api/config`): 0 (default) uses the head only while the board has no Wi-Fi; 1 uses it whenever a
-head is there. A head that goes away is noticed within 30 s, and the board goes back to Wi-Fi if it has one. With a
-head up, the board neither waits for Wi-Fi nor restarts for the lack of it. `/api/puzzle` has a `link` block (up, use,
-head, posts, failed).
+Setting `pzlink` (`/api/config`): 1 (default) uses a head whenever one is there, else the board's own Wi-Fi; 0 uses it
+only while the board has no Wi-Fi. So a board on 1.3.4 plugged into a head's hub moves to USB within ~10 s (the next
+hello) and back to its Wi-Fi within 30 s of being unplugged. Behind a head a board is faster (its TLS handshakes run on
+the head). Boards updated from an older firmware get 1 too (the field is new in their saved settings). With a head up,
+the board neither waits for Wi-Fi nor restarts for the lack of it. `/api/puzzle` has a `link` block (up, use, head,
+posts, failed).
 
 ## The head on the P4 (`firmware/main/head.c`, Kconfig `PZ_HEAD`)
 
