@@ -306,7 +306,7 @@ static void page_puzzle(const scr_t *d) {
     if (d->pz_pool_ok && d->pz_pool_speed > 0) { keys_s(d->pz_pool_speed, v, sizeof v); gfx_text(&mono18, v, (int)GCX, (int)GCY + 50, TXT, GFX_C); }
     label("POOL KEYS/S", (int)GCX, (int)GCY + 70, GFX_C);
     label("THIS BOARD", 8, 18, GFX_L); if (d->pz_rate > 0) { keys_s(d->pz_rate, v, sizeof v); gfx_text(&mono14, v, 8, 36, TXT, GFX_L); }
-    label("SEARCHING", 312, 18, GFX_R); if (d->pz_pool_ok) { snprintf(v, sizeof v, "%d", d->pz_pool_active); gfx_text(&mono14, v, 312, 36, TXT, GFX_R); }
+    label("DEVICES", 312, 18, GFX_R); if (d->pz_pool_ok) { snprintf(v, sizeof v, "%d", d->pz_pool_active); gfx_text(&mono14, v, 312, 36, TXT, GFX_R); }
     if (d->pz_found) { label("FOUND", 8, 146, GFX_L); gfx_text(&mono14, "A KEY!", 8, 164, ACC, GFX_L); }
     else { label("SLICE", 8, 146, GFX_L); if (d->pz_rate > 0) { snprintf(v, sizeof v, "%.0f%%", 100 * d->pz_slice); gfx_text(&mono14, v, 8, 164, TXT, GFX_L); } }
     label("PUZZLE", 312, 146, GFX_R); if (d->pz_puzzle) { snprintf(v, sizeof v, "#%d", d->pz_puzzle); gfx_text(&mono14, v, 312, 164, TXT, GFX_R); }
