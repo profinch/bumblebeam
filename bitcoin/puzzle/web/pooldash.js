@@ -274,12 +274,15 @@
     cells.forEach(function (c) {
       var el = old.get(c.k);
       if (el) old.delete(c.k); else { el = document.createElement('a'); el.dataset.k = c.k; el.style.transition = 'none'; el.style.opacity = '0'; fresh.push(el); }
+      c.el = el;
       el.className = c.cls; el.href = c.href; el.title = c.tip; el.setAttribute('aria-label', c.label);
       if (c.o) el.style.setProperty('--o', c.o);
       if (el.innerHTML !== c.inner) el.innerHTML = c.inner;
-      box.appendChild(el);
     });
+    // in rank order in the DOM (layHive places them by it); only a cell out of order is moved: a move takes it out
+    // and back, which cuts its colour's fade short
     old.forEach(function (el) { el.remove(); });
+    cells.forEach(function (c, i) { var el = c.el; if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
     layHive();
     // ... and fades in (two frames: its place and opacity 0 drawn first, then the transition back on)
     if (fresh.length) requestAnimationFrame(function () { requestAnimationFrame(function () { fresh.forEach(function (el) { el.style.transition = ''; el.style.opacity = ''; }); }); });
@@ -329,7 +332,11 @@
   }
   // n cells of W x H in a box bw wide: their places, and the height they take
   function growHive(n, bw, W, H) {
-    var G = 3, dx = W * 0.75 + G, dy = H + G, cols = Math.max(2, Math.floor((bw - W) / dx) + 1);
+    // a regular comb in whole pixels: dy (one cell below the other) even, so the odd columns' half step is whole too,
+    // and dx the same distance turned 60 degrees (dy * sqrt(3) / 2), so the gap is the same on all six sides. With
+    // W * 0.75 + G the side gaps came out wider than the vertical one, and half pixels rounded one column on and the
+    // next one back: the gaps looked uneven
+    var G = 3, dy = 2 * Math.round((H + G) / 2), dx = Math.round(dy * Math.sqrt(3) / 2), cols = Math.max(2, Math.floor((bw - W) / dx) + 1);
     var area = n * dx * dy;
     // growth: a quarter ellipse from the corner; it reaches for the whole width first (the long axis is the box's
     // width in pixels, so its edge moves with every change of width), and only then grows down; upright, as an
@@ -378,7 +385,7 @@
   // new one never moves the others. Roughly to scale: a speck is a 1-pixel line and there are as many as the share
   // searched is of the line's pixels (50% searched: half the line). Below a dozen pixels' worth (all of today's
   // puzzles) a few specks stand in, so the line shows the search is on; the note says it is not to scale then.
-  var HAY_MIN = 12;
+  var HAY_MIN = 12, HAY_PAD = 2;
   // where speck i stands, never where the pieces are (their order is a secret). A few stand-ins (not to scale): the
   // golden-ratio sequence. To scale: every pixel of the line in a fixed scattered order (by a hash of its place), one
   // speck a pixel, so the specks lie as randomly as the pieces are handed out and n of them light exactly n pixels
@@ -396,7 +403,8 @@
   function hay() {
     var s = stats, box = $('g-hay');
     if (!s || !s.chunks_total) return;
-    var w = box.clientWidth || 1000, share = s.share_done || 0, scaled = Math.round(share * w);
+    // HAY_PAD px kept clear inside each end of the line, so no speck sits on its border
+    var w = Math.max(1, (box.clientWidth || 1000) - 2 * HAY_PAD), share = s.share_done || 0, scaled = Math.round(share * w);
     // pieces' worth searched (slices included): keys over a piece's keys
     var worth = s.chunk_keys ? (s.keys_done || 0) / s.chunk_keys : (s.chunks_done || 0), done = Math.floor(worth);
     var n = Math.min(done, Math.max(scaled, HAY_MIN)), toScale = scaled >= HAY_MIN;
@@ -405,7 +413,7 @@
     if (have > n || +box.dataset.w !== w || box.dataset.m !== mode) { box.innerHTML = ''; have = 0; box.dataset.w = w; box.dataset.m = mode; }
     // to scale: specks without their glow, so the lit share of the line looks as large as it is
     box.classList.toggle('scale', toScale);
-    for (var i = have; i < n; i++) html += '<i style="left:' + hayX(i, w, toScale) + 'px"></i>';
+    for (var i = have; i < n; i++) html += '<i style="left:' + (HAY_PAD + hayX(i, w, toScale)) + 'px"></i>';
     if (html) box.insertAdjacentHTML('beforeend', html);
     $('g-hay-lo').textContent = '2' + P.sup(s.puzzle - 1);
     $('g-hay-hi').textContent = '2' + P.sup(s.puzzle);
