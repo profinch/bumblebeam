@@ -8,7 +8,7 @@ back. A find goes over USB sealed to the pool, the same as it goes over Wi-Fi.
 ## The link (`firmware/main/link.c`, every board, 1.3.4)
 
 It runs on the board's console port, the one its log goes out on: USB Serial/JTAG (C3, C6, S3, P4) or UART0 behind a
-USB-UART bridge (CP2102, CH343, CH340) at 115200. Lines starting with `@3B ` among the log:
+USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the log:
 
 | Direction | Line | What |
 |---|---|---|
@@ -36,8 +36,13 @@ posts, failed).
   root port gets power, the hub connects at Full Speed and passes the boards on. 12 Mbit/s is plenty.
 - **16 host channels**, one for each open pipe. USB Serial/JTAG boards are opened at their data interface (1) without
   the notification pipe (3 channels each). CH343 is opened as CDC-ACM (4). CP210x is opened by USB address with its
-  UART switched on by two vendor requests (3), so two devkits on one hub both open. CH340s use the ch34x driver, so only
-  the first one on the bus opens. Four boards and the hub fit. A second hub behind the first will run out of channels.
+  UART switched on by two vendor requests (3), so two devkits on one hub both open. Four boards and the hub fit. A second hub
+  behind the first will run out of channels.
+
+**Which boards go on the hub.** Boards with USB Serial/JTAG (C3 SuperMini, XIAO C6, T-Display-S3) and boards with a
+CP2102 or CH343 bridge (the devkits, the WROVER). **Boards behind a CH340 do not go on the hub**: the ESP32-CAM on its
+ESP32-CAM-MB, and any devkit sold with a CH340. The CH34x driver opens only the first such device on the bus, not one
+at a given USB address, so a second CH340 board would be left out. Such boards stay on their own Wi-Fi.
 - Every 10 s the head sends a hello to each board. Each board's `@3B P` request goes to the relay task (one at a time,
   the P4's own pool URL: `pzurl` or puzzle.bumblebeam.org), and the answer is written back. All of them share one kept
   HTTPS connection. A TLS handshake for each request cost the P4 ~18% of a core with four boards (~100K instead of
