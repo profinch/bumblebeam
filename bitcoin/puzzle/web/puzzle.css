@@ -944,6 +944,7 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .run-set { display: flex; flex-wrap: wrap; gap: 14px 32px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
 .set-col { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
 .set-col.field { flex: 1 0 200px; max-width: 360px; }
+.set-col.set-eng { flex: 0 0 auto; } /* as wide as its buttons: the Load column after it never moves */
 .set-k { font: 700 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .run-set .field input { height: 32px; }
 .set-checks .check { font-size: 12px; white-space: nowrap; }

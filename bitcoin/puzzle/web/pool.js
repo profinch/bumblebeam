@@ -246,7 +246,7 @@
   // the card paused after faults. The page's own address while storage keeps nothing is in memory (head.js BB.addr)
   function startWhy() {
     if (!addr()) return window.BB.noStorage() ? 'This browser keeps nothing for this site (a private window, or storage turned off), so it does not know this address is yours: enter it on the Pool page and press Start there (it is kept while this tab is open).' : 'Searching needs your payout address: add it on the Pool page.';
-    if (!P.hasGpu()) return P.noGpuWhy();
+    if (engKind() === 'gpu' && !P.hasGpu()) return P.noGpuWhy();
     var f = findBlocks();
     if (f) return 'A key was found in this browser (puzzle #' + f + '): its card is below. Start works again once its claim is in a block and the pool has moved on to the next puzzle.';
     if (tooSlow) return slowWhy();
@@ -254,8 +254,31 @@
     if (until) return 'The graphics card computed wrong results ' + CARD.get().length + ' times in the last 30 minutes, so the search is paused: it starts again by itself ' + (until > Date.now() ? 'at ' + hhmm(until / 1000) : 'soon') + ', with a full test of the card first.' + (testingNow ? ' Testing the card now…' : ' Or test the card now:');
     return '';
   }
+  // ---------- what searches: the graphics card (WebGPU) or the processor (bb-engine) ----------
+  // The processor searches slices (1/512 of a piece, 2^24 keys: ~100 K keys/s a thread, a slice in seconds to minutes)
+  // under a token of its own (bb-who-cpu): its own row in Devices, and the pool hands slices to that token, not the
+  // pieces a graphics card proved it can search. Its load is the share of the threads it uses
+  function engKind(v) {
+    if (v !== undefined) store('bb-engine', v);
+    var k = store('bb-engine');
+    return k === 'cpu' || !P.hasGpu() ? 'cpu' : 'gpu';
+  }
+  // this browser can search with what is chosen
+  function canSearch() { return engKind() === 'cpu' || P.hasGpu(); }
+  function cpuThreads() { return Math.max(1, Math.round(P.threads() * gpuLoad())); }
+  function cpuEngine() {
+    return {
+      cpu: true,
+      search: function (from, to, targets, onProgress, o) {
+        var h = P.cpuSearch(from, to, targets, cpuThreads(), onProgress, o.onHit);
+        return { done: h.done, stop: h.stop };
+      },
+    };
+  }
   // ---------- the graphics card's load: a share of its full speed (gpu.js opts.load), in bb-load ----------
-  var LOADS = [[1, 'Full', 'The card searches at full speed.'], [0.5, 'Eco', 'About half the speed at about half the power: much less heat and fan noise.'], [0.25, 'Quiet', 'About a quarter of the speed: the coolest and quietest.']];
+  var LOADS = [[1, 'Full', 'The card searches at full speed'], [0.5, 'Eco', 'About half the speed at about half the power: much less heat and fan noise'], [0.25, 'Quiet', 'About a quarter of the speed: the coolest and quietest']];
+  // the processor's words for them: a share of its threads
+  function loadNote(v) { return engKind() === 'cpu' ? (v === 1 ? 'All but one of the processor\'s threads (' : v === 0.5 ? 'Half of them (' : 'A quarter of them (') + Math.max(1, Math.round(P.threads() * v)) + ')' : loadOf(v)[2]; }
   var loadMem = 1;
   function loadOf(v) { for (var i = 0; i < LOADS.length; i++) if (LOADS[i][0] === v) return LOADS[i]; return null; }
   function gpuLoad(v) {
@@ -265,7 +288,7 @@
     loadMem = v; store('bb-load', String(v));
     // a card too slow at a lighter load may search at a heavier one
     if (tooSlow && v > (tooSlow.load || 1)) tooSlow = null;
-    if (running && v !== was) log('Graphics card load: ' + loadOf(v)[1] + '. ' + loadOf(v)[2]);
+    if (running && v !== was) log((engKind() === 'cpu' ? 'Processor load: ' : 'Graphics card load: ') + loadOf(v)[1] + ' | ' + loadNote(v));
     paint();
     return v;
   }
@@ -311,7 +334,8 @@
     prop('r-gpu', 'textContent', view.gpu || '\u00a0');
     var gl = gpuLoad();
     Array.prototype.forEach.call(document.querySelectorAll('#j-load button[data-load]'), function (b) { var on = Number(b.getAttribute('data-load')) === gl; if (b.classList.contains('on') !== on) b.classList.toggle('on', on); prop2(b, 'aria-pressed', on ? 'true' : 'false'); });
-    prop('j-load-s', 'textContent', loadOf(gl)[2] + (engine && engine.fullRate ? ' Full speed of this card: ' + P.rate(engine.fullRate).trim() + '.' : ''));
+    prop('j-load-s', 'textContent', loadNote(gl) + (engine && engine.fullRate ? ' | full speed of this card: ' + P.rate(engine.fullRate).trim() : ''));
+    Array.prototype.forEach.call(document.querySelectorAll('#j-eng button[data-eng]'), function (b) { var on = b.getAttribute('data-eng') === engKind(); if (b.classList.contains('on') !== on) b.classList.toggle('on', on); b.disabled = running || (b.getAttribute('data-eng') === 'gpu' && !P.hasGpu()); });
     val('r-piece', view.piece); prop('r-range', 'textContent', view.range);
     val('r-rate', view.rate);
     prop('r-done', 'textContent', view.done); prop('r-keys', 'textContent', view.keys);
@@ -373,7 +397,7 @@
   function seen(name) { if (name) gpuSeen = name; device(); }
   function device() {
     var el = $('j-dev');
-    if (!P.hasGpu()) { el.textContent = 'No WebGPU in this browser: the pool searches on the graphics card'; return; }
+    if (engKind() === 'cpu') { el.innerHTML = 'Processor: <b>' + P.threads() + ' threads</b>' + (P.hasGpu() ? '' : ' (no WebGPU here)'); return; }
     var n = gpuSeen && window.BBGpuName && BBGpuName.of(gpuSeen, navigator.userAgent);
     el.innerHTML = 'Graphics card: <b>' + esc(n ? n.name : gpuSeen === 'none found' ? 'none found' : gpuSeen ? 'not named by this browser' : 'looking…') + '</b>' + (n && !n.sure ? ' (not sure)' : '');
   }
@@ -401,12 +425,14 @@
   // who: this browser's random token (a failed report sends back only the pieces credited under it); without
   // storage, one for as long as the page lives
   var whoMem = null;
+  var whoMemCpu = null;
   function leaseBody() {
-    var w = store('bb-who');
-    if (!/^[0-9a-f]{32}$/.test(w || '')) { w = whoMem || S.toHex(crypto.getRandomValues(new Uint8Array(16))); store('bb-who', w); }
-    whoMem = w;
+    var cpu = engine && engine.cpu, k = cpu ? 'bb-who-cpu' : 'bb-who', w = store(k), mem = cpu ? whoMemCpu : whoMem;
+    if (!/^[0-9a-f]{32}$/.test(w || '')) { w = mem || S.toHex(crypto.getRandomValues(new Uint8Array(16))); store(k, w); }
+    if (cpu) whoMemCpu = w; else whoMem = w;
     var b = { addr: runAddr, ref: store('bb-ref'), slots: window.BBGpu.maxTargets, who: w }, wk = devName();
     if (wk) b.worker = wk;
+    if (cpu) b.size = 'slice';
     return b;
   }
   // this browser's name on the searcher's page (bb-worker, optional), cleaned as the pool keeps it (api/pool.js lease)
@@ -431,7 +457,7 @@
   // saved: an entry left by an earlier page (no piece number: not this session's)
   var sending = {};
   function report(L, checks, rate, pieceNo, resumed, took, saved) {
-    var tries = 0, stats = saved ? saved.report.stats : P.takeFaults(), gpu = saved ? saved.report.gpu : engine ? P.gpuName(engine) : '';
+    var tries = 0, stats = saved ? saved.report.stats : P.takeFaults(), gpu = saved ? saved.report.gpu : engine && !engine.cpu ? P.gpuName(engine) : '';
     var what = saved ? 'the piece searched before (' + L.from.slice(0, 12) + '…)' : 'piece ' + pieceNo;
     sending[L.lease] = true;
     var addr0 = saved ? saved.addr : runAddr || '', end = function () { delete sending[L.lease]; dropKept(L.lease); };
@@ -751,7 +777,8 @@
     runAddr = onPool() && mode === 'own' ? addr() : ownAddr();
     // no search without a payout address: it goes into the commitment the moment a key is found
     if (!runAddr) { running = false; flag(false); log('✗ Searching needs your payout address: enter it on the Pool page and press Start there.'); return; }
-    if (!P.hasGpu()) { flag(false); log('✗ No WebGPU here, and the pool searches on the graphics card (on a CPU one piece would take hours). ' + P.noGpuWhy()); return; }
+    var cpu = engKind() === 'cpu';
+    if (!cpu && !P.hasGpu()) { flag(false); log('✗ No WebGPU here: choose the processor to search. ' + P.noGpuWhy()); return; }
     if (findBlocks() || testingNow || tooSlow) { paint(); return; }
     running = true; ctaPct = -1;
     flag(true);
@@ -762,7 +789,8 @@
     liveStart(); paint();
     CARD.unpause(); clearTimeout(resumeTimer);
     var e;
-    try { e = await P.gpuQuiet(log); } catch (err) {
+    if (cpu) e = cpuEngine();
+    else try { e = await P.gpuQuiet(log); } catch (err) {
       log('✗ ' + (err.message || err));
       if (stale()) return;
       // its start-up self-test failed at the limit of faults: paused, on again by itself
@@ -771,7 +799,8 @@
     }
     if (stale()) return;
     engine = e;
-    seen(P.gpuName(e)); set('gpu', (2 * e.K + 1) + ' keys a step');
+    if (cpu) { device(); set('gpu', cpuThreads() + ' processor threads, slices of ' + P.words(Math.pow(2, 24)) + ' keys'); }
+    else { seen(P.gpuName(e)); set('gpu', (2 * e.K + 1) + ' keys a step'); }
     log('Searching for ' + short(runAddr) + '. If your piece holds the key, ' + split() + ' go to this address, sent by this page itself.');
     session = { pieces: 0, keys: 0, t0: performance.now(), started: 0 };
     view.done = '0 pieces'; view.keys = ' '; paint();
@@ -1165,6 +1194,7 @@
     dn.addEventListener('change', function () { dn.value = setDevName(dn.value); });
     $('j-start').addEventListener('click', go);
     $('j-stop').addEventListener('click', function () { stop(); });
+    $('j-eng').addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button[data-eng]'); if (b && !running && !b.disabled) { engKind(b.getAttribute('data-eng')); tooSlow = null; device(); paint(); } });
     $('j-load').addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button[data-load]'); if (b) gpuLoad(Number(b.getAttribute('data-load'))); });
     $('j-test').addEventListener('click', function () { testNow().catch(function (err) { testingNow = false; log('✗ ' + (err && err.message || err)); resumeLater(); }); });
     log.attach($('r-log'));
@@ -1188,11 +1218,11 @@
     if (!want && window.BB.startAt) { want = window.BB.startAt; window.BB.startAt = null; }
     var first = !attached; attached = true;
     autoBox();
-    if (want === location.pathname && mode !== 'other' && !running && !findBlocks() && !pausedNow() && P.hasGpu()) go();
+    if (want === location.pathname && mode !== 'other' && !running && !findBlocks() && !pausedNow() && canSearch()) go();
     // "Start by itself" (bb-auto): one's own page opened afresh (after a browser restart, from a bookmark) starts the
     // search with no click, unless another tab of this browser searches already. Only as the page loads: not again
     // after a Stop and an in-site move back here
-    else if (first && auto() && mode === 'own' && !running && !findBlocks() && !pausedNow() && !tooSlow && P.hasGpu()) {
+    else if (first && auto() && mode === 'own' && !running && !findBlocks() && !pausedNow() && !tooSlow && canSearch()) {
       // after a moment: tabs the browser restores at the same time take their locks as their scripts load
       new Promise(function (r) { setTimeout(r, window.BBAutoWaitMs || 3000); }).then(function () { return taken('*'); }).then(function (busy) {
         if (busy) { log('Another tab of this browser is searching already, so this one does not start by itself.'); return; }
@@ -1217,7 +1247,7 @@
   (function () {
     var t = null;
     try { t = sessionStorage.getItem('bb-autorun'); } catch (_) { /* no storage */ }
-    if (!t || running || !P.hasGpu()) return;
+    if (!t || running || !canSearch()) return;
     taken(t).then(function (busy) {
       if (busy) { try { sessionStorage.removeItem('bb-autorun'); } catch (_) { /* no storage */ } return; }
       // the same tab (no tab holds its token): its token, its lock and its id again (its live piece is its own)
