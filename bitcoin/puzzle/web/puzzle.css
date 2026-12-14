@@ -772,6 +772,7 @@ html[data-pool-st="found"] .g-back { display: none; }
 .g-who .k { font: 700 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .g-a { margin-top: 3px; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-s { margin-top: 3px; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#g-back-s { line-height: 16px; height: 32px; } /* the welcome card's two lines (rank, keys) kept from the start: its height never changes, the button under it stays put */
 /* what happened lately: the radar's scrolling table */
 .radar-scroll.feed-scroll { height: 288px; -webkit-mask-image: none; mask-image: none; } /* 7 rows seen (7 of 39 px and the wrap's padding), up to FEED_ROWS in its scroll (pooldash.js); the height kept from the start, so the page below does not move when they come */
 /* more than 7: the last row seen fades (the scrollbar's strip on the right kept solid) */
