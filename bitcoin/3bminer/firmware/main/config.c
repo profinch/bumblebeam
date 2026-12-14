@@ -12,18 +12,9 @@ miner_cfg_t g_cfg;
 #else
 #define MINE_DEF false
 #endif
-#if __has_include("local_defaults.h")
-#include "local_defaults.h"   // a board's own defaults (untracked)
-#endif
-#ifndef LOCAL_MINE_DEF
-#define LOCAL_MINE_DEF MINE_DEF
-#endif
 static void gets_(nvs_handle_t h, const char *k, char *dst, size_t n) { size_t l = n; nvs_get_str(h, k, dst, &l); }   // left as it was when missing or too long
 void config_load(void) {
-    cfg_defaults(&g_cfg, CONFIG_BOARD_DEFAULT_WORKER, LOCAL_MINE_DEF);
-#ifdef LOCAL_DEFAULTS
-    LOCAL_DEFAULTS(&g_cfg);
-#endif
+    cfg_defaults(&g_cfg, CONFIG_BOARD_DEFAULT_WORKER, MINE_DEF);
     nvs_handle_t h; if (nvs_open("miner", NVS_READONLY, &h) != ESP_OK) return;
     size_t n = 0; uint8_t *b = NULL;
     if (nvs_get_blob(h, "cfg", NULL, &n) == ESP_OK && n && (b = malloc(n)) && nvs_get_blob(h, "cfg", b, &n) == ESP_OK && cfg_from_blob(b, n, &g_cfg)) { free(b); nvs_close(h); return; }

@@ -1,6 +1,3 @@
-#if __has_include("local_defaults.h")
-#include "local_defaults.h"
-#endif
 #include "wifi.h"
 #include "config.h"
 #include "esp_wifi.h"
@@ -71,11 +68,7 @@ void wifi_start(void) {
     // the radio's station MAC names the board; the ESP32-P4 has no radio of its own (no Wi-Fi MAC in its eFuses): its
     // radio is the co-processor's, asked once Wi-Fi is up (esp_wifi_init above)
     uint8_t mac[6] = {0}; if (esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK) esp_read_mac(mac, ESP_MAC_BASE);
-#ifdef LOCAL_AP_NAME
-    snprintf(s_ap_name, sizeof s_ap_name, LOCAL_AP_NAME);
-#else
     snprintf(s_ap_name, sizeof s_ap_name, CONFIG_BOARD_HOST_PREFIX "-%02x%02x%02x", mac[3], mac[4], mac[5]);
-#endif
     snprintf(s_host, sizeof s_host, "%s", cfg_name_ok(g_cfg.name) ? g_cfg.name : s_ap_name); esp_netif_set_hostname(n, s_host);
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
