@@ -134,81 +134,86 @@
       if (busy(err)) later('me', me); else if (window.BBNoData) window.BBNoData($('me-tiles'));
     });
   }
-  // ---------- the address's speed on all its devices, and the devices (searcher.html #run-panel: one chart, the Devices table) ----------
-  // from what the pool credited (/api/pool/me/history, /me/devices): the native client's cards and other browsers show
-  // here too, not only this tab's search (the live chart in the Search panel)
-  // one chart in the Search panel: live (drawLive) or the address's history over a range
-  var S_RANGES = { live: 'live', '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all the time there is' };
-  var sRange = S_RANGES[store('bb-me-range')] ? store('bb-me-range') : 'live', sHist = null, sHistFor = null;
-  // the address's live speed on all its devices, read every 10 s while the live view shows it (not searching here)
+  // ---------- the chart (Search panel) and the Devices panel: the address on all its devices ----------
+  // One chart: live is this browser's search second by second while it runs here, else the speed of every device of
+  // the address (a point at each Devices read); 24h..all the address's speed from its credited pieces
+  // (/api/pool/me/history). The native client's cards, boards and other browsers show, not only this tab
+  var S_RANGES = { '24h': 'the last 24 hours', '7d': 'the last 7 days', '30d': 'the last 30 days', all: 'all the time there is' };
+  var sRange = S_RANGES[store('bb-me-range')] ? store('bb-me-range') : 'live', sHist = null;
+  // every device's speed now, from the Devices reads (the last hour)
   var addrLive = { pts: [], addr: null };
-  function addrLiveRead() {
-    if (!onPool() || !pageAddr || mode !== 'own' || sRange !== 'live' || running) return;
-    var a = pageAddr;
-    // (its speed now from the chart's own read: the server works it out afresh at each, its buckets kept 30 s)
-    P.get('/api/pool/me/history?addr=' + encodeURIComponent(a) + '&range=24h').then(function (h) {
-      if (a !== pageAddr) return;
-      if (addrLive.addr !== a) addrLive = { pts: [], addr: a };
-      var t = Date.now() / 1000;
-      addrLive.pts.push([t, (h.now && h.now[1]) || 0]);
-      while (addrLive.pts.length && addrLive.pts[0][0] < t - 3600) addrLive.pts.shift();
-      drawLive();
-    }).catch(function () { /* the next read */ });
+  var rateLabel = function (v) { return P.rate(v, ' ').trim(); }, pos = function (x) { return x[1] > 0; };
+  function blank(box, msg) { box.innerHTML = BBCharts.frame(msg, { labelChars: 8 }); box.dataset.on = ''; }
+  function line(box, pts, title, more) {
+    if (!box.dataset.on) { window.BB.fade(box); box.dataset.on = '1'; }
+    box.innerHTML = BBCharts.line(pts, Object.assign({ label: rateLabel, peak: true, labelChars: 8, title: title }, more));
   }
   function sChartDraw() {
     var box = $('j-chart');
-    if (!box || !window.BBCharts) return;
-    if (sRange === 'live') { drawLive(); return; }
-    chartLabel();
-    if (!sHist || sHistFor !== pageAddr || sHist.range !== sRange) { box.innerHTML = BBCharts.frame('', { labelChars: 8 }); box.dataset.on = ''; return; }
+    if (!onPool() || !box || !window.BBCharts) return;
+    if (sRange === 'live') {
+      if (running || live.pts.length >= 2) {
+        if (live.pts.length < 2) blank(box, 'starting…'); else line(box, live.pts, 'This browser', { xLabel: clock, marks: live.marks, markVertical: true });
+        return;
+      }
+      var L = mode === 'own' && addrLive.addr === pageAddr ? addrLive.pts : [], last = L.length ? L[L.length - 1][1] : null;
+      if (L.length >= 2 && L.some(pos)) line(box, L, 'All devices', { xLabel: function (t) { return clockAt(t * 1000); } });
+      else blank(box, mode !== 'own' ? 'press Start to search in this browser' : last === 0 ? 'nothing searches for this address now: press Start to search in this browser' : 'reading the speed of all your devices…');
+      return;
+    }
+    if (!sHist || sHist.addr !== pageAddr || sHist.range !== sRange) { blank(box, ''); return; }
     // the running bucket is over the part of it gone by (the server), so it is kept; the line ends with the speed now
     var pts = sHist.points.slice(0, -1).concat([sHist.now]);
-    if (pts.length < 2 || !pts.some(function (x) { return x[1] > 0; })) { box.innerHTML = BBCharts.frame(sRange === 'all' ? 'no piece finished yet' : 'no piece finished in ' + S_RANGES[sRange], { labelChars: 8 }); box.dataset.on = ''; return; }
-    fade(box);
-    box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peak: true, labelChars: 8, title: 'All devices' });
+    if (pts.length < 2 || !pts.some(pos)) blank(box, sRange === 'all' ? 'no piece finished yet' : 'no piece finished in ' + S_RANGES[sRange]);
+    else line(box, pts, 'All devices');
   }
-  // only on the searcher's own page (mode own): someone else's page shows their numbers, not their devices
+  // the switch shown, the chart drawn, and a range's history read (on the searcher's own page only)
   function sChart() {
     if (!onPool() || !pageAddr || !$('s-range')) return;
     Array.prototype.forEach.call($('s-range').querySelectorAll('button'), function (b) { b.classList.toggle('on', b.dataset.r === sRange); });
-    if (sRange === 'live') { drawLive(); addrLiveRead(); return; }
-    if (mode !== 'own') return;
+    sChartDraw();
+    if (sRange === 'live' || mode !== 'own') return;
     var a = pageAddr, want = sRange;
     P.get('/api/pool/me/history?addr=' + encodeURIComponent(a) + '&range=' + want).then(function (h) {
       if (a !== pageAddr || want !== sRange) return;
-      sHist = h; sHistFor = a; sChartDraw();
+      sHist = h; sChartDraw();
     }).catch(function (err) { if (busy(err)) later('mehist', sChart); });
   }
-  // a device: the card's name (or "a browser tab"), a dot (searching now, credited in the last 10 minutes, else
-  // quiet), its id; grouped under its worker name when it has one
+  // a device: what it is (client | card), a dot (searching now, a piece credited in the last 10 minutes, else
+  // quiet) and its id
+  var DOT = { on: 'searching now', idle: 'a piece credited in the last 10 minutes', '': 'not searching now' };
   function devRow(d, inGroup) {
-    var t = Date.now() / 1000, st = d.speed > 0 ? 'on' : d.last && t - d.last < 600 ? 'idle' : '';
-    var what = d.speed > 0 ? 'searching now' : st === 'idle' ? 'a piece credited in the last 10 minutes' : 'not searching now';
+    var st = d.speed > 0 ? 'on' : d.last && Date.now() / 1000 - d.last < 600 ? 'idle' : '';
     var label = (d.app ? d.app + ' | ' : '') + (d.gpu || (d.app ? 'unknown device' : 'unknown card'));
-    return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + what + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
-      '<td class="num">' + (d.speed > 0 ? esc(P.rate(d.speed, ' ').trim()) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td>' +
+    return '<tr' + (inGroup ? ' class="dev-in"' : '') + '><td><span class="dev-name"><i class="dot ' + st + '" title="' + DOT[st] + '"></i>' + esc(label) + ' <span class="dev-id">' + esc(d.id || '') + '</span></span></td>' +
+      '<td class="num">' + (d.speed > 0 ? esc(rateLabel(d.speed)) : '<span class="dim">0</span>') + '</td><td class="num">' + (d.keys ? P.sci(d.keys) : '<span class="dim">0</span>') + '</td>' +
       '<td class="num">' + P.int(d.pieces || 0) + (d.slices ? ' <span class="dim">+ ' + P.int(d.slices) + ' sl.</span>' : '') + '</td><td class="dim">' + (d.last ? ago(d.last) : 'none yet') + '</td></tr>';
   }
+  // the Devices panel, grouped by worker name (those without one last, under a heading of their own when others have
+  // one); its speeds also feed the live chart
   function devices() {
     if (!onPool() || !pageAddr || mode !== 'own' || !$('dev-rows')) return;
     var a = pageAddr;
     P.get('/api/pool/me/devices?addr=' + encodeURIComponent(a)).then(function (r) {
       if (a !== pageAddr) return;
-      // (no prototype: a worker named "constructor" or "__proto__" is a name like any other)
-      var D = r.devices || [], groups = Object.create(null), order = [], loose = [], html = '';
-      D.forEach(function (d) { if (d.worker) { if (!groups[d.worker]) { groups[d.worker] = []; order.push(d.worker); } groups[d.worker].push(d); } else loose.push(d); });
+      var D = r.devices || [], byName = new Map(), groups = [], html = '';
+      D.forEach(function (d) { var g = byName.get(d.worker || null); if (!g) { byName.set(d.worker || null, g = { name: d.worker || null, list: [] }); groups.push(g); } g.list.push(d); });
+      groups.sort(function (x, y) { return (x.name === null) - (y.name === null); });
       var sum = function (L, k) { return L.reduce(function (x, d) { return x + (d[k] || 0); }, 0); };
-      // the devices with no worker name under one heading of their own, when others have one
-      if (order.length && loose.length) { groups['\u0000'] = loose; order.push('\u0000'); loose = []; }
-      order.forEach(function (w) {
-        var L = groups[w], sp = sum(L, 'speed');
-        html += '<tr class="dev-group"><td>' + (w === '\u0000' ? '<span class="dim">no worker name</span>' : esc(w)) + ' <span class="dim">' + L.length + (L.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + (sp > 0 ? esc(P.rate(sp, ' ').trim()) : '<span class="dim">0</span>') + '</td><td class="num">' + P.sci(sum(L, 'keys')) + '</td><td class="num">' + P.int(sum(L, 'pieces')) + '</td><td></td></tr>';
-        html += L.map(function (d) { return devRow(d, true); }).join('');
+      var heads = groups.length > 1 || (groups[0] && groups[0].name !== null);
+      groups.forEach(function (g) {
+        var sp = sum(g.list, 'speed');
+        if (heads) html += '<tr class="dev-group"><td>' + (g.name === null ? '<span class="dim">no worker name</span>' : esc(g.name)) + ' <span class="dim">' + g.list.length + (g.list.length === 1 ? ' device' : ' devices') + '</span></td><td class="num">' + (sp > 0 ? esc(rateLabel(sp)) : '<span class="dim">0</span>') + '</td><td class="num">' + P.sci(sum(g.list, 'keys')) + '</td><td class="num">' + P.int(sum(g.list, 'pieces')) + '</td><td></td></tr>';
+        html += g.list.map(function (d) { return devRow(d, heads); }).join('');
       });
-      html += loose.map(function (d) { return devRow(d, order.length > 0); }).join('');
       $('dev-rows').innerHTML = html || '<tr><td colspan="5" class="dim">No device has searched for this address in the last 24 hours.</td></tr>';
       var on = D.filter(function (d) { return d.speed > 0; }).length;
       $('dev-meta').textContent = D.length ? on + ' of ' + D.length + ' searching now' : '';
+      var t = Date.now() / 1000;
+      if (addrLive.addr !== a) addrLive = { pts: [], addr: a };
+      addrLive.pts.push([t, sum(D, 'speed')]);
+      while (addrLive.pts[0][0] < t - 3600) addrLive.pts.shift();
+      if (sRange === 'live') sChartDraw();
     }).catch(function (err) { if (busy(err)) later('devices', devices); });
   }
   // the prize split and puzzle number for the log
@@ -311,7 +316,6 @@
     val('r-rate', view.rate);
     prop('r-done', 'textContent', view.done); prop('r-keys', 'textContent', view.keys);
     barKick();
-    if ($('j-dot')) $('j-dot').classList.toggle('on', running);
     cta();
   }
   function set(k, v) { view[k] = v; paint(); }
@@ -344,7 +348,7 @@
 
   // ---------- the live speed chart: a point a second over the last half second, ten minutes shown ----------
   var live = { pts: [], marks: [], t0: 0, w0: Date.now() };
-  function liveStart() { live = { pts: [], marks: [], t0: performance.now(), w0: Date.now() }; drawLive(); }
+  function liveStart() { live = { pts: [], marks: [], t0: performance.now(), w0: Date.now() }; sChartDraw(); }
   function liveFeed(mark) {
     var hist = [];
     return function (keys, sec) {
@@ -358,34 +362,12 @@
       if (mark) { live.marks.push([now, mark]); mark = null; }
       while (live.pts.length && live.pts[0][0] < now - 600) live.pts.shift();
       live.marks = live.marks.filter(function (m) { return m[0] >= live.pts[0][0]; });
-      drawLive();
+      sChartDraw();
     };
   }
   // the time axis: this device's clock (HH:MM:SS), not the seconds since Start (which ran into "848:49" after hours)
-  function clock(t) { var d = new Date(live.w0 + t * 1000), p2 = function (n) { return ('0' + n).slice(-2); }; return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
-  function drawLive() {
-    if (!onPool() || !window.BBCharts) return;
-    chartLabel();
-    if (sRange !== 'live') return;
-    var box = $('j-chart');
-    // not searching here: every device of the address, a point each read (addrLive)
-    if (!running && live.pts.length < 2) {
-      if (mode === 'own' && addrLive.pts.length >= 2 && addrLive.pts.some(function (x) { return x[1] > 0; })) {
-        fade(box);
-        box.innerHTML = BBCharts.line(addrLive.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: function (t) { return clockAt(t * 1000); }, peak: true, labelChars: 8, title: 'All devices' });
-        return;
-      }
-      var lastSp = addrLive.pts.length ? addrLive.pts[addrLive.pts.length - 1][1] : null;
-      box.innerHTML = BBCharts.frame(mode !== 'own' ? 'press Start to search in this browser' : lastSp === 0 ? 'nothing searches for this address now: press Start to search in this browser' : 'reading the speed of all your devices…', { labelChars: 8 }); box.dataset.on = ''; return;
-    }
-    if (live.pts.length < 2) { box.innerHTML = BBCharts.frame('starting…', { labelChars: 8 }); box.dataset.on = ''; return; }
-    fade(box);
-    box.innerHTML = BBCharts.line(live.pts, { label: function (v) { return P.rate(v, ' ').trim(); }, xLabel: clock, peak: true, marks: live.marks, markVertical: true, labelChars: 8, title: 'This browser' });
-  }
-  function fade(box) { if (!box.dataset.on) { box.classList.remove('bb-fade'); void box.offsetWidth; box.classList.add('bb-fade'); box.dataset.on = '1'; } }
-  function clockAt(ms) { var d = new Date(ms), p2 = function (n) { return ('0' + n).slice(-2); }; return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
-  // (the line's own title says what it is: This browser, All devices)
-  function chartLabel() {}
+  function clockAt(ms) { var d = new Date(ms), two = window.BB.two; return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
+  function clock(t) { return clockAt(live.w0 + t * 1000); }
   // gpuname.js drops names that name no card ("ANGLE", "Mozilla": browsers that hide the model)
   var gpuSeen = '';
   function seen(name) { if (name) gpuSeen = name; device(); }
@@ -427,13 +409,12 @@
     if (wk) b.worker = wk;
     return b;
   }
-  // this browser's name on the searcher's page (bb-worker, optional): what the pool keeps (api/pool.js lease)
-  var WORKER = /^[A-Za-z0-9._ -]{1,32}$/;
-  function devName(v) {
-    if (v === undefined) { var x = (store('bb-worker') || '').trim(); return WORKER.test(x) ? x : ''; }
+  // this browser's name on the searcher's page (bb-worker, optional), cleaned as the pool keeps it (api/pool.js lease)
+  function devName() { return (store('bb-worker') || '').trim(); }
+  function setDevName(v) {
     v = String(v).replace(/[^A-Za-z0-9._ -]/g, '-').trim().slice(0, 32);
-    store('bb-worker', v || null);
-    return v;
+    store('bb-worker', /[A-Za-z0-9]/.test(v) ? v : null);
+    return devName();
   }
   // the last moment the server takes a lease's report (its end + 10 minutes), ms. While this page cannot reach the API
   // (its last ping or report got no answer of the API's own: no network, a proxy's page, a 5xx: L.unreached), the
@@ -998,7 +979,7 @@
     if (held) idle(lease.lease);
     var heldL = held ? lease : null;
     lease = null; piece = null;
-    paint(); drawLive();
+    paint(); sChartDraw();
     if (session.t0) log('Stopped. This session: ' + session.pieces + (session.pieces === 1 ? ' piece, ' : ' pieces, ') + P.words(session.keys) + ' keys in ' + P.dur((performance.now() - session.t0) / 1000) + '.');
     // (the lease's end on this device's clock)
     if (heldL) log('Your piece is kept until ' + hhmm(heldL.expires - (P.serverNow() - Date.now()) / 1000) + ': Start continues it where it stopped. After that it goes back to the pool.');
@@ -1145,7 +1126,7 @@
     $('s-range').addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('button[data-r]');
       if (!b || b.dataset.r === sRange) return;
-      sRange = b.dataset.r; store('bb-me-range', sRange); sChartDraw(); sChart();
+      sRange = b.dataset.r; store('bb-me-range', sRange); sChart();
     });
     $('s-copy').addEventListener('click', function () {
       var b = this, ICON = b.innerHTML;
@@ -1181,27 +1162,22 @@
     // this browser's name on the page (optional): kept as typed, cleaned on leaving the field, sent with the next piece
     var dn = $('j-name');
     dn.value = devName();
-    dn.addEventListener('change', function () { dn.value = devName(dn.value); });
+    dn.addEventListener('change', function () { dn.value = setDevName(dn.value); });
     $('j-start').addEventListener('click', go);
     $('j-stop').addEventListener('click', function () { stop(); });
     $('j-load').addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button[data-load]'); if (b) gpuLoad(Number(b.getAttribute('data-load'))); });
     $('j-test').addEventListener('click', function () { testNow().catch(function (err) { testingNow = false; log('✗ ' + (err && err.message || err)); resumeLater(); }); });
     log.attach($('r-log'));
-    paint(); device(); drawLive();
-    invite(); me(); refresh(); sChartDraw(); sChart(); devices();
+    paint(); device();
+    invite(); me(); refresh(); sChart(); devices();
     // while the tab is seen (head.js); the search itself goes on hidden
-    var timer = window.BBLive.every(function () { me(); devices(); if (winData) refresh(); }, 30000);
-    var hTimer = window.BBLive.every(function () { if (sRange !== 'live') sChart(); }, 60000);
-    var lTimer = window.BBLive.every(addrLiveRead, 10000);
-    // the chart is drawn for the box's width: drawn again once the window has stopped changing size (widened from a
-    // phone's width it would stay stretched, as tall as the narrow one scaled up)
-    var rsT = 0, rsW = $('j-chart').clientWidth;
-    var onResize = function () {
-      clearTimeout(rsT);
-      rsT = setTimeout(function () { var w = $('j-chart') && $('j-chart').clientWidth; if (!w || w === rsW) return; rsW = w; if (sRange === 'live') drawLive(); else sChartDraw(); }, 120);
-    };
-    window.addEventListener('resize', onResize);
-    window.addEventListener('bb:leave', function () { timer.stop(); hTimer.stop(); lTimer.stop(); clearTimeout(rsT); window.removeEventListener('resize', onResize); }, { once: true });
+    var timer = window.BBLive.every(function () { me(); if (winData) refresh(); }, 30000);
+    // the devices (and so the live chart of all of them) every 10 s, a range's history every minute
+    var dTimer = window.BBLive.every(devices, 10000), hTimer = window.BBLive.every(function () { if (sRange !== 'live') sChart(); }, 60000);
+    // the chart is drawn for a narrow or a wide window (charts.js: 700 px): drawn again when that changes
+    var mq = window.matchMedia ? matchMedia('(max-width: 700px)') : null;
+    if (mq) mq.addEventListener('change', sChartDraw);
+    window.addEventListener('bb:leave', function () { timer.stop(); dTimer.stop(); hTimer.stop(); if (mq) mq.removeEventListener('change', sChartDraw); }, { once: true });
     if (winData) showFind(false);
     // the card's code, loaded in idle time before any find
     else if (mode === 'own') window.BBKeep.idle();

@@ -174,9 +174,12 @@ static int int_arg(const std::string &name, const std::string &v, int lo, int hi
 
 // --worker: the pool keeps letters, digits, . _ - and spaces, at most 32 (api/pool.js), and drops any other name, so a
 // wrong one is refused here, where it can be fixed
+static std::string trim(const std::string &s) {
+    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
 static std::string worker_arg(const std::string &v) {
-    size_t a = v.find_first_not_of(' '), b = v.find_last_not_of(' ');
-    std::string w = a == std::string::npos ? "" : v.substr(a, b - a + 1);
+    std::string w = trim(v);
     bool ok = !w.empty() && w.size() <= 32;
     for (char c : w) ok = ok && (isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-' || c == ' ');
     if (!ok) throw ArgError("--worker: letters, digits, . _ - and spaces, 1 to 32 of them");
@@ -236,10 +239,6 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
 static const char CONF_NAME[] = "bbsearch.conf";
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "gpus", "grid", "out", "server", "stats"};
 
-static std::string trim(const std::string &s) {
-    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
-    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
-}
 
 static std::vector<std::string> conf_args(const std::string &path, const std::string &text) {
     std::vector<std::string> args;

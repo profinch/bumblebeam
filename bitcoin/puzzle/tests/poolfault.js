@@ -700,7 +700,7 @@ scenario('a search that ends while another page of the site is shown leaves noth
 
 // The page's side of nginx's read zone: its own numbers (/api/pool/me) answered 429 are asked again 10-15 s later,
 // not left as dashes until the next piece is credited
-const ME429 = `(function(){ var f = window.fetch; window.__me = 0; window.fetch = function (u) { if (String(u).indexOf('/api/pool/me?') >= 0) { window.__me++; if (window.__me === 1) return Promise.resolve(new Response('<html><body><h1>429 Too Many Requests</h1></body></html>', { status: 429, headers: { 'content-type': 'text/html' } })); } return f.apply(this, arguments); }; })();`;
+const ME429 = `(function(){ var f = window.fetch; window.__me = 0; window.fetch = function (u) { if (new URL(String(u), location.href).pathname === '/api/pool/me') { window.__me++; if (window.__me === 1) return Promise.resolve(new Response('<html><body><h1>429 Too Many Requests</h1></body></html>', { status: 429, headers: { 'content-type': 'text/html' } })); } return f.apply(this, arguments); }; })();`;
 scenario('the searcher\'s own numbers answered 429 (nginx\'s zone): asked again in 10-15 s, not dashes until the next piece', async (b, st) => {
   const { page, errors } = await open(b, st, [STUB, ADDR, ME429]);
   await page.go(st.base + '/pool/' + FINDER);

@@ -262,7 +262,6 @@
 .submit .grow { flex: 1 1 240px; }
 .panel .tiles { margin-top: 4px; }
 .panel > .bar { max-width: none; }
-.bg-switch { margin-top: 10px; }
 
 /* Learn: the key -> address chain and the race */
 .keyin { max-width: 640px; margin-bottom: 12px; }
@@ -840,12 +839,6 @@ html[data-pool="other"] #run-panel, html[data-pool="other"] #dev-panel, html[dat
 @media (max-width: 700px) { #me-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 #run-panel .run-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 560px) { #run-panel .run-tiles { grid-template-columns: minmax(0, 1fr); } }
-#run-panel .join-row { align-items: center; }
-#run-panel .load-row { align-items: center; gap: 10px; margin-top: 12px; }
-.load-k { color: var(--muted); font-size: 13px; }
-.load-s { color: var(--muted); font-size: 12px; flex: 1 1 260px; }
-#run-panel .join-row .bg-switch { margin: 0 0 0 auto; }
-@media (max-width: 560px) { #run-panel .join-row .bg-switch { margin: 4px 0 0; flex: 1 1 100%; } }
 @media (max-width: 560px) { .refs-t th:nth-child(3), .refs-t td:nth-child(3), .refs-t th:nth-child(4), .refs-t td:nth-child(4), .refs-t th:nth-child(5), .refs-t td:nth-child(5) { display: none; } }
 .rules-key { display: flex; align-items: flex-start; gap: 8px; }
 .rules-key code { font-size: 12px; overflow-wrap: anywhere; word-break: break-all; }
@@ -940,7 +933,6 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .dev-t .dot.on { background: var(--color-green); opacity: 1; }
 .dev-t .dot.idle { background: var(--color-yellow); opacity: 1; }
 .dev-t tr.dev-group td { font-weight: 700; padding-top: 12px; }
-.dev-t tr.dev-group td.num { font-weight: 700; }
 .dev-t tr.dev-in td:first-child { padding-left: 18px; }
 @media (max-width: 560px) { .dev-t th:nth-child(4), .dev-t td:nth-child(4), .dev-t th:nth-child(5), .dev-t td:nth-child(5) { display: none; } }
 .hay-pieces { margin-top: 18px; } /* the range in pieces, under the haystack's scale */
@@ -952,9 +944,8 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .run-set { display: flex; flex-wrap: wrap; gap: 14px 32px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
 .set-col { display: flex; flex-direction: column; gap: 6px; flex: 1 0 auto; }
 .set-col.field { flex: 1 0 200px; max-width: 360px; }
-.set-col .load-s { white-space: nowrap; }
 .set-k { font: 700 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.set-col .load-s { flex: none; font-size: 11px; }
 .run-set .field input { height: 32px; }
 .set-checks .check { font-size: 12px; white-space: nowrap; }
-@media (max-width: 560px) { .set-col .load-s { white-space: normal; } } /* the load note with the card's full speed is long for a phone */
+.load-s { color: var(--muted); font-size: 11px; white-space: nowrap; } /* the load's note, under Full/Eco/Quiet */
+@media (max-width: 560px) { .load-s { white-space: normal; } } /* with the card's full speed it is long for a phone */

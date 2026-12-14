@@ -886,7 +886,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       eq(code, 200, '/api/pool/me/devices answers');
       const d1 = dv.devices.find((d) => d.worker === 'rig-1'), d2 = dv.devices.find((d) => d.worker !== 'rig-1');
       ok(dv.devices.length === 2 && d1 && d2 && d1.pieces === 6 && d2.pieces === 6 && d1.keys === 6 * 65536, 'two devices of one address, 6 pieces each (' + JSON.stringify(dv.devices) + ')');
-      ok(d2.worker === null && d1.speed === 30000 && d2.speed === 0, '... a worker name with < > dropped; the searching one at its pinged speed, the other 0');
+      ok(d2.worker === '-b-bad--b-' && d1.speed === 30000 && d2.speed === 0, '... a worker name\'s other characters made dashes (' + d2.worker + '); the searching one at its pinged speed, the other 0');
       ok(/^[0-9a-f]{8}$/.test(d1.id) && !JSON.stringify(dv).includes(w1) && !JSON.stringify(dv).includes(pd.db.prepare('SELECT who FROM leases WHERE worker = ?').get('rig-1').who), '... each shown by an id of its own: neither the token nor its stored hash');
       let [c2, hs] = await get2('/api/pool/me/history?addr=' + ad + '&range=24h');
       const sum = hs.points.reduce((a, x) => a + x[1] * hs.step, 0);

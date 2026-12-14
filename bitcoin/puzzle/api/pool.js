@@ -498,9 +498,9 @@ function createPool(o) {
 
   // ---------- a searcher's own speed over time and its devices (its page: /api/pool/me/history, /me/devices) ----------
   // Kept as the pieces are credited, so a farm's page never walks its hundreds of thousands of pieces a day. A piece's
-  // keys spread evenly from its issue to its report, as the pool's chart. addr_5m: 5-minute buckets of the last 2 days
-  // (the 24h chart); addr_1h: hours, kept (7d, 30d, all). addr_devices: per device (`who`: a browser tab's token, or
-  // one card of the native client) and hour of the last 2 days: pieces, slices, keys, the card's name and the worker
+  // keys spread evenly from its issue to its report, as the pool's chart. addr_5m: 5-minute buckets of the last 26 hours
+  // (the 24h chart); addr_1h: hours, kept (7d, 30d, all). addr_devices: per device (`who`: a browser's token, one card
+  // of the native client, a board) and hour of the last 26 hours: pieces, slices, keys, the card's name and the worker
   // name the client sent (bbsearch --worker; a rig's name on HiveOS). A redo takes its pieces back out of all three.
   // A device is shown by a keyed hash of its `who`, never the token (a failed report under it would send back its
   // pieces)
@@ -508,12 +508,12 @@ function createPool(o) {
   db.exec(`CREATE TABLE IF NOT EXISTS addr_5m (addr TEXT, t INTEGER, keys REAL, PRIMARY KEY (addr, t)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS addr_1h (addr TEXT, t INTEGER, keys REAL, PRIMARY KEY (addr, t)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS addr_devices (addr TEXT, dev TEXT, h INTEGER, pieces INTEGER DEFAULT 0, slices INTEGER DEFAULT 0,
-      keys REAL DEFAULT 0, last INTEGER, gpu TEXT, worker TEXT, PRIMARY KEY (addr, dev, h)) WITHOUT ROWID;`);
-  // app: what searched (bbsearch 0.3.2, 3BMiner 1.3.3, Chrome...), from the client's User-Agent at its last credit
-  addColumn(db, 'addr_devices', 'app', 'TEXT');
-  const ADDR_FINE_S = 2 * 86400, DEV_HOURS = 48;
-  const histUp = { addr_5m: null, addr_1h: null };
-  for (const k of Object.keys(histUp)) histUp[k] = db.prepare(`INSERT INTO ${k} (addr, t, keys) VALUES (?, ?, ?) ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`);
+      keys REAL DEFAULT 0, last INTEGER, gpu TEXT, worker TEXT, app TEXT, PRIMARY KEY (addr, dev, h)) WITHOUT ROWID;`);
+  // (app: what searched - bbsearch 0.3.2, 3BMiner 1.3.3, Chrome - from the client's User-Agent at its last credit)
+  // kept a little over the day the pages read (the 24h chart, the devices of the last 24 hours)
+  const ADDR_FINE_S = 26 * 3600, DEV_HOURS = 26;
+  const histSql = (t) => db.prepare(`INSERT INTO ${t} (addr, t, keys) VALUES (?, ?, ?) ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`);
+  const histUp = { addr_5m: histSql('addr_5m'), addr_1h: histSql('addr_1h') };
   const devUp = db.prepare(`INSERT INTO addr_devices (addr, dev, h, pieces, slices, keys, last, gpu, worker, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (addr, dev, h) DO UPDATE SET pieces = pieces + excluded.pieces, slices = slices + excluded.slices, keys = keys + excluded.keys,
       last = MAX(last, excluded.last), gpu = COALESCE(excluded.gpu, gpu), worker = COALESCE(excluded.worker, worker), app = COALESCE(excluded.app, app)`);
@@ -535,15 +535,17 @@ function createPool(o) {
     if (/^3BMiner /.test(app || '')) { const b = g.replace(/^3BMiner\s+/, '').replace(/[^A-Za-z0-9 ._()-]/g, '').trim().slice(0, 40); return b || null; }
     return slice && app && !/^bbsearch /.test(app) ? 'CPU' : null;
   }
-  // a piece's keys spread from a to b (s) into the buckets of `table` (step st), times sign
-  function spread(table, st, addr, a, b, keys, sign) {
+  // a piece's keys spread evenly from its issue a to its report b (s) over buckets of `step` s: fn(bucket start, keys)
+  // for each one it reaches. The pool's chart (history) and the searchers' (addr_5m, addr_1h) count alike
+  function spreadKeys(a, b, keys, step, fn) {
     b = Math.max(b, a + 1);
     const per = keys / (b - a);
-    for (let t = Math.floor(a / st) * st; t < b; t += st) {
-      const lo = Math.max(a, t), hi = Math.min(b, t + st);
-      if (hi > lo) histUp[table].run(addr, t, sign * per * (hi - lo));
+    for (let t = Math.floor(a / step) * step; t < b; t += step) {
+      const lo = Math.max(a, t), hi = Math.min(b, t + step);
+      if (hi > lo) fn(t, per * (hi - lo));
     }
   }
+  const spread = (table, st, addr, a, b, keys, sign) => spreadKeys(a, b, keys, st, (t, k) => histUp[table].run(addr, t, sign * k));
   // inside atomic: a lease credited (sign 1, done at `done`) or taken back by a redo (-1)
   function addrCount(l, done, gpu, sign, app) {
     if (!l.addr) return;
@@ -551,9 +553,10 @@ function createPool(o) {
     if (done > now() - ADDR_FINE_S - 3600) spread('addr_5m', 300, l.addr, a, done, keys, sign);
     spread('addr_1h', 3600, l.addr, a, done, keys, sign);
     const sl = l.sub != null;
-    devUp.run(l.addr, l.who || '', Math.floor(done / 3600), sl ? 0 : sign, sl ? sign : 0, sign * keys, done, sign > 0 ? gpu || null : null, sign > 0 ? l.worker || null : null, sign > 0 ? app || null : null);
+    // (a redo passes no card or app and its row no worker: COALESCE keeps the row's own)
+    devUp.run(l.addr, l.who || '', Math.floor(done / 3600), sl ? 0 : sign, sl ? sign : 0, sign * keys, done, gpu || null, l.worker || null, app || null);
   }
-  // once: the tables filled from the pieces credited before them (hours by their report, the last 2 days spread)
+  // once: the tables filled from the pieces credited before them
   if (metaGet('addr_tables') !== '1') {
     const t0 = Date.now(), tn = Math.floor(t0 / 1000);
     atomic(() => {
@@ -789,10 +792,11 @@ function createPool(o) {
     const slots = Math.min(TARGETS, Math.floor(Number(body.slots) || 0));
     if (slots < TARGETS) return [426, { error: 'this page is out of date: reload it to go on searching' }];
     const who = /^[0-9a-f]{32}$/.test(String(body.who || '')) ? hmac('who', body.who).toString('hex').slice(0, 16) : null;
-    // the name of the machine it runs on, shown on the searcher's page (bbsearch --worker): letters, digits . _ - and
-    // spaces, at most 32; anything else is dropped, never refused
-    const wk = typeof body.worker === 'string' ? body.worker.trim() : '';
-    const worker = /^[A-Za-z0-9._ -]{1,32}$/.test(wk) ? wk : null;
+    // the name of the device or machine, shown on the searcher's page (bbsearch --worker, a board's or a browser's
+    // name). The rule lives here: letters, digits . _ - and spaces kept, any other character a dash, at most 32; a name
+    // with no letter or digit left is none. Never refused
+    const wk = typeof body.worker === 'string' ? body.worker.replace(/[^A-Za-z0-9._ -]/g, '-').trim().slice(0, 32) : '';
+    const worker = /[A-Za-z0-9]/.test(wk) ? wk : null;
     // a slice only when asked for (see SLICES_ON); a browser that proved it searches a piece in SLICE_PIECE_S gets one.
     // Slice leases count under their own limit only (SLICES_PER_MIN), pieces under LEASES_PER_MIN
     const slice = SLICES_ON && body.size === 'slice' && sliceable(puzzle) && provenWhoOnly(who) < SLICE_RATE_MAX;
@@ -943,12 +947,11 @@ function createPool(o) {
           const rows = db.prepare("SELECT id, puzzle, chunk, sub, addr, who, issued, done_at FROM leases WHERE who = ? AND status = 'done' AND done_at > ? ORDER BY done_at DESC LIMIT ?").all(l.who, now() - REDO_DAYS * 86400, strikes >= 2 ? 1e9 : REDO_WINDOW);
           back = rows.length;
           for (const d of rows) {
-            const doneAt = d.done_at;
             giveBack(d, 'redo');
             credit(d, -1);
-            addrCount(d, doneAt, null, -1);
+            addrCount(d, d.done_at, null, -1);
           }
-          if (rows.length) meHist.clear();
+          for (const a of new Set(rows.map((d) => d.addr))) for (const r of Object.keys(RANGES)) meHist.delete(a + ' ' + r);
           for (const a of new Set(rows.map((d) => d.addr).filter(Boolean))) recount(a);
         }
       });
@@ -1222,24 +1225,21 @@ function createPool(o) {
   // one router shows whole once it reports, while made-up pinged rates with no searching behind them stay under the
   // floor. Its credited pieces are read (provenOf, kept 10 s) only for a network past the floor
   const NET_FLOOR = envNum('POOL_NET_SPEED_FLOOR', 3 * RATE_MAX, 1, 1e15, true);
-  const netCap = (client, v) => {
+  const netCap = (puzzle, client, v) => {
     if (v <= NET_FLOOR) return NET_FLOOR;
-    const p = provenOf(client), piece = Math.pow(2, CHUNK_BITS);
-    return Math.max(NET_FLOOR, 2 * (p.done * piece + p.slices * piece / SLICES) / RATE_WINDOW);
+    const p = provenOf(client);
+    return Math.max(NET_FLOOR, 2 * (p.done * Number(chunkSize(puzzle)) + p.slices * Number(SLICE_SIZE)) / RATE_WINDOW);
   };
   let lrMemo = null;
   function liveRates(puzzle, tn, fresh) {
     if (!fresh && lrMemo && lrMemo.puzzle === puzzle && tn >= lrMemo.tn && tn - lrMemo.tn < 2) return lrMemo.v;
     let speed = 0, active = 0;
+    // byDev: address -> its devices (`who`, '' for a client that names none) -> { speed, worker }
     const byClient = new Map(), byWho = new Map(), byAddr = new Map(), byDev = new Map();
-    // each device's part before its network's cap: [client, addr, who, keys/s]
-    const devParts = [];
-    // raw: a network's speed before its cap; rawCA: its addresses' parts of it
-    const raw = new Map(), rawCA = new Map();
-    // the network's speed (raw) and an address's part of it (part): a browser's speed goes into raw once, then into
-    // its addresses' parts
-    const part = (client, addr, v) => { if (!addr) return; let m = rawCA.get(client); if (!m) rawCA.set(client, m = new Map()); m.set(addr, (m.get(addr) || 0) + v); };
-    const add = (client, addr, v) => { raw.set(client, (raw.get(client) || 0) + v); part(client, addr, v); };
+    // raw: a network's speed before its cap; parts: each device's part of it for an address, [client, addr, who,
+    // keys/s, worker]. A browser's speed goes into raw once, then into its addresses' parts
+    const raw = new Map(), parts = [];
+    const add = (client, v) => raw.set(client, (raw.get(client) || 0) + v);
     if (puzzle) {
       // a network's or browser's proven rate, read once a call
       const provens = new Map();
@@ -1248,13 +1248,14 @@ function createPool(o) {
         if (!provens.has(k)) provens.set(k, provenRate(client, who));
         return provens.get(k);
       };
-      for (const r of db.prepare("SELECT id, client, issued, who, addr FROM leases WHERE puzzle = ? AND status = 'open' AND expires > ?").all(puzzle, tn)) {
+      for (const r of db.prepare("SELECT id, client, issued, who, addr, worker FROM leases WHERE puzzle = ? AND status = 'open' AND expires > ?").all(puzzle, tn)) {
         const b = beats.get(r.id);
         if (b ? b.idle || b.seen <= tn - ALIVE : r.issued <= tn - ALIVE) continue;
         const v = (b && b.rate) || 0;
-        if (!r.who) { active++; const x = v || proven(r.client); add(r.client, r.addr, x); if (r.addr) devParts.push([r.client, r.addr, '', x]); continue; }
-        const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0, addrs: new Map() };
+        if (!r.who) { active++; const x = v || proven(r.client); add(r.client, x); if (r.addr) parts.push([r.client, r.addr, '', x, r.worker]); continue; }
+        const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0, addrs: new Map(), worker: null };
         g.n++; if (v) g.rates.push(v);
+        if (r.worker) g.worker = r.worker;
         if (r.addr) g.addrs.set(r.addr, (g.addrs.get(r.addr) || 0) + 1);
         byWho.set(k, g);
       }
@@ -1262,19 +1263,21 @@ function createPool(o) {
         const tabs = Math.max(g.rates.length, Math.ceil(g.n / 2));
         active += tabs;
         const x = g.rates.reduce((a, y) => a + y, 0) + (tabs - g.rates.length) * (tabs > g.rates.length ? proven(g.client, g.who) : 0);
-        add(g.client, null, x);
-        for (const [a, n] of g.addrs) { part(g.client, a, x * n / g.n); devParts.push([g.client, a, g.who, x * n / g.n]); }
+        add(g.client, x);
+        for (const [a, n] of g.addrs) parts.push([g.client, a, g.who, x * n / g.n, g.worker]);
       }
       // at most NET_FLOOR per network, or twice what it proved lately if more (netCap)
-      for (const [c, v] of raw) byClient.set(c, Math.min(netCap(c, v), v));
+      for (const [c, v] of raw) byClient.set(c, Math.min(netCap(puzzle, c, v), v));
       for (const v of byClient.values()) speed += v;
-      for (const [c, m] of rawCA) {
-        const f = raw.get(c) > 0 ? byClient.get(c) / raw.get(c) : 0;
-        for (const [a, v] of m) byAddr.set(a, (byAddr.get(a) || 0) + v * f);
-      }
-      for (const [c, a, w, x] of devParts) {
-        const f = raw.get(c) > 0 ? byClient.get(c) / raw.get(c) : 0, k = a + '\n' + w;
-        byDev.set(k, (byDev.get(k) || 0) + x * f);
+      // each part times its network's cap over its speed: the addresses' and devices' speeds add up to the pool's
+      for (const [c, a, w, x, wk] of parts) {
+        const y = raw.get(c) > 0 ? x * byClient.get(c) / raw.get(c) : 0;
+        byAddr.set(a, (byAddr.get(a) || 0) + y);
+        let m = byDev.get(a);
+        if (!m) byDev.set(a, m = new Map());
+        const d = m.get(w) || { speed: 0, worker: null };
+        d.speed += y; if (wk) d.worker = wk;
+        m.set(w, d);
       }
     }
     const v = { speed, active, byAddr, byDev };
@@ -1360,13 +1363,7 @@ function createPool(o) {
     // a piece issued before the first one known (it ran long and was done later) moves the start back: all ranges anew
     const early = fresh.reduce((m, l) => Math.min(m, l.issued), Infinity);
     if (firstIssued !== null && early < firstIssued) { firstIssued = early; histAcc.clear(); histCache.clear(); return history(range); }
-    for (const l of fresh) {
-      const size = Number(leaseSize(l)), a = l.issued, b = Math.max(l.done_at, l.issued + 1), per = size / (b - a);
-      for (let i = Math.max(0, Math.floor((a - t0) / step)); i < n && t0 + i * step < b; i++) {
-        const lo = Math.max(a, t0 + i * step), hi = Math.min(b, t0 + (i + 1) * step);
-        if (hi > lo) keys[i] += per * (hi - lo);
-      }
-    }
+    for (const l of fresh) spreadKeys(l.issued, l.done_at, Number(leaseSize(l)), step, (t, k) => { const i = (t - t0) / step; if (i >= 0 && i < n) keys[i] += k; });
     histAcc.set(key, { t0, step, keys, upto: tn - 1 });
     const points = [];
     for (let i = 0; i < n; i++) points.push([t0 + i * step + step / 2, keys[i] / step]);
@@ -1417,7 +1414,7 @@ function createPool(o) {
   // history: as the pool's (/api/pool/history), from the address's first piece: 24h in 5-minute buckets, the longer
   // ranges in hours or the smallest of STEPS that keeps them to MAX_BUCKETS. A bucket still running is its keys over
   // the part of it gone by. now: the address's live speed. Kept 30 s per address and range
-  const meHist = new Map();
+  const meHist = new Map(), ME_HIST_MAX = 400; // address and range -> { t, v }, the least lately asked dropped first
   function meHistory(addr, range) {
     addr = normAddr(addr);
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
@@ -1438,8 +1435,8 @@ function createPool(o) {
     const points = [];
     for (let i = 0; i < n; i++) { const b = t0 + i * step, span = Math.min(step, tn - b); points.push([b + step / 2, span > 0 ? Math.max(0, keys[i]) / span : 0]); }
     const v = { addr, range: key, step, points, at: tn };
-    if (meHist.size > 5000) meHist.clear();
-    meHist.set(addr + ' ' + key, { t: tn, v });
+    touch(meHist, addr + ' ' + key, { t: tn, v });
+    if (meHist.size > ME_HIST_MAX) meHist.delete(meHist.keys().next().value);
     return [200, Object.assign({}, v, { now: live() })];
   }
   // devices: each device (a browser tab's token, a card of the native client) that searched for the address in the
@@ -1449,29 +1446,16 @@ function createPool(o) {
   function meDevices(addr) {
     addr = normAddr(addr);
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
-    const tn = now(), h0 = Math.floor(tn / 3600) - 24;
-    const live = liveRates(target(), tn).byDev, devs = new Map();
+    const tn = now(), h0 = Math.floor(tn / 3600) - 24, devs = new Map();
+    const devOf = (w) => { let d = devs.get(w); if (!d) devs.set(w, d = { id: devId(w), worker: null, app: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null }); return d; };
     for (const r of db.prepare('SELECT dev, h, pieces, slices, keys, last, gpu, worker, app FROM addr_devices WHERE addr = ? AND h >= ? ORDER BY h').iterate(addr, h0)) {
-      const d = devs.get(r.dev) || { id: devId(r.dev), worker: null, app: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null };
-      if (r.app) d.app = r.app;
+      const d = devOf(r.dev);
       d.pieces += r.pieces; d.slices += r.slices; d.keys += r.keys; d.last = Math.max(d.last || 0, r.last || 0) || null;
-      if (r.gpu) d.gpu = r.gpu;
-      if (r.worker) d.worker = r.worker;
-      devs.set(r.dev, d);
+      d.gpu = r.gpu || d.gpu; d.worker = r.worker || d.worker; d.app = r.app || d.app;
     }
-    for (const [k, v] of live) {
-      const i = k.indexOf('\n');
-      if (k.slice(0, i) !== addr) continue;
-      const w = k.slice(i + 1);
-      const d = devs.get(w) || { id: devId(w), worker: null, app: null, gpu: null, speed: 0, pieces: 0, slices: 0, keys: 0, last: null };
-      d.speed += v;
-      devs.set(w, d);
-    }
-    // a device searching now with no piece credited yet: its worker name from its open leases
-    for (const [w, d] of devs) {
-      if (!d.worker && w) { const r = db.prepare("SELECT worker FROM leases WHERE who = ? AND status = 'open' AND worker IS NOT NULL LIMIT 1").get(w); if (r) d.worker = r.worker; }
-      d.speed = Math.round(d.speed); d.keys = Math.max(0, d.keys); d.pieces = Math.max(0, d.pieces); d.slices = Math.max(0, d.slices);
-    }
+    // searching now; a device with no piece credited yet has its worker name from its open leases
+    for (const [w, x] of liveRates(target(), tn).byDev.get(addr) || []) { const d = devOf(w); d.speed += x.speed; d.worker = d.worker || x.worker; }
+    for (const d of devs.values()) { d.speed = Math.round(d.speed); for (const k of ['keys', 'pieces', 'slices']) d[k] = Math.max(0, d[k]); }
     const list = [...devs.values()].filter((d) => d.speed > 0 || d.pieces > 0 || d.slices > 0)
       .sort((a, b) => String(a.worker || '\uffff').localeCompare(String(b.worker || '\uffff')) || String(a.gpu || '').localeCompare(String(b.gpu || '')) || a.id.localeCompare(b.id));
     return [200, { addr, at: tn, devices: list.slice(0, 500) }];
@@ -1556,7 +1540,7 @@ function createPool(o) {
     const b = db.prepare('DELETE FROM limit_log WHERE t < ?').run(before).changes;
     const c = db.prepare('DELETE FROM players WHERE chunks = 0 AND slices = 0 AND last < ? AND NOT EXISTS (SELECT 1 FROM players r WHERE r.ref = players.addr)').run(before).changes;
     const d = db.prepare('DELETE FROM fault_stats WHERE day < ?').run(new Date(before * 1000).toISOString().slice(0, 10)).changes;
-    // a searcher's fine chart and devices: their last 2 days (addr_1h is kept, as the players' credit)
+    // a searcher's fine chart and devices: their last 26 hours (addr_1h is kept, as the players' credit)
     db.prepare('DELETE FROM addr_5m WHERE t < ?').run(now() - ADDR_FINE_S - 3600);
     db.prepare('DELETE FROM addr_devices WHERE h < ?').run(Math.floor(now() / 3600) - DEV_HOURS);
     // credited slices past a redo's reach fold into one row per address and puzzle (a CPU tab credits thousands a day):

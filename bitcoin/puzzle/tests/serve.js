@@ -20,6 +20,12 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 // apiPort: the API's port, or a function that gives it (the stack starts the site first: the API reads its pages here)
 // host: where it listens (127.0.0.1 unless given: the local preview listens on every interface)
+// a request's headers as nginx passes them on (all of them; its own Host, no keep-alive), a JSON type by default
+function fwd(q) {
+  const h = Object.assign({}, q.headers, { connection: 'close', 'content-type': q.headers['content-type'] || 'application/json' });
+  delete h.host;
+  return h;
+}
 function serve(port, apiPort, host) {
   const api = () => (typeof apiPort === 'function' ? apiPort() : apiPort);
   const srv = http.createServer((q, s) => {
@@ -27,7 +33,7 @@ function serve(port, apiPort, host) {
     // as nginx: the filled pages only through their own addresses (with this server's headers), never as /api/page/...
     if (u.startsWith('/api/page/')) { s.writeHead(404, { 'content-type': 'application/json' }); s.end('{"error":"not found"}'); return; }
     if (u.startsWith('/api/') || u === '/mcp') {
-      const p = http.request({ host: '127.0.0.1', port: api(), path: q.url, method: q.method, headers: Object.assign({ 'content-type': q.headers['content-type'] || 'application/json' }, q.headers['user-agent'] ? { 'user-agent': q.headers['user-agent'] } : {}) }, (r) => { s.writeHead(r.statusCode, r.headers); r.pipe(s); });
+      const p = http.request({ host: '127.0.0.1', port: api(), path: q.url, method: q.method, headers: fwd(q) }, (r) => { s.writeHead(r.statusCode, r.headers); r.pipe(s); });
       p.on('error', () => { s.writeHead(502); s.end('{"error":"the API is down"}'); });
       q.pipe(p);
       return;

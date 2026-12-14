@@ -259,32 +259,27 @@
     var mine = window.BB.addr(), inTop = topRows.some(function (p) { return p.addr === mine; }), max = topRows.length ? topRows[0].keys : 1;
     var below = mine && myRow && myRow.addr === mine && myRow.rank > topRows.length;
     var you = below ? 'You: #' + myRow.rank + ', below the top ' + topRows.length : mine ? 'You: your first finished piece puts you here' : 'You: enter your address and press Start';
-    // cells kept from one read to the next (keyed by address; the "+" by its class) and only their colour, link and
-    // tip changed: made anew, every cell glided in from the corner at each read (the hive jumped every few seconds)
-    var html = inTop ? '' : '<a class="c plus" href="#g-join" aria-label="' + esc(you) + '" title="' + esc(you) + '"><span>+</span></a>';
     // Searching now (a live speed): in full colour and breathing, however few its keys. Not searching: the more keys
     // the brighter, as always. A cell going on or off fades (puzzle.css)
-    html += topRows.map(function (p) {
-      var on = p.speed > 0, o = on ? '1' : (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2);
-      return '<a class="c' + (on ? ' busy' : '') + (p.addr === mine ? ' mine' : '') + '" data-a="' + esc(p.addr) + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + (on ? 'searching now at ' + esc(P.rate(p.speed, ' ').trim()) + ', ' : '') + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
-    }).join('');
-    var tmp = document.createElement('div'), old = {};
-    tmp.innerHTML = html;
-    Array.prototype.forEach.call(box.children, function (el) { old[el.classList.contains('plus') ? '+' : el.getAttribute('data-a')] = el; });
-    var fresh = [];
-    Array.prototype.slice.call(tmp.children).forEach(function (n) {
-      var k = n.classList.contains('plus') ? '+' : n.getAttribute('data-a'), el = old[k];
-      if (el) {
-        delete old[k];
-        el.className = n.className; el.setAttribute('style', (n.getAttribute('style') || '') + ';left:' + el.style.left + ';top:' + el.style.top);
-        ['href', 'title', 'aria-label'].forEach(function (a) { if (n.hasAttribute(a)) el.setAttribute(a, n.getAttribute(a)); });
-        if (el.innerHTML !== n.innerHTML) el.innerHTML = n.innerHTML;
-      } else { el = n; fresh.push(el); }
+    var cells = (inTop ? [] : [{ k: '+', cls: 'c plus', href: '#g-join', tip: you, label: you, inner: '<span>+</span>' }]).concat(topRows.map(function (p) {
+      var on = p.speed > 0;
+      return { k: p.addr, cls: 'c' + (on ? ' busy' : '') + (p.addr === mine ? ' mine' : ''), o: on ? '1' : (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2),
+        href: '/pool/' + encodeURIComponent(p.addr), label: '#' + p.rank + ' ' + p.addr, inner: '<span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span>',
+        tip: '#' + p.rank + ' ' + short(p.addr) + ': ' + (on ? 'searching now at ' + P.rate(p.speed, ' ').trim() + ', ' : '') + P.sci(p.keys) + ' keys, ' + P.int(p.chunks) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + P.int(p.slices) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) };
+    }));
+    // cells kept from one read to the next (by address; the "+" as "+"), only what changed written: made anew, every
+    // cell glided in from the corner at each read. A new one takes its place at once (no glide)
+    var old = new Map(), fresh = [];
+    Array.prototype.forEach.call(box.children, function (el) { old.set(el.dataset.k, el); });
+    cells.forEach(function (c) {
+      var el = old.get(c.k);
+      if (el) old.delete(c.k); else { el = document.createElement('a'); el.dataset.k = c.k; el.style.transition = 'none'; fresh.push(el); }
+      el.className = c.cls; el.href = c.href; el.title = c.tip; el.setAttribute('aria-label', c.label);
+      if (c.o) el.style.setProperty('--o', c.o);
+      if (el.innerHTML !== c.inner) el.innerHTML = c.inner;
       box.appendChild(el);
     });
-    Object.keys(old).forEach(function (k) { old[k].remove(); });
-    // a new cell takes its place at once, without the glide from the corner
-    fresh.forEach(function (el) { el.style.transition = 'none'; });
+    old.forEach(function (el) { el.remove(); });
     layHive();
     if (fresh.length) requestAnimationFrame(function () { fresh.forEach(function (el) { el.style.transition = ''; }); });
   }
@@ -364,8 +359,8 @@
 
   // ---------- the range in pieces (under the haystack) ----------
   // whole pieces and slices (1/512 of a piece) as one count of pieces' worth, from the keys (slices included)
-  function pieces(s) {
-    var all = s.chunks_total || 0, worth = s.chunk_keys ? (s.keys_done || 0) / s.chunk_keys : (s.chunks_done || 0), left = Math.max(0, all - worth);
+  function pieces(s, worth) {
+    var all = s.chunks_total || 0, left = Math.max(0, all - worth);
     var big = function (x) { return x >= 1e7 ? P.sci(x) : P.int(Math.floor(x)); };
     $('g-pc-all').textContent = big(all);
     $('g-pc-all-s').textContent = 'of 2' + P.sup(Math.round(Math.log2(s.chunk_keys || Math.pow(2, 33)))) + ' keys each';
@@ -402,7 +397,7 @@
     if (!s || !s.chunks_total) return;
     var w = box.clientWidth || 1000, share = s.share_done || 0, scaled = Math.round(share * w);
     // pieces' worth searched (slices included): keys over a piece's keys
-    var done = s.chunk_keys ? Math.floor((s.keys_done || 0) / s.chunk_keys) : s.chunks_done;
+    var worth = s.chunk_keys ? (s.keys_done || 0) / s.chunk_keys : (s.chunks_done || 0), done = Math.floor(worth);
     var n = Math.min(done, Math.max(scaled, HAY_MIN)), toScale = scaled >= HAY_MIN;
     var have = box.children.length, html = '', mode = toScale ? 's' : 'f';
     // on whole pixels (a speck between two would blur over both): drawn anew when the width or the mode changes
@@ -416,7 +411,7 @@
     $('g-hay-mid').textContent = 'puzzle #' + s.puzzle + ': ' + P.sci(Math.pow(2, s.puzzle - 1)) + ' keys';
     var pct = window.BBRender.rangePct;
     $('g-hay-m').textContent = share ? pct(share) + ' searched' : 'nothing searched yet';
-    pieces(s);
+    pieces(s, worth);
     $('g-hay-note').textContent = !done
       ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
       : toScale
