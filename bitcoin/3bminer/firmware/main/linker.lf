@@ -10,7 +10,7 @@ entries:
 [mapping:pzb]
 archive: libmain.a
 entries:
-    if IDF_TARGET_ESP32 = y:
+    if PZ_CORE1_COPY = y:
         * (pzb_iram);
             pzb -> iram0_text ALIGN(16384)
     else:

@@ -74,7 +74,7 @@ static bool guard(void) {
         volatile int stop = 0; volatile uint32_t done = 0;
         pz_walk_t w = { T, guard_hit, NULL, &stop, &done, s_scratch[v], v ? s_tbl[1] : NULL };
         memset(&s_g, 0, sizeof s_g);
-        const uint32_t got = pz_walk(&w, BASE, GUARD_CNT);
+        const uint32_t got = pz_walk_copy(&w, BASE, GUARD_CNT, v < PZ_COPIES ? v : 0);
         const bool good = got == GUARD_CNT && s_g.n == NGUARD && !s_g.bad;
         ESP_LOGI(TAG, "BENCH guard %d: %d/%d keys hit, %d bad: %s", v, s_g.n, NGUARD, s_g.bad, good ? "OK" : "FAILED");
         ok &= good;

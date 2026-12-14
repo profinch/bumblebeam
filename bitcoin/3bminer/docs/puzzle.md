@@ -106,10 +106,12 @@ What made the difference, and what did not:
 - K = 256 on the P4: +2.5%; not on the classic ESP32 or the S3 (~24 KB more internal RAM)
 - 1.3.3 (a patch by Maxnflaxl), the classic ESP32 ~45,600 -> ~66,500 keys/s: core 1 runs a second copy of the hot
   code (`pz_core1.c` builds `pz_engine.c` again as `pz_walk_b`, `pz_xt.S` emits the field and RIPEMD-160 twice), placed
-  by `linker.lf` from a 16 KB boundary of IRAM on: two cores fetching from the same 16 KB block stall each other. With
+  by `linker.lf` from a 16 KB boundary of IRAM on: two cores fetching from the same 16 KB block stall each other.
+  Kconfig `PZ_CORE1_COPY`: on for the devkit and WROVER, off on the ESP32-CAM (~17 KB more IRAM it has not got). The
+  self-test walks each copy (`pz_walk_copy`). With
   that, RIPEMD-160 in assembly (`pz_rmd32`, 1,750 against 2,270 cycles) and the field's add/sub in assembly pay off;
   the SHA engine's constant words are written once a walk (`hw_prime`) and its BUSY first polled ~68 cycles after
-  START. A bench build: `PZ_BENCH=1 tools/build.sh devkit` (`pz_bench.c`: a guard walk over known keys, then keys/s
+  START. A bench build: `PZ_BENCH=1 tools/build.sh devkit` (build/devkit-bench, `dist/3bminer-devkit-<ver>-bench.bin`; `pz_bench.c`: a guard walk over known keys, then keys/s
   both cores, each alone, and the pieces' cycles in the log; no pool)
 - tried and dropped before 1.3.3: RIPEMD-160 in assembly with one copy for both cores (faster alone, but slower with
   both cores busy: ~41,400 against ~42,500 keys/s, more IRAM fetched per key); the SHA-256 block in assembly (2,840 cycles against ~4,300 in C: kept as the fallback, from flash)

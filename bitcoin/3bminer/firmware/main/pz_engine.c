@@ -172,7 +172,7 @@ void pz_sha33(const uint32_t w[9], uint32_t out[8]);   // pz_xt.S (tools/gen_pz_
 #define PZ_XT 0
 #endif
 // one copy of the unrolled block (~7 KB of code), called from both hash paths: the walk's code must fit the instruction cache
-#if PZ_XT && CONFIG_IDF_TARGET_ESP32
+#if PZ_XT && CONFIG_PZ_CORE1_COPY
 void pz_rmd32(const uint32_t m[8], uint32_t h[5]);     // pz_xt.S: ~1,750 cycles against this C's ~2,270
 #define RMD(m, h) pz_rmd32(m, h)
 #else
@@ -203,11 +203,11 @@ static inline uint32_t bswap(uint32_t x) { return __builtin_bswap32(x); }
 #endif
 #endif
 #if PZ_B
-extern volatile uint32_t s_hw_lock;
-extern volatile int s_hw_on;
+extern volatile uint32_t pz_hw_lock;
+extern volatile int pz_hw_on;
 #else
-volatile uint32_t s_hw_lock;             // both copies of the walk
-volatile int s_hw_on;
+volatile uint32_t pz_hw_lock;             // both copies of the walk
+volatile int pz_hw_on;
 #endif
 #if CONFIG_IDF_TARGET_ESP32
 #include "xt_utils.h"
@@ -226,13 +226,15 @@ static inline __attribute__((always_inline)) uint32_t dport_rd(uint32_t reg) {
 // TEXT words 9..15 of every key's block (zeros and the length): the engine reads TEXT and writes back only the digest
 // (words 0..7, at LOAD), so they are written once, and again at the start of every walk
 static void hw_prime(void) {
+    const UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();   // DPORT_INTERRUPT_DISABLE is empty on revision 3 builds
     DPORT_INTERRUPT_DISABLE();
-    while (!xt_utils_compare_and_set(&s_hw_lock, 0, 1)) { }
+    while (!xt_utils_compare_and_set(&pz_hw_lock, 0, 1)) { }
     volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE;
     for (int i = 9; i < 15; i++) t[i] = 0;
     t[15] = 264;
-    s_hw_lock = 0;
+    pz_hw_lock = 0;
     DPORT_INTERRUPT_RESTORE();
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 }
 // the block of the compressed key (x's limbs X, the parity) on the classic ESP32: TEXT holds the words as values, the
 // digest comes back there after LOAD. m = the digest's words byte-swapped (RIPEMD-160's message)
@@ -241,34 +243,37 @@ static inline __attribute__((always_inline)) void hw_sha33x(const uint32_t *X, b
         w3 = X[5] << 24 | X[4] >> 8, w4 = X[4] << 24 | X[3] >> 8, w5 = X[3] << 24 | X[2] >> 8, w6 = X[2] << 24 | X[1] >> 8,
         w7 = X[1] << 24 | X[0] >> 8, w8 = X[0] << 24 | 0x00800000u;
     volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE;
+    // interrupts masked while the engine is held: no wait cut short by one, no core left spinning on a preempted holder
+    const UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
     DPORT_INTERRUPT_DISABLE();
-    while (!xt_utils_compare_and_set(&s_hw_lock, 0, 1)) { }
+    while (!xt_utils_compare_and_set(&pz_hw_lock, 0, 1)) { }
     t[0] = w0; t[1] = w1; t[2] = w2; t[3] = w3; t[4] = w4; t[5] = w5; t[6] = w6; t[7] = w7; t[8] = w8;
     // The block takes the engine ~80 cycles, and BUSY reads 1 only from some cycles after START on: the first poll comes
     // when the block is about done (earlier polls are register reads for nothing, a poll right after START reads 0)
-    const uint32_t s = esp_cpu_get_cycle_count();
     DPORT_REG_WRITE(SHA_256_START_REG, 1);
+    const uint32_t s = esp_cpu_get_cycle_count();   // counted from START: a longer wait is safe, a shorter one is not
     while (esp_cpu_get_cycle_count() - s < PZ_SHA_WAIT) { }
     while (dport_rd(SHA_256_BUSY_REG)) { }
     DPORT_REG_WRITE(SHA_256_LOAD_REG, 1);
     while (dport_rd(SHA_256_BUSY_REG)) { }       // never read as 1 after LOAD: the digest's settling time
     for (int i = 0; i < 8; i++) m[i] = __builtin_bswap32(dport_rd(SHA_TEXT_BASE + 4 * i));
-    s_hw_lock = 0;
+    pz_hw_lock = 0;
     DPORT_INTERRUPT_RESTORE();
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 }
 #else
 // m = the digest's words as RIPEMD-160's message (H as read)
 static inline __attribute__((always_inline)) void hw_sha33(const uint32_t w[9], uint32_t m[8]) {
     // the S3, C3, C6, P4: TEXT and H as the message's bytes (little-endian loads), words 9..15 written once (pz_hw_init)
     const UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
-    while (!esp_cpu_compare_and_set(&s_hw_lock, 0, 1)) { }
+    while (!esp_cpu_compare_and_set(&pz_hw_lock, 0, 1)) { }
     volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE, *hr = (volatile uint32_t *)SHA_H_BASE;
     for (int i = 0; i < 9; i++) t[i] = __builtin_bswap32(w[i]);
     *(volatile uint32_t *)SHA_START_REG = 1;
     while (*(volatile uint32_t *)SHA_BUSY_REG) { }
     for (int i = 0; i < 8; i++) m[i] = hr[i];
     __sync_synchronize();   // the digest's register reads (I/O: not ordered by the release store alone) done first
-    __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&pz_hw_lock, 0, __ATOMIC_RELEASE);
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 }
 #endif
@@ -292,13 +297,13 @@ static HOT void h160_words(const fe_t *x, bool odd, uint32_t h[5], bool hw) {
     uint32_t w[16], st[8];
     const uint32_t *X = x->v;                     // big-endian word j of x is X[7 - j]
 #if PZ_HW && CONFIG_IDF_TARGET_ESP32
-    if (hw && s_hw_on) { hw_sha33x(X, odd, st); RMD(st, h); return; }
+    if (hw && pz_hw_on) { hw_sha33x(X, odd, st); RMD(st, h); return; }
 #endif
     w[0] = (odd ? 0x03000000u : 0x02000000u) | X[7] >> 8;
     for (int i = 1; i < 8; i++) w[i] = X[8 - i] << 24 | X[7 - i] >> 8;
     w[8] = X[0] << 24 | 0x00800000u;
 #if PZ_HW && !CONFIG_IDF_TARGET_ESP32
-    if (hw && s_hw_on) hw_sha33(w, st); else
+    if (hw && pz_hw_on) hw_sha33(w, st); else
 #else
     (void)hw;
 #endif
@@ -324,7 +329,7 @@ static inline __attribute__((always_inline)) void hw_sha33_pair(const fe_t *xa, 
     const uint32_t pa = oa ? 3u : 2u, pb = ob ? 3u : 2u;
     volatile uint32_t *t = (volatile uint32_t *)SHA_TEXT_BASE, *hr = (volatile uint32_t *)SHA_H_BASE;
     const UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
-    while (!esp_cpu_compare_and_set(&s_hw_lock, 0, 1)) { }
+    while (!esp_cpu_compare_and_set(&pz_hw_lock, 0, 1)) { }
     t[0] = pa | PZ_TB(a7); t[1] = (a7 & 0xFF) | PZ_TB(a6); t[2] = (a6 & 0xFF) | PZ_TB(a5); t[3] = (a5 & 0xFF) | PZ_TB(a4);
     t[4] = (a4 & 0xFF) | PZ_TB(a3); t[5] = (a3 & 0xFF) | PZ_TB(a2); t[6] = (a2 & 0xFF) | PZ_TB(a1); t[7] = (a1 & 0xFF) | PZ_TB(a0);
     t[8] = (a0 & 0xFF) | 0x8000u;
@@ -338,7 +343,7 @@ static inline __attribute__((always_inline)) void hw_sha33_pair(const fe_t *xa, 
     while (*(volatile uint32_t *)SHA_BUSY_REG) { }
     for (int i = 0; i < 8; i++) mb[i] = hr[i];
     __sync_synchronize();   // as in hw_sha33: the register reads before the lock's release
-    __atomic_store_n(&s_hw_lock, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&pz_hw_lock, 0, __ATOMIC_RELEASE);
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 }
 #else
@@ -347,7 +352,7 @@ static inline __attribute__((always_inline)) void hw_sha33_pair(const fe_t *xa, 
 // two keys' hash160s (the walk's P - Q and P + Q); hw: the engine may be used
 static HOT void h160_pair(const fe_t *xa, bool oa, const fe_t *xb, bool ob, uint32_t ha[5], uint32_t hb[5], bool hw) {
 #if PZ_PAIR
-    if (hw && s_hw_on) {
+    if (hw && pz_hw_on) {
         uint32_t ma[8], mb[8];
         hw_sha33_pair(xa, oa, xb, ob, ma, mb);
         RMD(ma, ha); RMD(mb, hb);
@@ -360,7 +365,7 @@ static HOT void h160_pair(const fe_t *xa, bool oa, const fe_t *xb, bool ob, uint
 #if !PZ_B
 void pz_hw_off(void) {
 #if PZ_HW
-    s_hw_on = 0;
+    pz_hw_on = 0;
 #endif
 }
 
@@ -377,18 +382,18 @@ bool pz_hw_init(void) {
 #endif
     // the engine against the software on keys of every shape; off for good at the first difference
     uint32_t x = 0x9E3779B9;
-    s_hw_on = 1;
-    for (int n = 0; n < 64 && s_hw_on; n++) {
+    pz_hw_on = 1;
+    for (int n = 0; n < 64 && pz_hw_on; n++) {
         fe_t k; for (int i = 0; i < 8; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; k.v[i] = n < 8 ? (n & 1 ? 0xFFFFFFFFu : 0) ^ x * (n >> 1) : x; }
         uint32_t a[5], b[5], c[5], d[5];
         h160_words(&k, n & 1, a, true); h160_words(&k, n & 1, b, false);
-        if (memcmp(a, b, 20)) s_hw_on = 0;
+        if (memcmp(a, b, 20)) pz_hw_on = 0;
         // the pair path: this key and its neighbour with the other parity, against the software one by one
         fe_t k2 = k; k2.v[0] ^= 0x5A5A5A5Au;
         h160_pair(&k, n & 1, &k2, !(n & 1), a, c, true); h160_words(&k2, !(n & 1), d, false);
-        if (memcmp(a, b, 20) || memcmp(c, d, 20)) s_hw_on = 0;
+        if (memcmp(a, b, 20) || memcmp(c, d, 20)) pz_hw_on = 0;
     }
-    return s_hw_on;
+    return pz_hw_on;
 #else
     return false;
 #endif
@@ -433,7 +438,7 @@ static inline __attribute__((always_inline)) bool odd_diff(const fe_t *m, const 
     return ((m->v[0] ^ y->v[0]) & 1) ^ (m->v[i] < y->v[i]);
 }
 
-#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32
+#if defined(ESP_PLATFORM) && CONFIG_PZ_CORE1_COPY
 // The classic ESP32's two cores stall each other when both run code from the same 16 KB block of IRAM (~15% a key):
 // core 1 walks in a second copy of the hot code (pz_core1.c: this file again; pz_xt.S: the field and RIPEMD-160 twice)
 uint32_t pz_walk_b(const pz_walk_t *w, const uint32_t from[8], uint32_t count);
@@ -452,7 +457,7 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
     fe_t *dd = inv + PZ_K + 1;                    // K + 1: the x differences, kept for the way back
     uint32_t c[8];
 #if PZ_HW && CONFIG_IDF_TARGET_ESP32
-    if (s_hw_on) hw_prime();
+    if (pz_hw_on) hw_prime();
 #endif
     sc_add(c, from, PZ_K);                        // the first centre: keys from .. from + 2K
     ge_t P;
@@ -507,6 +512,18 @@ HOT uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count)
     }
     return done;
 }
+
+#if !PZ_B
+#undef pz_walk
+// one copy of the walk by number (0: core 0's, 1: core 1's where there are two): the self-test checks each
+uint32_t pz_walk_copy(const pz_walk_t *w, const uint32_t from[8], uint32_t count, int copy) {
+#if defined(ESP_PLATFORM) && CONFIG_PZ_CORE1_COPY
+    return (copy ? pz_walk_b : pz_walk_a)(w, from, count);
+#else
+    (void)copy; return pz_walk(w, from, count);
+#endif
+}
+#endif
 
 #if PZ_BENCH && !PZ_B
 // mean cycles of the walk's pieces, interrupts off: mul, sqr, add, sub, inv, hash160 (engine), RIPEMD-160, SHA engine block

@@ -11,8 +11,12 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   straight from the limbs, the DPORT reads and the lock inline, the first BUSY poll when the block is about done; the
   field product two instructions shorter (S3 too); every walk: a point's y parity from a compare instead of a
   subtraction and the x differences kept for the way back (twice the scratch: 2K + 2 field elements a core). A bench
-  build (`PZ_BENCH=1 tools/build.sh devkit`: the walk timed with no pool, after a guard walk over known keys). P4
-  ~112,300 -> ~113,500 keys/s.
+  build (`PZ_BENCH=1 tools/build.sh devkit`: the walk timed with no pool, after a guard walk over known keys; its own
+  build dir and a `-bench` image). P4 ~112,300 -> ~113,500 keys/s.
+- Audit of the patch: the core-1 copy is Kconfig `PZ_CORE1_COPY` (on for the devkit and WROVER, off on the ESP32-CAM:
+  its IRAM has no room for ~17 KB more; there RIPEMD-160 stays in C); the SHA engine held with interrupts masked (on
+  revision 3 builds IDF's `DPORT_INTERRUPT_DISABLE` is empty) and its first BUSY poll counted from START, so the wait
+  is never cut short; the self-test walks both copies of the code (it ran only on core 1's before).
 - Puzzle mode: slices not credited counted by why (since the start): *missed keys* (the pool's 422, check keys it
   hid in the slice not reported: the only refusal that says the engine missed keys), *late* (refused otherwise, the
   report not taken before the slice's deadline, the lease gone) and *given back* by the board (no memory for its

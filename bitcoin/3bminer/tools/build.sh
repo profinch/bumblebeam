@@ -6,6 +6,8 @@ set -e
 cd "$(dirname "$0")/.."
 R=$PWD; B=${1:?board}; shift || true
 D=$B; X=; S=; [ "$1" = --no-puzzle ] && { shift; D=$B-nopuzzle; X=-nopuzzle; S=";nopuzzle.defaults"; }
+# PZ_BENCH=1: the bench build (pz_bench.c: no pool) in its own build dir, its image named -bench: never a release one
+[ "$PZ_BENCH" = 1 ] && { D=$D-bench; X=$X-bench; }
 [ -f firmware/boards/$B/sdkconfig.defaults ] || { echo "unknown board $B"; exit 1; }
 . ~/esp/esp-idf/export.sh >/dev/null 2>&1
 # the chip comes from the board's defaults (CONFIG_IDF_TARGET, esp32 when it says none): idf.py does not take it from there itself

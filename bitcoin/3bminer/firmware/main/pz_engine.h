@@ -12,7 +12,7 @@
 #include "sdkconfig.h"
 #endif
 #if CONFIG_IDF_TARGET_ESP32P4
-#define PZ_K 512                      // the P4 has the RAM: one inversion for 1025 keys (~96 KB of tables and scratch)
+#define PZ_K 512                      // the P4 has the RAM: one inversion for 1025 keys (~130 KB of tables and scratch)
 #else
 #define PZ_K 128
 #endif
@@ -46,3 +46,9 @@ void pz_hw_off(void);                                                      // so
 void pz_hash160(const fe_t *x, bool odd, uint8_t out[20]);                // compressed pubkey -> hash160
 // keys [from, from + count): count >= 1, from > 2K + 1; returns the keys walked (count unless stopped)
 uint32_t pz_walk(const pz_walk_t *w, const uint32_t from[8], uint32_t count);
+#if defined(ESP_PLATFORM) && CONFIG_PZ_CORE1_COPY
+#define PZ_COPIES 2                       // the walk's hot code twice (Kconfig PZ_CORE1_COPY): pz_walk runs the calling core's
+#else
+#define PZ_COPIES 1
+#endif
+uint32_t pz_walk_copy(const pz_walk_t *w, const uint32_t from[8], uint32_t count, int copy);   // copy < PZ_COPIES, whatever the core

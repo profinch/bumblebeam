@@ -387,10 +387,12 @@ def emit():
     s += ['    .macro pz_field sfx']
     for name, sq in (('pz_fe_mul', False), ('pz_fe_sqr', True)):
         s += fn(name + '\\sfx', [re.sub(r'(\.Lpzr\w+)(:?)$', r'\1\\sfx\2', l) for l in gen_mul512(sq, True)])
-    s += ['    .endm', '    .macro pz_classic sfx'] + fn('pz_rmd32\\sfx', gen_rmd())
+    s += ['    .endm', '    .macro pz_rmd sfx'] + fn('pz_rmd32\\sfx', gen_rmd())
+    s += ['    .endm', '    .macro pz_classic sfx']
     for name, sub in (('pz_fe_add', False), ('pz_fe_sub', True)): s += fn(name + '\\sfx', [re.sub(r'(\.Lpzr\w+)(:?)$', r'\1\\sfx\2', l) for l in gen_addsub(sub)])
     s += ['    .endm']
-    s += ['    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    pz_classic', '    .section .pzb, "ax"', '    pz_field _b', '    pz_classic _b', '#endif', '']
+    s += ['    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    pz_classic', '#if CONFIG_PZ_CORE1_COPY', '    pz_rmd',
+          '    .section .pzb, "ax"', '    pz_field _b', '    pz_classic _b', '    pz_rmd _b', '#endif', '#endif', '']
     return '\n'.join(s), sha, cs
 
 # ---- the simulator (the instructions the code above uses)

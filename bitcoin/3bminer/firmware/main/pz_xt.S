@@ -4628,7 +4628,7 @@ pz_fe_sqr\sfx:
     .size pz_fe_sqr\sfx, . - pz_fe_sqr\sfx
 
     .endm
-    .macro pz_classic sfx
+    .macro pz_rmd sfx
     .align 4
     .global pz_rmd32\sfx
     .type pz_rmd32\sfx, @function
@@ -6342,6 +6342,8 @@ pz_rmd32\sfx:
     retw
     .size pz_rmd32\sfx, . - pz_rmd32\sfx
 
+    .endm
+    .macro pz_classic sfx
     .align 4
     .global pz_fe_add\sfx
     .type pz_fe_add\sfx, @function
@@ -6628,7 +6630,11 @@ pz_fe_sub\sfx:
     pz_field
 #if CONFIG_IDF_TARGET_ESP32
     pz_classic
+#if CONFIG_PZ_CORE1_COPY
+    pz_rmd
     .section .pzb, "ax"
     pz_field _b
     pz_classic _b
+    pz_rmd _b
+#endif
 #endif

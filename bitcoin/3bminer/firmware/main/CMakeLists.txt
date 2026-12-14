@@ -3,8 +3,8 @@ if(CONFIG_PUZZLE)
     list(APPEND srcs "puzzle.c" "pz_field.c" "pz_engine.c")   # puzzle mode (Kconfig PUZZLE)
     if(IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3")
         list(APPEND srcs "pz_xt.S")   # its hot pieces in Xtensa (tools/gen_pz_xt.py)
-        if(IDF_TARGET STREQUAL "esp32")
-            list(APPEND srcs "pz_core1.c")   # the hot code again for core 1
+        if(CONFIG_PZ_CORE1_COPY)
+            list(APPEND srcs "pz_core1.c")   # the hot code again for core 1 (Kconfig PZ_CORE1_COPY)
         endif()
     else()
         list(APPEND srcs "pz_rv.S")   # RISC-V: the field's add and sub
@@ -20,14 +20,14 @@ endif()
 if(CONFIG_BOARD_HAS_DISPLAY)
     list(APPEND srcs "display.c" "screens.c" "gfx.c" "fonts.c" "bee.c" "mpool.c")   # the screen and the mempool data it shows
 endif()
-if(DEFINED ENV{PZ_BENCH})
+if("$ENV{PZ_BENCH}" STREQUAL "1")   # tools/build.sh builds it in build/<board>-bench, never in a release build dir
     list(APPEND srcs "pz_bench.c")   # bench build: the walk timed, no pool
 endif()
 idf_component_register(SRCS ${srcs}
                        LDFRAGMENTS "linker.lf"
                        INCLUDE_DIRS "."
                        REQUIRES espressif__esp32-camera nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update json esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc)
-if(DEFINED ENV{PZ_BENCH})
+if("$ENV{PZ_BENCH}" STREQUAL "1")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PZ_BENCH=1)
 endif()
 # web pages: www/index.html (built from ../../web/ by web/build.py) and the favicon, gzipped at build time and served with Content-Encoding: gzip

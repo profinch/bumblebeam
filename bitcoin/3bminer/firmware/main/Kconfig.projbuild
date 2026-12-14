@@ -118,4 +118,14 @@ config PUZZLE
     help
         The puzzle search (puzzle.c, pz_*.c, ~44 KB of the image) and its settings. Off: a miner only, no Puzzle settings on the page.
 
+config PZ_CORE1_COPY
+    bool "Puzzle: a second copy of the walk's hot code for core 1 (classic ESP32)"
+    depends on PUZZLE && IDF_TARGET_ESP32
+    default n if BOARD_ESP32CAM
+    default y
+    help
+        Core 1 walks in its own copy of the hot code (pz_core1.c, the _b half of pz_xt.S, RIPEMD-160 in assembly), from
+        a 16 KB boundary of IRAM on (linker.lf): the two cores fetching from the same 16 KB block stall each other.
+        ~+45% keys/s on the devkit, ~17 KB of IRAM (code and the alignment). Off on the ESP32-CAM: its IRAM has no room.
+
 endmenu

@@ -427,14 +427,15 @@ static bool selftest(void) {
     // two groups from before the key, the key in the second, so the walk crosses a group's end (the jump) before it:
     // #20 K/2 below that group's centre (the P - Q side), #66 K/2 above it (the P + Q side)
     const uint32_t count = 2 * PZ_GROUP;
+    for (int cp = 0; cp < PZ_COPIES; cp++)   // each copy of the walk's code (two on the classic ESP32: one a core)
     for (size_t v = 0; v < sizeof V / sizeof V[0]; v++) {
         const uint32_t back = PZ_GROUP + (v ? 3 * PZ_K / 2 : PZ_K / 2);
         uint32_t k[8]; memcpy(k, V[v].key, 32);
         pz_targets_set(T, &PZ_PUZZLE_H160[V[v].n - 1], 1);
         uint32_t from[8]; memcpy(from, k, 32); from[0] -= back;   // no borrow: both keys' low words are larger
         memset(&h, 0, sizeof h);
-        uint32_t got = pz_walk(&w, from, count);
-        if (got != count || !h.hit || memcmp(h.key, k, 32)) { ok = false; ESP_LOGE(TAG, "selftest: puzzle #%d not found", V[v].n); }
+        uint32_t got = pz_walk_copy(&w, from, count, cp);
+        if (got != count || !h.hit || memcmp(h.key, k, 32)) { ok = false; ESP_LOGE(TAG, "selftest: puzzle #%d not found (walk copy %d)", V[v].n, cp); }
     }
     g_pz.selftest_ms = (esp_timer_get_time() - t0) / 1000;
     free(scratch);
