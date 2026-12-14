@@ -65,8 +65,8 @@
   <!-- which parts show is set before the page is drawn (head.js, html[data-pool]: own, other), so nothing jumps -->
   <div class="note s-other">This is the page of another searcher: their numbers only. <a href="/pool">Search under your own address</a>, or if this address is yours, <a href="#" id="s-mine">search under it here</a>.</div>
 
-  <!-- the address's speed and devices, from what the pool credited: every device searching for it (browser tabs, the
-       native client's cards), on its own page and on anyone's (pool.js mine()) -->
+  <!-- the address's speed and devices, from what the pool credited: every device searching for it (browsers, the
+       native client's cards, boards); on the searcher's own page only (html[data-pool=own]) -->
   <section class="panel" id="sp-panel">
     <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="The keys this address really checked per second, on all its devices together: each finished piece counted over the time it was out. The last point is the speed now.">Speed, all devices</span></h2><div class="panel-meta"><div class="seg range" role="group" aria-label="Chart range" id="s-range"><button type="button" data-r="24h">24h</button><button type="button" data-r="7d">7d</button><button type="button" data-r="30d">30d</button><button type="button" data-r="all">all</button></div></div></div>
     <div class="bb-chart-box" id="s-chart"></div>

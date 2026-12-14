@@ -828,7 +828,7 @@ html[data-pool-st="found"] .g-back { display: none; }
 .log .star { color: var(--accent); }
 .note.s-other { display: none; margin-bottom: 16px; }
 html[data-pool="other"] .note.s-other { display: block; }
-html[data-pool="other"] #run-panel, html[data-pool="other"] #inv-panel, html[data-pool="other"] #claim { display: none; }
+html[data-pool="other"] #run-panel, html[data-pool="other"] #inv-panel, html[data-pool="other"] #claim, html[data-pool="other"] #sp-panel { display: none; }
 .me-badges { margin: -4px 0 16px; }
 #me-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 700px) { #me-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

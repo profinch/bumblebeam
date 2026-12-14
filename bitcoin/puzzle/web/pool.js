@@ -148,8 +148,9 @@
     if (pts.length < 2 || !pts.some(function (x) { return x[1] > 0; })) { box.innerHTML = BBCharts.frame(sRange === 'all' ? 'no piece finished yet' : 'no piece finished in ' + S_RANGES[sRange], { labelChars: 8 }); return; }
     box.innerHTML = BBCharts.line(pts, { label: function (v) { return P.rate(v, ' ').trim(); }, peak: true, labelChars: 8, title: 'Speed, all devices' });
   }
+  // only on the searcher's own page (mode own): someone else's page shows their numbers, not their devices
   function sChart() {
-    if (!onPool() || !pageAddr || !$('s-range')) return;
+    if (!onPool() || !pageAddr || mode !== 'own' || !$('s-range')) return;
     Array.prototype.forEach.call($('s-range').querySelectorAll('button'), function (b) { b.classList.toggle('on', b.dataset.r === sRange); });
     var a = pageAddr, want = sRange;
     P.get('/api/pool/me/history?addr=' + encodeURIComponent(a) + '&range=' + want).then(function (h) {
@@ -168,7 +169,7 @@
       '<td class="num">' + P.int(d.pieces || 0) + (d.slices ? ' <span class="dim">+ ' + P.int(d.slices) + ' sl.</span>' : '') + '</td><td class="dim">' + (d.last ? ago(d.last) : 'none yet') + '</td></tr>';
   }
   function devices() {
-    if (!onPool() || !pageAddr || !$('dev-rows')) return;
+    if (!onPool() || !pageAddr || mode !== 'own' || !$('dev-rows')) return;
     var a = pageAddr;
     P.get('/api/pool/me/devices?addr=' + encodeURIComponent(a)).then(function (r) {
       if (a !== pageAddr) return;
