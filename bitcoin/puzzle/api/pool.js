@@ -509,7 +509,7 @@ function createPool(o) {
     CREATE TABLE IF NOT EXISTS addr_1h (addr TEXT, t INTEGER, keys REAL, PRIMARY KEY (addr, t)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS addr_devices (addr TEXT, dev TEXT, h INTEGER, pieces INTEGER DEFAULT 0, slices INTEGER DEFAULT 0,
       keys REAL DEFAULT 0, last INTEGER, gpu TEXT, worker TEXT, PRIMARY KEY (addr, dev, h)) WITHOUT ROWID;`);
-  // app: what searched (bbsearch 0.3.2, 3BMiner 1.3.4, Chrome...), from the client's User-Agent at its last credit
+  // app: what searched (bbsearch 0.3.2, 3BMiner 1.3.3, Chrome...), from the client's User-Agent at its last credit
   addColumn(db, 'addr_devices', 'app', 'TEXT');
   const ADDR_FINE_S = 2 * 86400, DEV_HOURS = 48;
   const histUp = { addr_5m: null, addr_1h: null };

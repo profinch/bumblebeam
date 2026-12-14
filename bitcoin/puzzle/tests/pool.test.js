@@ -902,10 +902,10 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
         const rb = (await pd.lease({ addr: ad, slots: 256, who: w3 }, 'devnet'))[1]; ms += 1000;
         pd.report({ lease: rb.lease, keys: keysOf(pd, rb.lease), rate: 32768, gpu: 'NVIDIA GeForce RTX 3090' }, 'devnet', 'bbsearch/0.3.2 (linux)');
         const rm = (await pd.lease({ addr: ad, slots: 256, who: w4, worker: 'desk board' }, 'devnet'))[1]; ms += 1000;
-        pd.report({ lease: rm.lease, keys: keysOf(pd, rm.lease), rate: 32768, gpu: '3BMiner ESP32 <DevKit>' }, 'devnet', '3BMiner/1.3.4');
+        pd.report({ lease: rm.lease, keys: keysOf(pd, rm.lease), rate: 32768, gpu: '3BMiner ESP32 <DevKit>' }, 'devnet', '3BMiner/1.3.3');
         const dl = (await get2('/api/pool/me/devices?addr=' + ad))[1].devices;
         const nb = dl.find((d) => d.app === 'bbsearch 0.3.2'), bd = dl.find((d) => d.worker === 'desk board');
-        ok(nb && bd && bd.app === '3BMiner 1.3.4' && bd.gpu === 'ESP32 DevKit', 'the client named from its User-Agent (bbsearch 0.3.2, 3BMiner 1.3.4) and a board\'s model from its report (' + JSON.stringify([nb, bd]) + ')');
+        ok(nb && bd && bd.app === '3BMiner 1.3.3' && bd.gpu === 'ESP32 DevKit', 'the client named from its User-Agent (bbsearch 0.3.2, 3BMiner 1.3.3) and a board\'s model from its report (' + JSON.stringify([nb, bd]) + ')');
         ok(dl.filter((d) => d.app == null).length === 2, '... a page that sent no User-Agent: no app');
       }
       // a failed report of rig-1's card: its pieces sent back come out of the chart and the device too
