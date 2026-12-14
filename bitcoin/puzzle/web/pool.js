@@ -145,11 +145,12 @@
   function addrLiveRead() {
     if (!onPool() || !pageAddr || mode !== 'own' || sRange !== 'live' || running) return;
     var a = pageAddr;
-    P.get('/api/pool/me?addr=' + encodeURIComponent(a)).then(function (m) {
+    // (its speed now from the chart's own read: the server works it out afresh at each, its buckets kept 30 s)
+    P.get('/api/pool/me/history?addr=' + encodeURIComponent(a) + '&range=24h').then(function (h) {
       if (a !== pageAddr) return;
       if (addrLive.addr !== a) addrLive = { pts: [], addr: a };
       var t = Date.now() / 1000;
-      addrLive.pts.push([t, m.speed || 0]);
+      addrLive.pts.push([t, (h.now && h.now[1]) || 0]);
       while (addrLive.pts.length && addrLive.pts[0][0] < t - 3600) addrLive.pts.shift();
       drawLive();
     }).catch(function () { /* the next read */ });

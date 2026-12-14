@@ -259,15 +259,34 @@
     var mine = window.BB.addr(), inTop = topRows.some(function (p) { return p.addr === mine; }), max = topRows.length ? topRows[0].keys : 1;
     var below = mine && myRow && myRow.addr === mine && myRow.rank > topRows.length;
     var you = below ? 'You: #' + myRow.rank + ', below the top ' + topRows.length : mine ? 'You: your first finished piece puts you here' : 'You: enter your address and press Start';
+    // cells kept from one read to the next (keyed by address; the "+" by its class) and only their colour, link and
+    // tip changed: made anew, every cell glided in from the corner at each read (the hive jumped every few seconds)
     var html = inTop ? '' : '<a class="c plus" href="#g-join" aria-label="' + esc(you) + '" title="' + esc(you) + '"><span>+</span></a>';
     // Searching now (a live speed): in full colour and breathing, however few its keys. Not searching: dimmed, the
     // more keys the brighter, at most half, so any searcher at work stands out over the top ones who rest
     html += topRows.map(function (p) {
       var on = p.speed > 0, o = on ? '1' : (0.12 + 0.38 * Math.pow(p.keys / max, 0.4)).toFixed(2);
-      return '<a class="c' + (on ? ' live' : '') + (p.addr === mine ? ' mine' : '') + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + (on ? 'searching now at ' + esc(P.rate(p.speed, ' ').trim()) + ', ' : '') + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
+      return '<a class="c' + (on ? ' live' : '') + (p.addr === mine ? ' mine' : '') + '" data-a="' + esc(p.addr) + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + (on ? 'searching now at ' + esc(P.rate(p.speed, ' ').trim()) + ', ' : '') + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
     }).join('');
-    box.innerHTML = html;
+    var tmp = document.createElement('div'), old = {};
+    tmp.innerHTML = html;
+    Array.prototype.forEach.call(box.children, function (el) { old[el.classList.contains('plus') ? '+' : el.getAttribute('data-a')] = el; });
+    var fresh = [];
+    Array.prototype.slice.call(tmp.children).forEach(function (n) {
+      var k = n.classList.contains('plus') ? '+' : n.getAttribute('data-a'), el = old[k];
+      if (el) {
+        delete old[k];
+        el.className = n.className; el.setAttribute('style', (n.getAttribute('style') || '') + ';left:' + el.style.left + ';top:' + el.style.top);
+        ['href', 'title', 'aria-label'].forEach(function (a) { if (n.hasAttribute(a)) el.setAttribute(a, n.getAttribute(a)); });
+        if (el.innerHTML !== n.innerHTML) el.innerHTML = n.innerHTML;
+      } else { el = n; fresh.push(el); }
+      box.appendChild(el);
+    });
+    Object.keys(old).forEach(function (k) { old[k].remove(); });
+    // a new cell takes its place at once, without the glide from the corner
+    fresh.forEach(function (el) { el.style.transition = 'none'; });
     layHive();
+    if (fresh.length) requestAnimationFrame(function () { fresh.forEach(function (el) { el.style.transition = ''; }); });
   }
   // The hive grows from its top left corner: the "+" (you) sits there, #1 (the brightest) next to it, the others
   // further out by rank. It grows cell by cell, each on a free place touching the hive (never a cell on its own),
