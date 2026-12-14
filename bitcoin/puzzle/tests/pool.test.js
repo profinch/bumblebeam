@@ -840,6 +840,32 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
       per.push(n);
     }
     ok(per[0] < 50 && per[5] >= 55 && per.every((n, i) => !i || n >= per[i - 1]), 'a piece a second, each reported: ' + per.join(', ') + ' a minute (the base 30, then 2 for each piece credited a minute)');
+
+    // a network's live speed: at most the floor on its pings' word alone, past it twice what its credited pieces
+    // brought over the last 5 min (a farm of any size behind one router shows whole once it reports)
+    {
+      const pn = mk({ POOL_NET_SPEED_FLOOR: '2000' });
+      const sp = () => pn.stats().speed;
+      const tabs3 = [0, 1, 2].map((i) => who(50 + i));
+      const held = [];
+      for (const w of tabs3) { const r = await pn.lease({ addr: A(850), slots: 256, who: w }, 'bigfarm'); held.push(r[1].lease); pn.ping({ lease: r[1].lease, rate: 5000 }); }
+      ms += 2000;
+      eq(sp(), 2000, 'three tabs pinging 5000 keys/s each, nothing credited yet: shown at the floor (2000)');
+      // 12 pieces credited from another tab of the network: twice 12 x 2^16 keys over 300 s = 5243
+      const w4 = who(60);
+      for (let i = 0; i < 12; i++) { const r = await pn.lease({ addr: A(850), slots: 256, who: w4 }, 'bigfarm'); ms += 1000; pn.report({ lease: r[1].lease, keys: keysOf(pn, r[1].lease), rate: 65536 }); }
+      for (const id of held) pn.ping({ lease: id, rate: 5000 });
+      ms += 1000;
+      eq(Math.round(sp()), Math.round(2 * 12 * 65536 / 300), '12 pieces credited in 5 min: shown at twice what they brought (2 x 12 x 2^16 / 300)');
+      eq(Math.round(pn.me(A(850))[1].speed), Math.round(sp()), "... and the address's live speed is the network's");
+      for (let i = 0; i < 30; i++) { const r = await pn.lease({ addr: A(850), slots: 256, who: w4 }, 'bigfarm'); ms += 1000; pn.report({ lease: r[1].lease, keys: keysOf(pn, r[1].lease), rate: 65536 }); }
+      for (const id of held) pn.ping({ lease: id, rate: 5000 });
+      ms += 1000;
+      eq(sp(), 15000, '42 pieces credited: the three tabs shown whole (15000)');
+      ms += 400000;
+      for (const id of held) pn.ping({ lease: id, rate: 5000 });
+      eq(sp(), 2000, 'no piece credited in the last 5 min: back to the floor');
+    }
     for (const [p, d] of made) { p.stop(); p.db.close(); fs.rmSync(d, { recursive: true, force: true }); }
     Date.now = realNow;
   }

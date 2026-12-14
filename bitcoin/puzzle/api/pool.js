@@ -1118,11 +1118,21 @@ function createPool(o) {
     return statsCache.v;
   }
   // liveRates: the pool's live speed and searching tabs (statsNow), and each payout address's live speed (the top's
-  // Speed, /me). A network's speed is capped (3 cards' worth); an address gets its share of each network's capped speed
+  // Speed, /me). A network's speed is capped (netCap); an address gets its share of each network's capped speed
   // by what its leases there brought before the cap, so no address can show more than its networks, and the addresses
   // add up to the pool. A browser's (`who`) tabs are counted as before; their speed is split over its addresses by
   // their leases there. fresh: walked now (statsNow, which stats() caches itself); else a walk of the last 2 s is reused
   // (top() and every searcher page's /me)
+  // A network's cap: NET_FLOOR (3 cards' worth, what one IP may show on its word alone), or twice the keys a second
+  // its credited pieces and slices brought over the last RATE_WINDOW s if that is more, so a farm of any size behind
+  // one router shows whole once it reports, while made-up pinged rates with no searching behind them stay under the
+  // floor. Its credited pieces are read (provenOf, kept 10 s) only for a network past the floor
+  const NET_FLOOR = envNum('POOL_NET_SPEED_FLOOR', 3 * RATE_MAX, 1, 1e15, true);
+  const netCap = (client, v) => {
+    if (v <= NET_FLOOR) return NET_FLOOR;
+    const p = provenOf(client), piece = Math.pow(2, CHUNK_BITS);
+    return Math.max(NET_FLOOR, 2 * (p.done * piece + p.slices * piece / SLICES) / RATE_WINDOW);
+  };
   let lrMemo = null;
   function liveRates(puzzle, tn, fresh) {
     if (!fresh && lrMemo && lrMemo.puzzle === puzzle && tn >= lrMemo.tn && tn - lrMemo.tn < 2) return lrMemo.v;
@@ -1159,8 +1169,8 @@ function createPool(o) {
         add(g.client, null, x);
         for (const [a, n] of g.addrs) part(g.client, a, x * n / g.n);
       }
-      // at most 3 cards' worth per network
-      for (const [c, v] of raw) byClient.set(c, Math.min(3 * RATE_MAX, v));
+      // at most NET_FLOOR per network, or twice what it proved lately if more (netCap)
+      for (const [c, v] of raw) byClient.set(c, Math.min(netCap(c, v), v));
       for (const v of byClient.values()) speed += v;
       for (const [c, m] of rawCA) {
         const f = raw.get(c) > 0 ? byClient.get(c) / raw.get(c) : 0;
