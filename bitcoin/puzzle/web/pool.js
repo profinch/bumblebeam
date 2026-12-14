@@ -1192,7 +1192,15 @@
     var timer = window.BBLive.every(function () { me(); devices(); if (winData) refresh(); }, 30000);
     var hTimer = window.BBLive.every(function () { if (sRange !== 'live') sChart(); }, 60000);
     var lTimer = window.BBLive.every(addrLiveRead, 10000);
-    window.addEventListener('bb:leave', function () { timer.stop(); hTimer.stop(); lTimer.stop(); }, { once: true });
+    // the chart is drawn for the box's width: drawn again once the window has stopped changing size (widened from a
+    // phone's width it would stay stretched, as tall as the narrow one scaled up)
+    var rsT = 0, rsW = $('j-chart').clientWidth;
+    var onResize = function () {
+      clearTimeout(rsT);
+      rsT = setTimeout(function () { var w = $('j-chart') && $('j-chart').clientWidth; if (!w || w === rsW) return; rsW = w; if (sRange === 'live') drawLive(); else sChartDraw(); }, 120);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('bb:leave', function () { timer.stop(); hTimer.stop(); lTimer.stop(); clearTimeout(rsT); window.removeEventListener('resize', onResize); }, { once: true });
     if (winData) showFind(false);
     // the card's code, loaded in idle time before any find
     else if (mode === 'own') window.BBKeep.idle();
