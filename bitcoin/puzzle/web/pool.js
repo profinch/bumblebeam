@@ -117,7 +117,7 @@
       m.pieces = (m.chunks || 0) + (m.slices || 0) / 512; // the badges: slices as their share of a piece
       put('m-rank', m.rank ? '#' + m.rank : 'not yet'); $('m-rank-s').textContent = m.rank ? 'by keys checked' : 'after the first piece';
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
-      put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = m.slices ? 'and ' + P.int(m.slices) + (m.slices === 1 ? ' slice' : ' slices') : m.last && m.chunks ? 'last on ' + day(m.last) : '\u00a0';
+      put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = 'and ' + P.int(m.slices || 0) + (m.slices === 1 ? ' slice' : ' slices');
       put('m-refs', P.int(m.refs)); $('m-refs-s').textContent = m.refs ? P.sci(m.ref_keys) + ' keys by them' : 'nobody yet';
       var R = m.referrals || [];
       $('ref-meta').textContent = R.length ? R.length + ' invited | ' + P.sci(m.ref_keys) + ' keys by them' : 'your link carries your address';
