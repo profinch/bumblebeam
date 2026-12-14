@@ -96,16 +96,20 @@
       <div class="tile"><div class="k"><span class="tipped" title="Pieces finished and credited since you pressed Start.">This session</span></div><div class="v" id="r-done">0 pieces</div><div class="s" id="r-keys">&nbsp;</div></div>
     </div>
     <div class="bar accent"><i id="r-bar" style="width:0%"></i></div>
-    <h3 class="sub-title">Devices <span class="dev-meta" id="dev-meta"></span></h3>
-    <div class="table-wrap"><table class="dev-t">
-      <thead><tr><th><span class="tipped" title="A graphics card of the native client (bbsearch), or a browser tab. A worker name (bbsearch --worker, or the rig's name on HiveOS) groups the cards of one machine.">Device</span></th><th class="num">Speed now</th><th class="num"><span class="tipped" title="Keys of the pieces and slices credited in the last 24 hours.">Keys, 24 h</span></th><th class="num">Pieces, 24 h</th><th>Last piece</th></tr></thead>
-      <tbody id="dev-rows"><tr><td colspan="5" class="dim">&nbsp;</td></tr></tbody>
-    </table></div>
     <div class="k term-k">Terminal</div>
     <pre class="log term" id="r-log"></pre>
   </section>
 
   <section class="panel found" id="claim" hidden></section>
+
+  <!-- every device of this address (pool.js devices()), on the searcher's own page only -->
+  <section class="panel" id="dev-panel">
+    <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="Every device that searched for this address in the last 24 hours: the native client's cards, boards and browsers, grouped by their worker name.">Devices</span></h2><div class="panel-meta tagline" id="dev-meta"></div></div>
+    <div class="table-wrap"><table class="dev-t">
+      <thead><tr><th><span class="tipped" title="A graphics card of the native client (bbsearch), or a browser tab. A worker name (bbsearch --worker, or the rig's name on HiveOS) groups the cards of one machine.">Device</span></th><th class="num">Speed now</th><th class="num"><span class="tipped" title="Keys of the pieces and slices credited in the last 24 hours.">Keys, 24 h</span></th><th class="num">Pieces, 24 h</th><th>Last piece</th></tr></thead>
+      <tbody id="dev-rows"><tr><td colspan="5" class="dim">&nbsp;</td></tr></tbody>
+    </table></div>
+  </section>
 
   <section class="panel" id="inv-panel">
     <div class="panel-head"><h2 class="panel-title">Referrals</h2><div class="panel-meta tagline" id="ref-meta">your link carries your address</div></div>
