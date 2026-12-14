@@ -276,7 +276,7 @@
     };
   }
   // ---------- the graphics card's load: a share of its full speed (gpu.js opts.load), in bb-load ----------
-  var LOADS = [[1, 'Full', 'The card searches at full speed'], [0.5, 'Eco', 'About half the speed at about half the power: much less heat and fan noise'], [0.25, 'Quiet', 'About a quarter of the speed: the coolest and quietest']];
+  var LOADS = [[1, 'Full', 'The card searches at full speed'], [0.5, 'Eco', 'About half the speed and power: less heat and noise'], [0.25, 'Quiet', 'About a quarter of the speed: the coolest and quietest']];
   // the processor's words for them: a share of its threads
   function loadNote(v) { return engKind() === 'cpu' ? (v === 1 ? 'All but one of the processor\'s threads (' : v === 0.5 ? 'Half of them (' : 'A quarter of them (') + Math.max(1, Math.round(P.threads() * v)) + ')' : loadOf(v)[2]; }
   var loadMem = 1;
