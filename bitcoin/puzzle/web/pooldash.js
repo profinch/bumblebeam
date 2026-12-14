@@ -266,7 +266,7 @@
     // more keys the brighter, at most half, so any searcher at work stands out over the top ones who rest
     html += topRows.map(function (p) {
       var on = p.speed > 0, o = on ? '1' : (0.12 + 0.38 * Math.pow(p.keys / max, 0.4)).toFixed(2);
-      return '<a class="c' + (on ? ' live' : '') + (p.addr === mine ? ' mine' : '') + '" data-a="' + esc(p.addr) + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + (on ? 'searching now at ' + esc(P.rate(p.speed, ' ').trim()) + ', ' : '') + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
+      return '<a class="c' + (on ? ' busy' : '') + (p.addr === mine ? ' mine' : '') + '" data-a="' + esc(p.addr) + '" style="--o:' + o + '" href="/pool/' + encodeURIComponent(p.addr) + '" aria-label="#' + p.rank + ' ' + esc(p.addr) + '" title="#' + p.rank + ' ' + esc(short(p.addr)) + ': ' + (on ? 'searching now at ' + esc(P.rate(p.speed, ' ').trim()) + ', ' : '') + esc(P.sci(p.keys)) + ' keys, ' + esc(P.int(p.chunks)) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + esc(P.int(p.slices)) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + ago(p.last)) + '"><span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span></a>';
     }).join('');
     var tmp = document.createElement('div'), old = {};
     tmp.innerHTML = html;
