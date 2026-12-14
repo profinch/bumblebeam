@@ -632,7 +632,8 @@
   function restartEntry(x, shape) { return { L: x.L, pos: startPos(shape), pct: 0, checks: [], addr: x.addr }; }
   // after a fault of the card: every kept piece not finished (this tab's, another tab's: the same card searched them)
   // is searched again from its start, as the piece searched when the fault came is
-  function restartKept() { keptSave(keptList().map(function (k) { return k.report ? k : restartEntry(k, k.pos.shape); })); }
+  // (the card's: the processor's kept slices are nothing of the card's and go on as they were)
+  function restartKept() { keptSave(keptList().map(function (k) { return k.report || keptKind(k) === 'cpu' ? k : restartEntry(k, k.pos.shape); })); }
   // lease L is no longer the one searched here
   function forget(L) { if (piece && piece.L === L) piece = null; if (lease === L) lease = null; }
   // this tab's id (sessionStorage): kept over a reload of the tab, so a tab that crashed continues its own live piece
@@ -700,7 +701,7 @@
   // what searched a kept piece: the processor's are slices (its pos says cpu)
   function keptKind(k) { return (k.pos && k.pos.cpu) || k.L.size === 'slice' ? 'cpu' : 'gpu'; }
   // takes this address's piece out of the list; ones about to expire go back to the pool
-  function kept() {
+  function kept(kind) {
     var list = keptList(), mine = null, now = nowS();
     list = list.filter(function (k) {
       // a finished piece whose report waits (resend): never searched again nor given back
@@ -711,7 +712,7 @@
       if (k.live && Date.now() - k.live < 3 * KEEP_MS && k.live <= Date.now() && k.tab !== TAB) return true;
       if (k.L.expires < now + 120) { release(k.L.lease); return false; }
       // only what this engine searches: a card's piece is not for the processor, nor a processor's slices for the card
-      if (!mine && k.addr === (runAddr || '') && keptKind(k) === engKind()) { mine = k; return false; }
+      if (!mine && k.addr === (runAddr || '') && keptKind(k) === kind) { mine = k; return false; }
       return true;
     });
     keptSave(list);
@@ -798,7 +799,7 @@
     // Start shows this browser's live line (the switch is not stored: the next visit opens as chosen)
     if (sRange !== 'live') { sRange = 'live'; sChart(); }
     liveStart(); paint();
-    CARD.unpause(); clearTimeout(resumeTimer);
+    if (!cpu) { CARD.unpause(); clearTimeout(resumeTimer); }
     var e;
     if (cpu) e = cpuEngine();
     else try { e = await P.gpuQuiet(log); } catch (err) {
@@ -824,7 +825,8 @@
       await dropSolved();
       if (stale()) return;
       if (releaseDue()) { reloadNow('A new release of the site is out (' + stats.release + '): this page loads it now, and the search goes on by itself.', 'bb-release', stats.release + '|' + Date.now()); return; }
-      var got, resume = kept(), ask = null, nx = next;
+      // (a piece kept for the engine this run searches with: bb-engine is every tab's, this run's engine its own)
+      var got, resume = kept(e.cpu ? 'cpu' : 'gpu'), ask = null, nx = next;
       next = null;
       // a piece asked for ahead that is near its end (a long pause): back to the pool, a fresh one instead
       if (nx && nx.L && nx.L.expires < nowS() + 600) { next = nx; dropNext(); nx = null; }

@@ -18,7 +18,7 @@ function createPool(o) {
   const timers = [];
   const every = (ms, fn) => { timers.push(setInterval(fn, ms).unref()); };
   const S = o.secp, TX = o.tx, KIT = o.kit, { envNum, addColumn } = require('./finds.js');
-  const CHUNK_BITS = envNum('POOL_CHUNK_BITS', 33, 8, 64, true); // 8.6e9 keys: minutes on a gaming GPU, half an hour on a weak one
+  const CHUNK_BITS = envNum('POOL_CHUNK_BITS', 33, 8, 62, true); // (62 at most: provenOf's SQL shifts a 64-bit integer) // 8.6e9 keys: minutes on a gaming GPU, half an hour on a weak one
   // Check keys per piece: 1 + Poisson(CHECKS_MEAN - 1) at uniform places, padded with decoys to slots - 1. Poisson, not
   // a fixed count: what a client found tells nothing about what is left, and skipping a share s passes with odds
   // e^(-CHECKS_MEAN·s). At least one, so an empty report is never credited. All slots - 1 places (255) are drawn and
@@ -573,9 +573,11 @@ function createPool(o) {
     if (h < Math.floor(now() / 3600) - DEV_HOURS) return;
     // at most DEV_MAX devices an address and hour: past them, a new one counts in the row of no device (''), so new
     // tokens by the thousand fill no one's Devices; a redo takes back from the row its credit went to
-    let dev = l.who || '';
-    if (dev && !devHas.get(l.addr, dev, h) && (sign < 0 || devCount.get(l.addr, h).n >= DEV_MAX)) dev = '';
-    devUp.run(l.addr, dev, h, ns ? 0 : sign, sign * ns, sign * keys, done, gpu || null, l.worker || null, app || null);
+    let dev = l.who || '', named = true;
+    if (dev && !devHas.get(l.addr, dev, h) && (sign < 0 || devCount.get(l.addr, h).n >= DEV_MAX)) { dev = ''; named = false; }
+    // (the row of no device takes no one's names)
+    devUp.run(l.addr, dev, h, ns ? 0 : sign, sign * ns, sign * keys, done, named ? gpu || null : null, named ? l.worker || null : null, named ? app || null : null);
+    if (sign < 0) meDev.delete(l.addr);
   }
   // once: the tables filled from the pieces credited before them
   if (metaGet('addr_tables') !== '1') {
@@ -1657,7 +1659,13 @@ function createPool(o) {
   // open, and sent only when it changed
   const FEED_LIVE = 30;
   let lastRecent = null;
-  const recentNow = () => JSON.stringify({ events: recent().events.slice(0, FEED_LIVE) });
+  // worked out at most once in 2 s, whatever the number of pages opening or pushes (a reconnect storm after a restart)
+  let recentMemo = { t: 0, v: null };
+  const recentNow = () => {
+    const t = Date.now();
+    if (!recentMemo.v || t - recentMemo.t >= 2000) recentMemo = { t, v: JSON.stringify({ events: recent().events.slice(0, FEED_LIVE) }) };
+    return recentMemo.v;
+  };
   function push(force) {
     if (!live.size || stopped) return;
     const s = JSON.stringify(stats());

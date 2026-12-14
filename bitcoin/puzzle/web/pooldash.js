@@ -36,8 +36,9 @@
     if (before && (before.chunks_done !== s.chunks_done || before.keys_done !== s.keys_done || before.players !== s.players)) lists();
   }
   var listsAt = 0, listsTimer = null;
-  // the stream brings the Live list
-  function feedLive() { return !!(es && es.open()); }
+  // the stream brings the Live list (once it has: an older API sends no event recent, so polling goes on until then)
+  var feedGot = false;
+  function feedLive() { return feedGot && !!(es && es.open()); }
   function lists() {
     if (listsTimer) return;
     listsTimer = setTimeout(function () { listsTimer = null; listsAt = Date.now(); if (!feedLive()) feed(); top(); }, Math.max(0, 10000 - (Date.now() - listsAt)));
@@ -474,7 +475,7 @@
   function poll() { if (!polling) { polling = true; timers.push(live.every(refresh, 20000)); } }
   // closed for good (the server turns away pages over its live limit): poll every 20 s
   es = live.stream('/api/pool/live?feed=1', function (m) { try { showStats(JSON.parse(m.data)); } catch (_) { /* a bad line */ } }, function (s) { if (s.readyState === 2) poll(); },
-    { recent: function (m) { try { drawFeed(JSON.parse(m.data)); } catch (_) { /* a bad line */ } } });
+    { recent: function (m) { try { drawFeed(JSON.parse(m.data)); feedGot = true; } catch (_) { /* a bad line */ } } });
   if (!es) poll();
   timers.push(live.every(function () { if (!feedLive()) feed(); top(); }, 60000));
   timers.push(live.every(chart, 300000));
