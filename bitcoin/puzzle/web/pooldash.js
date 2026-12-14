@@ -273,7 +273,7 @@
     Array.prototype.forEach.call(box.children, function (el) { old.set(el.dataset.k, el); });
     cells.forEach(function (c) {
       var el = old.get(c.k);
-      if (el) old.delete(c.k); else { el = document.createElement('a'); el.dataset.k = c.k; el.style.transition = 'none'; fresh.push(el); }
+      if (el) old.delete(c.k); else { el = document.createElement('a'); el.dataset.k = c.k; el.style.transition = 'none'; el.style.opacity = '0'; fresh.push(el); }
       el.className = c.cls; el.href = c.href; el.title = c.tip; el.setAttribute('aria-label', c.label);
       if (c.o) el.style.setProperty('--o', c.o);
       if (el.innerHTML !== c.inner) el.innerHTML = c.inner;
@@ -281,7 +281,8 @@
     });
     old.forEach(function (el) { el.remove(); });
     layHive();
-    if (fresh.length) requestAnimationFrame(function () { fresh.forEach(function (el) { el.style.transition = ''; }); });
+    // ... and fades in (two frames: its place and opacity 0 drawn first, then the transition back on)
+    if (fresh.length) requestAnimationFrame(function () { requestAnimationFrame(function () { fresh.forEach(function (el) { el.style.transition = ''; el.style.opacity = ''; }); }); });
   }
   // The hive grows from its top left corner: the "+" (you) sits there, #1 (the brightest) next to it, the others
   // further out by rank. It grows cell by cell, each on a free place touching the hive (never a cell on its own),
