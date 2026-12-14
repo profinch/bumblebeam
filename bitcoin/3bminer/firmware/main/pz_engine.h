@@ -18,7 +18,17 @@
 #endif
 #endif
 #define PZ_GROUP (2 * PZ_K + 1)
-#define PZ_SCRATCH_FE (2 * PZ_K + 2)      // field elements of scratch a walk needs
+#ifndef PZ_KEEP_DD
+#if defined(ESP_PLATFORM)
+#include "sdkconfig.h"
+#endif
+#if CONFIG_IDF_TARGET_ESP32S3
+#define PZ_KEEP_DD 0                  // the S3 (T-Display) is short of internal RAM, and keeping the x differences gains it ~1%
+#else
+#define PZ_KEEP_DD 1                  // the batch's x differences kept for the way back instead of computed twice
+#endif
+#endif
+#define PZ_SCRATCH_FE ((PZ_KEEP_DD ? 2 : 1) * (PZ_K + 1))   // field elements of scratch a walk needs
 #define PZ_MAX_TARGETS 256
 typedef struct { fe_t x, y; } ge_t;
 typedef struct {

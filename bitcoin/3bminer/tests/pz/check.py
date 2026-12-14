@@ -25,8 +25,9 @@ def h160(k):
     pub = bytes([2 + (y & 1)]) + x.to_bytes(32, 'big')
     return hashlib.new('ripemd160', hashlib.sha256(pub).digest()).hexdigest()
 K = int(sys.argv[1]) if len(sys.argv) > 1 else 128
-exe = os.path.join(HERE, f'pz_host_{K}')
-subprocess.check_call(['gcc', '-O2', f'-DPZ_K={K}', '-I', MAIN, '-o', exe, os.path.join(HERE, 'pz_host.c'),
+DD = 0 if 'nodd' in sys.argv[2:] else 1          # nodd: the x differences computed twice (the S3's walk)
+exe = os.path.join(HERE, f'pz_host_{K}' + ('' if DD else '_nodd'))
+subprocess.check_call(['gcc', '-O2', f'-DPZ_K={K}', f'-DPZ_KEEP_DD={DD}', '-I', MAIN, '-o', exe, os.path.join(HERE, 'pz_host.c'),
                        os.path.join(MAIN, 'pz_field.c'), os.path.join(MAIN, 'pz_engine.c'), os.path.join(MAIN, 'sha256.c')])
 p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def ask(line, until):

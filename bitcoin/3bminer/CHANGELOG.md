@@ -2,7 +2,7 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.3.3 (test images on the boards since 2026-12-14, not released yet)
+## 1.3.3 (2026-12-14)
 - Puzzle mode on the devkit and WROVER much faster (the ESP32-CAM a little: no room for the core-1 copy): devkit ~45,600 -> ~66,500 keys/s (+45%),
   a 2^24 slice in ~4.3 min. A speed patch by Maxnflaxl: core 1 walks in a second copy of the hot code in its own 16 KB
   block of IRAM (`pz_core1.c`, `linker.lf`: the two cores fetching from the same block stalled each other); RIPEMD-160
@@ -10,7 +10,8 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   one copy); the field's add and sub in assembly; the SHA engine's TEXT words 9..15 written once, the key's words
   straight from the limbs, the DPORT reads and the lock inline, the first BUSY poll when the block is about done; the
   field product two instructions shorter (S3 too); every walk: a point's y parity from a compare instead of a
-  subtraction and the x differences kept for the way back (twice the scratch: 2K + 2 field elements a core). A bench
+  subtraction and the x differences kept for the way back (twice the scratch: 2K + 2 field elements a core; not on
+  the S3, `PZ_KEEP_DD`: the T-Display was left with ~1.5 KB of internal RAM for ~1% more). A bench
   build (`PZ_BENCH=1 tools/build.sh devkit`: the walk timed with no pool, after a guard walk over known keys; its own
   build dir and a `-bench` image). P4 ~112,300 -> ~113,500 keys/s.
 - Audit of the patch: the core-1 copy is Kconfig `PZ_CORE1_COPY` (on for the devkit and WROVER, off on the ESP32-CAM:
