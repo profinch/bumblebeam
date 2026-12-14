@@ -417,7 +417,7 @@
   // per Start: a loop left over from an earlier Start (still awaiting the GPU or the server) sees it is stale and
   // ends, giving back its piece, instead of running beside the new one
   var runId = 0;
-  var running = false, current = null, lease = null, frac = 0, session = { pieces: 0, keys: 0, t0: 0, started: 0 }, winData = null, engine = null;
+  var running = false, current = null, lease = null, frac = 0, session = { pieces: 0, slices: 0, keys: 0, t0: 0, started: 0 }, winData = null, engine = null;
   // asked for at half the current piece, so the GPU goes straight on (an idle gap lets a laptop GPU drop its
   // clock): { p, L, err }
   var next = null;
@@ -468,9 +468,19 @@
   // next visit (resend). Only what this browser would send anyway: the server checks it as any report.
   // saved: an entry left by an earlier page (no piece number: not this session's)
   var sending = {};
+  // what a lease is called in the log and the tiles: Piece 3, Slice 3, Run 3 (64 slices)
+  function partOf(L) { return L.size !== 'slice' ? 'Piece' : L.slices > 1 ? 'Run' : 'Slice'; }
+  function partName(L, no) { return partOf(L) + ' ' + no + (partOf(L) === 'Run' ? ' (' + L.slices + ' slices)' : ''); }
+  // this session's count: 2 pieces, 64 slices, or both
+  function sessionDone() {
+    var a = [];
+    if (session.pieces || !session.slices) a.push(P.int(session.pieces) + (session.pieces === 1 ? ' piece' : ' pieces'));
+    if (session.slices) a.push(P.int(session.slices) + (session.slices === 1 ? ' slice' : ' slices'));
+    return a.join(', ');
+  }
   function report(L, checks, rate, pieceNo, resumed, took, saved) {
     var tries = 0, stats = saved ? saved.report.stats : P.takeFaults(), gpu = saved ? saved.report.gpu : engine && !engine.cpu ? P.gpuName(engine) : '';
-    var what = saved ? 'the piece searched before (' + L.from.slice(0, 12) + '…)' : 'piece ' + pieceNo;
+    var what = saved ? 'the ' + partOf(L).toLowerCase() + ' searched before (' + L.from.slice(0, 12) + '…)' : partName(L, pieceNo).replace(/^[A-Z]/, function (c) { return c.toLowerCase(); });
     sending[L.lease] = true;
     var addr0 = saved ? saved.addr : runAddr || '', end = function () { delete sending[L.lease]; dropKept(L.lease); };
     // t: the last try, so another tab of this browser leaves it to this one while it is being sent
@@ -500,10 +510,11 @@
     function credited() {
       end();
       if (!saved) {
-        session.pieces++; session.keys += L.keys;
-        view.done = session.pieces + (session.pieces === 1 ? ' piece' : ' pieces'); view.keys = P.sci(session.keys) + ' keys'; paint();
+        if (L.size === 'slice') session.slices += L.slices || 1; else session.pieces++;
+        session.keys += L.keys;
+        view.done = sessionDone(); view.keys = P.sci(session.keys) + ' keys'; paint();
       }
-      log('✓ ' + (saved ? 'The report of ' + what + ' got through: credited.' : 'Piece ' + pieceNo + ' done' + (resumed ? '' : ' in ' + P.dur(took)) + ' at ' + P.rate(rate) + ', credited. ' + odds() + '.'));
+      log('✓ ' + (saved ? 'The report of ' + what + ' got through: credited.' : partName(L, pieceNo) + ' done' + (resumed ? '' : ' in ' + P.dur(took)) + ' at ' + P.rate(rate) + ', credited. ' + odds() + '.'));
       reread();
     }
   }
@@ -819,8 +830,8 @@
     if (cpu) { device(); set('gpu', cpuThreads() + ' processor threads, slices of ' + P.words(Math.pow(2, 24)) + ' keys'); }
     else { seen(P.gpuName(e)); set('gpu', (2 * e.K + 1) + ' keys a step'); }
     log('Searching for ' + short(runAddr) + '. If your piece holds the key, ' + split() + ' go to this address, sent by this page itself.');
-    session = { pieces: 0, keys: 0, t0: performance.now(), started: 0 };
-    view.done = '0 pieces'; view.keys = ' '; paint();
+    session = { pieces: 0, slices: 0, keys: 0, t0: performance.now(), started: 0 };
+    view.done = cpu ? '0 slices' : '0 pieces'; view.keys = ' '; paint();
     while (!stale()) {
       // a fault seen between pieces; a card with a fault since its last full test is tested before it searches
       // (the card's faults and tests are the card's: the processor searches on whatever they were)
@@ -871,16 +882,18 @@
       }
       if (resume) barFill(1000);
       else view.bar = 0;
-      view.piece = P.sci(L.keys) + ' keys'; view.range = L.from.slice(0, 10) + '… of #' + L.puzzle; paint();
+      view.piece = L.size === 'slice' ? (L.slices > 1 ? L.slices + ' slices' : 'a slice') : P.sci(L.keys) + ' keys'; view.range = L.from.slice(0, 10) + '… of #' + L.puzzle;
+      prop('r-piece-k', 'textContent', L.size === 'slice' ? (L.slices > 1 ? 'These slices' : 'This slice') : 'This piece');
+      paint();
       var pieceNo = ++session.started, feed = liveFeed(pieceNo > 1 ? 'piece ' + pieceNo : '');
       // a pos of another shape than the engine's: its search starts at that pos's chunk, from its start (gpu.js), and
       // the check keys were kept for that; the pos kept says so too, so a Stop before its first progress keeps them agreed
       var rpos = resume ? resume.pos : null;
       if (rpos && e.shape && rpos.shape !== e.shape(from, to)) rpos = { chunk: rpos.chunk, done: 0, shape: e.shape(from, to) };
       piece = { L: L, pos: rpos, checks: checks };
-      if (resume && resume.pos.done && e.shape && resume.pos.shape !== e.shape(from, to)) log('Piece ' + pieceNo + ': the piece you stopped, searched again from its start (the shape of the engine changed since, and its steps would leave keys out).');
-      else if (resume) log('Piece ' + pieceNo + ': continuing the piece you stopped' + (resume.pct ? ' at ' + resume.pct + '%' : '') + '.');
-      else log('Piece ' + pieceNo + ': ' + (L.size === 'slice' ? (L.slices > 1 ? L.slices + ' slices, ' : 'a slice, ') : '') + P.words(L.keys) + ' keys from ' + L.from.slice(0, 12) + '…, nobody else gets it.');
+      if (resume && resume.pos.done && e.shape && resume.pos.shape !== e.shape(from, to)) log(partName(L, pieceNo) + ': the piece you stopped, searched again from its start (the shape of the engine changed since, and its steps would leave keys out).');
+      else if (resume) log(partName(L, pieceNo) + ': continuing the ' + (L.size === 'slice' ? 'slices' : 'piece') + ' you stopped' + (resume.pct ? ' at ' + resume.pct + '%' : '') + '.');
+      else log(partName(L, pieceNo) + ': ' + P.words(L.keys) + ' keys from ' + L.from.slice(0, 12) + '…, nobody else gets it.');
       // a ping every 5 s with the speed over those 5 s; a continued piece pings at once
       var lastPing = performance.now(), lastChecked = resume ? -1 : 0, gone = false, h = null, pingWait = 5000, lastKeep = performance.now();
       // the speed by the minute of searching (paused time not counted), and minutes in a row too slow (tooSlow)
@@ -1030,9 +1043,9 @@
     var heldL = held ? lease : null;
     lease = null; piece = null;
     paint(); sChartDraw();
-    if (session.t0) log('Stopped. This session: ' + session.pieces + (session.pieces === 1 ? ' piece, ' : ' pieces, ') + P.words(session.keys) + ' keys in ' + P.dur((performance.now() - session.t0) / 1000) + '.');
+    if (session.t0) log('Stopped. This session: ' + sessionDone() + ', ' + P.words(session.keys) + ' keys in ' + P.dur((performance.now() - session.t0) / 1000) + '.');
     // (the lease's end on this device's clock)
-    if (heldL) log('Your piece is kept until ' + hhmm(heldL.expires - (P.serverNow() - Date.now()) / 1000) + ': Start continues it where it stopped. After that it goes back to the pool.');
+    if (heldL) log('Your ' + (heldL.size === 'slice' ? (heldL.slices > 1 ? 'slices are' : 'slice is') : 'piece is') + ' kept until ' + hhmm(heldL.expires - (P.serverNow() - Date.now()) / 1000) + ': Start continues it where it stopped. After that it goes back to the pool.');
   }
   window.addEventListener('pagehide', function () {
     // a full page load mid-search: the search continues by itself on return (held since Start: flag())
