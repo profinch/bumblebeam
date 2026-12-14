@@ -71,7 +71,11 @@ static void port_write(port_t *p, const char *s, size_t n) {
 
 static void on_line(int i, char *l) {
     port_t *p = &P[i];
-    if (!p->ours) { snprintf(p->log, sizeof p->log, "%s", l); return; }
+    if (!p->ours) {   // the board's log: printable lines only (a UART board's boot ROM, or a reset, sends bytes at another speed)
+        for (const char *c = l; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e) return;
+        if (l[0]) snprintf(p->log, sizeof p->log, "%s", l);
+        return;
+    }
     if (l[0] == 'I' && l[1] == ' ') {
         xSemaphoreTake(s_lock, portMAX_DELAY); snprintf(p->info, sizeof p->info, "%s", l + 2); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
     } else if (l[0] == 'P' && l[1] == ' ') {
