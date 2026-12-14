@@ -1,0 +1,14 @@
+CONFIG_IDF_TARGET="esp32p4"
+# the P4 Mini's chip is rev v1.3: IDF 5.5 builds for v3.x unless told otherwise
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# 3BMiner's partition table: the image goes into ota_0, NVS (the board's settings) stays untouched
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# external hubs (the CH334), more than one level
+CONFIG_USB_HOST_HUBS_SUPPORTED=y
+CONFIG_USB_HOST_HUB_MULTI_LEVEL=y
+CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
