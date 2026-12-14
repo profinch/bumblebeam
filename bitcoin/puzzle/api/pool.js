@@ -97,6 +97,11 @@ function createPool(o) {
   // slice leases a minute per network: SLICES_PER_MIN plus 2 per slice credited a minute over RATE_WINDOW, at most
   // SLICES_PER_MIN_CAP (a fast card asking for slices would otherwise raise its own limit without end)
   const SLICES_PER_MIN = envNum('POOL_SLICES_PER_MINUTE', 120, 1, 1e6, true), SLICES_PER_MIN_CAP = envNum('POOL_SLICES_PER_MINUTE_CAP', 600, 1, 1e6, true);
+  // A run of slices in one lease (leases.subn, NULL for one): a processor searching a slice in seconds asks for as many
+  // as take it about BATCH_S, so it asks the pool every few minutes, not every few seconds, and one row stands for them
+  // all. At most BATCH_MAX (1/8 of a piece) and at most what its browser (`who`) proved it searches in BATCH_S: an
+  // unproven one gets one slice. Consecutive slices of the open split only; a slice given back comes back alone
+  const BATCH_MAX = 64, BATCH_S = 900;
   // credited slices older than this fold into one row per address and puzzle (slice_folds): a redo reaches no further
   const SLICE_FOLD_DAYS = REDO_DAYS;
 
@@ -205,10 +210,12 @@ function createPool(o) {
   // Pieces and slices apart (bs, us, ps, ds: `sub` set), so an open slice offsets slices only: a piece pinged would
   // otherwise write off 512 slices given back before their first ping
   addColumn(db, 'leases', 'sub', 'INTEGER'); // NULL: a whole piece; else the slice (0 .. SLICES - 1)
+  addColumn(db, 'leases', 'subn', 'INTEGER'); // a run of slices from `sub`: how many (NULL: one)
   const BACK_COLS = ['b', 'u', 'p', 'd', 'bs', 'us', 'ps', 'ds'];
   const BACK_ONE = (r) => [`${r}.status IN ('released', 'failed', 'expired') AND ${r}.over IS NULL AND (${r}.pinged IS NOT NULL OR ${r}.status = 'failed')`,
     `${r}.status IN ('released', 'expired') AND ${r}.over IS NULL AND ${r}.pinged IS NULL`, `${r}.status = 'open' AND ${r}.pinged = 2 AND ${r}.over IS NULL`, `${r}.status = 'done'`];
-  const BACK_OF = (r) => BACK_ONE(r).map((x) => `(${x}) AND ${r}.sub IS NULL`).concat(BACK_ONE(r).map((x) => `(${x}) AND ${r}.sub IS NOT NULL`));
+  // (a run of slices counts as its slices: subn)
+  const BACK_OF = (r) => BACK_ONE(r).map((x) => `(${x}) AND ${r}.sub IS NULL`).concat(BACK_ONE(r).map((x) => `((${x}) AND ${r}.sub IS NOT NULL) * COALESCE(${r}.subn, 1)`));
   const BACK_SUMS = BACK_OF('leases').map((x, i) => `SUM(${x}) AS ${BACK_COLS[i]}`).join(', ').replace(/leases\./g, '');
   db.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
   // a meta value (undefined when there is none); written as given (every caller gives a string)
@@ -494,7 +501,11 @@ function createPool(o) {
   const sliceable = (puzzle) => puzzle - 1 >= CHUNK_BITS;
   const SLICE_SIZE = SLICE_BITS > 0 ? 1n << BigInt(SLICE_BITS) : 1n;
   // a lease's keys: a slice's or its piece's
-  const leaseSize = (l) => (l.sub == null ? chunkSize(l.puzzle) : SLICE_SIZE);
+  // the slices a lease holds: 0 for a whole piece, else its run (subn, NULL for one)
+  const subsOf = (l) => (l.sub == null ? 0 : l.subn || 1);
+  const leaseSize = (l) => (l.sub == null ? chunkSize(l.puzzle) : SLICE_SIZE * BigInt(subsOf(l)));
+  // SQL: a row's slices, 0 for a whole piece
+  const SUBS = 'CASE WHEN sub IS NULL THEN 0 ELSE COALESCE(subn, 1) END';
 
   // ---------- a searcher's own speed over time and its devices (its page: /api/pool/me/history, /me/devices) ----------
   // Kept as the pieces are credited, so a farm's page never walks its hundreds of thousands of pieces a day. A piece's
@@ -552,9 +563,9 @@ function createPool(o) {
     const keys = Number(leaseSize(l)), a = l.issued || done;
     if (done > now() - ADDR_FINE_S - 3600) spread('addr_5m', 300, l.addr, a, done, keys, sign);
     spread('addr_1h', 3600, l.addr, a, done, keys, sign);
-    const sl = l.sub != null;
+    const ns = subsOf(l);
     // (a redo passes no card or app and its row no worker: COALESCE keeps the row's own)
-    devUp.run(l.addr, l.who || '', Math.floor(done / 3600), sl ? 0 : sign, sl ? sign : 0, sign * keys, done, gpu || null, l.worker || null, app || null);
+    devUp.run(l.addr, l.who || '', Math.floor(done / 3600), ns ? 0 : sign, sign * ns, sign * keys, done, gpu || null, l.worker || null, app || null);
   }
   // once: the tables filled from the pieces credited before them
   if (metaGet('addr_tables') !== '1') {
@@ -564,17 +575,17 @@ function createPool(o) {
       db.exec('DELETE FROM addr_5m; DELETE FROM addr_1h; DELETE FROM addr_devices');
       // hours: a piece within one hour (nearly all) in a group per address, puzzle and hour; one across hours spread
       // from its issue to its report, as the live path and a redo do
-      for (const r of db.prepare("SELECT addr, puzzle, sub IS NOT NULL AS sl, done_at / 3600 AS h, COUNT(*) AS n FROM leases WHERE status = 'done' AND addr IS NOT NULL AND done_at IS NOT NULL AND issued / 3600 = done_at / 3600 GROUP BY 1, 2, 3, 4").iterate()) {
+      for (const r of db.prepare(`SELECT addr, puzzle, sub IS NOT NULL AS sl, done_at / 3600 AS h, SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END) AS n FROM leases WHERE status = 'done' AND addr IS NOT NULL AND done_at IS NOT NULL AND issued / 3600 = done_at / 3600 GROUP BY 1, 2, 3, 4`).iterate()) {
         histUp.addr_1h.run(r.addr, r.h * 3600, r.n * Number(r.sl ? SLICE_SIZE : chunkSize(r.puzzle)));
       }
-      for (const l of db.prepare("SELECT addr, puzzle, sub, issued, done_at FROM leases WHERE status = 'done' AND addr IS NOT NULL AND done_at IS NOT NULL AND issued / 3600 <> done_at / 3600").iterate()) {
+      for (const l of db.prepare("SELECT addr, puzzle, sub, subn, issued, done_at FROM leases WHERE status = 'done' AND addr IS NOT NULL AND done_at IS NOT NULL AND issued / 3600 <> done_at / 3600").iterate()) {
         spread('addr_1h', 3600, l.addr, l.issued || l.done_at, l.done_at, Number(leaseSize(l)), 1);
       }
-      for (const l of db.prepare("SELECT addr, puzzle, sub, issued, done_at FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND addr IS NOT NULL").iterate(tn - ADDR_FINE_S)) {
+      for (const l of db.prepare("SELECT addr, puzzle, sub, subn, issued, done_at FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND addr IS NOT NULL").iterate(tn - ADDR_FINE_S)) {
         spread('addr_5m', 300, l.addr, l.issued || l.done_at, l.done_at, Number(leaseSize(l)), 1);
       }
       // devices: keys per piece of its own puzzle (as a redo takes them back)
-      for (const r of db.prepare(`SELECT addr, COALESCE(who, '') AS dev, done_at / 3600 AS h, puzzle, SUM(sub IS NULL) AS p, SUM(sub IS NOT NULL) AS sl, MAX(done_at) AS last, MAX(gpu) AS gpu
+      for (const r of db.prepare(`SELECT addr, COALESCE(who, '') AS dev, done_at / 3600 AS h, puzzle, SUM(sub IS NULL) AS p, SUM(${SUBS}) AS sl, MAX(done_at) AS last, MAX(gpu) AS gpu
         FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND addr IS NOT NULL GROUP BY 1, 2, 3, 4`).iterate(tn - DEV_HOURS * 3600)) {
         devUp.run(r.addr, r.dev, r.h, r.p, r.sl, r.p * Number(chunkSize(r.puzzle)) + r.sl * Number(SLICE_SIZE), r.last, r.gpu, null, null);
       }
@@ -651,8 +662,9 @@ function createPool(o) {
   const creditedBit = (puzzle, chunk, sub) => { const sp = db.prepare('SELECT map FROM splits WHERE puzzle = ? AND chunk = ?').get(puzzle, String(chunk)); return !!sp && (sp.map[sub >> 3] & (1 << (sub & 7))) !== 0; };
   const sliceGone = (puzzle, chunk, sub) => !!(db.prepare('SELECT 1 FROM subkeyed WHERE puzzle = ? AND chunk = ? AND sub = ?').get(puzzle, chunk, sub)
     || creditedBit(puzzle, chunk, sub)
-    || db.prepare("SELECT 1 FROM leases WHERE puzzle = ? AND chunk = ? AND sub = ? AND status IN ('found', 'done', 'open')").get(puzzle, chunk, sub));
-  function nextSlice(puzzle) {
+    || db.prepare("SELECT 1 FROM leases WHERE puzzle = ? AND chunk = ? AND sub <= ? AND sub + COALESCE(subn, 1) > ? AND status IN ('found', 'done', 'open')").get(puzzle, chunk, sub, sub));
+  // want: how many slices in a row (a run from the open split; a given-back slice comes alone). { chunk, sub, n }
+  function nextSlice(puzzle, want) {
     const pick = () => {
       const m = db.prepare('SELECT MIN(rowid) AS a, MAX(rowid) AS b FROM subretry WHERE puzzle = ?').get(puzzle);
       if (m.a == null) return null;
@@ -661,7 +673,7 @@ function createPool(o) {
     };
     for (let r; (r = pick());) {
       db.prepare('DELETE FROM subretry WHERE puzzle = ? AND chunk = ? AND sub = ?').run(puzzle, r.chunk, r.sub);
-      if (!sliceGone(puzzle, r.chunk, r.sub)) return { chunk: BigInt(r.chunk), sub: r.sub, retry: true };
+      if (!sliceGone(puzzle, r.chunk, r.sub)) return { chunk: BigInt(r.chunk), sub: r.sub, n: 1, retry: true };
     }
     for (let guard = 0; guard < 4; guard++) {
       let sp = db.prepare(`SELECT chunk, next FROM splits WHERE puzzle = ? AND next < ${SLICES} ORDER BY made LIMIT 1`).get(puzzle);
@@ -673,8 +685,11 @@ function createPool(o) {
       }
       let s = sp.next;
       while (s < SLICES && sliceGone(puzzle, sp.chunk, s)) s++;
-      db.prepare('UPDATE splits SET next = ? WHERE puzzle = ? AND chunk = ?').run(Math.min(SLICES, s + 1), puzzle, sp.chunk);
-      if (s < SLICES) return { chunk: BigInt(sp.chunk), sub: s, retry: false };
+      // the run: from s on while the slices are free, at most `want` and to the split's end
+      let e = s + 1;
+      while (e < SLICES && e - s < (want || 1) && !sliceGone(puzzle, sp.chunk, e)) e++;
+      db.prepare('UPDATE splits SET next = ? WHERE puzzle = ? AND chunk = ?').run(Math.min(SLICES, e), puzzle, sp.chunk);
+      if (s < SLICES) return { chunk: BigInt(sp.chunk), sub: s, n: e - s, retry: false };
     }
     return null;
   }
@@ -741,7 +756,7 @@ function createPool(o) {
     if (c && c.t > t - 10) return c;
     // whole pieces only for the piece limits; slices for the slice limit
     const done = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NULL").get(client, t - RATE_WINDOW).n;
-    const slices = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NOT NULL").get(client, t - RATE_WINDOW).n;
+    const slices = db.prepare("SELECT COALESCE(SUM(COALESCE(subn, 1)), 0) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NOT NULL").get(client, t - RATE_WINDOW).n;
     const browsers = db.prepare("SELECT COUNT(DISTINCT who) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ?").get(client, t - OPEN_WINDOW).n;
     const v = { t, done, slices, browsers };
     touch(proven, client, v);
@@ -799,7 +814,9 @@ function createPool(o) {
     const worker = /[A-Za-z0-9]/.test(wk) ? wk : null;
     // a slice only when asked for (see SLICES_ON); a browser that proved it searches a piece in SLICE_PIECE_S gets one.
     // Slice leases count under their own limit only (SLICES_PER_MIN), pieces under LEASES_PER_MIN
-    const slice = SLICES_ON && body.size === 'slice' && sliceable(puzzle) && provenWhoOnly(who) < SLICE_RATE_MAX;
+    const proved = provenWhoOnly(who), slice = SLICES_ON && body.size === 'slice' && sliceable(puzzle) && proved < SLICE_RATE_MAX;
+    // a run of slices: as many as asked (body.slices), at most BATCH_MAX and what this browser proved in BATCH_S
+    const want = slice ? Math.max(1, Math.min(BATCH_MAX, Math.floor(Number(body.slices) || 1), Math.floor(proved * BATCH_S / Number(SLICE_SIZE)) || 1)) : 0;
     if (slice ? sliceLimited(client) : limited(client)) { refused(slice ? 'slices' : 'rate', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
     let open = openCount('client', client), openAddr = openCount('addr', addr);
     const TOO_BACK = [429, { error: 'too many pieces given back unsearched in the last 24 hours: please search the pieces you take to the end' }];
@@ -818,7 +835,8 @@ function createPool(o) {
       await Promise.race([shuffle, new Promise((r) => { t = setTimeout(r, SHUFFLE_WAIT_MS); })]);
       clearTimeout(t);
     }
-    const id = crypto.randomBytes(16).toString('hex'), exp = now() + LEASE_MIN * 60, size = slice ? SLICE_SIZE : chunkSize(puzzle), tms = Date.now();
+    const id = crypto.randomBytes(16).toString('hex'), exp = now() + LEASE_MIN * 60, tms = Date.now();
+    let size = slice ? SLICE_SIZE : chunkSize(puzzle);
     // chunk and lease in one transaction, or a crash loses the chunk (counter moved, no lease or retry holds it)
     let nc = null, from = 0n, to = 0n, offsets = [], nChecks = 0, no = null;
     atomic(() => {
@@ -829,9 +847,10 @@ function createPool(o) {
         no = overLimit();
         if (no) return;
       }
-      nc = slice ? nextSlice(puzzle) : nextChunk(puzzle);
+      nc = slice ? nextSlice(puzzle, want) : nextChunk(puzzle);
       if (!nc) return;
-      ({ from, to } = piece(puzzle, nc.chunk, slice ? nc.sub : null));
+      if (slice) size = SLICE_SIZE * BigInt(nc.n);
+      ({ from, to } = piece(puzzle, nc.chunk, slice ? nc.sub : null, slice ? nc.n : 1));
       const most = Math.min(slots - 2, Number(size) - 1);
       nChecks = Math.min(most, 1 + poisson(CHECKS_MEAN - 1, most));
       // always slots - 1 places (timing); the first nChecks are the checks. 16 random bytes each: modulo bias negligible
@@ -841,8 +860,8 @@ function createPool(o) {
         const x = i < slots + 8 ? ((rb.readBigUInt64BE(i * 16) << 64n) | rb.readBigUInt64BE(i * 16 + 8)) % size : randBelow(size);
         if (!seen.has(x)) { seen.add(x); offsets.push(x); }
       }
-      db.prepare("INSERT INTO leases (id, puzzle, chunk, sub, addr, client, issued, expires, status, ref, open_client, open_addr, who, issued_ms, worker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)")
-        .run(id, puzzle, nc.chunk.toString(), slice ? nc.sub : null, addr, client, Math.floor(tms / 1000), exp, ref, open + 1, openAddr + 1, who, tms, worker);
+      db.prepare("INSERT INTO leases (id, puzzle, chunk, sub, subn, addr, client, issued, expires, status, ref, open_client, open_addr, who, issued_ms, worker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)")
+        .run(id, puzzle, nc.chunk.toString(), slice ? nc.sub : null, slice && nc.n > 1 ? nc.n : null, addr, client, Math.floor(tms / 1000), exp, ref, open + 1, openAddr + 1, who, tms, worker);
       // its check keys' offsets, kept while it is open (lease_checks above)
       db.prepare('INSERT INTO lease_checks (id, checks) VALUES (?, ?)').run(id, JSON.stringify(offsets.slice(0, nChecks).map((x) => x.toString(16))));
     });
@@ -858,7 +877,7 @@ function createPool(o) {
     const order = checks.map((c, i) => [ob.readUIntLE(6 * i, 6), c]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
     return [200, {
       lease: id, puzzle, address: o.address(puzzle), from: '0x' + from.toString(16), to: '0x' + to.toString(16),
-      keys: Number(size), size: slice ? 'slice' : 'piece', targets: [S.addressToHash160(o.address(puzzle))].concat(order), expires: exp,
+      keys: Number(size), size: slice ? 'slice' : 'piece', slices: slice ? nc.n : undefined, targets: [S.addressToHash160(o.address(puzzle))].concat(order), expires: exp,
       // how long past its end and grace the pool may still hold the piece for an outage in front of it (s): the page
       // keeps a report it cannot get through that much longer (web/pool.js reportDeadline)
       hold: HOLD_MAX,
@@ -871,30 +890,31 @@ function createPool(o) {
   // a find's key). Every caller must read `sub` with the lease: without it a slice would go back as its whole piece,
   // searched twice and credited twice
   function giveBack(l, status, extra = {}) {
-    if (!('sub' in l)) throw new Error('giveBack: the lease row has no `sub`');
+    if (!('sub' in l) || !('subn' in l)) throw new Error('giveBack: the lease row has no `sub` or `subn`');
     const cols = Object.keys(extra);
     db.prepare(`UPDATE leases SET status = ?${cols.map((c) => ', ' + c + ' = ?').join('')} WHERE id = ?`).run(status, ...cols.map((c) => extra[c]), l.id);
     if (l.sub == null) db.prepare('INSERT OR IGNORE INTO retry (puzzle, chunk) VALUES (?, ?)').run(l.puzzle, l.chunk);
-    else if (!db.prepare('SELECT 1 FROM subkeyed WHERE puzzle = ? AND chunk = ? AND sub = ?').get(l.puzzle, l.chunk, l.sub)) db.prepare('INSERT OR IGNORE INTO subretry (puzzle, chunk, sub) VALUES (?, ?, ?)').run(l.puzzle, l.chunk, l.sub);
+    // each slice of a run back on its own (one that holds a find's key never)
+    else for (let k = l.sub; k < l.sub + subsOf(l); k++) if (!db.prepare('SELECT 1 FROM subkeyed WHERE puzzle = ? AND chunk = ? AND sub = ?').get(l.puzzle, l.chunk, k)) db.prepare('INSERT OR IGNORE INTO subretry (puzzle, chunk, sub) VALUES (?, ?, ?)').run(l.puzzle, l.chunk, k);
   }
   // inside atomic: credit (1) or take back (-1; the address is then fixed by recount())
   function credit(l, sign) {
-    const size = Number(leaseSize(l)), sl = l.sub != null, col = sl ? 'slices' : 'chunks';
-    db.prepare(`INSERT INTO totals (puzzle, ${col}, keys) VALUES (?, ?, ?) ON CONFLICT(puzzle) DO UPDATE SET ${col} = ${col} + excluded.${col}, keys = keys + excluded.keys`).run(l.puzzle, sign, sign * size);
-    if (sl) splitMark(l.puzzle, l.chunk, l.sub, sign);
+    const size = Number(leaseSize(l)), sl = l.sub != null, col = sl ? 'slices' : 'chunks', cnt = sl ? subsOf(l) : 1;
+    db.prepare(`INSERT INTO totals (puzzle, ${col}, keys) VALUES (?, ?, ?) ON CONFLICT(puzzle) DO UPDATE SET ${col} = ${col} + excluded.${col}, keys = keys + excluded.keys`).run(l.puzzle, sign * cnt, sign * size);
+    if (sl) for (let k = l.sub; k < l.sub + cnt; k++) splitMark(l.puzzle, l.chunk, k, sign);
     if (!l.addr) return;
     if (sign < 0) return;
     // a searcher row only from the first credited piece or slice; the invite with it
     db.prepare('INSERT OR IGNORE INTO players (addr, first, last) VALUES (?, (SELECT MIN(issued) FROM leases WHERE addr = ?), ?)').run(l.addr, l.addr, now());
     db.prepare('UPDATE players SET ref = ? WHERE addr = ? AND ref IS NULL AND chunks = 0 AND slices = 0 AND ? IS NOT NULL').run(l.ref || null, l.addr, l.ref || null);
-    db.prepare(`UPDATE players SET joined = COALESCE(joined, ?), ${col} = ${col} + 1, keys = keys + ?, last = ? WHERE addr = ?`).run(now(), size, now(), l.addr);
+    db.prepare(`UPDATE players SET joined = COALESCE(joined, ?), ${col} = ${col} + ?, keys = keys + ?, last = ? WHERE addr = ?`).run(now(), cnt, size, now(), l.addr);
     if (EARLY_ON) db.prepare('UPDATE players SET early = ? WHERE addr = ? AND early IS NULL AND keys >= ?').run(now(), l.addr, EARLY_KEYS);
   }
 
   // rebuild a searcher row from its still-credited pieces and slices (those folded included) after a redo (none left:
   // row and invite go); the history caches are dropped as they counted the pieces taken back
   function recount(addr) {
-    const rows = db.prepare("SELECT puzzle, SUM(sub IS NULL) AS n, SUM(sub IS NOT NULL) AS ns, MIN(issued) AS first, MIN(done_at) AS joined, MAX(done_at) AS last FROM leases WHERE addr = ? AND status = 'done' GROUP BY puzzle").all(addr)
+    const rows = db.prepare(`SELECT puzzle, SUM(sub IS NULL) AS n, SUM(${SUBS}) AS ns, MIN(issued) AS first, MIN(done_at) AS joined, MAX(done_at) AS last FROM leases WHERE addr = ? AND status = 'done' GROUP BY puzzle`).all(addr)
       .concat(db.prepare('SELECT puzzle, 0 AS n, n AS ns, first, joined, last FROM slice_folds WHERE addr = ?').all(addr));
     if (!rows.length) db.prepare('DELETE FROM players WHERE addr = ?').run(addr);
     else {
@@ -944,7 +964,7 @@ function createPool(o) {
         giveBack(l, 'failed', { done_at: now() });
         if (l.who && REDO_WINDOW > 0) {
           const strikes = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE who = ? AND status = 'failed' AND done_at > ?").get(l.who, now() - STRIKE_DAYS * 86400).n;
-          const rows = db.prepare("SELECT id, puzzle, chunk, sub, addr, who, issued, done_at FROM leases WHERE who = ? AND status = 'done' AND done_at > ? ORDER BY done_at DESC LIMIT ?").all(l.who, now() - REDO_DAYS * 86400, strikes >= 2 ? 1e9 : REDO_WINDOW);
+          const rows = db.prepare("SELECT id, puzzle, chunk, sub, subn, addr, who, issued, done_at FROM leases WHERE who = ? AND status = 'done' AND done_at > ? ORDER BY done_at DESC LIMIT ?").all(l.who, now() - REDO_DAYS * 86400, strikes >= 2 ? 1e9 : REDO_WINDOW);
           back = rows.length;
           for (const d of rows) {
             giveBack(d, 'redo');
@@ -1040,11 +1060,11 @@ function createPool(o) {
     return [200, { ok: true }];
   }
 
-  // a piece's (or slice's) first and last key: piece(lease row), or piece(puzzle, chunk[, sub])
-  function piece(l, chunk, sub) {
+  // a piece's (or a run of slices') first and last key: piece(lease row), or piece(puzzle, chunk[, sub[, n]])
+  function piece(l, chunk, sub, n) {
     const row = chunk === undefined, p = row ? l.puzzle : l, s = row ? l.sub : sub;
     let size = chunkSize(p), from = (1n << BigInt(p - 1)) + BigInt(row ? l.chunk : chunk) * size;
-    if (s != null) { from += BigInt(s) * SLICE_SIZE; size = SLICE_SIZE; }
+    if (s != null) { from += BigInt(s) * SLICE_SIZE; size = SLICE_SIZE * BigInt(row ? subsOf(l) : n || 1); }
     return { from, to: from + size - 1n };
   }
   // the piece with the key is never handed out again (nextChunk skips pieces with a 'found' lease). Only the finder's
@@ -1061,7 +1081,7 @@ function createPool(o) {
     atomic(() => {
       db.prepare("UPDATE leases SET status = 'found', done_at = COALESCE(done_at, ?) WHERE id = ?").run(now(), l.id);
       if (l.sub == null) db.prepare('DELETE FROM retry WHERE puzzle = ? AND chunk = ?').run(l.puzzle, l.chunk);
-      else db.prepare('DELETE FROM subretry WHERE puzzle = ? AND chunk = ? AND sub = ?').run(l.puzzle, l.chunk, l.sub);
+      else db.prepare('DELETE FROM subretry WHERE puzzle = ? AND chunk = ? AND sub >= ? AND sub < ?').run(l.puzzle, l.chunk, l.sub, l.sub + subsOf(l));
       if (kc === null) return;
       // the key in a split piece (the lease's own slice, a slice next to it, or a whole lease's key in a piece that went
       // back and was cut into slices since): only the slice that holds it is never handed out again. The split goes on
@@ -1189,11 +1209,11 @@ function createPool(o) {
   function sweep() {
     const t = now();
     hearing(t);
-    const rows = db.prepare("SELECT id, puzzle, chunk, sub, issued, expires, held, held_to FROM leases WHERE status = 'open' AND expires < ?").all(t - GRACE).filter((l) => lapsed(l, t));
+    const rows = db.prepare("SELECT id, puzzle, chunk, sub, subn, issued, expires, held, held_to FROM leases WHERE status = 'open' AND expires < ?").all(t - GRACE).filter((l) => lapsed(l, t));
     const ids = new Set(rows.map((l) => l.id));
     for (const [id, b] of beats) {
       if (b.idle || !b.seen || t - b.seen - excused(b.seen, t) <= SILENT) continue;
-      const l = ids.has(id) ? null : db.prepare("SELECT id, puzzle, chunk, sub FROM leases WHERE id = ? AND status = 'open'").get(id);
+      const l = ids.has(id) ? null : db.prepare("SELECT id, puzzle, chunk, sub, subn FROM leases WHERE id = ? AND status = 'open'").get(id);
       if (l) rows.push(Object.assign(l, { silent: 1 }));
       beats.delete(id);
     }
@@ -1359,7 +1379,7 @@ function createPool(o) {
       keys.set(acc.keys.subarray(drop, Math.min(acc.keys.length, drop + n)));
       since = acc.upto;
     }
-    const fresh = db.prepare("SELECT puzzle, sub, issued, done_at FROM leases WHERE status = 'done' AND done_at > ? AND done_at <= ?").all(since, tn - 1);
+    const fresh = db.prepare("SELECT puzzle, sub, subn, issued, done_at FROM leases WHERE status = 'done' AND done_at > ? AND done_at <= ?").all(since, tn - 1);
     // a piece issued before the first one known (it ran long and was done later) moves the start back: all ranges anew
     const early = fresh.reduce((m, l) => Math.min(m, l.issued), Infinity);
     if (firstIssued !== null && early < firstIssued) { firstIssued = early; histAcc.clear(); histCache.clear(); return history(range); }
@@ -1387,7 +1407,7 @@ function createPool(o) {
     // page does not take it for a new event at every read): a board or a CPU tab would fill the list otherwise, and
     // single slices' times are not shown
     const tn = now();
-    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, COUNT(*) AS n FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
+    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, SUM(COALESCE(subn, 1)) AS n FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
       ev.push({ t: r.h * 3600, kind: 'slices', addr: r.addr || null, puzzle: r.puzzle, n: r.n, keys: r.n * Number(SLICE_SIZE) });
     }
     for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 20').all()) {
@@ -1471,9 +1491,9 @@ function createPool(o) {
   function dashPeriod(since) {
     const n = (sql, ...v) => db.prepare(sql).get(...v).n;
     const of = (w) => ({
-      back: n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'released' AND done_at > ? AND ${w}`, since) + n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'expired' AND expires > ? AND ${w}`, since),
-      failed: n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'failed' AND done_at > ? AND ${w}`, since),
-      redo: n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'redo' AND done_at > ? AND ${w}`, since),
+      back: n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'released' AND done_at > ? AND ${w}`, since) + n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'expired' AND expires > ? AND ${w}`, since),
+      failed: n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'failed' AND done_at > ? AND ${w}`, since),
+      redo: n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'redo' AND done_at > ? AND ${w}`, since),
     });
     // whole pieces as before; the slices of the same period apart
     return Object.assign(of('sub IS NULL'), { slices: of('sub IS NOT NULL') });
@@ -1483,19 +1503,19 @@ function createPool(o) {
     let done = 0, sdone = 0, keys = 0n;
     for (const r of db.prepare('SELECT puzzle, chunks, slices FROM totals').all()) { done += r.chunks; sdone += r.slices || 0; keys += BigInt(r.chunks) * chunkSize(r.puzzle) + BigInt(r.slices || 0) * SLICE_SIZE; }
     const of24 = (w) => ({
-      back_24h: n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'released' AND done_at > ? AND ${w}`, day) + n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'expired' AND expires > ? AND ${w}`, day),
-      failed_24h: n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'failed' AND done_at > ? AND ${w}`, day),
-      redo_24h: n(`SELECT COUNT(*) AS n FROM leases WHERE status = 'redo' AND done_at > ? AND ${w}`, day),
+      back_24h: n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'released' AND done_at > ? AND ${w}`, day) + n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'expired' AND expires > ? AND ${w}`, day),
+      failed_24h: n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'failed' AND done_at > ? AND ${w}`, day),
+      redo_24h: n(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'redo' AND done_at > ? AND ${w}`, day),
     });
     const pieces = Object.assign({
-      issued: n('SELECT COUNT(*) AS n FROM issued'), done, open: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'open' AND sub IS NULL"),
+      issued: n('SELECT COUNT(*) AS n FROM issued'), done, open: n("SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'open' AND sub IS NULL"),
     }, of24('sub IS NULL'));
     // slices: credited, open, given back etc. (24 h); split pieces still open (slices not all handed out), the oldest's
     // age, those with every slice handed out but not all credited, and what waits in subretry. Owner only: a split
     // that never finishes (a slice holding a find's key) must not show in public before the claim is mined
     const oldest = db.prepare(`SELECT MIN(made) AS t FROM splits WHERE next < ${SLICES}`).get().t;
     const slices = Object.assign({
-      done: sdone, open: n("SELECT COUNT(*) AS n FROM leases WHERE status = 'open' AND sub IS NOT NULL"),
+      done: sdone, open: n("SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END), 0) AS n FROM leases WHERE status = 'open' AND sub IS NOT NULL"),
     }, of24('sub IS NOT NULL'), {
       splits: n('SELECT COUNT(*) AS n FROM splits'), splits_open: n(`SELECT COUNT(*) AS n FROM splits WHERE next < ${SLICES}`), split_oldest_age: oldest ? t - oldest : null,
       splits_unfinished: n(`SELECT COUNT(*) AS n FROM splits WHERE next >= ${SLICES} AND done < ${SLICES}`), subretry: n('SELECT COUNT(*) AS n FROM subretry'), subkeyed: n('SELECT COUNT(*) AS n FROM subkeyed'),
@@ -1508,7 +1528,7 @@ function createPool(o) {
     const h7 = history('7d'), settled = h7.at - Math.max(60, h7.piece || 0);
     for (const [mid, rate] of h7.points) { if (mid + h7.step / 2 > settled) continue; const x = hours.get(Math.floor(mid / 3600) * 3600); if (x) { x[0] += rate; x[1]++; } }
     // pieces credited an hour: whole pieces plus slices as their share of a piece
-    const doneIn = new Map(db.prepare(`SELECT done_at / 3600 * 3600 AS h, SUM(CASE WHEN sub IS NULL THEN 1.0 ELSE 1.0 / ${SLICES} END) AS n FROM leases WHERE status = 'done' AND done_at > ? GROUP BY 1`).all(t - 7 * 86400).map((r) => [r.h, r.n]));
+    const doneIn = new Map(db.prepare(`SELECT done_at / 3600 * 3600 AS h, SUM(CASE WHEN sub IS NULL THEN 1.0 ELSE COALESCE(subn, 1) * 1.0 / ${SLICES} END) AS n FROM leases WHERE status = 'done' AND done_at > ? GROUP BY 1`).all(t - 7 * 86400).map((r) => [r.h, r.n]));
     // the last hours with nothing settled yet (a piece longer than an hour) carry the last settled speed, not 0
     let last = 0, tail = [...hours.values()].findLastIndex((x) => x[1] > 0);
     const hist = [...hours.entries()].map(([h, x], i) => {
@@ -1549,7 +1569,7 @@ function createPool(o) {
     const fold = now() - SLICE_FOLD_DAYS * 86400;
     const e = atomic(() => {
       db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last)
-        SELECT COALESCE(addr, ''), puzzle, COUNT(*), MIN(issued), MIN(done_at), MAX(done_at) FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ? GROUP BY 1, 2
+        SELECT COALESCE(addr, ''), puzzle, SUM(COALESCE(subn, 1)), MIN(issued), MIN(done_at), MAX(done_at) FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ? GROUP BY 1, 2
         ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(joined, excluded.joined), last = MAX(last, excluded.last)`).run(fold);
       return db.prepare("DELETE FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ?").run(fold).changes;
     });
@@ -1563,7 +1583,7 @@ function createPool(o) {
   function checksSweep() {
     const r = atomic(() => {
       const rows = db.prepare("DELETE FROM lease_checks WHERE id NOT IN (SELECT id FROM leases WHERE status = 'open')").run().changes;
-      const bare = db.prepare("SELECT id, puzzle, chunk, sub FROM leases WHERE status = 'open' AND id NOT IN (SELECT id FROM lease_checks)").all();
+      const bare = db.prepare("SELECT id, puzzle, chunk, sub, subn FROM leases WHERE status = 'open' AND id NOT IN (SELECT id FROM lease_checks)").all();
       for (const l of bare) { giveBack(l, 'expired', over(l.puzzle) ? { over: 1 } : {}); beats.delete(l.id); }
       return { rows, leases: bare.length };
     });

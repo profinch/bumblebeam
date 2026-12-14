@@ -24,7 +24,7 @@ const byDay = new Map();
 for (const l of L) {
   const d = new Date(l.issued * 1000).toISOString().slice(0, 10);
   const x = byDay.get(d) || { n: 0, sl: 0, c: new Set(), a: new Set(), done: 0, failed: 0, released: 0, expired: 0, silent: 0, ext: 0 };
-  if (l.sub != null) x.sl++;
+  if (l.sub != null) x.sl += l.subn || 1; // a run of slices counts as its slices
   x.n++; x.c.add(l.client); x.a.add(l.addr); if (x[l.status] !== undefined) x[l.status]++; if (l.silent) x.silent++; if (l.ext) x.ext++;
   byDay.set(d, x);
 }

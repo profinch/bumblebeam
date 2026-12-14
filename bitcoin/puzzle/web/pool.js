@@ -427,14 +427,16 @@
   // who: this browser's random token (a failed report sends back only the pieces credited under it); without
   // storage, one for as long as the page lives
   var whoMem = null;
-  var whoMemCpu = null;
+  var whoMemCpu = null, BATCH_S = 600;
   function leaseBody() {
     var cpu = engine && engine.cpu, k = cpu ? 'bb-who-cpu' : 'bb-who', w = store(k), mem = cpu ? whoMemCpu : whoMem;
     if (!/^[0-9a-f]{32}$/.test(w || '')) { w = mem || S.toHex(crypto.getRandomValues(new Uint8Array(16))); store(k, w); }
     if (cpu) whoMemCpu = w; else whoMem = w;
     var b = { addr: runAddr, ref: store('bb-ref'), slots: window.BBGpu.maxTargets, who: w }, wk = devName();
     if (wk) b.worker = wk;
-    if (cpu) b.size = 'slice';
+    // the processor: slices, as many in a row as take it about BATCH_S at its last speed (the pool caps them by what
+    // this browser proved; the first is one)
+    if (cpu) { b.size = 'slice'; b.slices = Math.max(1, Math.min(64, Math.round((engine.rate || 0) * BATCH_S / Math.pow(2, 24)))); }
     return b;
   }
   // this browser's name on the searcher's page (bb-worker, optional), cleaned as the pool keeps it (api/pool.js lease)
@@ -863,7 +865,7 @@
       piece = { L: L, pos: rpos, checks: checks };
       if (resume && resume.pos.done && e.shape && resume.pos.shape !== e.shape(from, to)) log('Piece ' + pieceNo + ': the piece you stopped, searched again from its start (the shape of the engine changed since, and its steps would leave keys out).');
       else if (resume) log('Piece ' + pieceNo + ': continuing the piece you stopped' + (resume.pct ? ' at ' + resume.pct + '%' : '') + '.');
-      else log('Piece ' + pieceNo + ': ' + P.words(L.keys) + ' keys from ' + L.from.slice(0, 12) + '…, nobody else gets it.');
+      else log('Piece ' + pieceNo + ': ' + (L.size === 'slice' ? (L.slices > 1 ? L.slices + ' slices, ' : 'a slice, ') : '') + P.words(L.keys) + ' keys from ' + L.from.slice(0, 12) + '…, nobody else gets it.');
       // a ping every 5 s with the speed over those 5 s; a continued piece pings at once
       var lastPing = performance.now(), lastChecked = resume ? -1 : 0, gone = false, h = null, pingWait = 5000, lastKeep = performance.now();
       // the speed by the minute of searching (paused time not counted), and minutes in a row too slow (tooSlow)
@@ -993,6 +995,7 @@
       }
       // done: every walk of it passed its checks (each thread's centre, a sentinel in every lane, every hit)
       forget(L);
+      if (e.cpu && lastRate) e.rate = lastRate;
       report(L, checks, lastRate, pieceNo, !!resume, (performance.now() - t0) / 1000);
     }
   }

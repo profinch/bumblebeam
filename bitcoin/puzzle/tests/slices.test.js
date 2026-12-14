@@ -46,9 +46,10 @@ function makePool(env) {
   function cover(tag) {
     const bad = [];
     for (const sp of db.prepare('SELECT * FROM splits').all()) {
-      const ls = db.prepare('SELECT sub, status FROM leases WHERE puzzle = ? AND chunk = ? AND sub IS NOT NULL').all(sp.puzzle, sp.chunk);
+      const ls = db.prepare('SELECT sub, subn, status FROM leases WHERE puzzle = ? AND chunk = ? AND sub IS NOT NULL').all(sp.puzzle, sp.chunk);
       const by = new Map();
-      for (const l of ls) { const a = by.get(l.sub) || []; a.push(l.status); by.set(l.sub, a); }
+      // a run of slices (subn) stands for each of its slices
+      for (const l of ls) for (let k = l.sub; k < l.sub + (l.subn || 1); k++) { const a = by.get(k) || []; a.push(l.status); by.set(k, a); }
       const sr = new Set(db.prepare('SELECT sub FROM subretry WHERE puzzle = ? AND chunk = ?').all(sp.puzzle, sp.chunk).map((r) => r.sub));
       const sk = new Set(db.prepare('SELECT sub FROM subkeyed WHERE puzzle = ? AND chunk = ?').all(sp.puzzle, sp.chunk).map((r) => r.sub));
       let doneBits = 0;
@@ -348,6 +349,45 @@ function makePool(env) {
     ok(cover('fold redo'), 'coverage holds');
     const Ln = (await lease({ size: 'slice' }))[1];
     ok(!db.prepare("SELECT 1 FROM leases WHERE id = ? AND sub IN (SELECT sub FROM leases l2 WHERE l2.chunk = leases.chunk AND l2.status = 'done')").get(Ln.lease), 'no credited slice handed out again after the fold');
+  }
+
+  console.log('a run of slices: as many as asked, at most what the browser proved in 15 min, one row for them all');
+  {
+    const P2 = makePool(Object.assign({ POOL_SLICES: '1' }, base)), p2 = P2.pool, d2 = P2.db;
+    const row2 = (id) => d2.prepare('SELECT * FROM leases WHERE id = ?').get(id);
+    const checks2 = (L) => { const l = row2(L.lease), { from } = p2.piece(l); return JSON.parse(d2.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
+    const W = who(), ad = A(3000), l2 = async (o) => { clock += 1; return p2.lease(Object.assign({ addr: ad, slots: 256, size: 'slice', who: W }, o || {}), 'cpu-net'); };
+    const tot = () => d2.prepare('SELECT COALESCE(SUM(slices), 0) AS s, COALESCE(SUM(keys), 0) AS k FROM totals').get();
+    // unproven: one slice, whatever it asks
+    const L1 = (await l2({ slices: 64 }))[1];
+    ok(L1.size === 'slice' && L1.slices === 1 && L1.keys === NS && row2(L1.lease).subn === null, 'a browser that proved nothing: one slice though it asks for 64');
+    clock += 60; eq(p2.report({ lease: L1.lease, keys: checks2(L1), rate: 10 }, 'x', '')[0], 200, 'searched in 60 s (~10 keys/s here): credited');
+    // proved 10 keys/s: 10 * 900 / 512 = 17 slices
+    const L2 = (await l2({ slices: 64 }))[1], r2 = row2(L2.lease);
+    eq(L2.slices, 17, 'then a run of 17 slices (what it proved, 10 keys/s, searches in 15 min), not the 64 asked');
+    ok(L2.keys === 17 * NS && BigInt(L2.to) - BigInt(L2.from) + 1n === BigInt(17 * NS) && r2.subn === 17 && r2.sub === 1, '... 17 slices in a row (from slice 1), their keys, one lease row');
+    const L3 = (await l2({ slices: 4 }))[1];
+    ok(L3.slices === 4 && row2(L3.lease).sub === 18, 'asking for 4: 4, right after the run before');
+    const t0 = tot();
+    clock += 60; eq(p2.report({ lease: L2.lease, keys: checks2(L2), rate: 10 }, 'x', '')[0], 200, 'the run reported: credited');
+    const t1 = tot(), pl = d2.prepare('SELECT slices, keys FROM players WHERE addr = ?').get(ad), sp = d2.prepare('SELECT done, map FROM splits').get();
+    ok(t1.s - t0.s === 17 && t1.k - t0.k === 17 * NS && pl.slices === 18 && sp.done === 18, 'credited as 17 slices: the totals, the searcher (18 in all) and the split\'s count');
+    // given back: each of its slices back alone, counted as 4 in the limit on slices given back
+    const us0 = d2.prepare("SELECT COALESCE(SUM(us), 0) AS n FROM back_counts WHERE col = 'addr'").get().n;
+    p2.release({ lease: L3.lease });
+    ok(d2.prepare('SELECT COUNT(*) AS n FROM subretry').get().n === 4 && d2.prepare("SELECT COALESCE(SUM(us), 0) AS n FROM back_counts WHERE col = 'addr'").get().n - us0 === 4, 'a run given back: its 4 slices back one by one, counted as 4 given back');
+    const R = (await p2.lease({ addr: A(3001), slots: 256, size: 'slice', who: who(), slices: 64 }, 'other'))[1];
+    ok(R.slices === 1 && row2(R.lease).sub >= 18 && row2(R.lease).sub < 22, 'a given-back slice comes back alone (another browser, unproven)');
+    // a failed report of the browser: its runs taken back, slice by slice
+    const L4 = (await l2({ slices: 64 }))[1];
+    clock += 5; eq(p2.report({ lease: L4.lease, keys: [], rate: 10 }, 'x', '')[0], 422, 'a failed report');
+    const t2 = tot(), pl2 = d2.prepare('SELECT slices FROM players WHERE addr = ?').get(ad);
+    ok(t2.s === t1.s - 18 && !pl2 || (pl2 && pl2.slices === 0), 'its credited run and slice taken back (' + (t1.s - t2.s) + ' slices)');
+    ok(d2.prepare('SELECT done FROM splits').get().done === 0 && d2.prepare('SELECT COUNT(*) AS n FROM subretry').get().n >= 17 + 1, '... the split\'s bits cleared, the slices back to search again');
+    // a board (no `slices`): one, as before
+    const B = (await p2.lease({ addr: A(3002), slots: 256, size: 'slice', who: who() }, 'board'))[1];
+    ok(B.slices === 1, 'a lease that asks no number (a board): one slice');
+    p2.stop();
   }
 
   pool.stop();
