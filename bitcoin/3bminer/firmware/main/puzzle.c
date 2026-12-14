@@ -114,6 +114,7 @@ static void on_hit(void *arg, const uint32_t key[8], int target) {
 static fe_t *s_scratch[2];
 static int s_checks_missed;   // slices the pool refused for missing check keys (422), this boot
 static bool s_hwsha;   // the walk's SHA-256 block on the SHA engine (pz_hw_init)
+static const char *s_sha_off = "";   // why it is off: "unavailable" (pz_hw_init failed at the start) or "missed keys"
 static ge_t *s_tbl[2];
 static void worker(void *arg) {
     const int core = (int)(intptr_t)arg;
@@ -540,7 +541,8 @@ static char *report_build(const lease_t *L, double secs) {
     return b;
 }
 static void report_set(const lease_t *L, char *body) { R.L = *L; R.body = body; R.tries = 0; R.next_us = 0; R.on = true; }
-static void report_drop(void) { free(R.body); R.body = NULL; R.on = false; g_pz.slices_failed++; }
+static void slice_lost(uint32_t *why) { (*why)++; g_pz.slices_failed++; }   // a slice not credited, counted by why
+static void report_drop(uint32_t *why) { free(R.body); R.body = NULL; R.on = false; slice_lost(why); }
 // one try of the pending report: 1 credited; 0 refused for check keys missing (422: the engine is checked again, dropped);
 // -1 refused otherwise (the lease expired, given back, unknown) or not answered before its deadline (dropped); 2 to be
 // tried again later (or none pending)
@@ -556,7 +558,8 @@ static int report_try(void) {
     else if (R.L.expires && time(NULL) > 1700000000 && time(NULL) > R.L.expires + 600) { error("report: %s, gave up after the slice's deadline", w); res = -1; }
     else { error("report: %s, sending again shortly", w); R.next_us = esp_timer_get_time() + (5000000LL << (R.tries < 4 ? R.tries : 4)); R.tries++; }
     if (res == 1) { g_pz.slices++; g_pz.slice_ok_us = esp_timer_get_time(); g_pz.keys += R.L.count; g_pz.slices_ever++; g_pz.keys_ever += R.L.count; totals_save(); led_share(); free(R.body); R.body = NULL; R.on = false; }
-    if (res == 0 || res == -1) report_drop();
+    if (res == 0) report_drop(&g_pz.slices_missed);
+    if (res == -1) report_drop(&g_pz.slices_late);
     return res;
 }
 
@@ -600,12 +603,13 @@ static void halt(void) { g_pz.rate = g_pz.rate_core[0] = g_pz.rate_core[1] = 0; 
 static void refused_check(const lease_t *a, const lease_t *b) {
     slice_abandon();
     const int st = g_pz.state; char m[sizeof g_pz.msg]; memcpy(m, g_pz.msg, sizeof m);
-    if (s_hwsha && s_checks_missed && (s_checks_missed > 1 || !pz_hw_init())) { pz_hw_off(); s_hwsha = false; ESP_LOGW(TAG, "missed check keys: the SHA engine is off until the next start"); }
+    if (s_hwsha && s_checks_missed && (s_checks_missed > 1 || !pz_hw_init())) { pz_hw_off(); s_hwsha = false; s_sha_off = "missed keys"; ESP_LOGW(TAG, "missed check keys: the SHA engine is off until the next start"); }
     if (!selftest()) {
         if (a) release(a->id, 3);
         if (b) release(b->id, 3);
         say(PZ_STOPPED, "the engine failed its self-test after a refused slice: not searching"); halt();
     }
+    g_pz.rechecks++;
     memcpy(g_pz.msg, m, sizeof m); g_pz.state = st;
 }
 // a restart coming (s_quit), the workers idle: the leases held go back first, one try each; the pending report (a
@@ -727,25 +731,25 @@ static void net_task(void *arg) {
         g_pz.done = L.count; g_pz.checks = s_nchecks;
         // the slice is done: its report built now, from its check keys as they are
         char *body = report_build(&L, (esp_timer_get_time() - t0) / 1e6);
-        if (!body) { error("no memory for the slice's report: the slice goes back to the pool"); release(L.id, 3); g_pz.slices_failed++; }
+        if (!body) { error("no memory for the slice's report: the slice goes back to the pool"); release(L.id, 3); slice_lost(&g_pz.slices_back); }
         // one report on its way at a time: one still pending from the last slice (its tries failing for a whole slice) is
         // sent now with the workers idle, as before 1.3.2; dropped once the pool has surely taken that slice back (no
         // answer about it for SILENT_S: a ping or a lease)
         int64_t wait_ping = esp_timer_get_time();
         while (R.on) {
             if (s_quit) { if (have_next) release(N.id, 1); if (body) release(L.id, 1); say(PZ_STOPPED, "restarting"); s_quit_done = 1; halt(); }
-            if (esp_timer_get_time() - R.L.heard_us > (SILENT_S + 60) * 1000000LL) { error("report: no answer for the slice in %d s, the pool has taken it back: dropped", SILENT_S + 60); report_drop(); break; }
+            if (esp_timer_get_time() - R.L.heard_us > (SILENT_S + 60) * 1000000LL) { error("report: no answer for the slice in %d s, the pool has taken it back: dropped", SILENT_S + 60); report_drop(&g_pz.slices_late); break; }
             int r = report_try();
             if (r == 0) {
                 // missing check keys: the slice just done was searched by the same engine, so it goes back too
-                if (body) { free(body); body = NULL; release(L.id, 3); g_pz.slices_failed++; }
+                if (body) { free(body); body = NULL; release(L.id, 3); slice_lost(&g_pz.slices_back); }
                 refused_check(NULL, have_next ? &N : NULL);
             }
             if (r == 2) { vTaskDelay(pdMS_TO_TICKS(1000)); rate_tick(); }
             // the slice done and the next one kept alive meanwhile (the pool takes back a lease silent for SILENT_S)
             if (esp_timer_get_time() - wait_ping > PING_S * 1000000LL && wifi_connected()) {
                 wait_ping = esp_timer_get_time(); bool g = false;
-                if (body) { ping(&L, &g); if (g) { free(body); body = NULL; g_pz.slices_failed++; } }
+                if (body) { ping(&L, &g); if (g) { free(body); body = NULL; slice_lost(&g_pz.slices_late); } }
                 if (have_next) { g = false; ping(&N, &g); if (g) have_next = false; }
             }
         }
@@ -774,13 +778,13 @@ size_t puzzle_json(char *b, size_t n) {
     const int64_t up = (esp_timer_get_time() - g_pz.started_us) / 1000000;
     return snprintf(b, n,
         "{\"state\":\"%s\",\"msg\":\"%s\",\"puzzle\":%d,\"slice\":%u,\"count\":%u,\"done\":%u,\"checks\":%u,"
-        "\"rate\":%.0f,\"rateCore\":[%.0f,%.0f],\"slices\":%u,\"slicesFailed\":%u,\"keys\":%llu,\"slicesEver\":%u,\"keysEver\":%llu,"
+        "\"rate\":%.0f,\"rateCore\":[%.0f,%.0f],\"slices\":%u,\"slicesFailed\":%u,\"slicesMissed\":%u,\"slicesLate\":%u,\"slicesBack\":%u,\"rechecks\":%u,\"keys\":%llu,\"slicesEver\":%u,\"keysEver\":%llu,"
         "\"selftest\":%s,\"selftestMs\":%u,\"found\":%s,\"findStatus\":\"%s\",\"lastError\":\"%s\",\"lastErrorAt\":%lld,\"uptime\":%lld,"
-        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d,\"cores\":%d,\"mhz\":%d,\"shaEngine\":%s}",
+        "\"addr\":\"%s\",\"server\":\"%s\",\"testKey\":%s,\"k\":%d,\"cores\":%d,\"mhz\":%d,\"shaEngine\":%s,\"shaOff\":\"%s\"}",
         puzzle_state_name(g_pz.state), g_pz.msg, g_pz.puzzle, (unsigned)g_pz.slice_no, (unsigned)g_pz.count, (unsigned)g_pz.done, (unsigned)g_pz.checks,
-        g_pz.rate, g_pz.rate_core[0], g_pz.rate_core[1], (unsigned)g_pz.slices, (unsigned)g_pz.slices_failed, (unsigned long long)g_pz.keys,
+        g_pz.rate, g_pz.rate_core[0], g_pz.rate_core[1], (unsigned)g_pz.slices, (unsigned)g_pz.slices_failed, (unsigned)g_pz.slices_missed, (unsigned)g_pz.slices_late, (unsigned)g_pz.slices_back, (unsigned)g_pz.rechecks, (unsigned long long)g_pz.keys,
         (unsigned)g_pz.slices_ever, (unsigned long long)g_pz.keys_ever, g_pz.selftest_ok ? "true" : "false", (unsigned)g_pz.selftest_ms,
-        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K, CORES, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, s_hwsha ? "true" : "false");
+        g_pz.found ? "true" : "false", g_pz.find_status, g_pz.last_error, (long long)g_pz.last_error_t, (long long)up, s_addr, s_url, strcmp(s_pub, TRANSPORT_PUB) ? "true" : "false", PZ_K, CORES, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, s_hwsha ? "true" : "false", s_hwsha ? "" : s_sha_off);
 }
 
 // a find not yet taken by its pool: sent by itself whatever the board does now (mining, off, no payout set), to the
@@ -821,7 +825,7 @@ void puzzle_start(void) {
     T = heap_caps_malloc(sizeof *T, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!T) { say(PZ_STOPPED, "not enough memory for the tables"); return; }
     pz_tables_init(T);
-    s_hwsha = pz_hw_init();
+    s_hwsha = pz_hw_init(); if (!s_hwsha) s_sha_off = "unavailable";
     ESP_LOGI(TAG, "SHA engine for the SHA-256 block: %s", s_hwsha ? "on" : "off");
     xTaskCreatePinnedToCore(net_task, "pznet", 8192, NULL, 5, NULL, APP_CORE);
 }

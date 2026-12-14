@@ -15,7 +15,11 @@ typedef struct {
     volatile uint32_t done;            // keys of it walked
     double rate;                       // keys/s, both cores, last minute
     double rate_core[2];
-    uint32_t slices, slices_failed;    // credited / refused since start
+    uint32_t slices, slices_failed;    // credited / not credited since start (slices_failed: the three below added up)
+    uint32_t slices_missed;            // refused for check keys missing (422): the engine missed keys
+    uint32_t slices_late;              // refused otherwise, its report not taken before the deadline, or the lease gone (late, expired, taken back)
+    uint32_t slices_back;              // given back by the board: no memory for its report, or searched by an engine just found missing keys
+    uint32_t rechecks;                 // engine checks after a 422 since start (each passed: a failed one stops the search)
     uint64_t keys;                     // keys of credited slices since start
     uint32_t slices_ever; uint64_t keys_ever;   // across restarts (NVS)
     uint32_t checks;                   // check keys found in the current slice
