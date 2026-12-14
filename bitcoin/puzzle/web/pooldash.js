@@ -28,7 +28,7 @@
     Object.keys(v.html).forEach(function (id) { window.BBLive.html($(id), v.html[id]); });
     Array.prototype.forEach.call(document.querySelectorAll('.g-n'), function (e) { e.textContent = s.puzzle; });
     Array.prototype.forEach.call(document.querySelectorAll('.g-finder'), function (e) { e.innerHTML = esc(s.finder_btc) + '&nbsp;BTC'; });
-    $('t-shuffle-s').title = s.shuffle ? 'This order came from block ' + s.shuffle.height + '; the next comes from block ' + s.shuffle.next : '';
+    $('t-shuffle-s').title = s.shuffle ? 'This order came from block ' + s.shuffle.height + ', and the next comes from block ' + s.shuffle.next : '';
     $('g-feed-dot').classList.toggle('on', !!s.active);
     if (foundShown() !== (st === 'found') && st !== 'run') join(); // a find's claim in a block, or its key published
     hay();
