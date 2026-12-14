@@ -118,6 +118,14 @@ config PUZZLE
     help
         The puzzle search (puzzle.c, pz_*.c, ~44 KB of the image) and its settings. Off: a miner only, no Puzzle settings on the page.
 
+config PZ_HEAD
+    bool "Puzzle: head mode, the boards on the USB hub reach the pool through this one (ESP32-P4)"
+    depends on PUZZLE && IDF_TARGET_ESP32P4
+    default y
+    help
+        head.c: the P4's USB host (Full Speed, through the EXT board's hub) opens the boards on it as serial ports and
+        carries their puzzle requests to the pool (link.h is the boards' side). Needs ESP-IDF 5.5 (external hubs).
+
 config PZ_CORE1_COPY
     bool "Puzzle: a second copy of the walk's hot code for core 1 (classic ESP32)"
     depends on PUZZLE && IDF_TARGET_ESP32

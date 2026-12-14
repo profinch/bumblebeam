@@ -9,10 +9,21 @@ D=$B; X=; S=; [ "$1" = --no-puzzle ] && { shift; D=$B-nopuzzle; X=-nopuzzle; S="
 # PZ_BENCH=1: the bench build (pz_bench.c: no pool) in its own build dir, its image named -bench: never a release one
 [ "$PZ_BENCH" = 1 ] && { D=$D-bench; X=$X-bench; }
 [ -f firmware/boards/$B/sdkconfig.defaults ] || { echo "unknown board $B"; exit 1; }
-. ~/esp/esp-idf/export.sh >/dev/null 2>&1
 # the chip comes from the board's defaults (CONFIG_IDF_TARGET, esp32 when it says none): idf.py does not take it from there itself
 T=$(sed -n 's/^CONFIG_IDF_TARGET="\(.*\)"/\1/p' firmware/boards/$B/sdkconfig.defaults); T=${T:-esp32}
-idf.py -C firmware -B build/$D -DIDF_TARGET=$T -DSDKCONFIG=$R/build/$D/sdkconfig -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/$B/sdkconfig.defaults$S" "${@:-build}"
+# A board with an `idf` file (the P4 Mini: 5.5, for its USB host's hubs) builds with that ESP-IDF (~/esp/esp-idf-v<it>) from a copy of
+# firmware/ in build/<dir>-src: the managed components and their lock are per IDF, so it keeps its own lock in its board folder
+F=firmware
+if [ -f firmware/boards/$B/idf ]; then
+    I=$(tr -d ' \n' < firmware/boards/$B/idf); . ~/esp/esp-idf-v$I/export.sh >/dev/null 2>&1
+    F=build/$D-src/firmware; rm -rf build/$D-src; mkdir -p build/$D-src/tools && cp tools/gzip_www.py build/$D-src/tools/
+    (cd firmware && find . -path ./managed_components -prune -o -name dependencies.lock -prune -o -type f -print | cpio -pdmu --quiet "$R/$F")
+    [ -f firmware/boards/$B/dependencies.lock ] && cp firmware/boards/$B/dependencies.lock $F/dependencies.lock
+else
+    . ~/esp/esp-idf/export.sh >/dev/null 2>&1
+fi
+idf.py -C $F -B build/$D -DIDF_TARGET=$T -DSDKCONFIG=$R/build/$D/sdkconfig -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/$B/sdkconfig.defaults$S" "${@:-build}"
+[ "$F" != firmware ] && cp $F/dependencies.lock firmware/boards/$B/dependencies.lock
 V=$(grep -m1 'FW_VERSION "' firmware/main/version.h | cut -d'"' -f2)
 mkdir -p dist && cp build/$D/3bminer.bin dist/3bminer-$B-$V$X.bin
 cp build/$D/bootloader/bootloader.bin dist/bootloader-$B.bin; cp build/$D/partition_table/partition-table.bin dist/partition-table.bin; cp build/$D/ota_data_initial.bin dist/ota_data_initial.bin

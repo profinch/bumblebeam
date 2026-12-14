@@ -11,3 +11,16 @@ dependencies:
     version: "~2.12.0"
     rules:
       - if: "target in [esp32p4]"
+  # head mode on the P4 (head.c): the boards on its USB hub, as serial ports: CDC-ACM (USB Serial/JTAG, CH343), CP210x, CH34x
+  espressif/usb_host_cdc_acm:
+    version: "^2.4.1"
+    rules:
+      - if: "target in [esp32p4]"
+  espressif/usb_host_cp210x_vcp:
+    version: "^2.2.0"
+    rules:
+      - if: "target in [esp32p4]"
+  espressif/usb_host_ch34x_vcp:
+    version: "^2.2.1"
+    rules:
+      - if: "target in [esp32p4]"

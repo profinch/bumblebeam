@@ -1,0 +1,259 @@
+// Head mode (head.h): the P4's USB host, the boards on its hub as serial ports, their puzzle requests carried to the pool
+#include "head.h"
+#include "config.h"
+#include "wifi.h"
+#include "version.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "usb/usb_host.h"
+#include "usb/cdc_acm_host.h"
+#include "usb/vcp_ch34x.h"
+#include "hal/usb_dwc_ll.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+static const char *TAG = "head";
+
+#define PORTS 8                     // hub ports tracked (a hub has 4; a second hub behind it adds more)
+#define LINE_CAP (24 * 1024)        // a board's line: a report with all its check keys fits
+#define ANSWER_CAP (20 * 1024)      // the pool's answer: a lease with 256 targets is ~12 KB
+#define HELLO_S 10
+#define PZ_URL_DEFAULT "https://puzzle.bumblebeam.org"
+
+typedef struct {
+    bool open; uint8_t addr, hub_port; uint16_t vid, pid;
+    cdc_acm_dev_hdl_t h; SemaphoreHandle_t tx;
+    char *line; int len; bool ours, skip; char pre[4]; int pn;
+    char info[160];                 // the board's "@3B I" answer (JSON), "" before one
+    int64_t info_us, req_us;
+    unsigned posts, failed; int last_status; char last_path[48];
+    double rate;                    // keys/s from its last ping
+    char log[120];                  // its last log line
+} port_t;
+static port_t P[PORTS];
+static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
+typedef struct { int port; int n; char path[48]; char *body; } job_t;
+static QueueHandle_t s_jobs, s_new;
+typedef struct { uint8_t addr, hub_port; uint16_t vid, pid; } newdev_t;
+static usb_host_client_handle_t s_client;
+static unsigned s_jobs_dropped;
+
+static const char *kind(uint16_t vid, uint16_t pid) {
+    if (vid == 0x303a) return "usb-serial-jtag";
+    if (vid == 0x10c4) return "cp210x";
+    if (vid == 0x1a86 && (pid == 0x55d3 || pid == 0x55d4)) return "ch343";
+    if (vid == 0x1a86) return "ch34x";
+    return "cdc";
+}
+
+// ---------------------------------------------------------------- to a board
+
+static void port_write(port_t *p, const char *s, size_t n) {
+    if (!p->open) return;
+    xSemaphoreTake(p->tx, portMAX_DELAY);
+    for (size_t o = 0; p->open && o < n;) {
+        size_t k = n - o > 512 ? 512 : n - o;
+        if (cdc_acm_host_data_tx_blocking(p->h, (const uint8_t *)s + o, k, 3000) != ESP_OK) { ESP_LOGW(TAG, "port %u: write failed", p->hub_port); break; }
+        o += k;
+    }
+    xSemaphoreGive(p->tx);
+}
+
+// ---------------------------------------------------------------- from a board
+
+static void on_line(int i, char *l) {
+    port_t *p = &P[i];
+    if (!p->ours) { snprintf(p->log, sizeof p->log, "%s", l); return; }
+    if (l[0] == 'I' && l[1] == ' ') {
+        xSemaphoreTake(s_lock, portMAX_DELAY); snprintf(p->info, sizeof p->info, "%s", l + 2); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
+    } else if (l[0] == 'P' && l[1] == ' ') {
+        job_t j = { .port = i };
+        int k = 0;
+        if (sscanf(l + 2, "%d %47s %n", &j.n, j.path, &k) < 2 || !k) return;
+        const char *body = l + 2 + k; size_t bl = strlen(body);
+        j.body = heap_caps_malloc(bl + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!j.body) return;
+        memcpy(j.body, body, bl + 1);
+        if (xQueueSend(s_jobs, &j, 0) != pdTRUE) { free(j.body); s_jobs_dropped++; }
+    }
+}
+static bool on_rx(const uint8_t *d, size_t n, void *arg) {
+    const int i = (int)(intptr_t)arg; port_t *p = &P[i];
+    for (size_t k = 0; k < n; k++) {
+        const char c = d[k];
+        if (c == '\n' || c == '\r') {
+            if (p->len && !p->skip) { p->line[p->len] = 0; on_line(i, p->line); }
+            p->len = 0; p->ours = false; p->skip = false; p->pn = 0; continue;
+        }
+        if (p->pn < 4) {   // the line's first 4 bytes: "@3B " makes it ours (not kept in the line)
+            p->pre[p->pn++] = c;
+            if (p->pn == 4) {
+                if (!memcmp(p->pre, "@3B ", 4)) p->ours = true;
+                else { memcpy(p->line, p->pre, 4); p->len = 4; }
+            }
+            continue;
+        }
+        if (p->len < LINE_CAP) p->line[p->len++] = c; else p->skip = true;
+    }
+    return true;
+}
+static void on_event(const cdc_acm_host_dev_event_data_t *e, void *arg) {
+    const int i = (int)(intptr_t)arg; port_t *p = &P[i];
+    if (e->type == CDC_ACM_HOST_DEVICE_DISCONNECTED) {
+        ESP_LOGI(TAG, "port %u: board gone", p->hub_port);
+        xSemaphoreTake(s_lock, portMAX_DELAY); p->open = false; p->info[0] = 0; xSemaphoreGive(s_lock);
+        cdc_acm_host_close(e->data.cdc_hdl);
+    }
+}
+
+// ---------------------------------------------------------------- the pool
+
+static const char *pool_url(void) { return g_cfg.pzurl[0] ? g_cfg.pzurl : PZ_URL_DEFAULT; }
+static int pool_post(const char *path, const char *body, char *ans, int cap, int *len) {
+    char url[128]; snprintf(url, sizeof url, "%s%s", pool_url(), path);
+    *len = 0; ans[0] = 0;
+    esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
+                                   .buffer_size = 2048, .buffer_size_tx = 1024, .user_agent = "3BMiner-head/" FW_VERSION };
+    esp_http_client_handle_t h = esp_http_client_init(&c); if (!h) return 0;
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    int st = 0; const int n = strlen(body);
+    if (esp_http_client_open(h, n) == ESP_OK && esp_http_client_write(h, body, n) == n && esp_http_client_fetch_headers(h) >= 0) {
+        int got = 0, k; while (got < cap && (k = esp_http_client_read(h, ans + got, cap - got)) > 0) got += k;
+        ans[got] = 0; *len = got; st = esp_http_client_get_status_code(h);
+    }
+    esp_http_client_close(h); esp_http_client_cleanup(h);
+    return st;
+}
+static void relay_task(void *arg) {
+    char *ans = heap_caps_malloc(ANSWER_CAP + 64, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *out = heap_caps_malloc(ANSWER_CAP + 64, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!ans || !out) { ESP_LOGE(TAG, "no memory for the relay"); vTaskDelete(NULL); }
+    job_t j;
+    for (;;) {
+        if (xQueueReceive(s_jobs, &j, portMAX_DELAY) != pdTRUE) continue;
+        port_t *p = &P[j.port]; int st = 0, len = 0;
+        // only the puzzle pool's API: a board cannot use the head to reach anything else
+        if (!strncmp(j.path, "/api/pool/", 10) && strspn(j.path, "abcdefghijklmnopqrstuvwxyz/") == strlen(j.path) && wifi_connected())
+            st = pool_post(j.path, j.body, ans, ANSWER_CAP, &len);
+        if (!strcmp(j.path, "/api/pool/ping")) { const char *r = strstr(j.body, "\"rate\":"); if (r) p->rate = atof(r + 7); }
+        free(j.body);
+        int k = snprintf(out, 48, "@3B R %d %d ", j.n, st);
+        for (int i = 0; i < len; i++) out[k++] = ans[i] == '\n' || ans[i] == '\r' ? ' ' : ans[i];
+        out[k++] = '\n';
+        port_write(p, out, k);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        p->posts++; if (!st) p->failed++; p->last_status = st; p->req_us = esp_timer_get_time();
+        snprintf(p->last_path, sizeof p->last_path, "%s", j.path + 10);
+        xSemaphoreGive(s_lock);
+    }
+}
+
+// ---------------------------------------------------------------- USB
+
+static void open_board(const newdev_t *d) {
+    int i = -1;
+    for (int k = 0; k < PORTS; k++) if (!P[k].open && (i < 0 || P[k].hub_port == d->hub_port)) i = k;   // its old slot if it had one
+    if (i < 0) { ESP_LOGW(TAG, "no slot for the board on port %u", d->hub_port); return; }
+    port_t *p = &P[i];
+    if (!p->line) p->line = heap_caps_malloc(LINE_CAP + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p->tx) p->tx = xSemaphoreCreateMutex();
+    if (!p->line || !p->tx) return;
+    p->len = 0; p->pn = 0; p->ours = p->skip = false;
+    cdc_acm_dev_hdl_t h = NULL; esp_err_t e;
+    const bool jtag = d->vid == 0x303a, cp = d->vid == 0x10c4, ch34x = d->vid == 0x1a86 && d->pid != 0x55d3 && d->pid != 0x55d4;
+    if (ch34x) {   // the CH340 family: its own driver (the first such device on the bus)
+        cdc_acm_host_device_config_t dc = { .connection_timeout_ms = 1000, .out_buffer_size = 512, .in_buffer_size = 512,
+                                            .event_cb = on_event, .data_cb = on_rx, .user_arg = (void *)(intptr_t)i };
+        e = ch34x_vcp_open(d->pid, 0, &dc, &h);
+    } else {
+        // by its USB address (two boards of a kind on the hub both open). USB Serial/JTAG: its data interface (1) straight,
+        // without the notification pipe: the P4 has 16 host channels and each open pipe holds one. CP210x: its bulk pair,
+        // the UART switched on by hand below (its own driver opens only the first CP210x it finds)
+        cdc_acm_host_open_config_t oc = { .vid = d->vid, .pid = d->pid, .interface_idx = jtag ? 1 : 0, .dev_addr = d->addr,
+                                          .connection_timeout_ms = 1000, .out_buffer_size = 512, .in_buffer_size = 512,
+                                          .event_cb = on_event, .data_cb = on_rx, .user_arg = (void *)(intptr_t)i };
+        e = cdc_acm_host_open(&oc, &h);
+        if (e == ESP_OK && cp) {
+            uint32_t baud = 115200;   // CP210x vendor requests: IFC_ENABLE, SET_BAUDRATE (8N1 is its default)
+            e = cdc_acm_host_send_custom_request(h, 0x41, 0x00, 1, 0, 0, NULL);
+            if (e == ESP_OK) e = cdc_acm_host_send_custom_request(h, 0x41, 0x1E, 0, 0, 4, (uint8_t *)&baud);
+            if (e != ESP_OK) { cdc_acm_host_close(h); h = NULL; }
+        }
+    }
+    if (e != ESP_OK || !h) { ESP_LOGW(TAG, "port %u: %04x:%04x not opened: %s", d->hub_port, d->vid, d->pid, esp_err_to_name(e)); return; }
+    if (!jtag && !cp) {   // a USB-UART bridge: 115200 8N1, as 3BMiner's UART log (USB Serial/JTAG has no baud)
+        cdc_acm_line_coding_t lc = { .dwDTERate = 115200, .bCharFormat = 0, .bParityType = 0, .bDataBits = 8 };
+        cdc_acm_host_line_coding_set(h, &lc);
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    p->h = h; p->addr = d->addr; p->hub_port = d->hub_port; p->vid = d->vid; p->pid = d->pid; p->info[0] = 0; p->log[0] = 0; p->open = true;
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "port %u: %s %04x:%04x open", d->hub_port, kind(d->vid, d->pid), d->vid, d->pid);
+}
+static void client_cb(const usb_host_client_event_msg_t *m, void *arg) {
+    if (m->event != USB_HOST_CLIENT_EVENT_NEW_DEV) return;
+    usb_device_handle_t dev; usb_device_info_t info; const usb_device_desc_t *dd;
+    if (usb_host_device_open(s_client, m->new_dev.address, &dev) != ESP_OK) return;
+    if (usb_host_device_info(dev, &info) == ESP_OK && usb_host_get_device_descriptor(dev, &dd) == ESP_OK && dd->bDeviceClass != USB_CLASS_HUB) {
+        newdev_t nd = { m->new_dev.address, info.parent.dev_hdl ? info.parent.port_num : 0, dd->idVendor, dd->idProduct };
+        xQueueSend(s_new, &nd, 0);
+    }
+    usb_host_device_close(s_client, dev);
+}
+static void lib_task(void *arg) { for (;;) { uint32_t f; usb_host_lib_handle_events(portMAX_DELAY, &f); } }
+static void usb_task(void *arg) {
+    newdev_t d; int64_t hello = 0;
+    for (;;) {
+        usb_host_client_handle_events(s_client, pdMS_TO_TICKS(200));
+        while (xQueueReceive(s_new, &d, 0) == pdTRUE) open_board(&d);
+        if (esp_timer_get_time() - hello > HELLO_S * 1000000LL) {
+            hello = esp_timer_get_time();
+            char b[64]; int n = snprintf(b, sizeof b, "@3B H %lld %s\n", (long long)time(NULL), wifi_hostname());
+            for (int i = 0; i < PORTS; i++) if (P[i].open) port_write(&P[i], b, n);
+        }
+    }
+}
+
+void head_start(void) {
+    s_lock = xSemaphoreCreateMutex(); s_jobs = xQueueCreate(16, sizeof(job_t)); s_new = xQueueCreate(8, sizeof(newdev_t));
+    // Full Speed only (HCFG.FSLSSupp, before the root port gets power): the hub then connects at Full Speed and passes
+    // the boards on without a transaction translator
+    usb_host_config_t hc = { .root_port_unpowered = true, .intr_flags = ESP_INTR_FLAG_LEVEL1 };
+    if (usb_host_install(&hc) != ESP_OK) { ESP_LOGE(TAG, "USB host not installed: no head mode"); return; }
+    usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(0));
+    xTaskCreatePinnedToCore(lib_task, "usblib", 4096, NULL, 6, NULL, APP_CORE);
+    usb_host_client_config_t cc = { .is_synchronous = false, .max_num_event_msg = 16, .async = { .client_event_callback = client_cb } };
+    if (usb_host_client_register(&cc, &s_client) != ESP_OK || cdc_acm_host_install(NULL) != ESP_OK) { ESP_LOGE(TAG, "USB client not registered"); return; }
+    usb_host_lib_set_root_port_power(true);
+    xTaskCreatePinnedToCore(usb_task, "head", 6144, NULL, 5, NULL, APP_CORE);
+    xTaskCreatePinnedToCore(relay_task, "headrel", 8192, NULL, 5, NULL, APP_CORE);
+    ESP_LOGI(TAG, "head mode: boards on the USB hub reach %s through this board", pool_url());
+}
+
+// a string into JSON as it is: no quote, backslash or control character
+static void jsafe(char *d, size_t n, const char *s) { size_t k = 0; for (; *s && k + 1 < n; s++) d[k++] = *s == '"' ? '\'' : (*s == '\\' || (unsigned char)*s < 32) ? ' ' : *s; d[k] = 0; }
+size_t head_json(char *b, size_t n) {
+    size_t k = snprintf(b, n, "{\"pool\":\"%s\",\"dropped\":%u,\"ports\":[", pool_url(), s_jobs_dropped);
+    const int64_t now = esp_timer_get_time(); bool first = true;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < PORTS && k < n; i++) {
+        const port_t *p = &P[i]; if (!p->vid) continue;
+        char lg[sizeof p->log]; jsafe(lg, sizeof lg, p->log);
+        k += snprintf(b + k, n - k, "%s{\"port\":%u,\"usb\":\"%04x:%04x\",\"kind\":\"%s\",\"open\":%s,\"board\":%s,\"heard\":%lld,\"posts\":%u,\"failed\":%u,"
+                      "\"last\":\"%s\",\"status\":%d,\"lastAgo\":%lld,\"rate\":%.0f,\"log\":\"%s\"}", first ? "" : ",",
+                      p->hub_port, p->vid, p->pid, kind(p->vid, p->pid), p->open ? "true" : "false", p->info[0] ? p->info : "null",
+                      p->info_us ? (long long)((now - p->info_us) / 1000000) : -1LL, p->posts, p->failed, p->last_path, p->last_status,
+                      p->req_us ? (long long)((now - p->req_us) / 1000000) : -1LL, p->rate, lg);
+        first = false;
+    }
+    xSemaphoreGive(s_lock);
+    if (k < n) k += snprintf(b + k, n - k, "]}");
+    return k;
+}

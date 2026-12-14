@@ -40,3 +40,11 @@ CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y
 # TLS (the pools, the puzzle pool, the explorers) in PSRAM: puzzle mode keeps ~22 KB of internal RAM for its tables,
 # and a handshake's 5-16 KB pieces would not fit beside the screen's buffers
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Built with ESP-IDF 5.5 (the file `idf`; tools/build.sh): its USB host drives the hub on the EXT board (head mode, head.c).
+# 5.5 builds for P4 v3.x unless told otherwise; this one is v1.3
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+# 5.5's bootloader is 16 bytes over the space before the partition table at the full log level
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+# external hubs (the CH334 on the EXT board, and hubs behind it)
+CONFIG_USB_HOST_HUBS_SUPPORTED=y
+CONFIG_USB_HOST_HUB_MULTI_LEVEL=y

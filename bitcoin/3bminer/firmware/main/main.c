@@ -11,6 +11,7 @@
 #include "history.h"
 #include "puzzle.h"
 #include "link.h"
+#include "head.h"
 #include <stdlib.h>
 #include <time.h>
 #include "freertos/FreeRTOS.h"
@@ -71,6 +72,7 @@ void app_main(void) {
 #endif
     if (!pz) { if (g_cfg.mining) { stratum_start(); miner_start(); history_start(); } else ESP_LOGW(TAG, "mining is off (settings: mining=true to start)"); }
     swarm_start();
+    head_start();   // the P4: boards on its USB hub reach their pool through it (head.h), whatever this board's own work
 #ifdef CONFIG_BOARD_HAS_DISPLAY
     display_start();   // core 1, once a second; the mempool data for its pages too
 #endif

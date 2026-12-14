@@ -10,6 +10,11 @@ if(CONFIG_PUZZLE)
         list(APPEND srcs "pz_rv.S")   # RISC-V: the field's add and sub
     endif()
 endif()
+set(reqs espressif__esp32-camera nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update json esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc)
+if(CONFIG_PZ_HEAD)
+    list(APPEND srcs "head.c")   # head mode: the boards on the P4's USB hub (Kconfig PZ_HEAD, ESP-IDF 5.5)
+    list(APPEND reqs usb hal)
+endif()
 if(IDF_TARGET STREQUAL "esp32")
     list(APPEND srcs "mine.S" "mine2.S" "sha_s3.S")   # the classic ESP32's SHA engine kernels; the software hasher (from flash here)
 elseif(IDF_TARGET STREQUAL "esp32s3")
@@ -26,7 +31,7 @@ endif()
 idf_component_register(SRCS ${srcs}
                        LDFRAGMENTS "linker.lf"
                        INCLUDE_DIRS "."
-                       REQUIRES espressif__esp32-camera nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update json esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc)
+                       REQUIRES ${reqs})
 if(CONFIG_PUZZLE AND "$ENV{PZ_BENCH}" STREQUAL "1")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PZ_BENCH=1)
 endif()

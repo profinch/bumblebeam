@@ -24,6 +24,7 @@ static const char *TAG = "web";
 #include "camera.h"
 #include "history.h"
 #include "puzzle.h"
+#include "head.h"
 #if CONFIG_PUZZLE
 #define PUZZLE_ON 1
 #else
@@ -225,6 +226,9 @@ static esp_err_t h_find(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_O
 // GET /api/logs: the board's recent log lines as text, oldest first (logbuf.c)
 static esp_err_t h_logs(httpd_req_t *r) { char *b = malloc(LOGBUF_CAP); if (!b) return httpd_resp_send_500(r); size_t n = logbuf_read(b, LOGBUF_CAP); httpd_resp_set_type(r, "text/plain; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); web_cors(r); esp_err_t e = httpd_resp_send(r, b, n); free(b); return e; }
 #if CONFIG_PUZZLE
+#if CONFIG_PZ_HEAD
+static esp_err_t h_head(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 4096; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); head_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
+#endif
 static esp_err_t h_puzzle(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1536; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 // GET /api/puzzle/find: the sealed find as a .bbfind file (only the pool's server opens it: puzzle.bumblebeam.org/send)
 static esp_err_t h_puzzle_find(httpd_req_t *r) {
@@ -405,7 +409,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 34 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 35 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -416,6 +420,9 @@ void web_start(void) {
 #if CONFIG_PUZZLE
     const httpd_uri_t pzu[] = { { .uri = "/api/puzzle", .method = HTTP_GET, .handler = h_puzzle }, { .uri = "/api/puzzle/history", .method = HTTP_GET, .handler = h_puzzle_hist }, { .uri = "/api/puzzle/find", .method = HTTP_GET, .handler = h_puzzle_find } };
     for (unsigned i = 0; i < sizeof pzu / sizeof pzu[0]; i++) web_register(s, &pzu[i]);
+#endif
+#if CONFIG_PZ_HEAD
+    { const httpd_uri_t hu = { .uri = "/api/head", .method = HTTP_GET, .handler = h_head }; web_register(s, &hu); }
 #endif
     camera_register_http(s);
 #ifdef CONFIG_BOARD_HAS_CAMERA
