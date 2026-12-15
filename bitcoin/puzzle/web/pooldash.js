@@ -181,10 +181,10 @@
   // the Live list: pushed by the stream as it changes (event recent); read with /api/pool/recent while the stream is
   // not open (the first paint, a page past the server's live limit)
   function feed() { P.get('/api/pool/recent').then(drawFeed).catch(function () { /* keep */ }); }
-  // The Live list as a ticker: a new event comes in at the top one at a time (TICK_MS apart) and the rows below slide
+  // The Live list as a ticker: a new event comes in at the top one at a time (TICK_MS apart, each slide a gentle ease-out) and the rows below slide
   // down by one; a busy pool's events beyond QUEUE_MAX waiting are dropped, the newest kept. The first read draws the
   // list at once
-  var shown = null, queue = [], ticker = 0, TICK_MS = 250, QUEUE_MAX = 12;
+  var shown = null, queue = [], ticker = 0, TICK_MS = 500, QUEUE_MAX = 8;
   function evHtml(e, fresh) {
     var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
     var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
@@ -225,7 +225,7 @@
     var h = body.firstElementChild.getBoundingClientRect().height;
     table.style.transition = 'none'; table.style.transform = 'translateY(-' + h + 'px)';
     void table.offsetWidth;
-    table.style.transition = 'transform ' + (TICK_MS - 40) + 'ms ease'; table.style.transform = '';
+    table.style.transition = 'transform ' + (TICK_MS - 60) + 'ms cubic-bezier(0.22, 0.8, 0.3, 1)'; table.style.transform = '';
   }
 
   // ---------- the top ----------
