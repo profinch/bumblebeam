@@ -177,31 +177,55 @@
     return hm(at(e.t)) + '-' + hm(at(e.t + 3600)).split(' ').pop() + (u ? ' UTC' : '');
   }
   // the Live list: up to FEED_ROWS in its scroll, FEED_SEEN of them seen (puzzle.css .feed-scroll)
-  var FEED_ROWS = 30, FEED_SEEN = 7, FAN_MS = 90;
-  var seen = null;
+  var FEED_ROWS = 30, FEED_SEEN = 7;
   // the Live list: pushed by the stream as it changes (event recent); read with /api/pool/recent while the stream is
   // not open (the first paint, a page past the server's live limit)
   function feed() { P.get('/api/pool/recent').then(drawFeed).catch(function () { /* keep */ }); }
+  // The Live list as a ticker: a new event comes in at the top one at a time (TICK_MS apart) and the rows below slide
+  // down by one; a busy pool's events beyond QUEUE_MAX waiting are dropped, the newest kept. The first read draws the
+  // list at once
+  var shown = null, queue = [], ticker = 0, TICK_MS = 250, QUEUE_MAX = 12;
+  function evHtml(e, fresh) {
+    var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
+    var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
+    return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
+  }
+  var KINDS = { piece: 1, run: 1, slices: 1, failed: 1, joined: 1 };
+  function sameEv(a, b) { return a.t === b.t && a.kind === b.kind && a.addr === b.addr && a.keys === b.keys && a.rate === b.rate && a.n === b.n; }
+  function feedMore() { $('g-feed').closest('.feed-scroll').classList.toggle('more', shown.length > FEED_SEEN); }
   function drawFeed(r) {
-    {
-      // new rows come in as a fan: the newest first, the others one after another, FAN_MS apart
-      var first = !seen, now = {}, fan = 0;
-      $('g-feed').innerHTML = r.events.length ? r.events.slice(0, FEED_ROWS).map(function (e) {
-        var key = e.t + e.kind + (e.addr || ''), fresh = !first && !seen[key];
-        now[key] = 1;
-        var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
-        var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
-        if (!what) return '';
-        // (only the rows seen fan in: a busy pool brings dozens of new rows a second, and a fan of them all would
-        // keep the lower rows hidden from one update to the next)
-        var anim = fresh && fan < FEED_SEEN;
-        return '<tr class="' + esc(e.kind) + (anim ? ' new' : '') + '"' + (anim ? ' style="animation-delay:' + (fan++ * FAN_MS) + 'ms"' : '') + '><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
-      }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
-      // the last row fades only when there is more than the rows shown
-      $('g-feed').closest('.feed-scroll').classList.toggle('more', r.events.length > FEED_SEEN);
+    var ev = (r.events || []).filter(function (e) { return KINDS[e.kind]; }).slice(0, FEED_ROWS);
+    if (!shown || !shown.length) {
+      var first = !shown;
+      shown = ev; queue = [];
+      $('g-feed').innerHTML = ev.length ? ev.map(function (e) { return evHtml(e, false); }).join('') : '<tr><td colspan="5" class="dim">Nothing yet: the first finished piece shows here.</td></tr>';
+      feedMore();
       if (first) fadeIn($('g-feed'));
-      seen = now;
+      return;
     }
+    // what came after the newest one known (shown, or waiting): the events before it in the list
+    var known = queue.length ? queue[queue.length - 1] : shown[0], i = -1;
+    for (var k = 0; k < ev.length; k++) if (sameEv(ev[k], known)) { i = k; break; }
+    var fresh = (i < 0 ? ev : ev.slice(0, i)).slice(0, QUEUE_MAX).reverse();
+    if (!fresh.length) return;
+    queue = queue.concat(fresh);
+    if (queue.length > QUEUE_MAX) queue = queue.slice(queue.length - QUEUE_MAX);
+    if (!ticker) { tickFeed(); ticker = setInterval(tickFeed, TICK_MS); }
+  }
+  function tickFeed() {
+    var e = queue.shift();
+    if (!e) { clearInterval(ticker); ticker = 0; return; }
+    var body = $('g-feed'), table = body.parentNode;
+    body.insertAdjacentHTML('afterbegin', evHtml(e, true));
+    shown.unshift(e);
+    while (shown.length > FEED_ROWS) { shown.pop(); if (body.lastElementChild) body.removeChild(body.lastElementChild); }
+    feedMore();
+    // the rows below slide down by the new one's height (none with reduced motion)
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var h = body.firstElementChild.getBoundingClientRect().height;
+    table.style.transition = 'none'; table.style.transform = 'translateY(-' + h + 'px)';
+    void table.offsetWidth;
+    table.style.transition = 'transform ' + (TICK_MS - 40) + 'ms ease'; table.style.transform = '';
   }
 
   // ---------- the top ----------
@@ -489,6 +513,6 @@
   timers.push(live.every(chart, 300000));
   timers.push(setInterval(function () { if (st === 'run') join(); }, 1000));
   window.addEventListener('bb:leave', function () {
-    timers.forEach(function (t) { if (t && t.stop) t.stop(); else clearInterval(t); }); if (es) es.stop(); removeEventListener('resize', resize); clearTimeout(resizeT); clearTimeout(hiveT); cancelAnimationFrame(hiveF); cancelAnimationFrame(topF); clearTimeout(checkTimer); clearTimeout(listsTimer);
+    timers.forEach(function (t) { if (t && t.stop) t.stop(); else clearInterval(t); }); if (es) es.stop(); removeEventListener('resize', resize); clearTimeout(resizeT); clearTimeout(hiveT); cancelAnimationFrame(hiveF); cancelAnimationFrame(topF); clearTimeout(checkTimer); clearTimeout(listsTimer); clearInterval(ticker);
   }, { once: true });
 })();

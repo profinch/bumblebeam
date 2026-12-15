@@ -785,7 +785,8 @@ html[data-pool-st="found"] .g-back { display: none; }
 .feed-t .c-when { width: 14%; } .feed-t .c-who { width: 22%; } .feed-t .c-what { width: 36%; } .feed-t .c-keys { width: 14%; } .feed-t .c-rate { width: 14%; }
 .feed-t tr.failed td { color: var(--muted); }
 .feed-t tr.joined td:nth-child(3) { color: var(--color-green); }
-.feed-t tr.new { animation: knock-in 0.35s ease both; } /* each after the one above it (pooldash.js FAN_MS), hidden until its turn */
+.feed-t tr.new { animation: feed-in 0.3s ease both; } /* the ticker's new row (pooldash.js tickFeed) */
+@keyframes feed-in { from { opacity: 0; } }
 .rows-box tr.ours td { background: rgba(var(--accent-rgb), 0.07); }
 #top-box tr.fade td { -webkit-mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); mask-image: linear-gradient(#000 calc(var(--fade-at) - 44px), rgba(0, 0, 0, 0.15) var(--fade-at)); } /* more rows below: the radar's fade (.feed-scroll.more), its bottom at the box's bottom edge; on the cells of the rows there only (pooldash.js topFade), as a mask on the box or the table breaks the sticky header */
 .tile.key-info.hay-note { margin-top: 24px; min-height: 6em; } /* how to read the line (the info tile, as on /learn): room for the "i" on its top edge, its place kept while it loads */
