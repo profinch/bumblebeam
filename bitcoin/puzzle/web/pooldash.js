@@ -97,7 +97,7 @@
       prop('g-back-s', 'innerHTML', on ? (bp.pct >= 0 ? esc(bp.part || 'piece ' + (bp.pieces + 1)) + '<br>' + esc(bp.pct) + '% searched' : 'starting') + (bp.rate ? '<br>' + esc(bp.rate) : '') : 'its claim is on your page');
       prop('g-open', 'textContent', on ? 'Open my search' : 'Open my find');
       prop('g-open', 'href', (bp && bp.path) || (a ? '/pool/' + a : '/pool'));
-      prop('g-back-note', 'innerHTML', on ? 'It keeps going while you look around the site.' : 'This browser keeps it until a week after the key is published.');
+      prop('g-back-note', 'innerHTML', on ? 'It keeps going while you look around the site' : 'This browser keeps it until a week after the key is published.');
       return;
     }
     if (foundShown()) {
