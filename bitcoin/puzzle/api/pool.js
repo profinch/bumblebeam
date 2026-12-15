@@ -626,6 +626,10 @@ function createPool(o) {
     const t0 = Date.now(), tn = Math.floor(t0 / 1000), size = (r) => r.n * Number(r.sl ? SLICE_SIZE : chunkSize(r.puzzle));
     atomic(() => {
       db.exec('DELETE FROM pool_5m; DELETE FROM pool_1h; INSERT INTO pool_1h (t, keys) SELECT t, SUM(keys) FROM addr_1h GROUP BY t');
+      // (credits of no address are in no searcher's hours: added from the pieces, as the searchers' were)
+      for (const l of db.prepare("SELECT puzzle, sub, subn, issued, done_at FROM leases WHERE status = 'done' AND addr IS NULL AND done_at IS NOT NULL").iterate()) {
+        spreadKeys(l.issued || l.done_at, l.done_at, Number(leaseSize(l)), 3600, (t, k) => poolUp.pool_1h.run(t, k));
+      }
       for (const r of db.prepare(`SELECT puzzle, sub IS NOT NULL AS sl, done_at / 300 AS b, SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END) AS n
         FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND COALESCE(issued, done_at) / 300 = done_at / 300 GROUP BY 1, 2, 3`).iterate(tn - POOL_FINE_S)) {
         poolUp.pool_5m.run(r.b * 300, size(r));
@@ -1748,7 +1752,7 @@ function createPool(o) {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', 'access-control-allow-origin': '*' });
     res.write('retry: 5000\n\ndata: ' + JSON.stringify(stats()) + '\n\n');
     // the Live list too (the pool page): what it is now, then as it changes
-    if (new URL(req.url || '/', 'http://x').searchParams.get('feed') === '1') { res.bbFeed = true; const r = recentEv(); if (!lastRecent) lastRecent = r; res.write('event: recent\ndata: ' + r.v + '\n\n'); } // (worked out for it alone: the others are told by push())
+    if (new URL(req.url || '/', 'http://x').searchParams.get('feed') === '1') { res.bbFeed = true; const r = recentEv(); if (!lastRecent || ![...live].some((x) => x.bbFeed)) lastRecent = r; res.write('event: recent\ndata: ' + r.v + '\n\n'); } // (worked out for it alone: the others are told by push())
     live.add(res);
     let gone = false;
     const bye = () => {

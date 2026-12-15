@@ -217,7 +217,11 @@
     // stream's changes only, or a list older than the stream's): only the events newer than it, so none twice
     var known = queue.length ? queue[queue.length - 1] : shown[0], i = -1;
     for (var k = 0; k < ev.length; k++) if (sameEv(ev[k], known)) { i = k; break; }
-    var fresh = (i < 0 ? ev.filter(function (e) { return e.t > known.t; }) : ev.slice(0, i)).filter(function (e) {
+    var have = shown.concat(queue);
+    var fresh = (i < 0 ? ev.filter(function (e) {
+      // (the same second as the newest one known: new unless it is one of those already here)
+      return e.t > known.t || (e.t === known.t && !have.some(function (s) { return sameEv(s, e); }));
+    }) : ev.slice(0, i)).filter(function (e) {
       // (an hour's slices row is one row: rewritten above, never a second)
       return e.kind !== 'slices' || !shown.concat(queue).some(function (s) { return s.kind === 'slices' && s.t === e.t && s.addr === e.addr; });
     }).slice(0, QUEUE_MAX).reverse();
