@@ -294,15 +294,20 @@
   // seconds, pos}). target: a hash160 hex or an array (first = main); onHit(key, index) for the others. pos: where each
   // worker is ({ cpu: 1, n, checked: [...] }); resume: such a pos, each worker going on from there (with as many
   // workers as it had: its part of the range is theirs)
-  function cpuSearch(from, to, target, n, onProgress, onHit, resume) {
+  // load(): the share of the time the workers search (1: all of it), read as they go, so a change takes at once: a
+  // cycle of a second, searching that share of it and resting the rest (the run still reaches its end)
+  function cpuSearch(from, to, target, n, onProgress, onHit, resume, load) {
     from = BigInt(from); to = BigInt(to);
     var total = to - from + 1n, ws = [], done = 0, checked = [], t0 = performance.now(), pausedAt = 0, finished = false;
     n = Math.max(1, Math.min(n, Number(total < 1000n ? 1n : BigInt(n))));
     var base = resume && resume.cpu && resume.n === n && resume.checked && resume.checked.length === n ? resume.checked.map(Number) : null;
     var slice = total / BigInt(n), resolve;
     var handle = { done: new Promise(function (r) { resolve = r; }) };
+    var hid = false, rest = false, duty = 0;
+    function pauseAll() { var p = hid || rest; ws.forEach(function (w) { w.postMessage({ pause: p }); }); }
     function finish(key) {
       if (finished) return; finished = true;
+      clearInterval(duty);
       ws.forEach(function (w) { w.terminate(); });
       resolve(key);
     }
@@ -334,10 +339,14 @@
     }
     visHandlers.push(function (h) {
       if (finished) return false;
-      ws.forEach(function (w) { w.postMessage({ pause: h }); });
+      hid = h; pauseAll();
       if (h) pausedAt = performance.now(); else if (pausedAt) { t0 += performance.now() - pausedAt; pausedAt = 0; }
     });
-    if (hidden()) ws.forEach(function (w) { w.postMessage({ pause: true }); });
+    if (hidden()) { hid = true; pauseAll(); }
+    if (load) duty = setInterval(function () {
+      var f = Math.max(0.05, Math.min(1, Number(load()) || 1)), r = f < 1 && (performance.now() % 1000) >= f * 1000;
+      if (r !== rest) { rest = r; pauseAll(); }
+    }, 50);
     return handle;
   }
 

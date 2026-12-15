@@ -276,8 +276,10 @@
       cpu: true,
       // a piece kept by a Stop goes on where each worker was, with as many workers (its pos says)
       search: function (from, to, targets, onProgress, o) {
-        var r = o.resume && o.resume.cpu ? o.resume : null;
-        var h = P.cpuSearch(from, to, targets, r ? r.n : cpuThreads(), onProgress, o.onHit, r);
+        var r = o.resume && o.resume.cpu ? o.resume : null, n = r ? r.n : cpuThreads(), at = gpuLoad();
+        // the load chosen when it started set its threads; a change while it runs takes at once as a share of the time
+        // (a lower load rests the threads in turn, a higher one than at the start runs them all the time)
+        var h = P.cpuSearch(from, to, targets, n, onProgress, o.onHit, r, function () { return gpuLoad() / at; });
         return { done: h.done, stop: h.stop };
       },
     };
@@ -295,7 +297,7 @@
     loadMem = v; store('bb-load', String(v));
     // a card too slow at a lighter load may search at a heavier one
     if (tooSlow && v > (tooSlow.load || 1)) tooSlow = null;
-    if (running && v !== was) log(engKind() === 'cpu' ? 'Processor load: ' + loadOf(v)[1] + ' | ' + loadNote(v) + ', from the next run of slices' : 'Graphics card load: ' + loadOf(v)[1] + ' | ' + loadNote(v));
+    if (running && v !== was) log(engKind() === 'cpu' ? 'Processor load: ' + loadOf(v)[1] + ' | ' + loadNote(v) : 'Graphics card load: ' + loadOf(v)[1] + ' | ' + loadNote(v));
     paint();
     return v;
   }
@@ -469,6 +471,8 @@
   // saved: an entry left by an earlier page (no piece number: not this session's)
   var sending = {};
   // what a lease is called in the log and the tiles: Piece 3, Slice 3, Run 3 (64 slices)
+  // the noun for what a lease holds: piece, slice, slices
+  function nounOf(L) { return L && L.size === 'slice' ? (L.slices > 1 ? 'slices' : 'slice') : 'piece'; }
   function partOf(L) { return L.size !== 'slice' ? 'Piece' : L.slices > 1 ? 'Run' : 'Slice'; }
   function partName(L, no) { return partOf(L) + ' ' + no + (partOf(L) === 'Run' ? ' (' + L.slices + ' slices)' : ''); }
   // this session's count: 2 pieces, 64 slices, or both
@@ -829,7 +833,7 @@
     engine = e;
     if (cpu) { device(); set('gpu', cpuThreads() + ' processor threads, slices of ' + P.words(Math.pow(2, 24)) + ' keys'); }
     else { seen(P.gpuName(e)); set('gpu', (2 * e.K + 1) + ' keys a step'); }
-    log('Searching for ' + short(runAddr) + '. If your piece holds the key, ' + split() + ' go to this address, sent by this page itself.');
+    log('Searching for ' + short(runAddr) + '. If ' + (cpu ? 'your slices hold' : 'your piece holds') + ' the key, ' + split() + ' go to this address, sent by this page itself.');
     session = { pieces: 0, slices: 0, keys: 0, t0: performance.now(), started: 0 };
     view.done = cpu ? '0 slices' : '0 pieces'; view.keys = ' '; paint();
     while (!stale()) {
@@ -848,7 +852,7 @@
       if (nx && nx.L && nx.L.expires < nowS() + 600) { next = nx; dropNext(); nx = null; }
       if (resume) { got = resume.L; if (nx) { next = nx; dropNext(); } }
       else try {
-        if (!nx || (!nx.L && !nx.err)) ask = log.busy('Asking the pool for a piece');
+        if (!nx || (!nx.L && !nx.err)) ask = log.busy('Asking the pool for ' + (e.cpu ? 'slices' : 'a piece'));
         got = nx ? await nx.p.then(function (n) { if (n.err) throw n.err; return n.L; }) : await api(post('/api/pool/lease', leaseBody()), isLease);
         if (ask) ask.done();
       } catch (err) {
@@ -858,7 +862,7 @@
         // 426 once in 10 minutes: the page loads the new one itself and searches on (flag()); again so soon, it stops
         if (err.status === 426 && canResume() && !(Date.now() - Number(session1('bb-426') || 0) < 600000)) { ask.done('✗ ' + err.message + '.'); reloadNow('This page is older than the pool: it loads the new one now, and the search goes on by itself.', 'bb-426', String(Date.now())); return; }
         if (err.refused || err.status === 426) { ask.done('✗ ' + err.message + '.'); stop(); return; }
-        ask.done('✗ No piece: ' + err.message + '.');
+        ask.done('✗ No ' + (e.cpu ? 'slices' : 'piece') + ': ' + err.message + '.');
         // too many pieces given back unsearched (the API's 429): that count only falls as the day's pieces age or
         // pieces are finished, so asking every 30 s changes nothing: much later. Too many requests (the API's 429 for
         // leases a minute, or nginx's): a refusal does not count toward the limit, so soon, 10-15 s at random (the
@@ -885,7 +889,7 @@
       view.piece = L.size === 'slice' ? (L.slices > 1 ? L.slices + ' slices' : 'a slice') : P.sci(L.keys) + ' keys'; view.range = L.from.slice(0, 10) + '… of #' + L.puzzle;
       prop('r-piece-k', 'textContent', L.size === 'slice' ? (L.slices > 1 ? 'These slices' : 'This slice') : 'This piece');
       paint();
-      var pieceNo = ++session.started, feed = liveFeed(pieceNo > 1 ? 'piece ' + pieceNo : '');
+      var pieceNo = ++session.started, feed = liveFeed(pieceNo > 1 ? partName(L, pieceNo).replace(/^[A-Z]/, function (c) { return c.toLowerCase(); }) : '');
       // a pos of another shape than the engine's: its search starts at that pos's chunk, from its start (gpu.js), and
       // the check keys were kept for that; the pos kept says so too, so a Stop before its first progress keeps them agreed
       var rpos = resume ? resume.pos : null;
@@ -899,7 +903,7 @@
       // the speed by the minute of searching (paused time not counted), and minutes in a row too slow (tooSlow)
       var minute = { s: 0, c: -1, n: 0 }, slow = null;
       if (resume) post('/api/pool/ping', { lease: L.lease, rate: 0 }).catch(function (err) { if (err.refused && lease === L && h) { gone = err; h.stop(); } });
-      var busy = log.busy('Searching piece ' + pieceNo);
+      var busy = log.busy('Searching ' + partName(L, pieceNo).replace(/^[A-Z]/, function (c) { return c.toLowerCase(); }));
       h = current = e.search(from, to, L.targets, function (x) {
         frac = Number(x.checked) / Number(x.total);
         // (the processor at 95%: its next run is a long one, not worth holding while this one runs)
@@ -908,7 +912,7 @@
         // its place kept every KEEP_MS while searched (Stop and closing the tab keep it too)
         if (lease === L && piece && piece.L === L && x.pos && performance.now() - lastKeep >= KEEP_MS) { lastKeep = performance.now(); keep(true); }
         if (x.rate > 0) lastRate = x.rate;
-        busy.set('Searching piece ' + pieceNo + ': ' + Math.floor(frac * 100) + '%' + (x.rate > 0 && frac > 0.01 ? ', about ' + P.dur(Number(x.total - x.checked) / x.rate) + ' left' : ''));
+        busy.set('Searching ' + partName(L, pieceNo).replace(/^[A-Z]/, function (c) { return c.toLowerCase(); }) + ': ' + Math.floor(frac * 100) + '%' + (x.rate > 0 && frac > 0.01 ? ', about ' + P.dur(Number(x.total - x.checked) / x.rate) + ' left' : ''));
         var tn = performance.now();
         // past the lease's last moment for a report (its end + 10 minutes): no use searching it further
         if (P.serverNow() > reportDeadline(L) && lease === L && h && !gone) { gone = true; h.stop(); }
@@ -969,14 +973,14 @@
       if (slow && key == null && won == null) {
         dropKept(L.lease); forget(L); release(L.lease);
         tooSlow = slow;
-        log('✗ Piece ' + pieceNo + ' given back to the pool. ' + slowWhy());
+        log('✗ ' + partName(L, pieceNo) + ' given back to the pool. ' + slowWhy());
         stop(); return;
       }
       if (gone && key == null && won == null) {
         dropKept(L.lease);
         // 410: its puzzle is solved, or the lease ran out (its end and grace passed while this browser was not heard):
         // the server's words. Else (404) the lease is gone
-        log('✗ Piece ' + pieceNo + (gone.status === 410 ? ': ' + gone.message + '. The piece ends here, without credit.' : ' is no longer yours (the pool did not hear from this browser for a while): the next one.'));
+        log('✗ ' + partName(L, pieceNo) + (gone.status === 410 ? ': ' + gone.message + '. The ' + nounOf(L) + (nounOf(L) === 'slices' ? ' end' : ' ends') + ' here, without credit.' : (nounOf(L) === 'slices' ? ' are' : ' is') + ' no longer yours (the pool did not hear from this browser for a while): the next one.'));
         forget(L);
         continue;
       }
@@ -1072,7 +1076,7 @@
     // 10 s while the tab is open (keep.js hold(), as /play and the lucky key; keep.js only seals and stores here, it
     // sends once that is done). The first try is onHit's take() when it asked for one
     var o = { source: 'pool', key: key, puzzle: L.puzzle, address: L.address, payout: runAddr, lease: L.lease };
-    log('★ This piece found the key of the puzzle. It is sealed for our server and kept in this browser, then sent: our server sends the claim. The key stays hidden until it is published.');
+    log('★ ' + (nounOf(L) === 'slices' ? 'These slices' : 'This ' + nounOf(L)) + ' found the key of the puzzle. It is sealed for our server and kept in this browser, then sent: our server sends the claim. The key stays hidden until it is published.');
     paint();
     window.BBKeep.hold(o, {
       first: keptP,
@@ -1132,17 +1136,17 @@
   document.addEventListener('visibilitychange', function () {
     if (!running) { away = null; return; }
     if (document.visibilityState === 'hidden') {
-      away = { t: performance.now(), pieces: session.pieces, frac: frac, bg: P.background() };
-      if (!away.bg) log('Paused: the tab is hidden (the piece is at ' + Math.round(frac * 100) + '%).');
+      away = { t: performance.now(), pieces: session.pieces + session.slices, frac: frac, bg: P.background(), noun: nounOf(lease) };
+      if (!away.bg) log('Paused: the tab is hidden (the ' + away.noun + (away.noun === 'slices' ? ' are' : ' is') + ' at ' + Math.round(frac * 100) + '%).');
       // paused: tell the server the piece is kept (a browser silent for 5 minutes loses it)
       if (!away.bg && lease) idle(lease.lease);
       return;
     }
     if (!away) return;
     if (!away.bg && lease) post('/api/pool/ping', { lease: lease.lease, rate: 0 }).catch(function () {});
-    var sec = (performance.now() - away.t) / 1000, n = session.pieces - away.pieces;
+    var sec = (performance.now() - away.t) / 1000, n = session.pieces + session.slices - away.pieces, w = away.noun === 'piece' ? 'piece' : 'slice';
     if (!away.bg) log('Resumed after ' + P.dur(sec) + '.');
-    else if (sec >= 60) log('While you were away (' + P.dur(sec) + '): ' + (n ? n + (n === 1 ? ' piece' : ' pieces') + ' done' : 'the piece went from ' + Math.round(away.frac * 100) + '% to ' + Math.round(frac * 100) + '%') + '.');
+    else if (sec >= 60) log('While you were away (' + P.dur(sec) + '): ' + (n ? n + ' ' + w + (n === 1 ? '' : 's') + ' done' : 'the ' + away.noun + ' went from ' + Math.round(away.frac * 100) + '% to ' + Math.round(frac * 100) + '%') + '.');
     away = null;
   });
 
@@ -1280,7 +1284,8 @@
   window.BBPool = {
     running: function () { return running; }, attach: attach,
     runAddr: function () { return runAddr; },
-    state: function () { return { running: running, addr: runAddr, pct: ctaPct, rate: view.rate, pieces: session.pieces, won: !!winData, path: running || winData ? ownPath() : null }; },
+    // part: what is being searched now, as the log names it (piece 3, slice 3, run 4 (64 slices))
+    state: function () { return { running: running, addr: runAddr, pct: ctaPct, rate: view.rate, pieces: session.pieces, part: lease ? partName(lease, session.started).replace(/^[A-Z]/, function (c) { return c.toLowerCase(); }) : null, won: !!winData, path: running || winData ? ownPath() : null }; },
   };
   attach();
   // A tab that was searching, loaded afresh (flag(): a reload, a new release, a link nav.js could not keep, the browser

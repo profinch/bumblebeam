@@ -93,7 +93,8 @@
       prop('g-join-title', 'textContent', on ? 'Searching' : 'Your key');
       prop('g-back-k', 'textContent', on ? 'Searching now' : '★ A key was found in this browser');
       prop('g-back-a', 'textContent', a ? short(a) : 'without an address'); prop('g-back-a', 'title', a || '');
-      prop('g-back-s', 'textContent', on ? (bp.pct >= 0 ? 'piece ' + (bp.pieces + 1) + ' at ' + bp.pct + '%' : 'starting') + (bp.rate ? ', ' + bp.rate : '') : 'its claim is on your page');
+      // a line each: what it searches, how far, how fast (the card keeps three lines)
+      prop('g-back-s', 'innerHTML', on ? (bp.pct >= 0 ? esc(bp.part || 'piece ' + (bp.pieces + 1)) + '<br>' + esc(bp.pct) + '% searched' : 'starting') + (bp.rate ? '<br>' + esc(bp.rate) : '') : 'its claim is on your page');
       prop('g-open', 'textContent', on ? 'Open my search' : 'Open my find');
       prop('g-open', 'href', (bp && bp.path) || (a ? '/pool/' + a : '/pool'));
       prop('g-back-note', 'innerHTML', on ? 'It keeps going while you look around the site.' : 'This browser keeps it until a week after the key is published.');
