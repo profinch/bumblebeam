@@ -209,12 +209,20 @@
     var fresh = (i < 0 ? ev : ev.slice(0, i)).slice(0, QUEUE_MAX).reverse();
     if (!fresh.length) return;
     queue = queue.concat(fresh);
-    if (queue.length > QUEUE_MAX) queue = queue.slice(queue.length - QUEUE_MAX);
-    if (!ticker) { tickFeed(); ticker = setInterval(tickFeed, TICK_MS); }
+    // too many waiting: pieces go first (a run of slices, a failure or a new searcher is rarer and stays)
+    while (queue.length > QUEUE_MAX) {
+      var j = -1;
+      for (var q = 0; q < queue.length; q++) if (queue[q].kind === 'piece') { j = q; break; }
+      queue.splice(j < 0 ? 0 : j, 1);
+    }
+    if (!ticker) tickFeed();
   }
+  // the next row after TICK_MS, or half that while more than a few wait (it keeps up with a busy pool)
   function tickFeed() {
     var e = queue.shift();
-    if (!e) { clearInterval(ticker); ticker = 0; return; }
+    if (!e) { ticker = 0; return; }
+    var gap = queue.length > 3 ? TICK_MS / 2 : TICK_MS;
+    ticker = setTimeout(tickFeed, gap);
     var body = $('g-feed'), table = body.parentNode;
     body.insertAdjacentHTML('afterbegin', evHtml(e, true));
     shown.unshift(e);
@@ -225,7 +233,7 @@
     var h = body.firstElementChild.getBoundingClientRect().height;
     table.style.transition = 'none'; table.style.transform = 'translateY(-' + h + 'px)';
     void table.offsetWidth;
-    table.style.transition = 'transform ' + (TICK_MS - 60) + 'ms cubic-bezier(0.22, 0.8, 0.3, 1)'; table.style.transform = '';
+    table.style.transition = 'transform ' + (gap - 60) + 'ms cubic-bezier(0.22, 0.8, 0.3, 1)'; table.style.transform = '';
   }
 
   // ---------- the top ----------
@@ -513,6 +521,6 @@
   timers.push(live.every(chart, 300000));
   timers.push(setInterval(function () { if (st === 'run') join(); }, 1000));
   window.addEventListener('bb:leave', function () {
-    timers.forEach(function (t) { if (t && t.stop) t.stop(); else clearInterval(t); }); if (es) es.stop(); removeEventListener('resize', resize); clearTimeout(resizeT); clearTimeout(hiveT); cancelAnimationFrame(hiveF); cancelAnimationFrame(topF); clearTimeout(checkTimer); clearTimeout(listsTimer); clearInterval(ticker);
+    timers.forEach(function (t) { if (t && t.stop) t.stop(); else clearInterval(t); }); if (es) es.stop(); removeEventListener('resize', resize); clearTimeout(resizeT); clearTimeout(hiveT); cancelAnimationFrame(hiveF); cancelAnimationFrame(topF); clearTimeout(checkTimer); clearTimeout(listsTimer); clearTimeout(ticker);
   }, { once: true });
 })();

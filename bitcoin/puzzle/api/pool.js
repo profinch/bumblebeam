@@ -1433,8 +1433,11 @@ function createPool(o) {
     for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 20').all()) {
       if (p.t) ev.push({ t: p.t, kind: 'joined', addr: p.addr, ref: p.ref ? short(p.ref) : null });
     }
+    // each kind its own share of the list, newest first: a busy pool's pieces (a dozen a second) would otherwise push
+    // every run of slices, slice hour, failure and new searcher out of it within seconds
+    const QUOTA = { piece: 18, failed: 2, run: 6, slices: 2, joined: 2 }, took = {}; // 30 in all: the Live list's rows
     ev.sort((a, b) => b.t - a.t || (a.kind === 'joined' ? -1 : 1));
-    return { events: ev.slice(0, 60) };
+    return { events: ev.filter((e) => (took[e.kind] = (took[e.kind] || 0) + 1) <= QUOTA[e.kind]).slice(0, 60) };
   }
   function me(addr) {
     addr = normAddr(addr);
