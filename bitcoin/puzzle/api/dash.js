@@ -38,6 +38,12 @@ function createDash(o) {
     const m = /^Bearer (\S+)$/.exec(String(req.headers.authorization || ''));
     return !!m && crypto.timingSafeEqual(crypto.createHash('sha256').update(m[1]).digest(), want);
   };
+  // the API process itself: its memory against node's heap limit (it restarts when the heap is full) and its time up
+  const v8 = require('v8');
+  function apiHealth() {
+    const m = process.memoryUsage(), mb = (x) => Math.round(x / 1048576);
+    return { heap_mb: mb(m.heapUsed), heap_limit_mb: mb(v8.getHeapStatistics().heap_size_limit), rss_mb: mb(m.rss), up_s: Math.round(process.uptime()) };
+  }
   function build() {
     const P = o.pool, db = P.db, t = Math.floor(Date.now() / 1000), day = t - 86400;
     const s = P.stats(), a = P.dashStats(), f = P.finds.dashStats(), h = o.health();
@@ -60,7 +66,9 @@ function createDash(o) {
         networks_at_cap: new Set(log.filter((r) => r.kind === 'open').map((r) => r.client)).size,
       },
       finds: f.finds, vault: f.vault,
-      health: { node: h.node, slipstream: f.slipstream, telegram: h.telegram, quiet: a.quiet, started_at: h.started_at, version: h.version, release: h.release },
+      // the devices of this hour and the last, by app
+      devices: a.devices,
+      health: { node: h.node, slipstream: f.slipstream, telegram: h.telegram, quiet: a.quiet, started_at: h.started_at, version: h.version, release: h.release, api: apiHealth() },
       // v1's extra field: the knock notes the site does not show (waiting), and the last ones it does
       knocks: o.knocks ? o.knocks() : null,
     };

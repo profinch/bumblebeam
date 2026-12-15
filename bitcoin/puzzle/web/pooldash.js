@@ -203,10 +203,24 @@
       if (first) fadeIn($('g-feed'));
       return;
     }
-    // what came after the newest one known (shown, or waiting): the events before it in the list
+    // a row shown whose numbers changed (the hour's slices row grew): rewritten in place
+    ev.forEach(function (e) {
+      for (var j = 0; j < shown.length; j++) {
+        var s = shown[j];
+        if (s.t === e.t && s.kind === e.kind && s.addr === e.addr) {
+          if (!sameEv(s, e) && e.kind === 'slices' && $('g-feed').children[j]) { shown[j] = e; $('g-feed').children[j].outerHTML = evHtml(e, false); }
+          return;
+        }
+      }
+    });
+    // what came after the newest one known (shown, or waiting): the events before it in the list. Not in it (the
+    // stream's changes only, or a list older than the stream's): only the events newer than it, so none twice
     var known = queue.length ? queue[queue.length - 1] : shown[0], i = -1;
     for (var k = 0; k < ev.length; k++) if (sameEv(ev[k], known)) { i = k; break; }
-    var fresh = (i < 0 ? ev : ev.slice(0, i)).slice(0, QUEUE_MAX).reverse();
+    var fresh = (i < 0 ? ev.filter(function (e) { return e.t > known.t; }) : ev.slice(0, i)).filter(function (e) {
+      // (an hour's slices row is one row: rewritten above, never a second)
+      return e.kind !== 'slices' || !shown.concat(queue).some(function (s) { return s.kind === 'slices' && s.t === e.t && s.addr === e.addr; });
+    }).slice(0, QUEUE_MAX).reverse();
     if (!fresh.length) return;
     queue = queue.concat(fresh);
     // too many waiting: pieces go first (a run of slices, a failure or a new searcher is rarer and stays)

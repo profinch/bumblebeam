@@ -332,7 +332,13 @@
             else if (++done === n) finish(null);
           }
         };
-        w.onerror = function (err) { console.error(err); finish(null); };
+        // a thread that stopped (out of memory, a script error): ends like a Stop, and handle.failed says so (the pool's
+        // CPU engine must not take it for a finished search)
+        w.onerror = function (err) {
+          console.error(err);
+          if (!handle.failed) { handle.failed = new Error('a processor thread stopped' + (err && err.message ? ': ' + err.message : '')); handle.failed.code = 'cpu-worker'; }
+          finish(null);
+        };
         w.postMessage({ mode: 'brute', from: (a + BigInt(b0)).toString(16), to: b.toString(16), targets: target });
       })(i, w);
       ws.push(w);

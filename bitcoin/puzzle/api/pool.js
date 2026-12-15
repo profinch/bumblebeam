@@ -211,6 +211,8 @@ function createPool(o) {
   // otherwise write off 512 slices given back before their first ping
   addColumn(db, 'leases', 'sub', 'INTEGER'); // NULL: a whole piece; else the slice (0 .. SLICES - 1)
   addColumn(db, 'leases', 'subn', 'INTEGER'); // a run of slices from `sub`: how many (NULL: one)
+  // the runs of slices credited (the Live list's): a partial index, so its newest are read without walking every slice
+  db.exec("CREATE INDEX IF NOT EXISTS leases_runs_done ON leases (done_at) WHERE status = 'done' AND subn IS NOT NULL");
   const BACK_COLS = ['b', 'u', 'p', 'd', 'bs', 'us', 'ps', 'ds'];
   const BACK_ONE = (r) => [`${r}.status IN ('released', 'failed', 'expired') AND ${r}.over IS NULL AND (${r}.pinged IS NOT NULL OR ${r}.status = 'failed')`,
     `${r}.status IN ('released', 'expired') AND ${r}.over IS NULL AND ${r}.pinged IS NULL`, `${r}.status = 'open' AND ${r}.pinged = 2 AND ${r}.over IS NULL`, `${r}.status = 'done'`];
@@ -526,6 +528,15 @@ function createPool(o) {
   const ADDR_FINE_S = 26 * 3600, DEV_HOURS = 26, DEV_MAX = 256;
   const histSql = (t) => db.prepare(`INSERT INTO ${t} (addr, t, keys) VALUES (?, ?, ?) ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`);
   const histUp = { addr_5m: histSql('addr_5m'), addr_1h: histSql('addr_1h') };
+  // the pool's own chart the same way, for all searchers together: 5 minutes for 8 days (the 7d chart's 15-minute
+  // steps), hours for ever. Read by history() a few thousand rows at most, whatever the number of pieces
+  db.exec(`CREATE TABLE IF NOT EXISTS pool_5m (t INTEGER PRIMARY KEY, keys REAL);
+    CREATE TABLE IF NOT EXISTS pool_1h (t INTEGER PRIMARY KEY, keys REAL, pieces REAL DEFAULT 0);`);
+  // (pool_1h.pieces: pieces credited in the hour, by their report, slices as their share of a piece: the dash's)
+  const POOL_FINE_S = 8 * 86400;
+  const poolSql = (t) => db.prepare(`INSERT INTO ${t} (t, keys) VALUES (?, ?) ON CONFLICT (t) DO UPDATE SET keys = keys + excluded.keys`);
+  const poolUp = { pool_5m: poolSql('pool_5m'), pool_1h: poolSql('pool_1h') };
+  const poolPieces = db.prepare('INSERT INTO pool_1h (t, keys, pieces) VALUES (?, 0, ?) ON CONFLICT (t) DO UPDATE SET pieces = pieces + excluded.pieces');
   const devUp = db.prepare(`INSERT INTO addr_devices (addr, dev, h, pieces, slices, keys, last, gpu, worker, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (addr, dev, h) DO UPDATE SET pieces = pieces + excluded.pieces, slices = slices + excluded.slices, keys = keys + excluded.keys,
       last = MAX(last, excluded.last), gpu = COALESCE(excluded.gpu, gpu), worker = COALESCE(excluded.worker, worker), app = COALESCE(excluded.app, app)`);
@@ -562,8 +573,11 @@ function createPool(o) {
   const spread = (table, st, addr, a, b, keys, sign) => spreadKeys(a, b, keys, st, (t, k) => histUp[table].run(addr, t, sign * k));
   // inside atomic: a lease credited (sign 1, done at `done`) or taken back by a redo (-1)
   function addrCount(l, done, gpu, sign, app) {
-    if (!l.addr) return;
     const keys = Number(leaseSize(l)), a = l.issued || done;
+    if (done > now() - POOL_FINE_S - 3600) spreadKeys(a, done, keys, 300, (t, k) => poolUp.pool_5m.run(t, sign * k));
+    spreadKeys(a, done, keys, 3600, (t, k) => poolUp.pool_1h.run(t, sign * k));
+    poolPieces.run(Math.floor(done / 3600) * 3600, sign * (l.sub == null ? 1 : subsOf(l) / SLICES));
+    if (!l.addr) return;
     if (done > now() - ADDR_FINE_S - 3600) spread('addr_5m', 300, l.addr, a, done, keys, sign);
     spread('addr_1h', 3600, l.addr, a, done, keys, sign);
     const ns = subsOf(l);
@@ -605,6 +619,27 @@ function createPool(o) {
     });
     const ms = Date.now() - t0;
     if (ms > 200) console.log(`pool: searchers' speed and device tables filled from the credited pieces in ${ms} ms`);
+  }
+  // once: the pool's chart tables. Hours: the searchers' hours added up (every credit is in them, folded slices too);
+  // 5 minutes: the pieces of the last 8 days, a piece within 5 minutes (nearly all) summed by SQL, one across spread
+  if (metaGet('pool_tables') !== '1') {
+    const t0 = Date.now(), tn = Math.floor(t0 / 1000), size = (r) => r.n * Number(r.sl ? SLICE_SIZE : chunkSize(r.puzzle));
+    atomic(() => {
+      db.exec('DELETE FROM pool_5m; DELETE FROM pool_1h; INSERT INTO pool_1h (t, keys) SELECT t, SUM(keys) FROM addr_1h GROUP BY t');
+      for (const r of db.prepare(`SELECT puzzle, sub IS NOT NULL AS sl, done_at / 300 AS b, SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END) AS n
+        FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND COALESCE(issued, done_at) / 300 = done_at / 300 GROUP BY 1, 2, 3`).iterate(tn - POOL_FINE_S)) {
+        poolUp.pool_5m.run(r.b * 300, size(r));
+      }
+      for (const l of db.prepare("SELECT puzzle, sub, subn, issued, done_at FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? AND COALESCE(issued, done_at) / 300 <> done_at / 300").iterate(tn - POOL_FINE_S)) {
+        spreadKeys(l.issued || l.done_at, l.done_at, Number(leaseSize(l)), 300, (t, k) => poolUp.pool_5m.run(t, k));
+      }
+      // pieces an hour (the dash's last 7 days): the 8 days' pieces grouped by the hour of their report
+      for (const r of db.prepare(`SELECT done_at / 3600 * 3600 AS h, SUM(CASE WHEN sub IS NULL THEN 1.0 ELSE COALESCE(subn, 1) * 1.0 / ${SLICES} END) AS n
+        FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at > ? GROUP BY 1`).iterate(tn - POOL_FINE_S)) poolPieces.run(r.h, r.n);
+      metaSet('pool_tables', '1');
+    });
+    const ms = Date.now() - t0;
+    if (ms > 200) console.log(`pool: the pool's speed tables filled from the credited pieces in ${ms} ms`);
   }
 
   // ---------- Shuffles ----------
@@ -937,7 +972,7 @@ function createPool(o) {
         sum((r) => r.n * Number(chunkSize(r.puzzle)) + r.ns * Number(SLICE_SIZE)),
         Math.min(...rows.map((r) => r.first)), Math.max(...rows.map((r) => r.last)), Math.min(...rows.map((r) => r.joined)), addr);
     }
-    histAcc.clear(); histCache.clear(); playersCache = null; firstIssued = null; // `all` starts at the first piece left
+    histCache.clear(); playersCache = null;
   }
 
   // A puzzle is over when the radar read its prize spent or a find's claim is in a block: a ping or report of its
@@ -1373,33 +1408,24 @@ function createPool(o) {
   const RANGES = { '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400, all: Infinity };
   const STEPS = [300, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400, 2 * 86400, 4 * 86400, 7 * 86400, 14 * 86400, 28 * 86400];
   const MAX_BUCKETS = 720;
-  let firstIssued = null;
-  // incremental per range: buckets kept with the last second added (`upto`); only newer pieces are added and the
-  // window shifts. Same numbers as a full recount, which is too slow
-  const histCache = new Map(), histAcc = new Map();
+  // the pool's tables (pool_5m, pool_1h) read for the range: each row's keys spread over its own 5 minutes or hour
+  // into the range's buckets. A few thousand rows at most, whatever the number of pieces
+  const histCache = new Map();
   function history(range) {
     const key = Object.hasOwn(RANGES, range) ? range : '24h';
     const c = histCache.get(key), tn = now();
     if (c && c.t > tn - 60) return Object.assign({}, c.v, { now: [tn, stats().speed] });
-    if (firstIssued === null) firstIssued = db.prepare("SELECT MIN(issued) AS t FROM leases WHERE status = 'done'").get().t ?? null;
-    const from = Math.max(tn - RANGES[key], firstIssued ?? tn - 86400);
+    const first = db.prepare('SELECT MIN(t) AS t FROM pool_1h').get().t;
+    const from = Math.max(tn - RANGES[key], first ?? tn - 86400);
     const step = STEPS.find((st) => (tn - Math.floor(from / st) * st) / st <= MAX_BUCKETS) || STEPS[STEPS.length - 1];
     const t0 = Math.floor(from / step) * step;
     const n = Math.max(1, Math.ceil((tn - t0) / step));
-    // up to tn - 1, so a piece finished later this second isn't missed next time
-    let acc = histAcc.get(key), since = t0;
     const keys = new Float64Array(n);
-    if (acc && acc.step === step && acc.t0 <= t0 && acc.upto > t0) {
-      const drop = (t0 - acc.t0) / step;
-      keys.set(acc.keys.subarray(drop, Math.min(acc.keys.length, drop + n)));
-      since = acc.upto;
+    // 5 minutes while they reach back far enough and the step is finer than an hour, else hours
+    const fine = step < 3600 && t0 >= tn - POOL_FINE_S, w = fine ? 300 : 3600;
+    for (const r of db.prepare(`SELECT t, keys FROM ${fine ? 'pool_5m' : 'pool_1h'} WHERE t > ? AND t < ?`).iterate(t0 - w, tn)) {
+      spreadKeys(r.t, r.t + w, r.keys, step, (t, k) => { const i = (t - t0) / step; if (i >= 0 && i < n) keys[i] += k; });
     }
-    const fresh = db.prepare("SELECT puzzle, sub, subn, issued, done_at FROM leases WHERE status = 'done' AND done_at > ? AND done_at <= ?").all(since, tn - 1);
-    // a piece issued before the first one known (it ran long and was done later) moves the start back: all ranges anew
-    const early = fresh.reduce((m, l) => Math.min(m, l.issued), Infinity);
-    if (firstIssued !== null && early < firstIssued) { firstIssued = early; histAcc.clear(); histCache.clear(); return history(range); }
-    for (const l of fresh) spreadKeys(l.issued, l.done_at, Number(leaseSize(l)), step, (t, k) => { const i = (t - t0) / step; if (i >= 0 && i < n) keys[i] += k; });
-    histAcc.set(key, { t0, step, keys, upto: tn - 1 });
     const points = [];
     for (let i = 0; i < n; i++) points.push([t0 + i * step + step / 2, keys[i] / step]);
     // at: when these buckets were counted; piece: how long a piece takes now (the median of the last 51 finished), so
@@ -1414,23 +1440,23 @@ function createPool(o) {
   function recent() {
     const ev = [];
     // one query per status, so each uses the (status, done_at) index
-    const latest = ['done', 'failed'].flatMap((st) => db.prepare('SELECT puzzle, addr, done_at, rate, status FROM leases WHERE status = ? AND done_at IS NOT NULL AND sub IS NULL ORDER BY done_at DESC LIMIT 60').all(st));
+    const latest = ['done', 'failed'].flatMap((st) => db.prepare('SELECT puzzle, addr, done_at, rate, status FROM leases WHERE status = ? AND done_at IS NOT NULL AND sub IS NULL ORDER BY done_at DESC LIMIT 20').all(st));
     for (const l of latest.sort((a, b) => b.done_at - a.done_at).slice(0, 60)) {
       ev.push({ t: l.done_at, kind: l.status === 'done' ? 'piece' : 'failed', addr: l.addr || null, puzzle: l.puzzle, keys: Number(chunkSize(l.puzzle)), rate: l.rate || 0 });
     }
     // a run of slices (a processor's lease of several, every few minutes): an event of its own (kind run), at its
     // report with its speed
     const tn = now();
-    for (const r of db.prepare("SELECT puzzle, addr, done_at, subn, rate FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND subn IS NOT NULL AND done_at > ? ORDER BY done_at DESC LIMIT 30").all(tn - 86400)) {
+    for (const r of db.prepare("SELECT puzzle, addr, done_at, subn, rate FROM leases INDEXED BY leases_runs_done WHERE status = 'done' AND subn IS NOT NULL AND done_at > ? ORDER BY done_at DESC LIMIT 6").all(tn - 86400)) {
       ev.push({ t: r.done_at, kind: 'run', addr: r.addr || null, puzzle: r.puzzle, n: r.subn, keys: r.subn * Number(SLICE_SIZE), rate: r.rate || 0 });
     }
-    // single slices: one event an address and hour of the last day (`n` slices), at the hour's start (a fixed time, so
-    // the page does not take it for a new event at every read): a board would fill the list otherwise, and single
-    // slices' times are not shown
-    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, COUNT(*) AS n FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND subn IS NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC LIMIT 20").all(tn - 86400)) {
+    // single slices: one event an address and hour (`n` slices), at the hour's start (a fixed time, so the page does
+    // not take it for a new event at every read): a board would fill the list otherwise, and single slices' times are
+    // not shown. This hour and the last only (the list keeps two): many boards' slices are not walked for a whole day
+    for (const r of db.prepare("SELECT puzzle, addr, done_at / 3600 AS h, COUNT(*) AS n FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND subn IS NULL AND done_at > ? GROUP BY puzzle, addr, h ORDER BY h DESC, n DESC LIMIT 2").all((Math.floor(tn / 3600) - 1) * 3600)) {
       ev.push({ t: r.h * 3600, kind: 'slices', addr: r.addr || null, puzzle: r.puzzle, n: r.n, keys: r.n * Number(SLICE_SIZE) });
     }
-    for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 20').all()) {
+    for (const p of db.prepare('SELECT addr, joined AS t, ref FROM players WHERE joined IS NOT NULL ORDER BY joined DESC LIMIT 2').all()) {
       if (p.t) ev.push({ t: p.t, kind: 'joined', addr: p.addr, ref: p.ref ? short(p.ref) : null });
     }
     // each kind its own share of the list, newest first: a busy pool's pieces (a dozen a second) would otherwise push
@@ -1561,7 +1587,7 @@ function createPool(o) {
     const h7 = history('7d'), settled = h7.at - Math.max(60, h7.piece || 0);
     for (const [mid, rate] of h7.points) { if (mid + h7.step / 2 > settled) continue; const x = hours.get(Math.floor(mid / 3600) * 3600); if (x) { x[0] += rate; x[1]++; } }
     // pieces credited an hour: whole pieces plus slices as their share of a piece
-    const doneIn = new Map(db.prepare(`SELECT done_at / 3600 * 3600 AS h, SUM(CASE WHEN sub IS NULL THEN 1.0 ELSE COALESCE(subn, 1) * 1.0 / ${SLICES} END) AS n FROM leases WHERE status = 'done' AND done_at > ? GROUP BY 1`).all(t - 7 * 86400).map((r) => [r.h, r.n]));
+    const doneIn = new Map(db.prepare('SELECT t AS h, pieces AS n FROM pool_1h WHERE t > ?').all(t - 7 * 86400 - 3600).map((r) => [r.h, r.n]));
     // the last hours with nothing settled yet (a piece longer than an hour) carry the last settled speed, not 0
     let last = 0, tail = [...hours.values()].findLastIndex((x) => x[1] > 0);
     const hist = [...hours.entries()].map(([h, x], i) => {
@@ -1570,7 +1596,11 @@ function createPool(o) {
     });
     let secs = 0;
     for (const [a, b] of quietDay) secs += Math.max(0, Math.min(b, t) - Math.max(a, day));
-    return { pieces, slices, keys_done: keys.toString(), history: hist, quiet: { windows_24h: quietDay.filter((w) => w[1] > day).length, seconds_24h: secs } };
+    // the devices that had credit this hour or the last, by what searched (bbsearch 0.3.2, 3BMiner 1.3.3, Chrome; a
+    // browser's processor as "<browser> CPU"); the row of no device ('', past DEV_MAX) counts as one
+    const h1 = Math.floor(t / 3600) - 1, devices = db.prepare(`SELECT COALESCE(app, 'unknown') || CASE WHEN gpu = 'CPU' THEN ' CPU' ELSE '' END AS app, COUNT(DISTINCT addr || '/' || dev) AS n, SUM(keys) AS keys
+      FROM addr_devices WHERE h >= ? GROUP BY 1 ORDER BY n DESC`).all(h1).map((r) => ({ app: r.app, devices: r.n, keys: r.keys }));
+    return { pieces, slices, devices, keys_done: keys.toString(), history: hist, quiet: { windows_24h: quietDay.filter((w) => w[1] > day).length, seconds_24h: secs } };
   }
 
   // ---------- housekeeping: once at start and once a day ----------
@@ -1595,6 +1625,7 @@ function createPool(o) {
     const d = db.prepare('DELETE FROM fault_stats WHERE day < ?').run(new Date(before * 1000).toISOString().slice(0, 10)).changes;
     // a searcher's fine chart and devices: their last 26 hours (addr_1h is kept, as the players' credit)
     db.prepare('DELETE FROM addr_5m WHERE t < ?').run(now() - ADDR_FINE_S - 3600);
+    db.prepare('DELETE FROM pool_5m WHERE t < ?').run(now() - POOL_FINE_S - 3600);
     db.prepare('DELETE FROM addr_devices WHERE h < ?').run(Math.floor(now() / 3600) - DEV_HOURS);
     // credited slices past a redo's reach fold into one row per address and puzzle (a CPU tab credits thousands a day):
     // their credit stays (players, totals, recount), their coverage stays in splits.map; only the speed chart's `all`
@@ -1606,7 +1637,6 @@ function createPool(o) {
         ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(joined, excluded.joined), last = MAX(last, excluded.last)`).run(fold);
       return db.prepare("DELETE FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ?").run(fold).changes;
     });
-    if (e) { histAcc.clear(); histCache.clear(); firstIssued = null; }
     if (a + b + c + d + e) console.log(`pool: older than ${KEEP_DAYS} days dropped: ${a} pieces given back, run out or failed; ${b} limit log rows; ${c} searchers with no finished piece; ${d} fault counter rows; ${e} credited slices folded`);
     return { leases: a, limitLog: b, players: c, faultStats: d, folded: e };
   }
@@ -1666,14 +1696,17 @@ function createPool(o) {
   // the pool page; the home page's stream carries the numbers only). Worked out at a push only while such a page is
   // open, and sent only when it changed
   const FEED_LIVE = 30;
-  let lastRecent = null;
   // worked out at most once in 2 s, whatever the number of pages opening or pushes (a reconnect storm after a restart)
-  let recentMemo = { t: 0, v: null };
-  const recentNow = () => {
+  let recentMemo = { t: 0, ev: null, v: null };
+  const recentEv = () => {
     const t = Date.now();
-    if (!recentMemo.v || t - recentMemo.t >= 2000) recentMemo = { t, v: JSON.stringify({ events: recent().events.slice(0, FEED_LIVE) }) };
-    return recentMemo.v;
+    if (!recentMemo.v || t - recentMemo.t >= 2000) { const ev = recent().events.slice(0, FEED_LIVE); recentMemo = { t, ev, v: JSON.stringify({ events: ev }) }; }
+    return recentMemo;
   };
+  // a push carries only what changed since the last one (an hour's slices row that grew counts), at most FEED_PUSH,
+  // newest first: the page shows a row or two a second, and thousands of pages would each get the whole list otherwise
+  const FEED_PUSH = 8, sameEv = (a, b) => a.t === b.t && a.kind === b.kind && a.addr === b.addr && a.keys === b.keys && a.rate === b.rate && a.n === b.n;
+  let lastRecent = null;
   function push(force) {
     if (!live.size || stopped) return;
     const s = JSON.stringify(stats());
@@ -1684,10 +1717,15 @@ function createPool(o) {
     let feeds = 0;
     for (const res of live) if (res.bbFeed) feeds++;
     if (!feeds) return;
-    const r = recentNow();
-    if (r === lastRecent) return;
+    const r = recentEv();
+    if (lastRecent && r.v === lastRecent.v) return;
+    const prev = lastRecent;
     lastRecent = r;
-    for (const res of live) if (res.bbFeed) liveWrite(res, 'event: recent\ndata: ' + r + '\n\n');
+    if (!prev) return; // (each page got the whole list as it opened)
+    const delta = r.ev.filter((e) => !prev.ev.some((p) => sameEv(p, e))).slice(0, FEED_PUSH);
+    if (!delta.length) return;
+    const msg = 'event: recent\ndata: ' + JSON.stringify({ events: delta, delta: true }) + '\n\n';
+    for (const res of live) if (res.bbFeed) liveWrite(res, msg);
   }
   // a client that doesn't read would make Node buffer without limit: close it (a slow page reconnects by `retry`)
   const LIVE_BUFFER = 256 * 1024;
@@ -1710,7 +1748,7 @@ function createPool(o) {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', 'access-control-allow-origin': '*' });
     res.write('retry: 5000\n\ndata: ' + JSON.stringify(stats()) + '\n\n');
     // the Live list too (the pool page): what it is now, then as it changes
-    if (new URL(req.url || '/', 'http://x').searchParams.get('feed') === '1') { res.bbFeed = true; res.write('event: recent\ndata: ' + recentNow() + '\n\n'); } // (worked out for it alone: the others are told by push())
+    if (new URL(req.url || '/', 'http://x').searchParams.get('feed') === '1') { res.bbFeed = true; const r = recentEv(); if (!lastRecent) lastRecent = r; res.write('event: recent\ndata: ' + r.v + '\n\n'); } // (worked out for it alone: the others are told by push())
     live.add(res);
     let gone = false;
     const bye = () => {

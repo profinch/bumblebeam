@@ -280,7 +280,8 @@
         // the load chosen when it started set its threads; a change while it runs takes at once as a share of the time
         // (a lower load rests the threads in turn, a higher one than at the start runs them all the time)
         var h = P.cpuSearch(from, to, targets, n, onProgress, o.onHit, r, function () { return gpuLoad() / at; });
-        return { done: h.done, stop: h.stop };
+        // a thread that stopped is a fault, never a search that ended: not reported (its keys were not all searched)
+        return { done: h.done.then(function (k) { if (h.failed && k == null) throw h.failed; return k; }), stop: h.stop };
       },
     };
   }
@@ -398,7 +399,7 @@
       if (mark) { live.marks.push([now, mark]); mark = null; }
       while (live.pts.length && live.pts[0][0] < now - 600) live.pts.shift();
       live.marks = live.marks.filter(function (m) { return m[0] >= live.pts[0][0]; });
-      sChartDraw();
+      if (sRange === 'live') sChartDraw(); // (another range's chart is read from the server, not drawn anew each second)
     };
   }
   // the time axis: this device's clock (HH:MM:SS), not the seconds since Start (which ran into "848:49" after hours)
@@ -993,6 +994,13 @@
       }
       // the engine's checks found wrong results for good, or a failed report stopped this search: the piece kept to be
       // searched again from its start (keys may be missing before its pos), the card recovered, then on
+      // a processor thread that stopped: its slices kept where they were searched to (the last place kept), and the
+      // search stops; Start goes on from there
+      if (fault && fault.code === 'cpu-worker') {
+        if (stale()) return;
+        log('✗ ' + partName(L, pieceNo) + ': ' + fault.message + '. The search stops here; Start goes on where it was (reloading the page may help).');
+        stop(); return;
+      }
       var why2 = fault && fault.code === 'gpu-wrong' ? 'Piece ' + pieceNo + ': ' + fault.message + '.' : paused === h ? faultWhy : null;
       if (fault && !why2) throw fault;
       if (paused === h) { paused = null; faultWhy = null; }
