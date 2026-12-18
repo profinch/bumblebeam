@@ -9,7 +9,7 @@ It speaks the protocol of the site's search page ([`../puzzle/web/pool.js`](../p
 search it against its 256 targets (the puzzle's hash160, the pool's hidden check keys, decoys), report the check keys,
 ping, release. A key of the puzzle is written to a private file at once and sent sealed for the pool alone
 ([`../puzzle/web/engine/seal.js`](../puzzle/web/engine/seal.js) format); the server claims the prize through a private
-relay and pays the finder's share to the payout address. Where the browser page does ~1.7 G keys/s on an RTX 3090
+relay and pays the finder's bonus to the payout address and the work shares to the top 50 searchers. Where the browser page does ~1.7 G keys/s on an RTX 3090
 (WebGPU), bbsearch does 2.2-2.3 and runs where a browser cannot: rigs, servers, several cards at once. On a Mac with an
 M5 Pro it does ~0.39 G keys/s where the page in Chrome does ~0.23.
 
@@ -41,7 +41,7 @@ with a self-test: keys planted across its threads must all be found and nothing 
 
 | Option | |
 |---|---|
-| `--addr ADDR` | payout address: if one of your cards finds the key, the finder's share goes there |
+| `--addr ADDR` | payout address: your work share (top 50) and, if one of your cards finds the key, the finder's bonus go there |
 | `--ref ADDR` | the address of whoever invited you (optional) |
 | `--worker NAME` | this machine's name on your page of the pool, its cards grouped under it (letters, digits, `. _ -` and spaces, at most 32; default none). Shown on the address's page, which is public. On HiveOS the rig's name by default (no spaces there: the extra config is split on them); `--worker` in the extra config gives another |
 | `--power P` | 10, 25, 50, 75 or 100 (default); keys 1..5 change it while it runs |
@@ -67,7 +67,7 @@ computer does not sleep while it searches. Under `nohup` a closed SSH session do
 `bbsearch-FOUND-*.bbfind` file (readable by the owner only), the same sealed find as the site's own `.bbfind`, safe to
 mail or to post on [puzzle.bumblebeam.org/send](https://puzzle.bumblebeam.org/send) from any device. The key is never
 written in the clear, shown or logged; only the pool's server opens the file (the pool claims the prize through a
-private relay and pays the finder's share). The file is written to `--out`, else the home directory, else the current
+private relay and pays the finder's bonus and the top 50's work shares). The file is written to `--out`, else the home directory, else the current
 one; if none takes it, the find is in the program's memory only: it says so, keeps trying to write the file before
 each send, and must not be stopped until the pool has the find. It is then sent until the pool's own sealed answer
 comes (the same sealed bytes each time), noted in `<file>.answer.json`; a `.bbfind` without one is sent again at the

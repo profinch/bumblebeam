@@ -52,7 +52,7 @@ static void usage() {
         "  bbsearch --addr <your Bitcoin address> [options]\n"
         "  bbsearch          (no options: the settings in bbsearch.conf next to the program; asked at the first start)\n"
         "\n"
-        "  --addr ADDR     payout address: if one of your cards finds the key, the finder's share goes there\n"
+        "  --addr ADDR     payout address: your work share (top 50) and, if one of your cards finds the key, the finder's bonus go there\n"
         "  --ref ADDR      the address of whoever invited you (optional)\n"
         "  --worker NAME   this machine's name on your page of the pool (its cards grouped under it): letters,\n"
         "                  digits, . _ - and spaces, at most 32 (default: none)\n"
@@ -280,7 +280,7 @@ static bool first_setup(const std::string &path) {
            BBSEARCH_VERSION, path.c_str());
     std::string addr, why;
     while (true) {
-        printf("Your Bitcoin address (if one of your cards finds the key, the finder's share is paid there):\n> ");
+        printf("Your Bitcoin address (your work share as one of the top 50, and the finder's bonus if one of your cards finds the key):\n> ");
         fflush(stdout);
         if (!read_line(addr)) return false;
         if (addr.empty()) continue;
@@ -376,7 +376,7 @@ static int run(int argc, char **argv) {
     g_power = o.power;
     if (o.list) return run_list();
     if (o.selftest_only || o.bench) return run_selftest(o, o.bench);
-    if (o.addr.empty()) { usage(); fprintf(stderr, "\n--addr is required: your Bitcoin address for the finder's share.\n"); return 2; }
+    if (o.addr.empty()) { usage(); fprintf(stderr, "\n--addr is required: your Bitcoin address for your rewards.\n"); return 2; }
     // a typo in the payout address is refused here, not found out after a find
     std::string why;
     for (const std::string *a : {&o.addr, &o.ref}) {
