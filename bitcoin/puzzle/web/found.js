@@ -162,7 +162,7 @@
       // the finder's part: the bonus, and its own work share when the receipt pays more (its keys in the top)
       // (the whole searchers' part when there are no work shares to pay, as a find with no work before it)
       var sv = share(r, rc) || 0, mine = sv >= K.searchersSats(r.puzzle) && sv > K.finderSats(r.puzzle) ? ': the whole searchers’ part' : sv > K.finderSats(r.puzzle) ? ': the finder’s bonus and your own work share as one of the top ' + K.TOP : ': the finder’s bonus';
-      var work = K.workSats(r.puzzle) > 0, others = work ? ' The top ' + K.TOP + ' searchers get their shares of the work part in the same claim.' : '';
+      var work = K.workSats(r.puzzle) > 0 && !(sv >= K.searchersSats(r.puzzle) && sv > K.finderSats(r.puzzle)), others = work ? ' The top ' + K.TOP + ' searchers get their shares of the work part in the same claim.' : '';
       var lead = st === 'pool' ? (amt ? amt + ' goes to your address' + mine + '.' : 'The finder’s bonus goes to your address.') + others + ' Our server has your find and sends the claim itself. Nothing for you to do.' :
         st === 'owed' ? 'The pool claimed the prize, as no payout address came before the deadline. Your share, ' + byHand(r, amt) :
         st === 'paid' ? (amt ? amt + ' goes to your address' + mine + ', as in the pool;' : 'The finder’s bonus goes to your address, as in the pool;') + (work ? ' the top ' + K.TOP + ' searchers of the pool get their shares of the work part, and' : '') + ' the rest of the prize goes to the pool. Our server has your key and sends the claim itself. Nothing for you to do.' :

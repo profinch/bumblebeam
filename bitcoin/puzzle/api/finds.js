@@ -377,10 +377,12 @@ function createFinds(o) {
   const finderOf = (f, claim) => (swept(f) ? 0 : claim.finder);
   // what a /play or lucky finder is owed when its address came too late: the bonus, or the whole searchers' part when
   // the sweep paid no work shares (none, or a sweep from before them), as a find with none would have paid it
-  const owedSats = (n, sw) => (sw && !sharesOf(sw).length ? K.searchersSats(n) : K.finderSats(n));
+  // (v: the key's vault row: before the sweep, its shares fixed when the key came tell the same)
+  const owedSats = (n, sw, v) => ((sw ? !sharesOf(sw).length : !!v && v.shares === '[]') ? K.searchersSats(n) : K.finderSats(n));
 
   // The key is in the vault already. Claim (if the coins can be read now, else the watch signs it), receipt and rows
   // are on disk before this returns; then the claim is sent. x.sec: the vault file read in this serial() turn
+  const sharesTold = new Set(); // addresses whose failed read of the shares the owner was told of (once each)
   async function createFind(x) {
     const addr = o.address(x.puzzle), sec = x.sec || V.get(addr);
     Object.assign(sec, { salt: x.salt, commitment: x.commitment });
@@ -392,7 +394,7 @@ function createFinds(o) {
     if ((x.source === 'play' || x.source === 'lucky') && vr && vr.source === x.source && vr.shares) shares = JSON.parse(vr.shares);
     else {
       try { shares = o.workShares ? o.workShares(x.puzzle, x.source === 'pool' ? x.lease : null) : []; } catch (e) {
-        notify(`🔑 Puzzle #${x.puzzle}: a find could not read the work shares (${e.message}): not written yet, tried again from the vault. Details on the server`, 'critical');
+        if (!sharesTold.has(addr)) { sharesTold.add(addr); notify(`🔑 Puzzle #${x.puzzle}: a find could not read the work shares (${e.message}): not written yet, tried again from the vault. Details on the server`, 'critical'); }
         throw e;
       }
     }
@@ -439,7 +441,7 @@ function createFinds(o) {
     const mine = c && findBy(c);
     if (mine) return view(mine);
     const first = findOf(v.puzzle), sw = first && swept(first) ? first : null, ow = J(v.owed, null);
-    const base = { recorded: true, puzzle: v.puzzle, commitment: c, source: v.source === 'pool' ? 'play' : v.source, created: v.created, deadline: v.created + LUCKY_S, finder_sats: owedSats(v.puzzle, sw) };
+    const base = { recorded: true, puzzle: v.puzzle, commitment: c, source: v.source === 'pool' ? 'play' : v.source, created: v.created, deadline: v.created + LUCKY_S, finder_sats: owedSats(v.puzzle, sw, v) };
     if (ow) return Object.assign(base, { status: 'owed', payout: ow.payout, receipt: ow.receipt, txids: sw ? J(sw.txids, []) : ow.txids });
     if (first && !sw) {
       return Object.assign(base, { status: 'already_found', payout: null, finder_sats: 0, txids: [],
@@ -744,7 +746,7 @@ function createFinds(o) {
         const f = await createFind({ key: BigInt(sec.key), salt, commitment: c, payout, committed: '', puzzle: v.puzzle, source: v.source, ots: v.ots });
         return [200, { ok: true, find: view(f) }];
       }
-      const at = now(), share = owedSats(v.puzzle, first && swept(first) ? first : null), txids = first ? J(first.txids, []) : [];
+      const at = now(), share = owedSats(v.puzzle, first && swept(first) ? first : null, v), txids = first ? J(first.txids, []) : [];
       const receipt = sign({ puzzle: v.puzzle, lease: v.source, commitment: c, payout, sats: share, txids, received: at });
       db.prepare('UPDATE vault SET owed = ? WHERE address = ?').run(JSON.stringify({ payout, at, receipt, txids }), v.address);
       durable();
