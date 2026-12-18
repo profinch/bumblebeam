@@ -214,7 +214,11 @@
     var yMin, yMax;
     if (zero) { yMin = Math.min(0, lo); yMax = (hi > 0 ? hi : 1) * 1.12; }
     else { var padY = (hi - lo || Math.abs(hi) || 1) * 0.08; yMin = lo - padY; yMax = hi + padY; }
-    if (pan && pan.yOff) { var dy = pan.yOff * (yMax - yMin); yMin += dy; yMax += dy; }   // moved up / down by the user
+    if (pan && (pan.yOff || pan.yScale !== 1)) {
+      // the user's price axis: moved by yOff of the automatic height, stretched (yScale < 1) or squeezed around its middle
+      var ah = yMax - yMin, mid = (yMin + yMax) / 2 + pan.yOff * ah, half = ah / 2 * pan.yScale;
+      yMin = mid - half; yMax = mid + half;
+    }
 
     var main = shown[0], last = main.points[main.points.length - 1][1];
     if (pan) { var lv = valueAt(main, Math.min(t1, main.points[main.points.length - 1][0])); if (lv != null) last = lv; }   // where the line meets the right edge
@@ -317,6 +321,10 @@
         '<rect x="' + (W - R + 4) + '" y="' + f1(ly - 9) + '" width="' + Math.round(pw) + '" height="18" rx="3" style="fill:' + main.color + '"/>' +
         '<text class="pill-text" x="' + f1(W - R + 4 + pw / 2) + '" y="' + f1(ly + 4) + '" text-anchor="middle">' + esc(pillText) + '</text>';
     }
+    if (pan) body += '<rect class="bb-yaxis" x="' + (W - R) + '" y="' + T + '" width="' + R + '" height="' + (H - T - B) + '"><title>drag to stretch or squeeze the price scale</title></rect>' +
+      '<rect class="bb-xaxis" x="' + L + '" y="' + (H - B) + '" width="' + (W - L - R) + '" height="' + B + '"><title>drag to stretch or squeeze the time scale</title></rect>' +
+      '<g class="bb-auto' + (pan.yOff || pan.yScale !== 1 ? ' on' : '') + '" role="button" aria-label="Price scale back to default"><title>price scale back to default</title>' +
+      '<rect x="' + (W - R + 4) + '" y="' + (H - B + 6) + '" width="18" height="18" rx="3"/><text x="' + (W - R + 13) + '" y="' + (H - B + 18.5) + '" text-anchor="middle">D</text></g>';
     if (pan && !pan.live) body += '<g class="bb-live" role="button" aria-label="Back to now"><rect x="' + (W - R - 70) + '" y="' + (T + 4) + '" width="64" height="18" rx="3"/><text x="' + (W - R - 38) + '" y="' + (T + 16.5) + '" text-anchor="middle">now \u25B8</text></g>';
     var dots = shown.map(function (s) { return '<circle class="dot" r="3.5" style="fill:' + s.color + '"/>'; }).join('');
     body += '<g class="hover" visibility="hidden"><line class="cross vx" y1="' + T + '" y2="' + (H - B) + '"/><line class="cross hy" x1="' + L + '" x2="' + (W - R) + '"/>' + dots +
@@ -380,15 +388,17 @@
   // ---------------------------------------------------------------- window: move, zoom (opt-in: opts.window)
   // opts.window: seconds in view, out of all the points given. opts.end: the view's right edge (default: the newest
   // point + opts.ahead = live, following new points; the edge may run up to half a window past the newest point, empty
-  // space on the right as on a trading chart). opts.yOff: the price axis moved by this share of its height (up to
-  // +-MAX_Y, so most of the line always stays in view). opts.home: the window double-click / 'now' returns to (default:
+  // space on the right as on a trading chart). opts.yOff: the price axis moved by this share of its automatic height;
+  // opts.yScale: its height times this (< 1 stretched, > 1 squeezed); the move is held so that the line stays in view
+  // (with yScale 1: at most 0.4). The axes are handles: drag the price axis up / down, the time axis sideways; the
+  // D button (or a double-click on the price axis) puts the price axis back. opts.home: the window double-click / 'now' returns to (default:
   // keep the zoom). opts.minWindow / maxWindow: the zoom's limits (default ~12 points of the densest line / all of them).
-  // opts.onView(start, end, live, min, max, yOff) on every move and zoom: the page keeps the view for its next redraw
-  // (end, or the space ahead when live, end - start, yOff) and loads points older than `min` as `start` nears it.
+  // opts.onView(start, end, live, min, max, yOff, yScale) on every move and zoom: the page keeps the view for its next
+  // redraw (end, or the space ahead when live, end - start, yOff, yScale) and loads points older than `min` as `start` nears it.
   // Move: drag (sideways, and up / down with a mouse), a sideways wheel or shift + wheel, arrow keys, Home / End.
   // Zoom: the wheel at the pointer, two fingers, + / -. Without opts.window nothing here runs: the chart is drawn as
   // before and no listener is added.
-  var AHEAD = 0.5, MAX_Y = 0.4;
+  var AHEAD = 0.5, Y_SCALE = [0.05, 20];
   function viewOf(series, opts) {
     if (!(opts.window > 0)) return null;
     arm();
@@ -398,10 +408,12 @@
     var minW = Math.min(maxW, opts.minWindow > 0 ? opts.minWindow : Math.max(1e-9, (mx - mn) / (n - 1) * 12));
     var win = Math.min(maxW, Math.max(minW, opts.window));
     var end = opts.end != null && isFinite(opts.end) ? opts.end : mx + Math.max(0, opts.ahead || 0);
+    // the price axis: the line (half an automatic height each side of the middle) keeps 60 % of the view, or all of itself
+    var ys = Math.max(Y_SCALE[0], Math.min(Y_SCALE[1], +opts.yScale || 1)), yLim = 0.5 + ys / 2 - 0.6 * Math.min(ys, 1);
     end = Math.max(Math.min(end, mx + win * AHEAD), Math.min(mx, mn + win));
     // the record keeps the checked series and the options: a move redraws from them, without checking the points again
     return { series: series, opts: opts, min: mn, max: mx, win: win, minW: minW, maxW: maxW, start: end - win, end: end,
-      live: end >= mx - 1e-6, yOff: Math.max(-MAX_Y, Math.min(MAX_Y, +opts.yOff || 0)) };
+      live: end >= mx - 1e-6, yScale: ys, yOff: Math.max(-yLim, Math.min(yLim, +opts.yOff || 0)) };
   }
   function svgOf(el) { var c = el && el.getAttribute && CHARTS[el.getAttribute('data-bbc')]; return c && c.pan ? c : null; }
   function chartAt(e) { var svg = e.target && e.target.closest && e.target.closest('svg.chart.pan[data-bbc]'); return svgOf(svg) ? svg : null; }
@@ -421,10 +433,11 @@
   }
   function commit(svg, v) {                        // redraw, then tell the page at once (its own redraw must show this view)
     var n = redraw(svg, v), c = svgOf(n);
-    if (c && c.pan.opts.onView) c.pan.opts.onView(c.pan.start, c.pan.end, c.pan.live, c.pan.min, c.pan.max, c.pan.yOff);
+    if (c && c.pan.opts.onView) c.pan.opts.onView(c.pan.start, c.pan.end, c.pan.live, c.pan.min, c.pan.max, c.pan.yOff, c.pan.yScale);
     return n;
   }
-  function homeView(p) { return { end: p.max, window: p.opts.home > 0 ? p.opts.home : p.win, yOff: 0 }; }
+  var Y_AUTO = { yOff: 0, yScale: 1 };
+  function homeView(p) { return { end: p.max, window: p.opts.home > 0 ? p.opts.home : p.win, yOff: 0, yScale: 1 }; }
   // zoom by f (> 1: out) keeping the time at `frac` of the plot's width in place; a live view stays live, its space
   // ahead scaled with it
   function zoomView(p, f, frac) {
@@ -459,6 +472,7 @@
       if (!svg || e.button > 0) return;
       var c = svgOf(svg);
       if (e.target.closest('.bb-live')) { commit(svg, homeView(c.pan)); e.preventDefault(); return; }
+      if (e.target.closest('.bb-auto')) { commit(svg, Y_AUTO); e.preventDefault(); return; }
       if (e.pointerType !== 'mouse') touches[e.pointerId] = [e.clientX, e.clientY];
       var ids = Object.keys(touches), k = plot(svg, c);
       if (ids.length >= 2) {                       // a second finger: pinch, from the view as it is now
@@ -467,8 +481,10 @@
         pinch = { svg: svg, base: c.pan, d0: spread(a, b), frac: k.frac((a[0] + b[0]) / 2), v: null, raf: 0 };
         return;
       }
-      // up / down with a mouse only: on a touch screen a finger going up or down scrolls the page
-      drag = { svg: svg, x0: e.clientX, y0: e.clientY, kx: k.kx, ky: e.pointerType === 'mouse' ? k.ky : 0, p: c.pan, v: null, raf: 0, grab: true };
+      // up / down with a mouse only: on a touch screen a finger going up or down scrolls the page; on an axis: stretch it
+      var on = e.target.closest('.bb-yaxis') ? 'y' : e.target.closest('.bb-xaxis') ? 'x' : '';
+      if (on === 'y' && e.pointerType !== 'mouse') return;
+      drag = { svg: svg, on: on, x0: e.clientX, y0: e.clientY, kx: k.kx, ky: e.pointerType === 'mouse' ? k.ky : 0, p: c.pan, v: null, raf: 0, grab: !on };
     });
     document.addEventListener('pointermove', function (e) {
       if (touches[e.pointerId]) touches[e.pointerId] = [e.clientX, e.clientY];
@@ -484,7 +500,10 @@
       var dx = e.clientX - drag.x0, dy = drag.ky ? e.clientY - drag.y0 : 0;
       if (!drag.v && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
       e.preventDefault();
-      drag.v = { end: drag.p.end - dx * drag.kx, yOff: drag.p.yOff + dy * drag.ky };
+      var p = drag.p;
+      drag.v = drag.on === 'y' ? { yScale: p.yScale * Math.exp(dy * 0.006) }                // down: squeezed, up: stretched
+        : drag.on === 'x' ? { window: p.win * Math.exp(-dx * 0.006), end: p.end }        // right: stretched, the right edge stays
+        : { end: p.end - dx * drag.kx, yOff: p.yOff + dy * drag.ky * p.yScale };
       schedule(drag);
     }, { passive: false });
     function up(e) {
@@ -494,7 +513,10 @@
     }
     document.addEventListener('pointerup', up);
     document.addEventListener('pointercancel', up);
-    document.addEventListener('dblclick', function (e) { var svg = chartAt(e); if (svg) commit(svg, homeView(svgOf(svg).pan)); });
+    document.addEventListener('dblclick', function (e) {
+      var svg = chartAt(e);
+      if (svg && !e.target.closest('.bb-auto')) commit(svg, e.target.closest('.bb-yaxis') ? Y_AUTO : homeView(svgOf(svg).pan));
+    });
     // the wheel zooms at the pointer (a trackpad's pinch comes as ctrl + wheel), a sideways wheel or shift + wheel moves;
     // the events of a frame add up into one redraw
     document.addEventListener('wheel', function (e) {
@@ -524,7 +546,7 @@
       var p = svgOf(svg).pan, step = p.win / 10;
       var v = ZOOM_KEYS[e.key] ? zoomView(p, ZOOM_KEYS[e.key], p.live ? 1 : 0.5) : {
         ArrowLeft: { end: p.end - step }, ArrowRight: { end: p.end + step }, Home: { end: p.min + p.win }, End: { end: p.max },
-        ArrowUp: { yOff: p.yOff - 0.1 }, ArrowDown: { yOff: p.yOff + 0.1 } }[e.key];
+        ArrowUp: { yOff: p.yOff - 0.1 * p.yScale }, ArrowDown: { yOff: p.yOff + 0.1 * p.yScale } }[e.key];
       if (!v) return;
       e.preventDefault();
       svg.classList.add('kb');                     // the focus ring only for the keyboard

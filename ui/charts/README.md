@@ -59,11 +59,14 @@ BBCharts.line(points or series, {
   end: undefined,          // the view's right edge (default: the newest point + ahead = live, follows new points;
                            // it may run up to half a window past the newest point, empty space on the right)
   ahead: 0,                // a live view's space past the newest point (seconds)
-  yOff: 0,                 // the price axis moved up / down by this share of its height (at most 0.4)
+  yOff: 0,                 // the price axis moved up / down by this share of its automatic height
+  yScale: 1,               // its height times this: < 1 stretched, > 1 squeezed (dragging the price axis);
+                           // the move is held so the line stays in view. The D button under the price axis (or a
+                           // double-click on it) sets both back. Dragging the time axis stretches / squeezes the window
   home: undefined,         // the window double-click / "now" returns to (default: keep the zoom)
   minWindow: undefined, maxWindow: undefined,   // the zoom's limits (default: ~12 points of the densest line / all the points)
-  onView: undefined,       // (start, end, live, min, max, yOff) on every move or zoom: keep end (or end - max when
-                           // live), end - start and yOff for the next redraw, load points older than `min` as `start` nears it
+  onView: undefined,       // (start, end, live, min, max, yOff, yScale) on every move or zoom: keep end (or end - max
+                           // when live), end - start, yOff and yScale for the next redraw, load points older than `min` as `start` nears it
 })
 BBCharts.busy()            // true while a windowed chart is dragged or pinched (skip a live redraw then)
 BBCharts.donut([{ name, value, color }], { total, sub, label, title })

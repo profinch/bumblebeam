@@ -525,6 +525,13 @@ th.sortable[data-dir]:not([data-dir=""])::after { content: " " attr(data-dir); c
 .chart .bb-live rect { fill: var(--field-bg); stroke: rgba(255, 255, 255, 0.35); vector-effect: non-scaling-stroke; }
 .chart .bb-live:hover rect { stroke: var(--accent); }
 .chart .bb-live text { font: 700 9.5px var(--font-mono); fill: var(--text); }
+.chart .bb-yaxis { fill: transparent; cursor: ns-resize; }
+.chart .bb-xaxis { fill: transparent; cursor: ew-resize; }
+.chart .bb-auto { cursor: pointer; }
+.chart .bb-auto rect { fill: var(--field-bg); stroke: rgba(255, 255, 255, 0.25); vector-effect: non-scaling-stroke; }
+.chart .bb-auto text { font: 700 10px var(--font-mono); fill: var(--muted); }
+.chart .bb-auto.on rect, .chart .bb-auto:hover rect { stroke: var(--accent); }
+.chart .bb-auto.on text { fill: var(--accent); }
 
 
 /* a head whose meta is one quiet link ("All blocks") keeps it at the right end on phones too */
