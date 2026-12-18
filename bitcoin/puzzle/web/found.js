@@ -159,9 +159,12 @@
         case 'sending': return { lead: 'Sending your sealed find to our server. Nothing for you to do but wait a moment.', warn: '' };
       }
       // below: our server has the find
-      var lead = st === 'pool' ? (amt ? amt + ' is your share, fixed before the search.' : 'Your share is fixed before the search.') + ' Our server has your find and sends the claim to your address itself. Nothing for you to do.' :
+      // the finder's part: the bonus, and its own work share when the receipt pays more (its keys in the top)
+      var mine = (share(r, rc) || 0) > K.finderSats(r.puzzle) ? ': the finder’s bonus and your own work share as one of the top ' + K.TOP : ': the finder’s bonus';
+      var work = K.workSats(r.puzzle) > 0, others = work ? ' The top ' + K.TOP + ' searchers get their shares of the work part in the same claim.' : '';
+      var lead = st === 'pool' ? (amt ? amt + ' goes to your address' + mine + '.' : 'The finder’s bonus goes to your address.') + others + ' Our server has your find and sends the claim itself. Nothing for you to do.' :
         st === 'owed' ? 'The pool claimed the prize, as no payout address came before the deadline. Your share, ' + byHand(r, amt) :
-        st === 'paid' ? (amt ? amt + ' is your share, as in the pool; the rest of the prize goes to the pool.' : 'Your share is the one of the pool; the rest of the prize goes to the pool.') + ' Our server has your key and sends your share to your address itself. Nothing for you to do.' :
+        st === 'paid' ? (amt ? amt + ' goes to your address' + mine + ', as in the pool;' : 'The finder’s bonus goes to your address, as in the pool;') + (work ? ' the top ' + K.TOP + ' searchers of the pool get their shares of the work part, and' : '') + ' the rest of the prize goes to the pool. Our server has your key and sends the claim itself. Nothing for you to do.' :
         st === 'addr' ? 'Our server has your key and keeps it safe. Your payout address is on its way to it.' :
         st === 'over' ? 'No payout address came in time, so the pool claims the prize. Your share, ' + (amt || 'set by the rules') + ', is still yours: give the address it should go to, and it is paid there by hand.' :
         'Our server has your key and keeps it safe. Your share is ' + (amt || 'the one of the pool') + ': give the address it should go to.';

@@ -26,7 +26,7 @@ const READING = [
   'Prizes and statuses change as the chain moves: quote a number with the answer\'s `updated` (or `t`, `time`) and read it again rather than keep it.',
   'A puzzle with `unread: true` has not been read from the node since the API started: its status is not known yet (neither open nor solved). `target` stays null until every address before the first open puzzle is read.',
   '`status` is `open` or `solved`; `solved` is {time, txid, height, amount} of the spend that took the prize; `claiming` is a spend of it waiting in the mempool; `exposed` means its public key is on the chain (Pollard\'s kangaroo then finds the key far faster).',
-  'The key of puzzle #n is a number in [2^(n-1), 2^n - 1]. The pool searches the easiest open puzzle (`target`, `/api/pool` `puzzle`); a finder gets `finder_btc` of `prize_btc` (the whole bitcoins of the prize but one).',
+  'The key of puzzle #n is a number in [2^(n-1), 2^n - 1]. The pool searches the easiest open puzzle (`target`, `/api/pool` `puzzle`); a find pays `finder_btc` to the finder and `work_btc` to the top `work_top` searchers of that puzzle by keys checked, in proportion (`/api/pool/top` `share_sats`), of `prize_btc`; the pool keeps the rest.',
   '`/api/health` answers **503** with the same body when the node has not been read for five minutes: read the body. Every endpoint answers 503 `{ error }` while the API starts (the node not read yet), and 429 when a client asks more than about 10 times a second.',
 ];
 const MCP_CMD = 'claude mcp add --transport http ' + C.MCP.name + ' ' + C.MCP.url;

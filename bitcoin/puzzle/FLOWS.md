@@ -579,8 +579,13 @@ sent again", "no calendar answers: the find goes on without the timestamp".
 
 ### 4.5 The claim: sign, send, bump, reorg, race, sweep, publish (`finds.js watch` 786-934, every `FOUND_CHECK_SECONDS`)
 
-- Split (`splitOf` 332, `claimkit.build`): finder `finderSats(n)` = (floor(n/10) − 1) BTC, pool the rest less the fee
-  (fee ≤ 0.3 % of the prize, `MAX_FEE_SHARE`); a swept find is all the pool's. Every coin's amount is proven from its
+- Split (`splitOf` 337, `claimkit.build`): the searchers' part `searchersSats(n)` = (floor(n/10) − 1) BTC, of it the
+  finder `finderSats(n)` = 1 BTC (with its own work share if in the top) and each of `finds.shares` its work share
+  (`workSats(n)`, the rest, split by `workSplit` over the top 50 of `puzzle_players` for that puzzle, the find's own
+  piece counted; fixed when the find is written, every claim and bump signs the same outputs); the pool the rest less
+  the fee (fee ≤ 0.3 % of the prize, `MAX_FEE_SHARE`). No shares (a find from before them, or no work): the whole
+  searchers' part to the finder. A swept find has no finder: its bonus is the pool's, its shares are paid all the same
+  (none: all the pool's). Every coin's amount is proven from its
   raw tx before signing (`proveCoins`); a mismatch signs nothing and tells the owner once per coin.
 - Every signed tx goes into the vault file before it is sent (`keepTx`). Sent only to Slipstream (`send1`), at once and
   every `FOUND_RESEND_SECONDS`; after a restart all at once (`lastSent` empty).
@@ -842,7 +847,7 @@ release…".
 | `GET /api/pool` | – | 200 stats (5 s cache) | Start/odds/split, `dropSolved`, `lucky_hours`; a 429 asked again in 10-15 s |
 | `GET /api/version` | – | 200 `{release, web: {version, commit, built, files}, api: {version, commit, code}, started_at}` (also while starting) | /verify, tools/verify.js; `/api/pool`'s `release` reloads a searching page between pieces |
 | `GET /api/pool/live` | SSE | 200 stream (`retry: 5000`) / 503 too many | /pool tiles; on 503 polls |
-| `GET /api/pool/top`, `/history?range`, `/recent`, `/me?addr` | – | 200; `/me` 400 bad address | dashboards; the searcher page's `/me` answered 429 asked again in 10-15 s |
+| `GET /api/pool/top`, `/history?range`, `/recent`, `/me?addr` | – | 200; `/me` 400 bad address | the top: the current puzzle's, with `share_sats` (kept 10 s); `/me` adds `puzzle_keys`, `puzzle_rank`, `share_sats`; dashboards; the searcher page's `/me` answered 429 asked again in 10-15 s |
 | `GET /api/pool/<other>` | – | 404 with endpoint list | – |
 | `GET /api/puzzles`, `/puzzles/{n}` | – | 200; 404 n; 503 starting | tables; `dropSolved` |
 | `GET /api/puzzles/{n}/utxos` | – | 200 / 404 / 502 | unused by web |

@@ -115,7 +115,9 @@
     P.get('/api/pool/me?addr=' + encodeURIComponent(a)).then(function (m) {
       if (a !== pageAddr) return; // another page meanwhile
       m.pieces = (m.chunks || 0) + (m.slices || 0) / 512; // the badges: slices as their share of a piece
-      put('m-rank', m.rank ? '#' + m.rank : 'not yet'); $('m-rank-s').textContent = m.rank ? 'by keys checked' : 'after the first piece';
+      put('m-rank', m.rank ? '#' + m.rank : 'not yet');
+      // under it: the place on the puzzle searched now and what a find now would pay it (the top 50 only)
+      $('m-rank-s').textContent = m.puzzle_rank ? '#' + m.puzzle_rank + ' on #' + m.puzzle + (m.share_sats ? ', share ' + (m.share_sats < 1e4 ? P.int(m.share_sats) + ' sats' : (Math.floor(m.share_sats / 1e4) / 1e4).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + ' BTC') : '') : m.rank ? 'by keys checked' : 'after the first piece';
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
       put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = 'and ' + P.int(m.slices || 0) + (m.slices === 1 ? ' slice' : ' slices');
       put('m-refs', P.int(m.refs)); $('m-refs-s').textContent = m.refs ? P.sci(m.ref_keys) + ' keys by them' : 'nobody yet';
@@ -760,7 +762,11 @@
       log('Puzzle #' + list.filter(function (k) { return left.indexOf(k) < 0; })[0].L.puzzle + ' is solved: the piece of it kept here is dropped' + (s.puzzle ? ', the search goes on with puzzle #' + s.puzzle : '') + '.');
     } catch (_) { /* kept: the server's answer to its ping decides */ }
   }
-  function split() { return stats && stats.prize_btc ? stats.finder_btc + ' of ' + stats.prize_btc + ' BTC' : '6 of 7.1 BTC'; }
+  // what a find pays this address (the finder's bonus) and the top (the work part), from /api/pool
+  function split() {
+    var f = stats && stats.prize_btc ? stats.finder_btc : 1, w = stats && stats.prize_btc ? stats.work_btc : 5, top = (stats && stats.work_top) || 50;
+    return f + ' BTC go' + (f === 1 ? 'es' : '') + ' to this address' + (w ? ', and the top ' + top + ' by keys checked share ' + w + ' BTC (this address among them if its keys put it there)' : '');
+  }
   function hhmm(t) { var d = new Date(t * 1000); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
 
   // ---------- a new release: the page loads it between two pieces, and the search goes on by itself ----------
@@ -834,7 +840,7 @@
     engine = e;
     if (cpu) { device(); set('gpu', cpuThreads() + ' processor threads, slices of ' + P.words(Math.pow(2, 24)) + ' keys'); }
     else { seen(P.gpuName(e)); set('gpu', (2 * e.K + 1) + ' keys a step'); }
-    log('Searching for ' + short(runAddr) + '. If ' + (cpu ? 'your slices hold' : 'your piece holds') + ' the key, ' + split() + ' go to this address, sent by this page itself.');
+    log('Searching for ' + short(runAddr) + '. If ' + (cpu ? 'your slices hold' : 'your piece holds') + ' the key, ' + split() + ', in the claim our server sends.');
     session = { pieces: 0, slices: 0, keys: 0, t0: performance.now(), started: 0 };
     view.done = cpu ? '0 slices' : '0 pieces'; view.keys = ' '; paint();
     while (!stale()) {

@@ -11,7 +11,7 @@
     openSolved: function (o, s, u) { return s + ' solved' + (u ? ', ' + u + ' not read yet' : ''); },
     targetSub: function (b) { return b + ' BTC (brute force only)'; },
     targetTitle: function (n) { return 'Puzzle #' + n + ' → next in line'; },
-    soonFor: function (finder, prize, years) { return 'The easiest unsolved puzzle. Its public key has never been revealed, so the only known way in is to try the keys in its range one by one. Alone, that is a lottery ticket: one RTX 4090 would need about ' + years + ' years to try them all. The BumbleBeam pool searches it together: each browser is given its own piece of the range, no two browsers get the same piece, and whoever finds the key gets <b>' + finder + '</b> of <b>' + prize + ' BTC</b>.'; },
+    soonFor: function (sp, years) { return 'The easiest unsolved puzzle. Its public key has never been revealed, so the only known way in is to try the keys in its range one by one. Alone, that is a lottery ticket: one RTX 4090 would need about ' + years + ' years to try them all. The BumbleBeam pool searches it together: each browser is given its own piece of the range, no two browsers get the same piece, and a find pays <b>' + sp.finder + ' BTC</b> to the finder' + (sp.work ? ' and <b>' + sp.work + ' BTC</b> to the top ' + sp.top + ' searchers by keys checked' : '') + ', of <b>' + sp.prize + ' BTC</b>.'; },
     method: { bf: 'brute force', kg: 'kangaroo' },
     knock: function (x, sats) { return (x > 1 ? x + '×' : '') + '<b>' + sats + ' sats</b>'; },
     noKnocks: 'No knocks yet.',
@@ -120,9 +120,7 @@
     if (t) {
       text['t-target'] = '#' + t.n;
       html.lead = s.lead.replace(/<a href="\/puzzle\/71">puzzle #71<\/a>, the next one, has <code class="mark">2⁷⁰/, '<a href="/puzzle/' + t.n + '">puzzle #' + t.n + '</a>, the next one, has <code class="mark">2' + sup(t.n - 1));
-      // the finder gets the prize's whole bitcoins but one (as BBKit.finderSats)
-      var prize = t.n / 10;
-      html.soon = s.soonFor(Math.max(0, Math.floor(prize) - 1), prize, cardYears(t.n));
+      html.soon = s.soonFor(prizeSplit(t.n), cardYears(t.n));
       text['t-target-s'] = s.targetSub(fmtBtc(t.balance));
       text['target-title'] = s.targetTitle(t.n);
       html['target-addr'] = pzAddrLink(t.n, t.address);
@@ -211,7 +209,24 @@
   }
 
   // ---------- /pool: the tiles ----------
+  // What a find of puzzle n pays (as BBKit: searchersSats, finderSats, workSats, TOP): the searchers' part is the
+  // prize's whole bitcoins but one; 1 BTC of it to the finder, the rest (work) shared by the top searchers of the
+  // puzzle by keys checked; the pool keeps the rest. In BTC. s: /api/pool, whose numbers win when it has them
+  function prizeSplit(n, s) {
+    var all = Math.max(0, Math.floor(Number(n) / 10) - 1), finder = Math.min(1, all);
+    var sp = { prize: Number(n) / 10, finder: finder, work: all - finder, top: 50 };
+    if (s && s.finder_btc != null) sp.finder = s.finder_btc;
+    if (s && s.work_btc != null) sp.work = s.work_btc;
+    if (s && s.work_top) sp.top = s.work_top;
+    if (s && s.prize_btc != null) sp.prize = s.prize_btc;
+    return sp;
+  }
+  // the /pool intro's words for it
+  function splitHtml(sp) {
+    return '<b>' + esc(sp.finder) + '&nbsp;BTC</b> to the finder' + (sp.work ? ' and <b>' + esc(sp.work) + '&nbsp;BTC</b> to the top ' + esc(sp.top) + ' searchers of the puzzle, shared by the keys each checked' : '') + ', of the prize of <b>' + esc(sp.prize) + '&nbsp;BTC</b>';
+  }
   function poolTiles(s) {
+    var sp = prizeSplit(s.puzzle, s);
     return { text: {
       'pl-title': 'Search #' + s.puzzle + ' together',
       't-speed': C.rate(s.speed || 0),
@@ -226,11 +241,11 @@
 
       't-players': C.int(s.players),
       't-players-s': (s.players_week || 0) + ' this week',
-      't-prize': s.finder_btc + ' BTC',
-      't-prize-s': 'of ' + s.prize_btc + ' BTC',
+      't-prize': sp.work ? sp.finder + ' + ' + sp.work + ' BTC' : sp.finder + ' BTC',
+      't-prize-s': (sp.work ? 'finder + top ' + sp.top + ', ' : '') + 'of ' + sp.prize + ' BTC',
       't-shuffle': s.shuffle ? s.shuffle.number + '/' + s.shuffle.of : 'not yet',
       't-shuffle-s': s.shuffle ? 'next at block ' + s.shuffle.next : 'starts with the first piece',
-    }, html: s.prize_btc ? { 'pl-split': '<b>' + esc(s.finder_btc) + '</b> of <b>' + esc(s.prize_btc) + '&nbsp;BTC</b>' } : {} };
+    }, html: s.prize_btc ? { 'pl-split': splitHtml(sp) } : {} };
   }
 
   // ---------- /bench: the table ----------
@@ -378,7 +393,7 @@
     STR: STR, esc: esc, fmtBtc: fmtBtc, fmtInt: fmtInt, sup: sup, sci: sci, date: date, rate: rate, words: words, hexStart: hexStart, hexEnd: hexEnd,
     cardYears: cardYears, RTX4090: RTX4090, rangePct: rangePct, keysTip: keysTip, C: C, txLink: txLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
     home: home, poolFacts: poolFacts, radarList: radarList, radarIds: radarIds, rows: rows, bySort: bySort,
-    poolTiles: poolTiles, benchRows: benchRows, proof: proof, proofCard: proofCard, noPiece: noPiece, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
+    poolTiles: poolTiles, prizeSplit: prizeSplit, splitHtml: splitHtml, benchRows: benchRows, proof: proof, proofCard: proofCard, noPiece: noPiece, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.BBRender;
 })(typeof self !== 'undefined' ? self : globalThis);

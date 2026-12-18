@@ -17,10 +17,10 @@ The Bitcoin puzzle read live from BumbleBeam's own Bitcoin node, and an open-sou
 | The radar: the last 100 solves, spends waiting in the mempool, public keys revealed, top-ups | `/api/events` |
 | Knocks: small payments into open puzzle addresses, with the notes approved to show | `/api/knocks?limit=20` |
 | The pool: the puzzle it searches, keys and pieces done, speed, searchers, the split of a prize | `/api/pool` |
-| The top 50 searchers by keys checked | `/api/pool/top` |
+| The top 50 searchers of the puzzle searched now by keys checked on it (each puzzle counts from zero), and what a find now would pay each | `/api/pool/top` |
 | The pool's speed over time, from finished pieces | `/api/pool/history?range=7d` |
 | The latest pieces finished or failed, runs of slices finished (each its own row), single slices finished (one row a searcher and hour) and new searchers: 30 at most, each kind its share (18 pieces, 6 runs, 2 slice hours, 2 failed, 2 new searchers) | `/api/pool/recent` |
-| One searcher by payout address: keys checked, pieces, rank, who invited them and whom they invited | `/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
+| One searcher by payout address: keys checked, pieces, rank, its place and share on the puzzle searched now, who invited them and whom they invited | `/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
 | One searcher's speed over time, from the pieces credited to the address on every device (as /api/pool/history for the pool) | `/api/pool/me/history?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4&range=24h` |
 | One searcher's devices (browsers, cards of the native client, boards) of the last 24 hours: each one's card, worker name and live speed. Public, as every number of an address | `/api/pool/me/devices?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
 | Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep | `/api/pool/finds` |
@@ -41,7 +41,7 @@ curl -s https://puzzle.bumblebeam.org/api/pool | jq '{puzzle, speed, active, key
 - Prizes and statuses change as the chain moves: quote a number with the answer's `updated` (or `t`, `time`) and read it again rather than keep it.
 - A puzzle with `unread: true` has not been read from the node since the API started: its status is not known yet (neither open nor solved). `target` stays null until every address before the first open puzzle is read.
 - `status` is `open` or `solved`; `solved` is {time, txid, height, amount} of the spend that took the prize; `claiming` is a spend of it waiting in the mempool; `exposed` means its public key is on the chain (Pollard's kangaroo then finds the key far faster).
-- The key of puzzle #n is a number in [2^(n-1), 2^n - 1]. The pool searches the easiest open puzzle (`target`, `/api/pool` `puzzle`); a finder gets `finder_btc` of `prize_btc` (the whole bitcoins of the prize but one).
+- The key of puzzle #n is a number in [2^(n-1), 2^n - 1]. The pool searches the easiest open puzzle (`target`, `/api/pool` `puzzle`); a find pays `finder_btc` to the finder and `work_btc` to the top `work_top` searchers of that puzzle by keys checked, in proportion (`/api/pool/top` `share_sats`), of `prize_btc`; the pool keeps the rest.
 - `/api/health` answers **503** with the same body when the node has not been read for five minutes: read the body. Every endpoint answers 503 `{ error }` while the API starts (the node not read yet), and 429 when a client asks more than about 10 times a second.
 
 ## MCP

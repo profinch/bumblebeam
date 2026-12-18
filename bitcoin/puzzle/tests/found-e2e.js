@@ -60,7 +60,7 @@ scenario('happy path: sealed and kept, stamped, sent; the receipt; the key shown
   await clean(s, 'happy path');
   ok(r.receipt && K.receiptVerify(r.receipt) && r.receipt.pub === TEST_PUB && r.receipt.body.commitment === r.commit && r.receipt.body.payout === FINDER, 'the pool\'s receipt, read from the sealed answer: about this find, its signature holds');
   const text = await cardText(s.page), share = K.btc(r.receipt.body.finder_sats) + ' BTC';
-  ok(Number(r.receipt.body.finder_sats) > 0 && text.includes(share + ' is your share') && /Our server has your find/.test(text), 'the finder reads "' + share + ' is your share … Our server has your find" (the receipt\'s share)', text.slice(0, 300));
+  ok(Number(r.receipt.body.finder_sats) > 0 && text.includes(share + ' goes to your address') && /Our server has your find/.test(text), 'the finder reads "' + share + ' goes to your address … Our server has your find" (the receipt\'s share)', text.slice(0, 300));
   ok(/signed with the published key/.test(text) && /4 of 4 calendars stamped/.test(text), 'the steps: the receipt signed with the published key, 4 of 4 calendars', text);
   ok(!/support@|Save the sealed find/.test(text), 'nothing about support or files: all went well');
   // lazy: the card's code came with Start, not with the page
@@ -398,7 +398,7 @@ scenario('/play: a key for an open prize, with and without a payout address: sea
   ok(await told(s.page, 'bb-play-win', 25000), 'with a payout address: sealed, sent to the server, taken');
   const o = s.out.ev.opened.filter((x) => x.path === '/api/pool/solo')[0], r = await rec(s.page).then(() => s.page.eval("JSON.parse(localStorage.getItem('bb-play-win'))"));
   ok(o && o.puzzle === 20 && o.source === 'play' && o.key === '0x' + KEY.toString(16) && o.payout === FINDER && o.commitment === r.commit && o.salt === r.salt, 'what the server got: { puzzle, source: play, key, salt, payout, commitment }', o && Object.keys(o));
-  ok(await waitFor(s.page, "/Our server has your key and sends your share to your address/.test(document.getElementById('p-claim').innerText) && /the rest of the prize goes to the pool/.test(document.getElementById('p-claim').innerText)", 10000), 'the card: our server sends your share to your address, the rest to the pool');
+  ok(await waitFor(s.page, "/Our server has your key and sends the claim itself/.test(document.getElementById('p-claim').innerText) && /the rest of the prize goes to the pool/.test(document.getElementById('p-claim').innerText)", 10000), 'the card: our server sends the claim, the rest to the pool');
   ok(!(await s.page.eval("document.documentElement.outerHTML")).includes('f-hex">' + KEY.toString(16)), 'the key box says the key is hidden');
   await clean(s, '/play');
   await s.page.close().catch(() => {}); await s.st.stop();
@@ -632,7 +632,7 @@ scenario(NEEDS_S + '/play with a payout address: split as in the pool, the finde
   ok(await waitFor(s.page, "(function(){var r=JSON.parse(localStorage.getItem('bb-play-win')||'null');return !!(r&&r.receipt)})()", 10000), 'the receipt');
   const r = await playRec(s.page);
   eq(Number(r.receipt.body.finder_sats), SHARE20, 'the receipt: the finder\'s share (floor(n/10) - 1 BTC), not the whole prize');
-  ok((await playText(s.page)).includes(K.btc(SHARE20) + ' BTC is your share'), 'the card names it');
+  ok((await playText(s.page)).includes(K.btc(SHARE20) + ' BTC goes to your address'), 'the card names it');
   return s;
 });
 
@@ -645,7 +645,7 @@ scenario(NEEDS_S + '/play without a payout address, given in time: the claim to 
   ok(/left\)/.test(await playText(s.page)), '... counted down on the card');
   await giveAddr(s.page, FINDER);
   ok(await waitFor(s.page, "(function(){var r=JSON.parse(localStorage.getItem('bb-play-win')||'null');return !!(r&&r.addr&&r.addr.told)})()", 15000), 'the address taken');
-  ok(await waitFor(s.page, "/is your share, as in the pool/.test(document.getElementById('p-claim').innerText) && /sends your share to your address/.test(document.getElementById('p-claim').innerText)", 10000), 'the card: the share, sent to the address');
+  ok(await waitFor(s.page, "/goes to your address: the finder’s bonus, as in the pool/.test(document.getElementById('p-claim').innerText) && /sends the claim itself/.test(document.getElementById('p-claim').innerText)", 10000), 'the card: the share, sent to the address');
   r = await playRec(s.page);
   ok(r.receipt && K.receiptVerify(r.receipt) && r.receipt.body.payout === FINDER && Number(r.receipt.body.finder_sats) === SHARE20 && r.receipt.body.commitment === r.commit, 'a receipt for this payout address and the share');
   ok(/signed with the published key/.test(await playText(s.page)), '... checked by the card');

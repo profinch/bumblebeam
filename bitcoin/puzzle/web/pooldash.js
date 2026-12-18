@@ -9,6 +9,8 @@
   // shared helpers (head.js)
   var store = window.BB.store, short = window.BB.short, at = window.BB.at, atTip = window.BB.atTip, fadeIn = window.BB.fade;
   function day(t) { return window.BB.when(t * 1000); }
+  // a share of the work part in BTC, at most 4 decimals (0.0001 BTC and below as sats)
+  function shareBtc(sats) { return sats < 1e4 ? P.int(sats) + ' sats' : (Math.floor(sats / 1e4) / 1e4).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + ' BTC'; }
   function link(a) { return '<a class="mono" href="/pool/' + encodeURIComponent(a) + '" title="' + esc(a) + '">' + esc(short(a)) + '</a>'; }
   function put(id, text) { window.BB.put($(id), text); }
 
@@ -28,6 +30,7 @@
     Object.keys(v.html).forEach(function (id) { window.BBLive.html($(id), v.html[id]); });
     Array.prototype.forEach.call(document.querySelectorAll('.g-n'), function (e) { e.textContent = s.puzzle; });
     Array.prototype.forEach.call(document.querySelectorAll('.g-finder'), function (e) { e.innerHTML = esc(s.finder_btc) + '&nbsp;BTC'; });
+    Array.prototype.forEach.call(document.querySelectorAll('.g-work'), function (e) { e.innerHTML = esc(s.work_btc != null ? s.work_btc : 0) + '&nbsp;BTC'; });
     $('t-shuffle-s').title = s.shuffle ? 'This order came from block ' + s.shuffle.height + ', and the next comes from block ' + s.shuffle.next : '';
     $('g-feed-dot').classList.toggle('on', !!s.active);
     if (foundShown() !== (st === 'found') && st !== 'run') join(); // a find's claim in a block, or its key published
@@ -259,8 +262,9 @@
   function top() {
     P.get('/api/pool/top').then(function (t) {
       var first = !topRows;
-      // whole pieces and slices in their own columns (the rank is by keys: 512 slices weigh one piece)
-      topRows = t.players.map(function (p, i) { return Object.assign({ rank: i + 1 }, p, { chunks: p.chunks || 0, slices: p.slices || 0 }); }); // the server's order is by keys
+      // whole pieces and slices in their own columns (the rank is by keys: 512 slices weigh one piece). The current
+      // puzzle's top: its keys and what a find now would pay each (share_sats, the work part by keys)
+      topRows = t.players.map(function (p, i) { return Object.assign({ rank: i + 1 }, p, { chunks: p.chunks || 0, slices: p.slices || 0, share_sats: p.share_sats || 0 }); }); // the server's order is by keys
       drawTop(); hive(); fetchMine();
       if (first) { fadeIn($('top')); fadeIn($('g-hive')); }
     }).catch(function () { /* keep */ });
@@ -270,14 +274,14 @@
     var k = topSort.key, d = topSort.dir, mine = window.BB.addr();
     var rows = topRows.slice().sort(function (a, b) { return (a[k] - b[k]) * d || a.rank - b.rank; });
     var row = function (p, cls) {
-      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + (p.early ? ' <span class="early-mark" title="Early bird: searched for the pool while it was young" aria-label="early bird">🐦</span>' : '') + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num' + (p.speed ? '' : ' dim') + '">' + (p.speed ? P.rateS(p.speed) : 'offline') + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + esc(atTip(p.last)) + '">' + at(p.last) + '</td></tr>';
+      return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="num name">' + p.rank + '</td><td>' + link(p.addr) + (p.early ? ' <span class="early-mark" title="Early bird: searched for the pool while it was young" aria-label="early bird">🐦</span>' : '') + '</td><td class="num">' + P.sci(p.keys) + '</td><td class="num' + (p.share_sats ? '' : ' dim') + '">' + (p.share_sats ? shareBtc(p.share_sats) : 'none') + '</td><td class="num' + (p.speed ? '' : ' dim') + '">' + (p.speed ? P.rateS(p.speed) : 'offline') + '</td><td class="num">' + P.int(p.chunks) + '</td><td class="num' + (p.slices ? '' : ' dim') + '">' + P.int(p.slices) + '</td><td class="num">' + esc(p.refs) + '</td><td class="dim" title="' + esc(atTip(p.last)) + '">' + at(p.last) + '</td></tr>';
     };
-    var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="8" class="dim">Nobody yet: be the first.</td></tr>';
+    var html = rows.length ? rows.map(function (p) { return row(p, p.addr === mine ? 'ours you' : ''); }).join('') : '<tr><td colspan="9" class="dim">Nobody yet: be the first.</td></tr>';
     // the viewer's own row after a gap, when the browser knows their address and it is below the top 50
     // (not when /me already places them in the top: they have just come in, the top is a little older)
     if (myRow && myRow.addr === mine && myRow.rank > topRows.length && !topRows.some(function (p) { return p.addr === mine; })) {
       // the dots as wide as the ranks above them
-      var gap = '<tr class="gap"><td class="num name"><span style="width:' + String(topRows[topRows.length - 1].rank).length + 'ch">…</span></td><td colspan="7"></td></tr>';
+      var gap = '<tr class="gap"><td class="num name"><span style="width:' + String(topRows[topRows.length - 1].rank).length + 'ch">…</span></td><td colspan="8"></td></tr>';
       // first when the column's order puts it before the first row shown (ranks downwards, fewest keys upwards…), else last
       var first = rows.length && ((myRow[k] - rows[0][k]) * d || myRow.rank - rows[0].rank) < 0;
       html = first ? row(myRow, 'ours you') + gap + html : html + gap + row(myRow, 'ours you');
@@ -295,7 +299,9 @@
     var addr = window.BB.addr();
     if (!addr || !topRows || topRows.some(function (p) { return p.addr === addr; })) { myRow = null; return; }
     P.get('/api/pool/me?addr=' + encodeURIComponent(addr)).then(function (m) {
-      myRow = m && m.rank ? { addr: m.addr, rank: m.rank, keys: m.keys, chunks: m.chunks || 0, slices: m.slices || 0, refs: m.refs, last: m.last, speed: m.speed || 0, early: m.early || null } : null;
+      // the place on the current puzzle, as the top (an older answer: over all puzzles)
+      var rank = m && (m.puzzle_rank !== undefined ? m.puzzle_rank : m.rank);
+      myRow = rank ? { addr: m.addr, rank: rank, keys: m.puzzle_keys !== undefined ? m.puzzle_keys : m.keys, share_sats: m.share_sats || 0, chunks: m.chunks || 0, slices: m.slices || 0, refs: m.refs, last: m.last, speed: m.speed || 0, early: m.early || null } : null;
       drawTop(); hive();
     }).catch(function () { /* keep */ });
   }
@@ -336,7 +342,7 @@
       var on = p.speed > 0;
       return { k: p.addr, cls: 'c' + (on ? ' busy' : '') + (p.addr === mine ? ' mine' : ''), o: on ? '1' : (0.2 + 0.8 * Math.pow(p.keys / max, 0.4)).toFixed(2),
         href: '/pool/' + encodeURIComponent(p.addr), label: '#' + p.rank + ' ' + p.addr, inner: '<span>#' + p.rank + '<b>' + esc(p.addr.slice(-6)) + '</b></span>',
-        tip: '#' + p.rank + ' ' + short(p.addr) + ': ' + (on ? 'searching now at ' + P.rateS(p.speed) + ', ' : '') + P.sci(p.keys) + ' keys, ' + P.int(p.chunks) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + P.int(p.slices) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + at(p.last)) };
+        tip: '#' + p.rank + ' ' + short(p.addr) + ': ' + (on ? 'searching now at ' + P.rateS(p.speed) + ', ' : '') + P.sci(p.keys) + ' keys, ' + P.int(p.chunks) + (p.chunks === 1 ? ' piece' : ' pieces') + (p.slices ? ', ' + P.int(p.slices) + (p.slices === 1 ? ' slice' : ' slices') : '') + (p.share_sats ? ', a share of ' + shareBtc(p.share_sats) + ' now' : '') + (p.early ? ', early bird' : '') + (on ? '' : ', last seen ' + at(p.last)) };
     }));
     // cells kept from one read to the next (by address; the "+" as "+"), only what changed written: made anew, every
     // cell glided in from the corner at each read. A new one takes its place at once (no glide)

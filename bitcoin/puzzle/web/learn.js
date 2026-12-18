@@ -274,7 +274,9 @@
       document.querySelectorAll('[data-tn-addr]').forEach(function (el) { el.textContent = 'Puzzle #' + n; el.href = '/puzzle/' + n; el.removeAttribute('target'); if (p) el.title = p.address; });
       $('t-keys').textContent = bigWords(keys);
       $('t-sand').textContent = sand >= 1.5 ? 'about ' + (sand >= 100 ? Math.round(sand / 10) * 10 : Math.round(sand)) + ' times all the grains of sand on all the beaches of Earth' : sand >= 0.8 ? 'about as many as the grains of sand on all the beaches of Earth' : 'about ' + Math.max(1, Math.round(sand * 100)) + '% of the grains of sand on all the beaches of Earth';
-      $('t-share').innerHTML = '<b>' + Math.max(0, Math.floor(prize) - 1) + '</b> of the <b>' + fmtBtc(prize) + ' BTC</b>';
+      // the searchers' part: the prize's whole bitcoins but one, 1 BTC of it to the finder and the rest to the top 50 (BBKit)
+      var all = Math.max(0, Math.floor(prize) - 1), fb = Math.min(1, all), wb = all - fb;
+      $('t-share').innerHTML = '<b>' + fb + ' BTC</b> to you' + (wb ? ' and <b>' + wb + ' BTC</b> to the top 50 searchers by keys checked' : '') + ', of the <b>' + fmtBtc(prize) + ' BTC</b>';
       if (!touched) hin.value = n;
     }
     hay();
