@@ -114,10 +114,10 @@
       var bonus = stats && stats.finder_btc ? Math.round(stats.finder_btc * 1e8) : 1e8, sh = m.share_sats || 0;
       var tipIn = 'What a find right now would pay this address: its share of the work part as one of the top 50, by keys checked on this puzzle. It moves as everyone searches and is fixed at the moment of the find. If its own device finds the key, the finder’s bonus comes with it.';
       var tipOut = 'The top 50 of this puzzle by keys checked share the work part of a find. Outside it, only the finder’s bonus, if your own device finds the key.';
-      if (sh > 0) L.push('<span class="g-rw tipped" title="' + esc(tipIn) + '">effort reward ≈ <b>' + esc(btcS(sh)) + '</b></span>', '<span class="g-rw">if you’re the finder <b>' + esc(btcS(sh + bonus)) + '</b></span>');
+      if (sh > 0) L.push('<span class="g-rw"><span class="tipped" title="' + esc(tipIn) + '">work share</span> ≈ <b>' + esc(btcS(sh)) + '</b></span>', '<span class="g-rw">as the finder <b>' + esc(btcS(sh + bonus)) + '</b></span>');
       else {
         var last = topRows && topRows.length >= 50 ? topRows[49] : null, gap = last && (m.puzzle_keys || 0) < last.keys ? last.keys - (m.puzzle_keys || 0) : 0;
-        L.push('<span class="g-rw tipped" title="' + esc(tipOut) + '">' + (gap ? 'top 50 in ' + esc(P.sci(gap)) + ' more keys' : 'not in the top 50 yet') + '</span>', '<span class="g-rw">if you’re the finder <b>' + esc(btcS(bonus)) + '</b></span>');
+        L.push((gap ? '<span class="tipped" title="' + esc(tipOut) + '">top 50</span> in ' + esc(P.sci(gap)) + ' more keys' : 'not in the <span class="tipped" title="' + esc(tipOut) + '">top 50</span> yet'), '<span class="g-rw">as the finder <b>' + esc(btcS(bonus)) + '</b></span>');
       }
     }
     // its devices of the last 24 hours, and under them this browser's own search while it runs
@@ -146,7 +146,10 @@
       loadMe(you);
       prop('g-join-title', 'textContent', 'Your search');
       prop('g-back-k', 'innerHTML', on ? '<i class="live-dot on"></i>Searching now' : 'Not searching now');
-      prop('g-back-a', 'textContent', short(you)); prop('g-back-a', 'title', you);
+      // the address, with copy and the block explorer (ui's copy buttons handle themselves)
+      var R = window.BBRender;
+      prop('g-back-a', 'innerHTML', '<span class="g-a-t" title="' + esc(you) + '">' + esc(short(you)) + '</span>' + R.cpv(you) + R.gov('/api/go/address/' + encodeURIComponent(you), 'The address on the block explorer', true));
+      prop('g-back-a', 'title', '');
       prop('g-back-s', 'innerHTML', card(you, on, bp));
       prop('g-open', 'textContent', on ? 'Open my search' : 'Open my page');
       prop('g-open', 'href', on ? (bp.path || '/pool/' + you) : '/pool/' + you);

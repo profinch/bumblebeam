@@ -242,7 +242,7 @@
       't-players': C.int(s.players),
       't-players-s': (s.players_week || 0) + ' this week',
       't-prize': sp.work ? sp.finder + ' + ' + sp.work + ' BTC' : sp.finder + ' BTC',
-      't-prize-s': sp.work ? 'finder + top ' + sp.top + ' effort' : 'to the finder, of ' + sp.prize + ' BTC',
+      't-prize-s': sp.work ? 'finder + top ' + sp.top + ' shares' : 'to the finder, of ' + sp.prize + ' BTC',
       't-shuffle': s.shuffle ? s.shuffle.number + '/' + s.shuffle.of : 'not yet',
       't-shuffle-s': s.shuffle ? 'next at block ' + s.shuffle.next : 'starts with the first piece',
     }, html: s.prize_btc ? { 'pl-split': splitHtml(sp) } : {} };
@@ -406,7 +406,7 @@
     STR: STR, esc: esc, fmtBtc: fmtBtc, fmtInt: fmtInt, sup: sup, sci: sci, date: date, rate: rate, words: words, hexStart: hexStart, hexEnd: hexEnd,
     cardYears: cardYears, RTX4090: RTX4090, rangePct: rangePct, keysTip: keysTip, C: C, txLink: txLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
     home: home, poolFacts: poolFacts, radarList: radarList, radarIds: radarIds, rows: rows, bySort: bySort,
-    poolTiles: poolTiles, prizeSplit: prizeSplit, splitHtml: splitHtml, benchRows: benchRows, proof: proof, proofCard: proofCard, sharesTable: sharesTable, noPiece: noPiece, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
+    poolTiles: poolTiles, prizeSplit: prizeSplit, splitHtml: splitHtml, benchRows: benchRows, proof: proof, proofCard: proofCard, sharesTable: sharesTable, noPiece: noPiece, cpv: cpv, gov: gov, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.BBRender;
 })(typeof self !== 'undefined' ? self : globalThis);

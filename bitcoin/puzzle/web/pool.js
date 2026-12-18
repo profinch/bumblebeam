@@ -123,7 +123,7 @@
       var bonus = stats && stats.finder_btc ? Math.round(stats.finder_btc * 1e8) : 1e8, sh = m.share_sats || 0;
       var bs = function (v) { return v >= 1e4 ? (Math.floor(v / 1e4) / 1e4).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + ' BTC' : P.int(v) + ' sats'; };
       put('m-reward', sh > 0 ? bs(sh) : 'none yet');
-      $('m-reward-s').innerHTML = sh > 0 ? 'if you’re the finder <b class="accent-text">' + esc(bs(sh + bonus)) + '</b>' : 'not in the top 50 yet';
+      $('m-reward-s').innerHTML = sh > 0 ? 'as the finder <b class="accent-text">' + esc(bs(sh + bonus)) + '</b>' : 'not in the top 50 yet';
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
       put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = (stats && stats.chunk_keys && stats.chunk_keys !== Math.pow(2, 33) ? P.sci(stats.chunk_keys) : '8.6 billion') + ' keys each';
       var ns = m.slices || 0, eqv = ns / 512;

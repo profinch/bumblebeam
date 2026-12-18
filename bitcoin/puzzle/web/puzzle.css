@@ -776,6 +776,12 @@ html[data-pool-st="found"] .g-back { display: none; }
 html[data-pool-st="run"] #g-back-s { height: 96px; } /* and this browser's search under them while it runs */
 .g-who .k .live-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
 .g-rw b { color: var(--accent); }
+#g-back-a { display: flex; align-items: center; gap: 6px; }
+#g-back-a .g-a-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#g-back-a .cp { flex: none; color: var(--muted); }
+#g-back-a .cp svg { width: 14px; height: 14px; }
+#g-back-a .cp:hover { color: var(--accent); }
+#g-back-a .cp.done { color: #34d399; }
 /* what happened lately: the radar's scrolling table */
 .radar-scroll.feed-scroll { height: 288px; -webkit-mask-image: none; mask-image: none; } /* 7 rows seen (7 of 39 px and the wrap's padding), up to FEED_ROWS in its scroll (pooldash.js); the height kept from the start, so the page below does not move when they come */
 /* more than 7: the last row seen fades (the scrollbar's strip on the right kept solid) */
