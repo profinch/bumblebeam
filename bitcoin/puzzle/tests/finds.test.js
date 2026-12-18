@@ -2261,6 +2261,37 @@ const outTo = (hex, addr) => T.parse(hex).outs.filter((x) => S.toHex(x.script) =
     srv.close();
   }
 
+  console.log('the work part: a find pays the top searchers of its puzzle by keys, fixed when the find is written');
+  {
+    // #20's work part is 0 (1 BTC, all the finder's): a kit with 3 BTC of work for these
+    const KX = Object.assign({}, K, { workSats: () => 300000000 });
+    const A2 = p2wpkh(7), A4 = p2wpkh(9);
+    for (const source of ['pool', 'play']) {
+      reset();
+      const f = await fresh([], { kit: KX }), db2 = f.p.db;
+      const ins = db2.prepare('INSERT OR REPLACE INTO puzzle_players (puzzle, addr, chunks, keys) VALUES (?, ?, ?, ?)');
+      ins.run(PUZZLE, A2, 3, 3 * 65536); ins.run(PUZZLE, FINDER, 1, 65536); ins.run(PUZZLE + 1, A4, 100, 1e12);
+      if (source === 'pool') r = await f.p.finds.found(honest(f.L));
+      else { const salt = '6b'.repeat(32); r = await f.p.finds.solo({ key: '0x' + KEY.toString(16), puzzle: PUZZLE, source: 'play', payout: FINDER, salt, commitment: K.commitment(KEY, FINDER, salt) }); }
+      ok(r[0] === 200 && r[1].find && r[1].find.status === 'pending', source + ': a find', r[1]);
+      const sh = JSON.parse(db2.prepare('SELECT shares FROM finds').get().shares);
+      // the pool find's own piece (65536 keys, 'found', never credited) counts for the finder: 2 pieces to A2's 3
+      const want = source === 'pool' ? [[A2, 180000000], [FINDER, 120000000]] : [[A2, 225000000], [FINDER, 75000000]];
+      ok(JSON.stringify(sh.map((x) => [x.addr, x.sats])) === JSON.stringify(want), '... shares fixed in the row by this puzzle\'s keys (another puzzle\'s searcher not in them' + (source === 'pool' ? ', the find\'s own piece counted' : '') + ')', sh);
+      await wait(300);
+      const hex = posts()[0], t = hex && T.parse(hex), fee = t ? COIN.value - t.outs.reduce((a, x) => a + x.value, 0) : 0;
+      ok(t && t.outs.length === 3 && outTo(hex, FINDER) === 100000000 + want[1][1] && outTo(hex, A2) === want[0][1] && outTo(hex, POOL) === COIN.value - 100000000 - 300000000 - fee,
+        '... one claim: the finder 1 BTC + its share in one output, the other searcher its share, the pool the rest less the fee', t && t.outs);
+      eq((r[1].receipt || r[1].find.receipt).body.finder_sats, 100000000 + want[1][1], '... the receipt names the finder\'s output (bonus + its share)');
+      // more work after the find (the pool goes on until the claim is mined): the claim signed again keeps the shares
+      ins.run(PUZZLE, A4, 50, 1e9);
+      const row = db2.prepare('SELECT * FROM finds').get();
+      eq(row.shares, JSON.stringify(sh), '... later credit changes no share of the find');
+      f.p.stop(); await wait(50);
+      fs.rmSync(f.d, { recursive: true, force: true });
+    }
+  }
+
   await mock.close();
   fs.rmSync(dir, { recursive: true, force: true });
   done();

@@ -363,10 +363,51 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     fs.rmSync(d, { recursive: true, force: true });
   }
 
+  console.log('each puzzle\'s own count (puzzle_players), the lifetime count (players), and the work part\'s shares now');
+  {
+    const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-pool-'));
+    // #24's work part is 0: a kit with 3 BTC of work for these
+    const KX = Object.assign({}, K, { workSats: (n) => (n >= 20 ? 300000000 : 0) });
+    let tg = [24, 25];
+    const mk = () => require('../api/pool.js').createPool({
+      dataDir: d2, secp: S, tx: T, kit: KX, node: async () => { throw new Error('no node in these tests'); },
+      target: () => tg[0], targets: () => tg, solved: () => false, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
+    });
+    let p2 = mk();
+    const ck = (L) => { const l = p2.db.prepare('SELECT * FROM leases WHERE id = ?').get(L.lease), from = (1n << BigInt(l.puzzle - 1)) + BigInt(l.chunk) * (1n << 16n); return JSON.parse(checksOf(p2.db, l.id)).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
+    const B1 = A(711), B2 = A(712);
+    const work = async (a, n, c) => { for (let i = 0; i < n; i++) { clock += 3; const L = (await p2.lease({ addr: a, slots: 256 }, c))[1]; eq(p2.report({ lease: L.lease, keys: ck(L), rate: 1e8 })[0], 200, a.slice(-6) + ' #' + L.puzzle + ': a piece credited'); } };
+    await work(B1, 3, 'w1'); await work(B2, 1, 'w2');
+    const q = (pz, a) => p2.db.prepare('SELECT * FROM puzzle_players WHERE puzzle = ? AND addr = ?').get(pz, a);
+    ok(q(24, B1).chunks === 3 && q(24, B1).keys === 3 * 65536 && q(24, B2).chunks === 1, 'a credited piece counts for its puzzle', [q(24, B1), q(24, B2)]);
+    let [, tp] = await new Promise((res) => p2.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('/api/pool/top', 'http://x'), (_, c, b) => res([c, b])));
+    ok(tp.puzzle === 24 && tp.work_btc === 3 && tp.players[0].addr === B1 && tp.players[0].share_sats === 225000000 && tp.players[1].share_sats === 75000000, '/api/pool/top: the current puzzle\'s top with what a find now pays each', tp);
+    // the pool moves on to #25 (#24 found and its claim mined: here the targets change): it starts from zero
+    tg = [25, 26];
+    await work(B2, 1, 'w3');
+    ok(q(25, B2).chunks === 1 && !q(25, B1), '#25 counted on its own');
+    const pl = (a) => p2.db.prepare('SELECT * FROM players WHERE addr = ?').get(a);
+    ok(pl(B1).chunks === 3 && pl(B2).chunks === 2 && pl(B2).keys === 65536 + Number(1n << 16n), 'players keeps every address\'s count over all puzzles (the lifetime rating)', [pl(B1), pl(B2)]);
+    [, tp] = await new Promise((res) => p2.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('/api/pool/top', 'http://x'), (_, c, b) => res([c, b])));
+    ok(tp.puzzle === 25 && tp.players.length === 1 && tp.players[0].addr === B2 && tp.players[0].share_sats === 300000000 && tp.players[0].keys_all === pl(B2).keys, '... the top is #25\'s alone (B2 all of its work part), keys_all over all puzzles', tp);
+    const [, me1] = await new Promise((res) => p2.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('/api/pool/me?addr=' + encodeURIComponent(B1), 'http://x'), (_, c, b) => res([c, b])));
+    ok(me1.puzzle === 25 && me1.puzzle_keys === 0 && me1.puzzle_rank === null && me1.share_sats === 0 && me1.rank === 1, '/me: #25\'s own count and share (none for B1), the lifetime rank kept', me1);
+    // a database from before the table: filled from the credited pieces at the start
+    p2.stop(); p2.db.exec('DELETE FROM puzzle_players'); p2.db.close();
+    p2 = mk();
+    ok(q(24, B1).keys === 3 * 65536 && q(24, B2).chunks === 1 && q(25, B2).chunks === 1 && !q(25, B1), 'filled from the credited pieces on the first start with it', p2.db.prepare('SELECT * FROM puzzle_players').all());
+    p2.stop(); p2.db.close();
+    fs.rmSync(d2, { recursive: true, force: true });
+  }
+
   console.log('the pages\' queries with 20,000 searchers and 300,000 pieces');
   db.exec('BEGIN');
   const ip = db.prepare('INSERT INTO players (addr, ref, first, last, chunks, keys) VALUES (?, ?, ?, ?, ?, ?)');
   for (let i = 0; i < 20000; i++) ip.run('x' + i, i % 10 ? 'x' + (i % 50) : null, i, i, 5, 1e10 + i);
+  // the current puzzle's own counts (/api/pool/top and /me read them; players: over all puzzles)
+  const TP = (await new Promise((res) => pool.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('/api/pool', 'http://x'), (_, code, body) => res(body)))).puzzle;
+  const iq = db.prepare('INSERT OR REPLACE INTO puzzle_players (puzzle, addr, chunks, keys) VALUES (?, ?, ?, ?)');
+  for (let i = 0; i < 20000; i++) iq.run(TP, 'x' + i, 5, 1e10 + i);
   const il = db.prepare("INSERT INTO leases (id, puzzle, chunk, addr, client, issued, expires, checks, status, rate, done_at) VALUES (?, 24, '1', ?, ?, ?, ?, '[]', 'done', 1e8, ?)");
   for (let i = 0; i < 300000; i++) il.run('y' + i, 'x' + (i % 20000), 'k' + (i % 20000), clock - 3e6 + i * 10, clock + i, clock - 3e6 + i * 10 + 100);
   db.exec('COMMIT');
@@ -380,8 +421,9 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     // each searcher's rank agree, place by place
     const [t1, t2] = [A(901), A(902)].sort(), t3 = A(903), t4 = A(904);
     ip.run(t2, null, 1, 1, 9999, 5e12); ip.run(t1, null, 1, 1, 9999, 5e12); ip.run(t3, null, 1, 1, 9000, 5e12); ip.run(t4, null, 1, 1, 99999, 4e12);
+    iq.run(TP, t2, 9999, 5e12); iq.run(TP, t1, 9999, 5e12); iq.run(TP, t3, 9000, 5e12); iq.run(TP, t4, 99999, 4e12);
     const [, tp] = await http2('/api/pool/top'), ranks = [];
-    for (const p of tp.players.slice(0, 4)) ranks.push((await http2('/api/pool/me?addr=' + encodeURIComponent(p.addr)))[1].rank);
+    for (const p of tp.players.slice(0, 4)) { const m = (await http2('/api/pool/me?addr=' + encodeURIComponent(p.addr)))[1]; ranks.push(m.rank === m.puzzle_rank ? m.rank : -1); }
     ok(tp.players.slice(0, 4).map((p) => p.addr).join() === [t1, t2, t3, t4].join() && ranks.every((r, i) => r === i + 1), 'ranks: the top by keys, pieces, then the address (more pieces, fewer keys ranks lower), and /me gives each the same place', [tp.players.slice(0, 4).map((p) => p.addr), ranks]);
   }
 
@@ -548,7 +590,7 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     ok(rNew[0] === 200 && rNew[1].targets.length === 256 && rMore[0] === 200 && rMore[1].targets.length === 256, 'slots 256 (and more): a piece with 256 targets');
     pool.release({ lease: rNew[1].lease }); pool.release({ lease: rMore[1].lease });
     const st = pool.stats();
-    ok(st.finder_btc === K.finderSats(st.puzzle) / 1e8 && st.finder_btc === Math.floor(st.puzzle / 10) - 1, '/api/pool tells the finder\'s share as the server pays it (claimkit\'s finderSats): ' + st.finder_btc + ' BTC on #' + st.puzzle, st);
+    ok(st.finder_btc === K.finderSats(st.puzzle) / 1e8 && st.work_btc === K.workSats(st.puzzle) / 1e8 && st.finder_btc + st.work_btc === Math.floor(st.puzzle / 10) - 1 && st.work_top === 50, '/api/pool tells the finder\'s bonus and the work part as the server pays them (claimkit): ' + st.finder_btc + ' + ' + st.work_btc + ' BTC on #' + st.puzzle, st);
     eq(st.lucky_hours, Number(process.env.LUCKY_HOURS || 24), '/api/pool tells how long a /play or lucky key kept without an address waits for one (LUCKY_HOURS)');
   }
 

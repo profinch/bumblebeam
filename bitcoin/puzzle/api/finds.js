@@ -40,7 +40,9 @@ function createFinds(o) {
   // Added columns. vault.kept: the no-address commitment of a /play or lucky key. vault.owed: { payout, at, receipt,
   // txids } for an address given too late (never the salt: it would let anyone test keys against the commitment).
   // finds.swept: the pool's own sweep of an unclaimed prize, fixed at write time so a later change of the pool's
-  // payout address changes no find. finds.committed: the payout form the commitment was made over, when it is not the
+  // payout address changes no find. finds.shares: the work part's shares [{ addr, keys, sats }] fixed when the find is
+  // written (the pool goes on crediting pieces until the claim is mined: a later bump signs the same outputs; null or
+  // []: no work, the searchers' part all to the finder). finds.committed: the payout form the commitment was made over, when it is not the
   // find's payout ('' for a kept key whose address came later; null: the payout). vault.held: legacy, read below
   const toPool = (f) => f.source !== 'pool' && !!o.payout && T.normAddr(f.payout) === T.normAddr(o.payout);
   const KEPT = "UPDATE vault SET kept = commitment WHERE source IN ('play', 'lucky') AND payout IS NULL"
@@ -53,7 +55,7 @@ function createFinds(o) {
     ['vault', 'held', 'TEXT'], ['vault', 'piece', 'TEXT'], ['vault', 'kept', 'TEXT', KEPT], ['vault', 'owed', 'TEXT'],
     ['finds', 'swept', 'INTEGER'], ['finds', 'shown', 'INTEGER', SHOWN], ['vault', 'told', 'INTEGER'],
     ['vault', 'coins', 'TEXT'], ['vault', 'empties', 'INTEGER'], ['finds', 'committed', 'TEXT', COMMITTED],
-    ['vault', 'alert', 'INTEGER']]) {
+    ['vault', 'alert', 'INTEGER'], ['finds', 'shares', 'TEXT']]) {
     if (!addColumn(db, t, c, type, backfill) || c !== 'swept') continue;
     for (const f of db.prepare('SELECT commitment, source, payout FROM finds').all()) {
       db.prepare('UPDATE finds SET swept = ? WHERE commitment = ?').run(toPool(f) ? 1 : 0, f.commitment);
@@ -326,22 +328,28 @@ function createFinds(o) {
     K.receiptSign(o.receiptKey, { puzzle, lease, commitment, payout, finder_sats: sats, txids, received });
 
   // ---------- the claim ----------
-  // share: finder's sats in the claim; pool: where the claim's rest goes; rest: where later coins go. A swept find is
-  // all the pool's
+  // share: the finder's sats in the claim (the bonus, K.finderSats, and the finder's own work share if in the top);
+  // others: the other searchers' outputs (f.shares, the work part, K.workSats); pool: where the claim's rest goes;
+  // rest: where later coins go. No work shares: the whole searchers' part to the finder. A swept find has no finder:
+  // its bonus is the pool's, the work shares are paid all the same (all of it the pool's with none)
   const swept = (f) => !!f.swept;
+  const sharesOf = (f) => J(f.shares, null) || [];
   function splitOf(f) {
-    if (swept(f)) return { share: Infinity, pool: null, rest: o.payout };
-    return { share: K.finderSats(f.puzzle), pool: o.payout || null, rest: o.payout || null };
+    const sh = sharesOf(f), mine = sh.find((x) => !swept(f) && normAddr(x.addr) === normAddr(f.payout));
+    const others = sh.filter((x) => x !== mine).map((x) => ({ address: x.addr, value: x.sats }));
+    if (swept(f)) return sh.length ? { share: 0, others, pool: o.payout || null, rest: o.payout } : { share: Infinity, others: [], pool: null, rest: o.payout };
+    const share = sh.length ? K.finderSats(f.puzzle) + (mine ? mine.sats : 0) : K.searchersSats(f.puzzle);
+    return { share, others, pool: o.payout || null, rest: o.payout || null };
   }
   // signed, parsed back and checked, stored in the vault; returns the row's `claim`
   async function signClaim(f, key, coins, rate, sec) {
     const use = K.spendable(prizeCoins(coins));
     if (!use.length) throw Object.assign(new Error('no coin of the prize on the address'), { code: 'no-coin' });
     await proveCoins(f, use);
-    const sp = splitOf(f), t = K.build({ key, utxos: use, payout: f.payout, poolPayout: sp.pool, rate, share: sp.share });
+    const sp = splitOf(f), t = K.build({ key, utxos: use, payout: f.payout, poolPayout: sp.pool, rate, share: sp.share, others: sp.others });
     K.checkTx(t.hex, { key, coins: Object.fromEntries(use.map((c) => [coinId(c), c.value])), outs: t.outs });
     keepTx(o.address(f.puzzle), t, sec);
-    return { txid: t.txid, coins: use.map((c) => ({ txid: c.txid, vout: c.vout, value: c.value })), total: t.total, fee: t.fee, rate: t.rate, finder: t.finder, pool: t.pool };
+    return { txid: t.txid, coins: use.map((c) => ({ txid: c.txid, vout: c.vout, value: c.value })), total: t.total, fee: t.fee, rate: t.rate, finder: t.finder, searchers: t.searchers, pool: t.pool };
   }
   // a later or left-over coin, all to `to` less the fee; null when below dust after the fee, or no `to`
   const sweepFee = (coins, to, rate) => Math.ceil(T.sweepSize(coins.length, [{ address: to, value: 0 }]) * rate);
@@ -365,20 +373,23 @@ function createFinds(o) {
   async function createFind(x) {
     const addr = o.address(x.puzzle), sec = x.sec || V.get(addr);
     Object.assign(sec, { salt: x.salt, commitment: x.commitment });
-    const f = { commitment: x.commitment, puzzle: x.puzzle, payout: x.payout, source: x.source, swept: x.swept || toPool(x) ? 1 : 0 };
+    // the work shares now, fixed with the find (its own piece counted for a pool find)
+    let shares = [];
+    try { shares = o.workShares ? o.workShares(x.puzzle, x.source === 'pool' ? x.lease : null) : []; } catch (e) { console.error(`finds: puzzle #${x.puzzle}: the work shares could not be read (${e.message}): none, the searchers' part to the finder`); }
+    const f = { commitment: x.commitment, puzzle: x.puzzle, payout: x.payout, source: x.source, swept: x.swept || toPool(x) ? 1 : 0, shares: JSON.stringify(shares) };
     let claim = null;
     try { claim = await signClaim(f, x.key, ...(await Promise.all([coinsOf(addr), rateNow()])), sec); } catch (e) { console.log(`finds: puzzle #${x.puzzle}: no claim signed yet (${e.message}): the watch signs it`); }
     if (!claim) V.put(addr, sec);
     // a swept find (the pool's own sweep, or a payout that is the pool's address) has no finder's share: 0, not the
     // claim's whole output to the pool
-    const received = now(), finder = f.swept ? 0 : claim ? claim.finder : K.finderSats(x.puzzle);
+    const received = now(), finder = f.swept ? 0 : claim ? claim.finder : splitOf(f).share;
     // stored, so a resent find gets the same receipt
     const receipt = sign({ puzzle: x.puzzle, lease: x.lease || x.source, commitment: x.commitment, payout: x.payout, sats: finder, txids: claim ? [claim.txid] : [], received });
-    db.prepare(`INSERT INTO finds (commitment, lease, puzzle, payout, created, ots, receipts, relays, txids, coins, finder_sats, status, piece_from, piece_to, bumps, receipt, source, claim, rest, swept, committed)
-      VALUES (?, ?, ?, ?, ?, ?, '{}', '{}', ?, ?, ?, 'pending', ?, ?, '[]', ?, ?, ?, '[]', ?, ?)`)
+    db.prepare(`INSERT INTO finds (commitment, lease, puzzle, payout, created, ots, receipts, relays, txids, coins, finder_sats, status, piece_from, piece_to, bumps, receipt, source, claim, rest, swept, committed, shares)
+      VALUES (?, ?, ?, ?, ?, ?, '{}', '{}', ?, ?, ?, 'pending', ?, ?, '[]', ?, ?, ?, '[]', ?, ?, ?)`)
       .run(x.commitment, x.lease || null, x.puzzle, x.payout, received, x.ots || null, JSON.stringify(claim ? [claim.txid] : []), JSON.stringify(claim ? claim.coins : []), finder,
         x.piece ? '0x' + x.piece.from.toString(16) : null, x.piece ? '0x' + x.piece.to.toString(16) : null, JSON.stringify(receipt), x.source, claim ? JSON.stringify(claim) : null, f.swept,
-        x.committed == null || x.committed === x.payout ? null : x.committed);
+        x.committed == null || x.committed === x.payout ? null : x.committed, f.shares);
     db.prepare("UPDATE vault SET source = ?, payout = ?, lease = ?, commitment = ?, ots = ?, status = 'find' WHERE address = ?").run(x.source, x.payout, x.lease || null, x.commitment, x.ots || null, addr);
     durable();
     console.log(`finds: puzzle #${x.puzzle} found (${x.source}${x.lease ? ', lease ' + x.lease.slice(0, 8) + '…' : ''}): ${claim ? 'the claim signed, sending it through Slipstream' : 'the claim is signed once the coins can be read'}`);
@@ -947,7 +958,7 @@ function createFinds(o) {
   // as build() sizes it)
   function topRate(f, coins) {
     const sp = splitOf(f);
-    return K.maxRate(K.spendable(prizeCoins(coins)), sp.share, f.payout, sp.pool);
+    return K.maxRate(K.spendable(prizeCoins(coins)), sp.share, f.payout, sp.pool, sp.others);
   }
   // the prize is gone before any claim was signed: the coins last seen tell by whom; `taken` (the key published, as
   // after any foreign spend) once that is deep. Told once
@@ -1281,6 +1292,8 @@ function createFinds(o) {
           txids: J(f.txids, []), bumps: J(f.bumps, []), rest: J(f.rest, []), relays: J(f.relays, {}),
           spend: { txid: f.spend_txid, height: f.spend_height, time: f.spend_time }, claim_hex: f.claim_hex || null,
           receipt: receiptOf(f),
+          // the work part's shares the claim pays (null: a find from before them, all to the finder)
+          shares: J(f.shares, null),
         });
       }),
     };

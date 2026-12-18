@@ -71,7 +71,8 @@ function createPool(o) {
   const MAX_BACK_NET = envNum('POOL_MAX_BACK_NET', 210, 0, 1e9, true);
   const PAYOUT = process.env.POOL_PAYOUT_ADDRESS || ''; // the pool's share of a prize goes here (from the env only)
   envNum('POOL_TEST_PUZZLE', 0, 0, 160, true); // server.js's (tests only): checked with the others
-  // finder's share fixed per puzzle (claimkit finderSats); the pool keeps the rest and pays fees
+  // the finder's bonus and the searchers' work part fixed per puzzle (claimkit finderSats, workSats); the pool keeps
+  // the rest and pays fees
   const prizeBtc = (n) => n / 10;
   const finderBtc = (n) => KIT.finderSats(n) / 1e8;
   const SHUFFLE_BLOCKS = 210;
@@ -320,6 +321,11 @@ function createPool(o) {
     CREATE INDEX IF NOT EXISTS leases_slices_done ON leases (done_at) WHERE status = 'done' AND sub IS NOT NULL;`);
   // (named in its queries, INDEXED BY: with no ANALYZE the planner takes leases_done and scans every credited lease)
   addColumn(db, 'players', 'slices', 'INTEGER DEFAULT 0');
+  // each puzzle's own count of an address's credited work (players keeps the count over all puzzles, of every address:
+  // the lifetime rating). A find pays the work part of its puzzle's prize by this one (workShares), so each puzzle
+  // starts from zero. Filled from leases and slice_folds on the first start with it (fillPuzzlePlayers)
+  db.exec(`CREATE TABLE IF NOT EXISTS puzzle_players (puzzle INTEGER, addr TEXT, chunks INTEGER DEFAULT 0, slices INTEGER DEFAULT 0, keys REAL DEFAULT 0, PRIMARY KEY (puzzle, addr)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS puzzle_players_rank ON puzzle_players (puzzle, keys, chunks, addr);`);
   addColumn(db, 'players', 'early', 'INTEGER');
   if (EARLY_ON) db.prepare('UPDATE players SET early = ? WHERE early IS NULL AND keys >= ?').run(Math.floor(Date.now() / 1000), EARLY_KEYS);
   addColumn(db, 'totals', 'slices', 'INTEGER DEFAULT 0');
@@ -961,6 +967,7 @@ function createPool(o) {
     db.prepare('INSERT OR IGNORE INTO players (addr, first, last) VALUES (?, (SELECT MIN(issued) FROM leases WHERE addr = ?), ?)').run(l.addr, l.addr, now());
     db.prepare('UPDATE players SET ref = ? WHERE addr = ? AND ref IS NULL AND chunks = 0 AND slices = 0 AND ? IS NOT NULL').run(l.ref || null, l.addr, l.ref || null);
     db.prepare(`UPDATE players SET joined = COALESCE(joined, ?), ${col} = ${col} + ?, keys = keys + ?, last = ? WHERE addr = ?`).run(now(), cnt, size, now(), l.addr);
+    db.prepare(`INSERT INTO puzzle_players (puzzle, addr, ${col}, keys) VALUES (?, ?, ?, ?) ON CONFLICT (puzzle, addr) DO UPDATE SET ${col} = ${col} + excluded.${col}, keys = keys + excluded.keys`).run(l.puzzle, l.addr, cnt, size);
     if (EARLY_ON) db.prepare('UPDATE players SET early = ? WHERE addr = ? AND early IS NULL AND keys >= ?').run(now(), l.addr, EARLY_KEYS);
   }
 
@@ -969,14 +976,77 @@ function createPool(o) {
   function recount(addr) {
     const rows = db.prepare(`SELECT puzzle, SUM(sub IS NULL) AS n, SUM(${SUBS}) AS ns, MIN(issued) AS first, MIN(done_at) AS joined, MAX(done_at) AS last FROM leases WHERE addr = ? AND status = 'done' GROUP BY puzzle`).all(addr)
       .concat(db.prepare('SELECT puzzle, 0 AS n, n AS ns, first, joined, last FROM slice_folds WHERE addr = ?').all(addr));
+    db.prepare('DELETE FROM puzzle_players WHERE addr = ?').run(addr);
     if (!rows.length) db.prepare('DELETE FROM players WHERE addr = ?').run(addr);
     else {
+      const per = new Map();
+      for (const r of rows) {
+        const x = per.get(r.puzzle) || { n: 0, ns: 0 };
+        x.n += r.n; x.ns += r.ns; per.set(r.puzzle, x);
+      }
+      for (const [pz, x] of per) {
+        db.prepare('INSERT INTO puzzle_players (puzzle, addr, chunks, slices, keys) VALUES (?, ?, ?, ?, ?)').run(pz, addr, x.n, x.ns, x.n * Number(chunkSize(pz)) + x.ns * Number(SLICE_SIZE));
+      }
       const sum = (f) => rows.reduce((a, r) => a + f(r), 0);
       db.prepare('UPDATE players SET chunks = ?, slices = ?, keys = ?, first = ?, last = ?, joined = ? WHERE addr = ?').run(sum((r) => r.n), sum((r) => r.ns),
         sum((r) => r.n * Number(chunkSize(r.puzzle)) + r.ns * Number(SLICE_SIZE)),
         Math.min(...rows.map((r) => r.first)), Math.max(...rows.map((r) => r.last)), Math.min(...rows.map((r) => r.joined)), addr);
     }
-    histCache.clear(); playersCache = null;
+    histCache.clear(); playersCache = null; sharesCache = null;
+  }
+  // puzzle_players from the credited pieces and slices (those folded included), as recount() per address: on the first
+  // start with the table (empty while players is not)
+  function fillPuzzlePlayers() {
+    if (db.prepare('SELECT 1 FROM puzzle_players LIMIT 1').get() || !db.prepare('SELECT 1 FROM players LIMIT 1').get()) return 0;
+    const per = new Map();
+    const add = (pz, addr, n, ns) => {
+      if (!addr) return;
+      const k = pz + ' ' + addr, x = per.get(k) || { pz, addr, n: 0, ns: 0 };
+      x.n += n; x.ns += ns; per.set(k, x);
+    };
+    for (const r of db.prepare(`SELECT puzzle, addr, SUM(sub IS NULL) AS n, SUM(${SUBS}) AS ns FROM leases WHERE status = 'done' AND addr IS NOT NULL GROUP BY puzzle, addr`).iterate()) add(r.puzzle, r.addr, r.n, r.ns);
+    for (const r of db.prepare('SELECT puzzle, addr, n FROM slice_folds').iterate()) add(r.puzzle, r.addr, 0, r.n);
+    atomic(() => {
+      for (const x of per.values()) {
+        db.prepare('INSERT INTO puzzle_players (puzzle, addr, chunks, slices, keys) VALUES (?, ?, ?, ?, ?)').run(x.pz, x.addr, x.n, x.ns, x.n * Number(chunkSize(x.pz)) + x.ns * Number(SLICE_SIZE));
+      }
+    });
+    console.log(`pool: puzzle_players filled from the credited pieces: ${per.size} rows`);
+    return per.size;
+  }
+  fillPuzzlePlayers();
+
+  // ---------- the work part of a prize (claimkit workSplit) ----------
+  // The top KIT.TOP of `puzzle` by its keys (pieces, then the address break a tie, as /api/pool/top). extra: a lease
+  // whose work counts too (a find's own piece: 'found', never credited), added to its address before the ranking
+  function workRows(puzzle, extra) {
+    const rows = db.prepare('SELECT addr, chunks, slices, keys FROM puzzle_players WHERE puzzle = ? ORDER BY keys DESC, chunks DESC, addr LIMIT ?').all(puzzle, KIT.TOP);
+    if (extra && extra.addr && extra.puzzle === puzzle && extra.status !== 'done') {
+      let r = rows.find((x) => x.addr === extra.addr);
+      if (!r) {
+        r = db.prepare('SELECT addr, chunks, slices, keys FROM puzzle_players WHERE puzzle = ? AND addr = ?').get(puzzle, extra.addr) || { addr: extra.addr, chunks: 0, slices: 0, keys: 0 };
+        rows.push(r);
+      }
+      r.keys += Number(leaseSize(extra));
+      if (extra.sub == null) r.chunks += 1;
+      rows.sort((a, b) => b.keys - a.keys || b.chunks - a.chunks || (a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0));
+    }
+    return rows.slice(0, KIT.TOP);
+  }
+  // the shares a find of `puzzle` pays now: [{ addr, keys, sats }] (empty: no work, all of it to the finder). leaseId:
+  // the find's own lease, if any
+  function workShares(puzzle, leaseId) {
+    const l = leaseId ? db.prepare('SELECT * FROM leases WHERE id = ?').get(leaseId) : null;
+    return KIT.workSplit(workRows(puzzle, l), KIT.workSats(puzzle));
+  }
+  // the current puzzle's shares now, for /api/pool/top and /me: kept 10 s
+  let sharesCache = null;
+  function sharesNow(puzzle) {
+    if (!puzzle) return new Map();
+    if (sharesCache && sharesCache.p === puzzle && sharesCache.t > now() - 10) return sharesCache.m;
+    const m = new Map(workShares(puzzle, null).map((x) => [x.addr, x.sats]));
+    sharesCache = { p: puzzle, t: now(), m };
+    return m;
   }
 
   // A puzzle is over when the radar read its prize spent or a find's claim is in a block: a ping or report of its
@@ -1162,6 +1232,7 @@ function createPool(o) {
     db, secp: S, tx: TX, kit: KIT, node: o.node, address: o.address, puzzleOf, payout: PAYOUT, piece, close: closePiece, now: o.now, receiptKey,
     notify: o.notify, isAddress: TX.isAddress, transport, vault: require('./vault.js').createVault(path.join(o.dataDir, 'vault'), vaultKey, { keyId: process.env.POOL_VAULT_KEY_ID || '', onPrev: vaultPrev }),
     leaseRow: (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id),
+    workShares, // the work part of a find's prize, frozen into the find's row when it is made
     solved: o.solved, // /solo: the radar's solved puzzles are refused
     unread: o.unread, // and those whose address is not read yet are asked again (503)
   });
@@ -1386,7 +1457,7 @@ function createPool(o) {
       found: (() => { const f = finds.announced()[0]; return f ? { puzzle: f.puzzle, since: f.mined } : null; })(),
       // 1000 Shuffles per halving, numbered from its first block
       shuffle: cur ? shuffleInfo(cur) : null,
-      prize_btc: puzzle ? prizeBtc(puzzle) : null, finder_btc: puzzle ? finderBtc(puzzle) : null, lucky_hours: finds.luckyHours, early_bird: EARLY_ON, early_bird_keys: EARLY_KEYS, payout_address: PAYOUT || null, checks_mean: CHECKS_MEAN, lease_minutes: LEASE_MIN,
+      prize_btc: puzzle ? prizeBtc(puzzle) : null, finder_btc: puzzle ? finderBtc(puzzle) : null, work_btc: puzzle ? KIT.workSats(puzzle) / 1e8 : null, work_top: KIT.TOP, lucky_hours: finds.luckyHours, early_bird: EARLY_ON, early_bird_keys: EARLY_KEYS, payout_address: PAYOUT || null, checks_mean: CHECKS_MEAN, lease_minutes: LEASE_MIN,
     };
   }
   function shuffleInfo(sh) {
@@ -1397,11 +1468,17 @@ function createPool(o) {
   }
   function short(a) { return a.length > 16 ? a.slice(0, 8) + '…' + a.slice(-6) : a; }
   // whole addresses: each links to that searcher's public page
+  // The current puzzle's top KIT.TOP by its keys checked (each puzzle from zero: the ones a find of it pays; share_sats:
+  // what a find now would pay each); keys_all: the address's keys over all puzzles. No puzzle: the top over all
   function top() {
-    const rows = db.prepare('SELECT p.addr, p.chunks, p.slices, p.keys, p.last, p.early, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p WHERE p.chunks > 0 OR p.slices > 0 ORDER BY p.keys DESC, p.chunks DESC, p.addr LIMIT 50').all(); // ranked by keys checked, comparable across puzzles whose pieces differ in size (pieces, then the address break a tie)
+    const pz = target(), shares = sharesNow(pz);
+    const rows = pz
+      ? db.prepare('SELECT q.addr, q.chunks, q.slices, q.keys, p.keys AS keys_all, p.last, p.early, (SELECT COUNT(*) FROM players r WHERE r.ref = q.addr) AS refs FROM puzzle_players q LEFT JOIN players p ON p.addr = q.addr WHERE q.puzzle = ? AND (q.chunks > 0 OR q.slices > 0) ORDER BY q.keys DESC, q.chunks DESC, q.addr LIMIT ?').all(pz, KIT.TOP)
+      : db.prepare('SELECT p.addr, p.chunks, p.slices, p.keys, p.keys AS keys_all, p.last, p.early, (SELECT COUNT(*) FROM players r WHERE r.ref = p.addr) AS refs FROM players p WHERE p.chunks > 0 OR p.slices > 0 ORDER BY p.keys DESC, p.chunks DESC, p.addr LIMIT ?').all(KIT.TOP);
     // speed: the address's live keys/s now (its tabs searching, as the pool's speed counts them), 0 when it is not searching
     const sp = liveRates(target(), now()).byAddr;
-    return { players: rows.map((r) => ({ addr: r.addr, chunks: r.chunks, slices: r.slices || 0, keys: r.keys, refs: r.refs, last: r.last, early: r.early || null, speed: Math.round(sp.get(r.addr) || 0) })) };
+    return { puzzle: pz, work_btc: pz ? KIT.workSats(pz) / 1e8 : null, players: rows.map((r) => ({ addr: r.addr, chunks: r.chunks, slices: r.slices || 0, keys: r.keys,
+      keys_all: r.keys_all == null ? r.keys : r.keys_all, share_sats: shares.get(r.addr) || 0, refs: r.refs, last: r.last, early: r.early || null, speed: Math.round(sp.get(r.addr) || 0) })) };
   }
 
   // ---------- the pool's speed over time, from the finished pieces themselves ----------
@@ -1476,11 +1553,15 @@ function createPool(o) {
     const refs = db.prepare('SELECT COUNT(*) AS n FROM players WHERE ref = ?').get(addr).n;
     const refKeys = db.prepare('SELECT COALESCE(SUM(keys), 0) AS k FROM players WHERE ref = ?').get(addr).k;
     const referrals = db.prepare('SELECT addr, chunks, slices, keys, first, last FROM players WHERE ref = ? ORDER BY keys DESC, first DESC LIMIT 200').all(addr);
-    if (!p) return [200, { addr, chunks: 0, slices: 0, keys: 0, speed: Math.round(liveRates(target(), now()).byAddr.get(addr) || 0), early: null, refs, ref_keys: refKeys, rank: null, referrals }];
+    if (!p) return [200, { addr, chunks: 0, slices: 0, keys: 0, speed: Math.round(liveRates(target(), now()).byAddr.get(addr) || 0), early: null, refs, ref_keys: refKeys, rank: null, referrals, puzzle: target(), puzzle_keys: 0, puzzle_rank: null, share_sats: 0 }];
     // by keys checked, as /api/pool/top (pieces, then the address break a tie)
     const rank = db.prepare('SELECT COUNT(*) AS n FROM players WHERE keys > ? OR (keys = ? AND (chunks > ? OR (chunks = ? AND addr < ?)))').get(p.keys, p.keys, p.chunks, p.chunks, p.addr).n + 1;
     const speed = Math.round(liveRates(target(), now()).byAddr.get(addr) || 0);
-    return [200, { addr, chunks: p.chunks, slices: p.slices || 0, keys: p.keys, speed, refs, ref_keys: refKeys, rank, first: p.first, last: p.last, early: p.early || null, ref: p.ref ? short(p.ref) : null, referrals }];
+    // the current puzzle's own keys, rank and share now (as /api/pool/top); keys and rank above: over all puzzles
+    const pz = target(), q = pz ? db.prepare('SELECT chunks, keys FROM puzzle_players WHERE puzzle = ? AND addr = ?').get(pz, addr) : null;
+    const prank = q ? db.prepare('SELECT COUNT(*) AS n FROM puzzle_players WHERE puzzle = ? AND (keys > ? OR (keys = ? AND (chunks > ? OR (chunks = ? AND addr < ?))))').get(pz, q.keys, q.keys, q.chunks, q.chunks, addr).n + 1 : null;
+    return [200, { addr, chunks: p.chunks, slices: p.slices || 0, keys: p.keys, speed, refs, ref_keys: refKeys, rank, first: p.first, last: p.last, early: p.early || null, ref: p.ref ? short(p.ref) : null, referrals,
+      puzzle: pz, puzzle_keys: q ? q.keys : 0, puzzle_rank: prank, share_sats: sharesNow(pz).get(addr) || 0 }];
   }
 
   // ---------- a searcher's own chart and devices (its page), from addr_5m / addr_1h / addr_devices ----------

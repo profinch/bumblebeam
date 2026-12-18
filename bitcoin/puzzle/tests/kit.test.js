@@ -30,14 +30,16 @@ console.log('tx.js: a sweep read back');
   throws(() => T.parse(t.hex.slice(0, 100)), /cut short/, 'parse: a cut transaction is refused');
 }
 
-console.log('claimkit.js: the split (the finder\'s share fixed per puzzle)');
+console.log('claimkit.js: the split (the searchers\' part fixed per puzzle: 1 BTC to the finder, the rest by work)');
 {
-  eq(K.finderSats(71), 600000000, '#71: 6 BTC to the finder, fixed before the search');
-  eq(K.finderSats(79), 600000000, '#79: 6 BTC');
-  eq(K.finderSats(80), 700000000, '#80: 7 BTC');
-  eq(K.finderSats(20), 100000000, '#20: 1 BTC');
-  eq(K.finderSats(15), 0, '#15: no share');
-  const SIX = K.finderSats(71);
+  eq(K.searchersSats(71), 600000000, '#71: 6 BTC to the searchers, fixed before the search');
+  eq(K.finderSats(71), 100000000, '#71: 1 BTC of it to the finder'); eq(K.workSats(71), 500000000, '#71: 5 BTC by work to the top');
+  eq(K.searchersSats(79), 600000000, '#79: 6 BTC');
+  ok(K.searchersSats(80) === 700000000 && K.finderSats(80) === 100000000 && K.workSats(80) === 600000000, '#80: 7 BTC, 1 + 6');
+  ok(K.finderSats(20) === 100000000 && K.workSats(20) === 0, '#20: 1 BTC, all the finder\'s');
+  ok(K.finderSats(15) === 0 && K.workSats(15) === 0, '#15: no share');
+  eq(K.TOP, 50, 'the work part goes to the top 50');
+  const SIX = K.searchersSats(71);
   let o = K.split(710000000, 5000, SIX, FINDER, POOL);
   eq(o[0].value, 600000000, '7.1 BTC: the finder\'s output'); eq(o[1].value, 110000000 - 5000, '... the pool\'s output pays the fee');
   o = K.split(810000000, 5000, SIX, FINDER, POOL);
@@ -55,6 +57,47 @@ console.log('claimkit.js: the split (the finder\'s share fixed per puzzle)');
   throws(() => K.check([{ address: FINDER, value: 600000000 }, { address: POOL, value: 80000000 }], 710000000, 30000000), /more than 0.3%/, 'check: fees over 0.3% of the prize are refused');
   throws(() => K.check([{ address: FINDER, value: 600000000 }, { address: POOL, value: 100 }], 710000000, 109999900), /not valid/, 'check: a dust output is refused');
   throws(() => K.check([{ address: FINDER, value: 600000000 }, { address: POOL, value: 100000000 }], 710000000, 5000), /do not add up/, 'check: outputs that do not add up are refused');
+}
+
+console.log('claimkit.js: workSplit, the work part by keys among the top');
+{
+  const W = 500000000, sum = (x) => x.reduce((a, r) => a + r.sats, 0);
+  let w = K.workSplit([{ addr: 'a', keys: 3e15 }, { addr: 'b', keys: 1e15 }, { addr: 'c', keys: 1e15 }], W);
+  ok(w.length === 3 && w[0].sats === 300000000 && w[1].sats === 100000000 && w[2].sats === 100000000, 'in proportion to keys', w);
+  w = K.workSplit([{ addr: 'a', keys: 2 }, { addr: 'b', keys: 1 }], 1000000);
+  ok(sum(w) === 1000000 && w[0].sats === 666667 && w[1].sats === 333333, 'what rounding leaves goes to the first: the whole part paid', w);
+  w = K.workSplit([{ addr: 'a', keys: 9.475e15 }, { addr: 'b', keys: 2.336e16 - 9.475e15 }, { addr: 'c', keys: 3.4e10 }], W);
+  ok(sum(w) === W && w.every((x) => x.sats >= K.DUST), 'big counts (keys past 2^53, as #71\'s): exact to the satoshi, all paid', w);
+  w = K.workSplit([{ addr: 'a', keys: 1e9 }, { addr: 'b', keys: 1 }], 100000000);
+  ok(w.length === 1 && w[0].addr === 'a' && w[0].sats === 100000000, 'a share below dust: its row out, the rest shared again among the others (the pool takes none of it)', w);
+  const many = []; for (let i = 0; i < 70; i++) many.push({ addr: 'x' + i, keys: 1000 - i });
+  w = K.workSplit(many, W);
+  ok(w.length === 50 && w[49].addr === 'x49' && sum(w) === W, 'only the first 50 rows', w.length);
+  ok(K.workSplit([], W).length === 0 && K.workSplit([{ addr: 'a', keys: 0 }], W).length === 0 && K.workSplit([{ addr: 'a', keys: 5 }], 0).length === 0, 'no work, or no work part: none (the finder takes it)');
+}
+
+console.log('claimkit.js: a claim with the searchers\' outputs');
+{
+  const others = [{ address: p2wpkh(11), value: 300000000 }, { address: p2wpkh(12), value: 100000000 }];
+  let o = K.split(710000000, 5000, 200000000, FINDER, POOL, others);
+  ok(o.length === 4 && o[0].value === 200000000 && o[1].value === 300000000 && o[2].value === 100000000 && o[3].address === POOL && o[3].value === 110000000 - 5000 && o[1].role === 'searcher', 'finder, searchers, then the pool, which pays the fee', o);
+  o = K.split(710000000, 5000, 100000000, FINDER, POOL, [{ address: p2wpkh(11), value: 500000000 }, { address: p2wpkh(12), value: 300 }]);
+  ok(o.length === 3 && o[2].address === POOL && o[2].value === 110000000 - 5000, 'a searcher\'s output below dust: to the pool\'s, no dust output', o);
+  o = K.split(710000000, 5000, 0, POOL, POOL, others);
+  ok(o.length === 3 && o[0].role === 'searcher' && o[2].role === 'the pool' && o[2].value === 710000000 - 400000000 - 5000, 'no finder (a sweep): the searchers paid, the rest to the pool', o);
+  const COIN71 = { txid: 'cd'.repeat(32), vout: 0, value: 710000000 };
+  const top = []; for (let i = 0; i < 49; i++) top.push({ address: p2wpkh(100 + i), value: 10000000 });
+  const b = K.build({ key: KEY, utxos: [COIN71], payout: FINDER, poolPayout: POOL, rate: 20, share: 10000000 + 100000000, others: top });
+  ok(b.outs.length === 51 && b.finder === 110000000 && b.searchers === 490000000 && b.pool === 110000000 - b.fee && b.size < 3000, 'the finder and 49 searchers: one claim of ' + b.size + ' vB', b.size);
+  ok(K.checkTx(b.hex, { key: KEY, coins: { [COIN71.txid + ':0']: COIN71.value }, outs: b.outs }).txid === b.txid, '... read back and checked');
+  const mr = K.maxRate([COIN71], 110000000, FINDER, POOL, top);
+  ok(mr >= 1000, '... the 0.3% fee cap still allows over 1000 sat/vB (' + mr + ')', mr);
+  let steady = true;
+  for (const rate of [30, 300, mr]) {
+    const n = K.build({ key: KEY, utxos: [COIN71], payout: FINDER, poolPayout: POOL, rate, share: 110000000, others: top });
+    if (n.finder !== 110000000 || n.searchers !== 490000000) steady = false;
+  }
+  ok(steady, '... signed again at higher rates: the finder\'s and the searchers\' outputs never change, the pool pays');
 }
 
 console.log('claimkit.js: the fee rate, chosen without the finder');
@@ -167,9 +210,9 @@ console.log('claimkit.js: the prize\'s own coins, never the dust');
   eq(coins.reduce((a, x) => a + x.value, 0), 710196696, 'the coins add up to 7.10196696 BTC');
   const u = K.spendable(coins);
   eq(u.map((x) => x.value).join(), '639000000,63900000,7100000', 'spendable: the three coins of the prize, largest first, no dust');
-  const low = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: 10, share: K.finderSats(71) });
+  const low = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: 10, share: K.searchersSats(71) });
   ok(T.parse(low.hex).ins.length === 3 && low.outs[0].value === 600000000, 'at 10 sat/vB: 3 inputs, the finder gets 6 BTC (' + low.fee + ' sat in fees)');
-  const hi = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: K.MAX_RATE, share: K.finderSats(71) });
+  const hi = K.build({ key: KEY, utxos: u, payout: FINDER, poolPayout: POOL, rate: K.MAX_RATE, share: K.searchersSats(71) });
   ok(hi.fee <= 710000000 * 0.003, 'even at the most we pay (' + K.MAX_RATE + ' sat/vB) the fee is within 0.3% (' + hi.fee + ' sat): hundreds of dust coins sent to the address change nothing');
   const flood = dust.concat(Array.from({ length: 500 }, (_, i) => ({ txid: (1000 + i).toString(16).padStart(64, '0'), vout: 0, value: 600 }))).concat(big);
   eq(K.spendable(flood).length, 3, 'with 570 dust coins on the address: still the three');

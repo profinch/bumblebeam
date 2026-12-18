@@ -14,15 +14,49 @@
   function hex32(key) { return BigInt(key).toString(16).padStart(64, '0'); }
 
   // ---------- the split ----------
-  // fixed per puzzle whatever the address holds, so nobody can add coins to it to take back part of the pool's share
-  function finderSats(n) { return Math.max(0, Math.floor(Number(n) / 10) - 1) * 1e8; }
-  // The fee comes from the pool's part, so a higher fee never shrinks the finder's output (unless the address holds
-  // less than share + fee). share Infinity: all to the finder. A dust part goes to the other side
-  function split(total, fee, share, payout, poolPayout) {
-    var left = total - fee, finder = Math.min(share, left), pool = left - finder;
-    if (!poolPayout || pool < DUST) return [{ address: payout, value: left, role: 'you' }];
-    if (finder < DUST) return [{ address: poolPayout, value: left, role: 'the pool' }];
-    return [{ address: payout, value: finder, role: 'you' }, { address: poolPayout, value: pool, role: 'the pool' }];
+  // Fixed per puzzle whatever the address holds, so nobody can add coins to it to take back part of the searchers'.
+  // The searchers' part is the prize's whole bitcoins but one (6 of 7.1 BTC on #71): 1 BTC of it to the finder
+  // (finderSats), the rest (workSats, 5 BTC on #71) to the top TOP searchers of the puzzle by keys checked, in
+  // proportion (workSplit). The finder in the top gets both in one output. The pool (BumbleBeam) keeps the rest and
+  // pays the fee
+  var TOP = 50;
+  function searchersSats(n) { return Math.max(0, Math.floor(Number(n) / 10) - 1) * 1e8; }
+  function finderSats(n) { return Math.min(1e8, searchersSats(n)); }
+  function workSats(n) { return searchersSats(n) - finderSats(n); }
+  // rows: [{ addr, keys }] ranked (keys high first, as /api/pool/top); sats: the work part. Each row's part is
+  // sats * keys / all keys, rounded down; a part below dust drops its row and the rest is shared again among the
+  // others (so the searchers get the whole of it, never the pool); what rounding leaves goes to the first row.
+  // Returns [{ addr, keys, sats }] in the same order, only rows paid; [] with no work (the caller pays it to the finder)
+  function workSplit(rows, sats) {
+    var live = (rows || []).slice(0, TOP).filter(function (r) { return Number(r.keys) > 0; }), total = BigInt(Math.floor(sats || 0));
+    if (total <= 0n) return [];
+    for (;;) {
+      if (!live.length) return [];
+      var all = live.reduce(function (a, r) { return a + BigInt(Math.round(Number(r.keys))); }, 0n);
+      var parts = live.map(function (r) { return total * BigInt(Math.round(Number(r.keys))) / all; });
+      var keep = live.filter(function (r, i) { return parts[i] >= BigInt(DUST); });
+      if (keep.length === live.length) {
+        var left = total - parts.reduce(function (a, v) { return a + v; }, 0n);
+        return live.map(function (r, i) { return { addr: r.addr, keys: Number(r.keys), sats: Number(parts[i] + (i === 0 ? left : 0n)) }; });
+      }
+      live = keep;
+    }
+  }
+  // The fee comes from the pool's part, so a higher fee never shrinks the finder's or a searcher's output (unless the
+  // address holds less than their parts + fee: then they are paid in order, the finder first). share Infinity: all to
+  // the finder. others: the searchers' outputs [{ address, value }] after the finder's. A part below dust goes to the
+  // pool's output; the pool's own below dust (or no pool address) to the finder (or, with no finder's output, the
+  // first one left)
+  function split(total, fee, share, payout, poolPayout, others) {
+    var left = total - fee, rem = left - Math.min(share, left);
+    var parts = [{ address: payout, value: Math.min(share, left), role: 'you' }];
+    (others || []).forEach(function (x) { var v = Math.min(x.value, rem); rem -= v; parts.push({ address: x.address, value: v, role: 'searcher' }); });
+    if (poolPayout) parts.push({ address: poolPayout, value: rem, role: 'the pool' }); else parts[0].value += rem;
+    var sink = parts[poolPayout ? parts.length - 1 : 0], dust = 0;
+    var keep = parts.filter(function (p) { if (p === sink || p.value >= DUST) return true; dust += p.value; return false; });
+    sink.value += dust;
+    if (sink.value < DUST && keep.length > 1) { keep = keep.filter(function (p) { return p !== sink; }); keep[0].value += sink.value; }
+    return keep;
   }
   function check(outs, total, fee) {
     var sum = 0;
@@ -50,30 +84,31 @@
     return r;
   }
   // size first, then outputs with the fee out: the fee can only drop an output, so the size never grows
-  function sizeOf(u, total, share, payout, poolPayout) { return T.sweepSize(u.length, split(total, 0, share, payout, poolPayout)); }
+  function sizeOf(u, total, share, payout, poolPayout, others) { return T.sweepSize(u.length, split(total, 0, share, payout, poolPayout, others)); }
   // The highest rate build() can sign a claim on these coins at: MAX_RATE, or what keeps the fee within the
   // MAX_FEE_SHARE cap at build()'s size (one more sat/vB passes the cap). 0 with no coins
-  function maxRate(utxos, share, payout, poolPayout) {
+  function maxRate(utxos, share, payout, poolPayout, others) {
     if (!utxos.length) return 0;
     var total = utxos.reduce(function (s, x) { return s + x.value; }, 0);
     share = share == null ? Infinity : share;
-    return Math.max(1, Math.min(MAX_RATE, Math.floor(Math.floor(total * MAX_FEE_SHARE) / sizeOf(utxos, total, share, payout, poolPayout))));
+    return Math.max(1, Math.min(MAX_RATE, Math.floor(Math.floor(total * MAX_FEE_SHARE) / sizeOf(utxos, total, share, payout, poolPayout, others))));
   }
-  // o: { key, utxos, payout, poolPayout, rate, share (satoshis; Infinity: the whole prize to payout) }
-  // returns the signed claim: { hex, txid, size, outs, fee, rate, total, finder, pool }
+  // o: { key, utxos, payout, poolPayout, rate, share (satoshis; Infinity: the whole prize to payout), others (the
+  // searchers' outputs, split()) }
+  // returns the signed claim: { hex, txid, size, outs, fee, rate, total, finder, searchers, pool }
   function build(o) {
     var u = o.utxos, rate = Math.ceil(o.rate), share = o.share == null ? Infinity : o.share;
     if (!u.length) throw new Error('no coins to spend');
     if (!(rate >= 1 && rate <= MAX_RATE)) throw new Error('a fee rate of ' + rate + ' sat/vB is outside 1 to ' + MAX_RATE);
     if (!T.isAddress(o.payout)) throw new Error('the payout address is not a Bitcoin mainnet address');
     var total = u.reduce(function (s, x) { return s + x.value; }, 0);
-    var fee = Math.ceil(sizeOf(u, total, share, o.payout, o.poolPayout) * rate);
-    var outs = split(total, fee, share, o.payout, o.poolPayout);
+    var fee = Math.ceil(sizeOf(u, total, share, o.payout, o.poolPayout, o.others) * rate);
+    var outs = split(total, fee, share, o.payout, o.poolPayout, o.others);
     check(outs, total, fee);
     var t = T.sweep(o.key, u, outs);
     if (t.size > MAX_VSIZE) throw new Error('the transaction would be too large');
     var sum = function (role) { return outs.filter(function (x) { return x.role === role; }).reduce(function (s, x) { return s + x.value; }, 0); };
-    return Object.assign(t, { outs: outs, fee: fee, rate: rate, total: total, finder: sum('you'), pool: sum('the pool') });
+    return Object.assign(t, { outs: outs, fee: fee, rate: rate, total: total, finder: sum('you'), searchers: sum('searcher'), pool: sum('the pool') });
   }
 
   // ---------- checking a signed sweep before it is sent ----------
@@ -280,7 +315,7 @@
 
   root.BBKit = {
     DUST: DUST, MIN_COIN: MIN_COIN, MAX_RATE: MAX_RATE, MAX_FEE_SHARE: MAX_FEE_SHARE,
-    btc: btc, finderSats: finderSats, split: split, check: check, spendable: spendable, chooseRate: chooseRate, build: build, maxRate: maxRate, checkTx: checkTx, outValue: outValue, outValues: outValues,
+    btc: btc, finderSats: finderSats, searchersSats: searchersSats, workSats: workSats, workSplit: workSplit, TOP: TOP, split: split, check: check, spendable: spendable, chooseRate: chooseRate, build: build, maxRate: maxRate, checkTx: checkTx, outValue: outValue, outValues: outValues,
     preimage: preimage, commitment: commitment, commitPayout: commitPayout, pastEnd: pastEnd, otsFile: otsFile, otsRead: otsRead, b64: b64, unb64: unb64,
     RECEIPT_PUB: RECEIPT_PUB, receiptSign: receiptSign, receiptVerify: receiptVerify, receiptFits: receiptFits, pubHex: pubHex,
   };
