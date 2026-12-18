@@ -119,7 +119,7 @@ What made the difference, and what did not:
 ## Mining and the puzzle together? No
 
 Expected BTC a second, at today's numbers (difficulty 145.09 T, block 3.125 BTC + fees ~ 3.15; puzzle #71, 2^70 keys,
-6 BTC to the finder):
+6 BTC to the finder, the split before 2026-12-18; now 1 BTC to the finder, so the puzzle row is 6 times lower, still ~7 times mining):
 
 | | rate | BTC a unit | BTC a second |
 |---|---|---|---|
