@@ -10,7 +10,8 @@
    Kinds (README.md has the map of which site uses which):
      BBCharts.spark(values, {color})                    inline trend, 90x22, no axes
      BBCharts.line(series, opts)                        time series: one or many lines, area fill,
-                                                        right axis, now-pill, peak, band, crosshair
+                                                        right axis, now-pill, peak, band, crosshair;
+                                                        opt-in: a window over more history, dragged back
      BBCharts.donut(items, {total, sub})                shares with a legend (blocks per pool)
    Candles (OHLC + volume + indicators) are the DEX terminal's BeeChart (canvas); BBCharts.theme()
    gives it the same colours. */
@@ -106,6 +107,7 @@
    */
   function line(series, opts) {
     opts = opts || {};
+    var raw = series;
     if (Array.isArray(series) && series.length && Array.isArray(series[0])) series = [{ points: series }];
     series = (series || []).map(function (s, i) {
       return { name: s.name || '', color: s.color || (i === 0 && series.length === 1 ? 'var(--chart-main)' : SERIES_VARS[i % SERIES_VARS.length]),
@@ -113,21 +115,32 @@
         points: (s.points || []).filter(function (p) { return isFinite(p[0]) && isFinite(p[1]); }) };
     }).filter(function (s) { return s.points.length >= 2; });
     if (!series.length) return '<div class="empty">' + esc(opts.empty || 'No data yet') + '</div>';
+    var pan = viewOf(series, opts, raw);       // opts.window (opt-in): a window over the points, see pan below
+    if (pan) series = series.map(function (s) { return clipTo(s, pan.start, pan.end); }).filter(function (s) { return s.points.length >= 2; });
+    if (!series.length) return '<div class="empty">' + esc(opts.empty || 'No data yet') + '</div>';
 
     var label = opts.label || compact;
     var narrow = opts.narrow != null ? opts.narrow : (window.matchMedia && matchMedia('(max-width: 700px)').matches);
     var W = narrow ? 380 : 1000, H = opts.height || (narrow ? 210 : 260), L = narrow ? 8 : 14, T = 16, B = 30;
     var t0 = Infinity, t1 = -Infinity, lo = Infinity, hi = -Infinity;
     series.forEach(function (s) {
-      s.points.forEach(function (p) { t0 = Math.min(t0, p[0]); t1 = Math.max(t1, p[0]); lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });
+      s.points.forEach(function (p) {
+        t0 = Math.min(t0, p[0]); t1 = Math.max(t1, p[0]);
+        if (pan && (p[0] < pan.start || p[0] > pan.end)) return;   // the point just outside an edge draws to it, does not set the scale
+        lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]);
+      });
       (s.band || []).forEach(function (b) { lo = Math.min(lo, b[1]); hi = Math.max(hi, b[2]); });
     });
+    if (pan) { t0 = pan.start; t1 = pan.end; }
+    if (!isFinite(lo)) { lo = hi = series[0].points[0][1]; }
     var zero = opts.zero != null ? opts.zero : lo >= 0;
     var yMin, yMax;
     if (zero) { yMin = Math.min(0, lo); yMax = (hi > 0 ? hi : 1) * 1.12; }
     else { var padY = (hi - lo || Math.abs(hi) || 1) * 0.08; yMin = lo - padY; yMax = hi + padY; }
 
-    var main = series[0], last = main.points[main.points.length - 1][1];
+    var main = series[0], lastP = main.points[main.points.length - 1];
+    if (pan) for (var li = main.points.length - 1; li >= 0; li--) { if (main.points[li][0] <= pan.end) { lastP = main.points[li]; break; } }
+    var last = lastP[1];
     var showNow = opts.now !== false;
     var pillText = label(last), pw = pillText.length * CHAR_W + 8;
     var widest = [yMin, yMax, last].map(function (v) { return label(v).length; }).reduce(function (a, b) { return Math.max(a, b); }, opts.labelChars || 5);  // labelChars: a fixed right column, so a live chart does not shift as its labels change
@@ -150,6 +163,7 @@
     g += '<line class="grid" x1="' + L + '" x2="' + L + '" y1="' + T + '" y2="' + (H - B) + '"/><line class="grid" x1="' + (W - R) + '" x2="' + (W - R) + '" y1="' + T + '" y2="' + (H - B) + '"/>';
 
     var id = 'bbc' + (++seq), defs = '', body = '';
+    if (pan) { defs += '<clipPath id="' + id + 'c"><rect x="' + L + '" y="' + T + '" width="' + (W - L - R) + '" height="' + (H - T - B) + '"/></clipPath>'; body += '<g clip-path="url(#' + id + 'c)">'; }
     series.forEach(function (s, si) {
       var d = s.points.map(function (p) { return f1(x(p[0])) + ',' + f1(y(p[1])); }).join(' L');
       if (s.band && s.band.length > 1) {
@@ -164,6 +178,7 @@
       }
       body += '<path d="M' + d + '" fill="none" style="stroke:' + s.color + '" stroke-width="1.5" vector-effect="non-scaling-stroke"/>';
     });
+    if (pan) body += '</g>';
     // marks: [[t, label], ...] a dotted vertical line at each t, its label at the top (a run's parts, an event)
     // labels never overlap: from the newest (rightmost) back, a label is drawn only where it clears the one after it
     // (and the peak's text, when the peak is near the top). markVertical: a label stands up, bottom to top above the
@@ -218,6 +233,7 @@
         '<rect x="' + (W - R + 4) + '" y="' + f1(ly - 9) + '" width="' + Math.round(pw) + '" height="18" rx="3" style="fill:' + main.color + '"/>' +
         '<text class="pill-text" x="' + f1(W - R + 4 + pw / 2) + '" y="' + f1(ly + 4) + '" text-anchor="middle">' + esc(pillText) + '</text>';
     }
+    if (pan && !pan.live) body += '<g class="bb-live" role="button" aria-label="Back to now"><rect x="' + (W - R - 70) + '" y="' + (T + 4) + '" width="64" height="18" rx="3"/><text x="' + (W - R - 38) + '" y="' + (T + 16.5) + '" text-anchor="middle">now \u25B8</text></g>';
     var dots = series.map(function (s) { return '<circle class="dot" r="3.5" style="fill:' + s.color + '"/>'; }).join('');
     body += '<g class="hover" visibility="hidden"><line class="cross vx" y1="' + T + '" y2="' + (H - B) + '"/><line class="cross hy" x1="' + L + '" x2="' + (W - R) + '"/>' + dots +
       '<rect class="hv-pill hv-pv" height="18" rx="3"/><text class="hv-text hv-v" text-anchor="middle"></text>' +
@@ -225,11 +241,11 @@
 
     // drop the records of charts no longer in the page, then keep this one's points for the crosshair
     Object.keys(CHARTS).forEach(function (k) { if (!document.querySelector('svg[data-bbc="' + k + '"]')) delete CHARTS[k]; });
-    CHARTS[id] = { W: W, H: H, L: L, R: R, T: T, B: B, label: label, xLabel: opts.xLabel, series: series.map(function (s) {
+    CHARTS[id] = { W: W, H: H, L: L, R: R, T: T, B: B, label: label, xLabel: opts.xLabel, pan: pan, series: series.map(function (s) {
       return { name: s.name, pts: s.points.map(function (p) { return [x(p[0]), y(p[1]), p[0], p[1]]; }) };
     }) };
-    var aria = (opts.title || 'Chart') + (showNow ? ': now ' + pillText : '');
-    return '<svg class="chart" data-bbc="' + id + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(aria) + '"><defs>' + defs + '</defs>' + g + body + '</svg>';
+    var aria = (opts.title || 'Chart') + (showNow ? ': now ' + pillText : '') + (pan ? ' (drag, or arrow keys, to move back in time)' : '');
+    return '<svg class="chart' + (pan ? ' pan' + (pan.live ? '' : ' back') : '') + '" data-bbc="' + id + '"' + (pan ? ' tabindex="0"' : '') + ' viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(aria) + '"><defs>' + defs + '</defs>' + g + body + '</svg>';
   }
 
   function nearest(pts, px) {
@@ -248,7 +264,7 @@
     var g = svg.querySelector('.hover'), m = svg.getScreenCTM();
     if (!g || !m) return;
     var px = (e.clientX - m.e) / m.a, py = (e.clientY - m.f) / m.d;
-    if (e.type === 'pointerleave' || px < c.L || px > c.W - c.R) { g.setAttribute('visibility', 'hidden'); return; }
+    if (e.type === 'pointerleave' || px < c.L || px > c.W - c.R || (drag && drag.moved)) { g.setAttribute('visibility', 'hidden'); return; }
     var hits = c.series.map(function (s) { return nearest(s.pts, px); });
     var best = 0;
     hits.forEach(function (h, i) { if (Math.abs(h[1] - py) < Math.abs(hits[best][1] - py)) best = i; });
@@ -270,6 +286,111 @@
   }
   ['pointermove', 'pointerdown'].forEach(function (ev) { document.addEventListener(ev, hover); });
   document.addEventListener('pointerleave', hover, true);
+
+  // ---------------------------------------------------------------- window + pan (opt-in: opts.window)
+  // opts.window: seconds in view, out of all the points given; opts.end: the view's right edge (default: the newest
+  // point = live); opts.onView(start, end, live, min, max): called when the user moved it (drag, wheel, keys, 'now'),
+  // so the page can keep the view across redraws (pass end back) and load older points before `min`. Without
+  // opts.window nothing here runs and the chart is drawn as before.
+  function viewOf(series, opts, raw) {
+    if (!(opts.window > 0)) return null;
+    arm();
+    var mn = Infinity, mx = -Infinity;
+    series.forEach(function (s) { mn = Math.min(mn, s.points[0][0]); mx = Math.max(mx, s.points[s.points.length - 1][0]); });
+    var win = opts.window, end = opts.end != null && isFinite(opts.end) ? Math.min(opts.end, mx) : mx;
+    end = Math.max(end, Math.min(mx, mn + win));
+    return { raw: raw, opts: opts, min: mn, max: mx, win: win, start: end - win, end: end, live: end >= mx - 1e-6 };
+  }
+  function clipTo(s, a, b) {
+    var p = s.points, i = 0, j = p.length - 1;
+    while (i < j && p[i + 1][0] <= a) i++;
+    while (j > i && p[j - 1][0] >= b) j--;
+    var out = {}; for (var k in s) out[k] = s[k];
+    out.points = p.slice(i, j + 1);
+    if (s.band) out.band = s.band.filter(function (q) { return q[0] >= a && q[0] <= b; });
+    return out;
+  }
+  function withEnd(o, end) { var r = {}; for (var k in o) r[k] = o[k]; r.end = end; return r; }
+  var drag = null, told = {};
+  function redraw(svg, c, end) {
+    var box = document.createElement('div');
+    box.innerHTML = line(c.pan.raw, withEnd(c.pan.opts, end));
+    var n = box.firstChild, had = document.activeElement === svg, kb = svg.classList.contains('kb');
+    if (!n || !svg.parentNode) return svg;
+    svg.parentNode.replaceChild(n, svg);
+    if (had && n.focus) { n.focus({ preventScroll: true }); if (kb) n.classList.add('kb'); }   // the keys keep working on the redrawn chart
+    return n;
+  }
+  function tell(svg) {                             // onView, once the moves settle (120 ms)
+    var c = svg && svg.getAttribute && CHARTS[svg.getAttribute('data-bbc')];
+    if (!c || !c.pan || !c.pan.opts.onView) return;
+    var cb = c.pan.opts.onView, v = c.pan;
+    clearTimeout(told.t);
+    told.t = setTimeout(function () { cb(v.start, v.end, v.live, v.min, v.max); }, 120);
+  }
+  function chartAt(e) {
+    var svg = e.target && e.target.closest && e.target.closest('svg.chart.pan[data-bbc]');
+    var c = svg && CHARTS[svg.getAttribute('data-bbc')];
+    return c && c.pan ? [svg, c] : null;
+  }
+  function perPx(svg, c) { var m = svg.getScreenCTM(); return m ? c.pan.win / ((c.W - c.L - c.R) * m.a) : 0; }
+  // the listeners come with the first windowed chart: a page without one (every BumbleBeam chart so far) gets
+  // none, in particular no non-passive wheel listener that could slow its scrolling
+  var armed = false;
+  function arm() {
+    if (armed) return;
+    armed = true;
+    document.addEventListener('pointerdown', function (e) {
+      var h = chartAt(e);
+      if (!h || e.button > 0) return;
+      if (e.target.closest('.bb-live')) { tell(redraw(h[0], h[1], h[1].pan.max)); e.preventDefault(); return; }
+      drag = { svg: h[0], x0: e.clientX, end0: h[1].pan.end, k: perPx(h[0], h[1]), end: h[1].pan.end, moved: false, raf: 0 };
+    });
+    document.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x0;
+      if (!drag.moved && Math.abs(dx) < 4) return;
+      if (!drag.moved) { drag.moved = true; drag.svg.classList.add('grabbing'); }
+      e.preventDefault();
+      drag.end = drag.end0 - dx * drag.k;
+      if (!drag.raf) drag.raf = requestAnimationFrame(function () {
+        if (!drag) return;
+        drag.raf = 0;
+        var c = CHARTS[drag.svg.getAttribute('data-bbc')];
+        if (c) { drag.svg = redraw(drag.svg, c, drag.end); drag.svg.classList.add('grabbing'); }
+      });
+    });
+    function up() {
+      if (!drag) return;
+      var d = drag; drag = null;
+      if (d.raf) cancelAnimationFrame(d.raf);
+      if (!d.moved) return;
+      var c = CHARTS[d.svg.getAttribute('data-bbc')];
+      if (c) tell(redraw(d.svg, c, d.end));
+    }
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+    document.addEventListener('dblclick', function (e) { var h = chartAt(e); if (h && !h[1].pan.live) tell(redraw(h[0], h[1], h[1].pan.max)); });
+    // a sideways wheel (trackpad) or shift + wheel moves it; a plain wheel still scrolls the page
+    document.addEventListener('wheel', function (e) {
+      var h = chartAt(e);
+      if (!h) return;
+      var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
+      if (!d) return;
+      e.preventDefault();
+      tell(redraw(h[0], h[1], h[1].pan.end + d * perPx(h[0], h[1])));
+    }, { passive: false });
+    document.addEventListener('keydown', function (e) {
+      var h = chartAt(e);
+      if (!h) return;
+      var c = h[1], step = c.pan.win / 10, end = { ArrowLeft: c.pan.end - step, ArrowRight: c.pan.end + step, End: c.pan.max, Home: c.pan.min + c.pan.win }[e.key];
+      if (end == null) return;
+      e.preventDefault();
+      h[0].classList.add('kb');                      // the focus ring only for the keyboard
+      tell(redraw(h[0], c, end));
+    });
+  }
+
 
   // ---------------------------------------------------------------- donut
   /** items: [{name, value, color}], colour by default from the series tokens. Returns the donut
@@ -304,5 +425,6 @@
   document.addEventListener('pointerover', donutHover);
   document.addEventListener('pointerout', donutHover);
 
-  window.BBCharts = { spark: spark, line: line, donut: donut, theme: theme, compact: compact, niceStep: niceStep, frame: frame };
+  window.BBCharts = { spark: spark, line: line, donut: donut, theme: theme, compact: compact, niceStep: niceStep, frame: frame,
+    busy: function () { return !!(drag && drag.moved); } };
 })();

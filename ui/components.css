@@ -516,6 +516,15 @@ th.sortable[data-dir]:not([data-dir=""])::after { content: " " attr(data-dir); c
 .chart .hv-pill { fill: var(--field-bg); stroke: rgba(255, 255, 255, 0.35); vector-effect: non-scaling-stroke; }
 .chart text.hv-text { font: 700 9.5px var(--font-mono); fill: var(--text); }
 .chart .hover { pointer-events: none; }
+/* a chart drawn with opts.window: drag it back in time, 'now' returns (the focus ring only for the keyboard) */
+.chart.pan { cursor: grab; user-select: none; -webkit-user-select: none; }
+.chart.pan.grabbing { cursor: grabbing; }
+.chart.pan:focus { outline: none; }
+.chart.pan.kb:focus { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.chart .bb-live { cursor: pointer; }
+.chart .bb-live rect { fill: var(--field-bg); stroke: rgba(255, 255, 255, 0.35); vector-effect: non-scaling-stroke; }
+.chart .bb-live:hover rect { stroke: var(--accent); }
+.chart .bb-live text { font: 700 9.5px var(--font-mono); fill: var(--text); }
 
 
 /* a head whose meta is one quiet link ("All blocks") keeps it at the right end on phones too */

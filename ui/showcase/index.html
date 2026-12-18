@@ -74,6 +74,12 @@
   </section>
 
   <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Price, 15 min window</h2><div class="panel-meta">opt-in <code>window</code>: drag back in time, arrow keys, double-click or "now" to return</div></div>
+    <div id="chart-window"></div>
+    <p class="hint" id="window-at">live</p>
+  </section>
+
+  <section class="panel">
     <div class="panel-head"><h2 class="panel-title">Miners</h2><div class="panel-meta"><span class="pill-status"><i></i>live</span><span class="pill-status demo"><i></i>demo</span><span class="pill-status off"><i></i>offline</span></div></div>
     <div class="table-wrap"><table>
       <thead><tr><th>Miner</th><th>Mode</th><th class="num">Hashrate</th><th>Trend</th><th class="num">Share</th></tr></thead>
@@ -171,6 +177,18 @@
   });
   document.getElementById('chart-multi').innerHTML = BBCharts.line(multi, { title: 'Temperatures', now: false, zero: false, label: function (v) { return v.toFixed(0) + '°'; } });
   document.getElementById('legend-multi').innerHTML = legend;
+
+  // a window over 6 hours of 10 s samples: 15 minutes in view, the rest dragged into it; onView keeps the view
+  // for the next redraw (a live page passes `end` back, or nothing to follow the newest point)
+  var px = [], p0 = 64000;
+  for (var k = 0; k < 2160; k++) { p0 += (rnd() - 0.5) * 40; px.push([now - (2160 - k) * 10, p0]); }
+  var winEnd = null;
+  function drawWindow() {
+    document.getElementById('chart-window').innerHTML = BBCharts.line([{ name: 'Market', points: px, area: false }], {
+      title: 'Price', zero: false, window: 900, end: winEnd, label: function (v) { return v.toFixed(0); },
+      onView: function (start, end, live) { winEnd = live ? null : end; document.getElementById('window-at').textContent = live ? 'live' : 'looking back ' + Math.round((now - end) / 60) + ' min'; } });
+  }
+  drawWindow();
 
   document.getElementById('donut').innerHTML = BBCharts.donut([
     { name: '2Miners', value: 64 }, { name: 'BumbleBeam', value: 31, color: 'var(--accent)' }, { name: 'Herominers', value: 15 }, { name: 'K1Pool', value: 7 }, { name: 'Other', value: 4 }

@@ -10,6 +10,7 @@ than in look. One look (colours from `../tokens.css`, styles in `../components.c
 | Sparkline: a trend in a table cell, no axes | pool (miners), desktop miner, 3BMiner | `BBCharts.spark(values, {color})` |
 | Time series, one line with area: right axis, current value pill, peak, crosshair | pool (hashrate), 3BMiner (hashrate) | `BBCharts.line(points, {label, peak})` |
 | Time series, many lines: legend, an optional min–max band | thermo (temperatures, fans) | `BBCharts.line([{name, points, band}], {now: false, zero: false})` |
+| Time series as a window over more history: drag back in time, "now" returns | showcase | `BBCharts.line(series, {window, end, onView})` |
 | Shares: donut with legend rows | pool and explorer (blocks per pool) | `BBCharts.donut(items, {total, sub})` |
 | Bars over time (block times) | pool | not yet: next |
 | Candles + volume + MA/EMA/RSI, pan and zoom on canvas | DEX terminal: BeeChart, TypeScript, private repo `beam/dex/web/src/chart` | stays BeeChart; it takes its colours from `BBCharts.theme()`. It moves here when the DEX goes public |
@@ -47,7 +48,14 @@ BBCharts.line(points or series, {
   marks: [],               // [[t, label], ...]: dotted vertical lines, the label at the top
   labelChars: undefined,   // the right column at least this wide (a live chart that must not shift)
   height: undefined, empty: 'No data yet',
+  // opt-in, a window over more history (a price chart's 15 min): without `window` nothing below changes the chart
+  window: undefined,       // seconds in view out of all the points given; drag, a sideways wheel (or shift +
+                           // wheel) and the arrow keys move it, Home / End / double-click / its "now" pill jump
+  end: undefined,          // the view's right edge (default: the newest point = live, follows new points)
+  onView: undefined,       // (start, end, live, min, max) after a move settles: keep `end` for the next redraw,
+                           // load points older than `min` when `start` gets near it
 })
+BBCharts.busy()            // true while a windowed chart is being dragged (skip a live redraw then)
 BBCharts.donut([{ name, value, color }], { total, sub, label, title })
 BBCharts.frame(text, { labelChars, narrow, height }) // an empty line() of the same box, before its data comes
 BBCharts.theme()           // resolved colours for canvas charts (BeeChart's ChartTheme)
