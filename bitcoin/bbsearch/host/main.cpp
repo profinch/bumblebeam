@@ -52,7 +52,7 @@ static void usage() {
         "  bbsearch --addr <your Bitcoin address> [options]\n"
         "  bbsearch          (no options: the settings in bbsearch.conf next to the program; asked at the first start)\n"
         "\n"
-        "  --addr ADDR     payout address: if one of your cards finds the key, the finder's share goes there\n"
+        "  --addr ADDR     payout address: your work share (top 50) and, if one of your cards finds the key, the finder's bonus go there\n"
         "  --ref ADDR      the address of whoever invited you (optional)\n"
         "  --worker NAME   this machine's name on your page of the pool (its cards grouped under it): letters,\n"
         "                  digits, . _ - and spaces, at most 32 (default: none)\n"
@@ -76,12 +76,14 @@ static void usage() {
 
 static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished and reported first (Ctrl-C again quits at once)...\n";
 static const char SENDING_MSG[] = "\nA find is being sent to the pool: if this quits first, the next start sends it again. Ctrl-C again quits.\n";
+static const char UNSAVED_MSG[] = "\nA find is in this program's memory only (no file took it): if this quits now it is LOST. Keep it running; Ctrl-C again quits anyway.\n";
+static const char *stop_msg() { return g_unsaved ? UNSAVED_MSG : g_sending ? SENDING_MSG : STOP_MSG; }
 
 #ifdef _WIN32
 static BOOL WINAPI on_ctrl(DWORD ev) {
     if (g_stop) ExitProcess(130);
     g_stop = true;
-    fputs(g_sending ? SENDING_MSG : STOP_MSG, stdout);
+    fputs(stop_msg(), stdout);
     fflush(stdout);
     // a closed console window ends the process ~5 s after this returns: time for the releases and reports in flight
     if (ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT) Sleep(4500);
@@ -92,7 +94,7 @@ static void keys_restore();
 static void on_sig(int) {
     if (g_stop) { keys_restore(); _exit(130); }
     g_stop = true;
-    const char *m = g_sending ? SENDING_MSG : STOP_MSG;
+    const char *m = stop_msg();
     if (write(1, m, strlen(m)) < 0) {}
 }
 #endif
@@ -278,7 +280,7 @@ static bool first_setup(const std::string &path) {
            BBSEARCH_VERSION, path.c_str());
     std::string addr, why;
     while (true) {
-        printf("Your Bitcoin address (if one of your cards finds the key, the finder's share is paid there):\n> ");
+        printf("Your Bitcoin address (your work share as one of the top 50, and the finder's bonus if one of your cards finds the key):\n> ");
         fflush(stdout);
         if (!read_line(addr)) return false;
         if (addr.empty()) continue;
@@ -374,7 +376,7 @@ static int run(int argc, char **argv) {
     g_power = o.power;
     if (o.list) return run_list();
     if (o.selftest_only || o.bench) return run_selftest(o, o.bench);
-    if (o.addr.empty()) { usage(); fprintf(stderr, "\n--addr is required: your Bitcoin address for the finder's share.\n"); return 2; }
+    if (o.addr.empty()) { usage(); fprintf(stderr, "\n--addr is required: your Bitcoin address for your rewards.\n"); return 2; }
     // a typo in the payout address is refused here, not found out after a find
     std::string why;
     for (const std::string *a : {&o.addr, &o.ref}) {

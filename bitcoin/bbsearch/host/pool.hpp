@@ -1,7 +1,8 @@
 // The pool protocol of puzzle.bumblebeam.org as the site's own search page speaks it (web/pool.js): a lease gives a
 // piece (from, to) and its targets (the puzzle's hash160 first, then the pool's hidden check keys and decoys); the
 // piece is searched to its end and reported with the check keys found; pings keep a long piece alive; a piece not
-// searched to its end is released. A key of the puzzle is kept on disk at once and sent sealed to /api/pool/found.
+// searched to its end is released. A key of the puzzle is sealed for the pool at once, kept on disk only sealed (a
+// .bbfind, as the site keeps it) and sent to /api/pool/found.
 #pragma once
 #include <atomic>
 #include <string>
@@ -22,6 +23,7 @@ struct Options {
 
 extern std::atomic<bool> g_stop;      // Ctrl-C: the pieces in progress are finished, then the program ends
 extern std::atomic<int> g_sending;    // finds being sent
+extern std::atomic<int> g_unsaved;    // finds in memory only (not sealed or not saved yet): a quit loses them
 int run_pool(const Options &o);
 int run_selftest(const Options &o, bool bench);
 int run_list();

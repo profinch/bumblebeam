@@ -336,12 +336,24 @@ private:
 
 // ---------------------------------------------------------------- a find
 
-// A find as kept on disk (the file is written before anything is sent): what /api/pool/found needs, again
+// A find is kept only sealed for the pool, as the site's own .bbfind (web/keep.js, v 2): the key is never written in
+// the clear, shown or logged. It is in memory only while it is sealed; from then on the sealed bytes are all there is,
+// and they are sent as they are, every time (the pool takes the same find again). The .bbfind is written before
+// anything is sent; a restart sends every .bbfind the pool has not answered. Only the pool's server opens it.
 struct Find {
-    std::string path, lease, payout, salt, commitment;
-    U256 key;
+    std::string path;          // the file (a .bbfind, or an older bbsearch's .txt); empty while no directory took it
+    std::string name;          // the file's name, for a directory that takes it later
+    std::string text;          // the .bbfind itself, while it is not on disk yet
+    std::string sealed;        // the sealed body for /api/pool/found
+    std::string check;         // the sealed body for /api/pool/found/check (empty: none)
+    std::string commitment;
     int puzzle = 0;
+    bool opens = false;        // sealed by this run: the pool's sealed answer opens with `s`
+    Sealed s;
+    std::string answer_path() const { return path + ".answer.json"; }
 };
+
+std::atomic<int> g_unsaved{0};                 // finds not on disk yet (sealing, or no directory took them): in memory only
 
 static std::string field_of(const std::string &text, const std::string &label) {
     size_t p = 0;
@@ -373,167 +385,251 @@ static bool ascii_ok(const std::string &v, size_t max) {
     return true;
 }
 
-// The find sealed for the pool alone, as the site's own .bbfind (web/keep.js, v 2): the file can be mailed, or posted
-// from any device on puzzle.bumblebeam.org/send; only the pool's server opens it. Written next to the key's file
-static void write_bbfind(const Options &o, const Find &f) {
-    if (f.path.empty() || f.path.size() < 4 || f.path.compare(f.path.size() - 4, 4, ".txt") != 0) return;
-    const std::string path = f.path.substr(0, f.path.size() - 4) + ".bbfind";
-    if (file_exists(path)) return;
-    const std::string pub = o.transport_pub.empty() ? TRANSPORT_PUB : o.transport_pub;
-    json body = {{"lease", f.lease}, {"key", f.key.hex()}, {"salt", f.salt}, {"payout", f.payout}, {"commitment", f.commitment}};
-    json chk = {{"commitment", f.commitment}, {"salt", f.salt}};
-    Sealed a, c;
-    std::string why;
-    if (!seal_request("/api/pool/found", body.dump(), pub, a, why) || !seal_request("/api/pool/found/check", chk.dump(), pub, c, why)) {
-        say("Cannot write the sealed find: " + why);
-        return;
-    }
-    json bb = {{"v", 2}, {"path", "/api/pool/found"}, {"sealed", json::parse(a.body)}, {"commitment", f.commitment}, {"puzzle", f.puzzle},
-               {"check", {{"path", "/api/pool/found/check"}, {"sealed", json::parse(c.body)}}}};
-    if (write_private(path, bb.dump(2) + "\n", why))
-        say("  Sealed copy: " + path + " (only the pool opens it: safe to mail to support@bumblebeam.org or post on puzzle.bumblebeam.org/send).");
-    else say("Cannot write the sealed find: " + why);
+static bool ends_with(const std::string &s, const std::string &tail) {
+    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-// sends a find until the pool's own sealed answer says it has it, or the pool refuses it; the answer is kept next to
-// the file (path.answer.json: a find with one is not sent again at the next start). Never gives up by itself
-static void send_find(const Options &o, const Find &f) {
-    g_sending++;
-    const bool file = !f.path.empty();
+static std::string iso_utc(int64_t t) {
+    time_t tt = (time_t)t;
+    struct tm g;
+#ifdef _WIN32
+    gmtime_s(&g, &tt);
+#else
+    gmtime_r(&tt, &g);
+#endif
+    char b[32];
+    strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%SZ", &g);
+    return b;
+}
+
+// the find sealed for /api/pool/found ({ lease, key, salt, payout, commitment }, as the site sends it) and the salt
+// sealed for /api/pool/found/check; false only if sealing fails (the start's self-test makes that unlikely)
+static bool seal_find(const Options &o, const std::string &lease, const U256 &key, const std::string &payout,
+                      const std::string &salt, Find &f, std::string &why) {
     const std::string pub = o.transport_pub.empty() ? TRANSPORT_PUB : o.transport_pub;
-    json body = {{"lease", f.lease}, {"key", f.key.hex()}, {"salt", f.salt}, {"payout", f.payout}, {"commitment", f.commitment}};
-    const std::string plain = body.dump();
-    std::string why;
+    json body = {{"lease", lease}, {"key", key.hex()}, {"salt", salt}, {"payout", payout}, {"commitment", f.commitment}};
+    json chk = {{"commitment", f.commitment}, {"salt", salt}};
+    std::string plain = body.dump();
+    Sealed c;
+    const bool ok = seal_request("/api/pool/found", plain, pub, f.s, why) && seal_request("/api/pool/found/check", chk.dump(), pub, c, why);
+    std::fill(plain.begin(), plain.end(), '\0');
+    if (!ok) return false;
+    f.sealed = f.s.body;
+    f.check = c.body;
+    f.opens = true;
+    return true;
+}
+
+// a find's file: written to --out, else the home directory, else the current one; false with the reasons
+static bool save_find(const Options &o, Find &f, std::string &whys) {
+    whys.clear();
+    for (auto &d : find_dirs(o)) {
+        const std::string p = d + "/" + f.name;
+        std::string why;
+        if (write_private(p, f.text, why)) { f.path = p; f.text.clear(); return true; }
+        whys += (whys.empty() ? "" : "; ") + why;
+    }
+    return false;
+}
+
+// what the pool says of a find, for the screen and the answer file: never the key (`published` once it is public)
+static json find_view(json v) {
+    if (v.is_object()) v.erase("published");
+    return v;
+}
+
+// a sealed answer of the pool (seal.js): a 200 with { seal: 1, iv, data } is the pool's own; any other 200 is not
+static bool looks_sealed(const std::string &body) {
+    json a = json::parse(body, nullptr, false);
+    return a.is_object() && a.value("seal", 0) == 1 && a.contains("iv") && a["iv"].is_string() && a.contains("data") && a["data"].is_string();
+}
+
+// sends a find until the pool's own sealed answer says it has it, or the pool refuses it; the answer is noted next to
+// the file (<file>.answer.json: a find with one is not sent again at the next start). Never gives up by itself
+static void send_find(const Options &o, Find &f) {
+    g_sending++;
     for (int tries = 0;; tries++) {
-        Sealed s;
-        if (!seal_request("/api/pool/found", plain, pub, s, why)) {
-            say("Cannot seal the find: " + why + ". The key is in " + f.path + "; tell support@bumblebeam.org.");
-            break;
+        // a find no directory took yet: tried again before every send
+        if (f.path.empty() && !f.text.empty()) {
+            std::string whys;
+            if (save_find(o, f, whys)) {
+                g_unsaved--;
+                say("The sealed find is saved now: " + f.path + ".");
+            }
         }
-        HttpResp r = http_request("POST", o.server + "/api/pool/found", s.body, 60);
-        std::string err;
+        const std::string where = f.path.empty() ? std::string("this program's memory only: do NOT stop bbsearch until the pool has it")
+                                                 : f.path + " (sealed: only the pool opens it)";
+        HttpResp r = http_request("POST", o.server + "/api/pool/found", f.sealed, 60);
+        std::string err, why;
         if (r.status == 200) {
-            // only the pool opens a sealed request and seals its answer: one that does not open came from something
-            // in the way (a portal, a proxy), and the find is sent again
-            std::string ans;
+            // only the pool opens a sealed request and seals its answer: one that is not sealed (or, sealed by this
+            // run, does not open) came from something in the way (a portal, a proxy), and the find is sent again
             json a;
-            if (seal_open(s, r.body, ans, why)) a = json::parse(ans, nullptr, false);
-            if (a.is_object() && a.value("ok", false) == true) {
+            bool taken = false;
+            if (f.opens) {
+                std::string ans;
+                if (seal_open(f.s, r.body, ans, why)) a = json::parse(ans, nullptr, false);
+                taken = a.is_object() && a.value("ok", false) == true;
+                if (!taken) err = a.is_object() ? "the pool's answer without ok: " + find_view(a).dump().substr(0, 200) : "an answer that is not the pool's (" + why + ")";
+            } else {
+                taken = looks_sealed(r.body);
+                if (!taken) err = "an answer that is not the pool's (not sealed)";
+            }
+            if (taken) {
                 note_date(r.date);
-                std::string status = a.contains("find") && a["find"].is_object() ? a["find"].value("status", "") : "";
+                json view = f.opens && a.contains("find") ? find_view(a["find"]) : json();
+                // a find sent from its file: its state from found/check, asked with the salt sealed in the file
+                if (!f.opens && !f.check.empty()) {
+                    HttpResp c = http_request("POST", o.server + "/api/pool/found/check", f.check, 30);
+                    json cj = json::parse(c.body, nullptr, false);
+                    if (c.status == 200 && cj.is_object() && cj.value("recorded", false)) view = find_view(cj);
+                }
+                std::string status = view.is_object() ? view.value("status", "") : "";
                 say("The pool has the find" + (status.empty() ? std::string(".") : " (" + status + ")."));
-                if (a.contains("find")) say("Its answer: " + a["find"].dump());
+                if (view.is_object()) say("Its answer: " + view.dump());
+                json note = {{"taken", iso_utc(unix_now())}, {"commitment", f.commitment}};
+                if (view.is_object()) note["find"] = view;
                 std::string w2;
-                if (file && !write_private(f.path + ".answer.json", ans + "\n", w2)) say("(" + w2 + ")");
-                say("Follow it on https://puzzle.bumblebeam.org/proof ." + (file ? " The key stays in " + f.path + "." : std::string()));
+                if (!f.path.empty() && !write_private(f.answer_path(), note.dump(2) + "\n", w2)) say("(" + w2 + ")");
+                say("Follow it on https://puzzle.bumblebeam.org/proof ." + (f.path.empty() || ends_with(f.path, ".txt") ? std::string() : " The sealed find stays in " + f.path + "."));
+                if (f.path.empty()) { g_unsaved--; f.text.clear(); }
+                if (ends_with(f.path, ".txt"))
+                    say("  " + f.path + " was written by an older bbsearch and holds the key in the clear: the pool has the find now, so delete that file once you no longer need it.");
                 break;
             }
-            err = a.is_object() ? "the pool's answer without ok: " + a.dump().substr(0, 200) : "an answer that is not the pool's (" + why + ")";
         } else {
             json e = json::parse(r.body, nullptr, false);
             const bool api = e.is_object() && e.contains("error") && e["error"].is_string();
             err = r.status ? (api ? e["error"].get<std::string>() : "HTTP " + std::to_string(r.status)) : r.error;
             if (api && r.status >= 400 && r.status < 500 && r.status != 403 && r.status != 408 && r.status != 429) {
-                say("The pool refused the find: " + err + ". The key is in " + f.path + "; tell support@bumblebeam.org.");
+                say("The pool refused the find: " + err + ". It is kept in " + where + "; send it to support@bumblebeam.org.");
                 std::string w2;
-                if (file) write_private(f.path + ".answer.json", json({{"refused", r.status}, {"error", err}}).dump() + "\n", w2);
+                if (!f.path.empty()) write_private(f.answer_path(), json({{"refused", r.status}, {"error", err}}).dump() + "\n", w2);
                 g_exit = 4;
+                // a refused find no file took: kept trying to save it, so support can have it (the key is in no other form)
+                while (f.path.empty() && !f.text.empty()) {
+                    std::string whys;
+                    if (save_find(o, f, whys)) { g_unsaved--; say("The sealed find is saved now: " + f.path + ": send it to support@bumblebeam.org."); break; }
+                    say("The sealed find still cannot be saved (" + whys + "): do NOT stop bbsearch, free some space or fix --out; tried again in 15 s.");
+                    sleep_ms(15000);
+                }
                 break;
             }
         }
-        say("The find did not get through (" + err + "): sent again in 15 s. Keep this running (if it stops, the next start sends it).");
+        say("The find did not get through (" + err + "): sent again in 15 s. It is in " + where +
+            (f.path.empty() ? "." : "; keep this running (if it stops, the next start sends it)."));
         sleep_ms(15000);
     }
     g_sending--;
 }
 
-// a key of the puzzle: kept on disk at once, then sent sealed. Every card stops (the puzzle is over for this pool)
+// a key of the puzzle: sealed at once and kept only sealed, then sent. Every card stops (the puzzle is over for this pool)
 static void found_key(const Options &o, Worker &w, const Lease &L, const U256 &key) {
     g_found = true;
     Find f;
-    f.lease = L.id;
-    f.key = key;
     f.puzzle = L.puzzle;
-    f.payout = norm_addr(o.addr);
+    const std::string payout = norm_addr(o.addr);
     uint8_t salt[32], kb[32];
     os_random(salt, 32);
     key.to_be(kb);
     std::vector<uint8_t> pre(kb, kb + 32);
-    pre.insert(pre.end(), f.payout.begin(), f.payout.end());
+    pre.insert(pre.end(), payout.begin(), payout.end());
     pre.insert(pre.end(), salt, salt + 32);
     uint8_t c[32];
     sha256(pre.data(), pre.size(), c);
+    std::fill(pre.begin(), pre.end(), 0);
+    memset(kb, 0, sizeof kb);
     f.commitment = hex(c, 32);
-    f.salt = hex(salt, 32);
+    std::string saltHex = hex(salt, 32);
+    memset(salt, 0, sizeof salt);
 
-    char name[128];
-    snprintf(name, sizeof name, "bbsearch-FOUND-puzzle%d-%lld-gpu%d.txt", L.puzzle, (long long)unix_now(), w.gi.index);
-    std::string text =
-        "BumbleBeam puzzle pool: the key of puzzle #" + std::to_string(L.puzzle) + "\n"
-        "found " + timestamp_utc() + " by bbsearch on " + w.gi.name + "\n\n"
-        "address     " + L.address + "\n"
-        "key (hex)   0x" + key.hex64() + "\n"
-        "key (WIF)   " + wif_compressed(key) + "\n\n"
-        "lease       " + f.lease + "\n"
-        "payout      " + f.payout + "\n"
-        "salt        " + f.salt + "\n"
-        "commitment  " + f.commitment + "   (sha256 of key | payout | salt)\n\n"
-        "Tell nobody and post it nowhere. Never send a transaction with this key through a public node or wallet:\n"
-        "anyone watching the mempool reads the key from it and takes the prize. bbsearch sends it sealed to the pool,\n"
-        "which claims the prize through a private relay and pays the finder's share to the payout address above.\n"
-        "If bbsearch stops before the pool has it, its next start (with the same --out) sends it again.\n"
-        "Questions: support@bumblebeam.org\n";
-    // --out first, then the home directory and the current one: the key goes to the screen only if no file takes it
-    const std::vector<std::string> dirs = find_dirs(o);
-    std::string why, whys;
-    bool saved = false;
-    for (auto &d : dirs) {
-        f.path = d + "/" + name;
-        if ((saved = write_private(f.path, text, why))) break;
-        whys += (whys.empty() ? "" : "; ") + why;
-    }
     say("################################################################################");
     say("  " + w.tag() + " FOUND THE KEY OF PUZZLE #" + std::to_string(L.puzzle) + " (" + L.address + ")");
-    if (saved) say("  Saved to " + f.path + " (keep it private).");
-    else {
-        say("  Could not save it (" + whys + "). The key, written down NOW and shown to nobody:");
-        say("  0x" + key.hex64());
-        f.path.clear();
+    // sealed before anything else; a seal that fails is tried again every 10 s, never given up (the key is nowhere else)
+    std::string why;
+    g_unsaved++;
+    for (int i = 0; !seal_find(o, L.id, key, payout, saltHex, f, why); i++) {
+        if (!i) say("  The find cannot be sealed yet (" + why + "): tried again every 10 s. Do NOT stop bbsearch.");
+        sleep_ms(10000);
     }
-    if (saved) write_bbfind(o, f);
+    std::fill(saltHex.begin(), saltHex.end(), '\0');
+
+    json bb = {{"v", 2},
+               {"what", "A find sealed for the BumbleBeam puzzle pool by bbsearch: only its server can open it. Send it from any device at "
+                        "https://puzzle.bumblebeam.org/send, or mail it to support@bumblebeam.org."},
+               {"path", "/api/pool/found"}, {"sealed", json::parse(f.sealed)}, {"puzzle", L.puzzle}, {"address", L.address},
+               {"payout", payout}, {"commitment", f.commitment}, {"lease", L.id}, {"source", "pool"},
+               {"created", iso_utc(unix_now())}, {"app", "bbsearch " BBSEARCH_VERSION},
+               {"check", {{"path", "/api/pool/found/check"}, {"sealed", json::parse(f.check)}}}};
+    f.text = bb.dump(2) + "\n";
+    char name[128];
+    snprintf(name, sizeof name, "bbsearch-FOUND-puzzle%d-%lld-gpu%d.bbfind", L.puzzle, (long long)unix_now(), w.gi.index);
+    f.name = name;
+    std::string whys;
+    if (save_find(o, f, whys)) {
+        g_unsaved--;
+        say("  Kept sealed in " + f.path + ": only the pool opens it (the key is written nowhere in the clear).");
+        say("  Safe to mail to support@bumblebeam.org or to post on puzzle.bumblebeam.org/send from any device.");
+    } else {
+        say("  The sealed find could not be saved (" + whys + ").");
+        say("  It is in this program's memory only: do NOT stop bbsearch until the pool has it.");
+        say("  Saving it is tried again before every send (free some space, or fix --out).");
+    }
     say("  Sending it sealed to the pool: the prize is claimed through a private relay.");
     say("################################################################################");
     send_find(o, f);
 }
 
-// finds the pool has not answered yet (a stop or a crash while sending), in every place a find is written: sent again
+// finds the pool has not answered yet (a stop or a crash while sending), in every place a find is written: sent again.
+// A .bbfind is sent as it is; a .txt of bbsearch 0.3.2 or older (the key in the clear) is sealed here in memory
 static std::vector<Find> pending_finds(const Options &o) {
     std::vector<Find> out;
     std::vector<std::string> seen;
     for (auto &d : find_dirs(o)) {
-        for (auto &n : list_dir(d)) {
-            if (n.compare(0, 15, "bbsearch-FOUND-") != 0 || n.size() < 4 || n.compare(n.size() - 4, 4, ".txt") != 0) continue;
+        const std::vector<std::string> names = list_dir(d);
+        for (auto &n : names) {
+            if (n.compare(0, 15, "bbsearch-FOUND-") != 0) continue;
+            const bool txt = ends_with(n, ".txt"), bbf = ends_with(n, ".bbfind");
+            if (!txt && !bbf) continue;
+            // an older bbsearch's .bbfind next to its .txt: the .txt's find, sent once
+            if (bbf && std::find(names.begin(), names.end(), n.substr(0, n.size() - 7) + ".txt") != names.end()) continue;
             if (std::find(seen.begin(), seen.end(), n) != seen.end()) continue;    // the same directory by two names
             seen.push_back(n);
             Find f;
             f.path = d + "/" + n;
-            if (file_exists(f.path + ".answer.json")) continue;
+            if (file_exists(f.answer_path())) continue;
             std::string t;
             if (!read_file(f.path, t)) {
                 say("A find the pool may not have, that this user cannot read: " + f.path + ". Run bbsearch as the user that wrote it, or send the file to support@bumblebeam.org.");
                 continue;
             }
-            f.lease = field_of(t, "lease");
-            f.payout = field_of(t, "payout");
-            f.salt = field_of(t, "salt");
-            f.commitment = field_of(t, "commitment");
-            const std::string k = field_of(t, "key (hex)");
             sscanf(n.c_str(), "bbsearch-FOUND-puzzle%d", &f.puzzle);
-            std::vector<uint8_t> b1, b2;
-            if (!ascii_ok(f.lease, 64) || !ascii_ok(f.payout, 100) || !unhex(f.salt, b1) || b1.size() != 32 ||
-                !unhex(f.commitment, b2) || b2.size() != 32 || !U256::parse_hex(k, f.key)) {
-                say("A find file that cannot be read back: " + f.path + " (send it to support@bumblebeam.org).");
-                continue;
+            if (bbf) {
+                json j = json::parse(t, nullptr, false);
+                std::vector<uint8_t> b;
+                const bool good = j.is_object() && j.value("v", 0) == 2 && j.value("path", "") == "/api/pool/found" && j.contains("sealed") &&
+                                  j["sealed"].is_object() && j["sealed"].value("seal", 0) == 1 && j.contains("commitment") && j["commitment"].is_string() &&
+                                  unhex(j["commitment"].get<std::string>(), b) && b.size() == 32;
+                if (!good) { say("A find file that cannot be read back: " + f.path + " (send it to support@bumblebeam.org)."); continue; }
+                f.sealed = j["sealed"].dump();
+                f.commitment = j["commitment"].get<std::string>();
+                if (j.contains("check") && j["check"].is_object() && j["check"].value("path", "") == "/api/pool/found/check" &&
+                    j["check"].contains("sealed") && j["check"]["sealed"].is_object())
+                    f.check = j["check"]["sealed"].dump();
+            } else {
+                const std::string lease = field_of(t, "lease"), payout = field_of(t, "payout");
+                std::string salt = field_of(t, "salt");
+                f.commitment = field_of(t, "commitment");
+                U256 key;
+                std::vector<uint8_t> b1, b2;
+                std::string why;
+                if (!ascii_ok(lease, 64) || !ascii_ok(payout, 100) || !unhex(salt, b1) || b1.size() != 32 ||
+                    !unhex(f.commitment, b2) || b2.size() != 32 || !U256::parse_hex(field_of(t, "key (hex)"), key) ||
+                    !seal_find(o, lease, key, payout, salt, f, why)) {
+                    say("A find file that cannot be read back: " + f.path + " (send it to support@bumblebeam.org).");
+                    continue;
+                }
+                std::fill(t.begin(), t.end(), '\0');
             }
             out.push_back(f);
         }
@@ -796,9 +892,9 @@ int run_pool(const Options &o) {
         auto pend = pending_finds(o);
         if (!pend.empty()) {
             say(std::to_string(pend.size()) + " find(s) in " + o.outdir + " the pool has not answered yet: sent again.");
-            resend = std::thread([&o, pend] {
+            resend = std::thread([&o, pend]() mutable {
                 for (auto &f : pend) {
-                    try { write_bbfind(o, f); send_find(o, f); }
+                    try { send_find(o, f); }
                     catch (std::exception &e) { say("Sending " + f.path + " failed: " + e.what() + " (send the file to support@bumblebeam.org)."); }
                 }
             });
@@ -823,8 +919,10 @@ int run_pool(const Options &o) {
         json p = json::parse(r.body, nullptr, false);
         if (r.status == 200 && p.is_object())
             say("Pool: puzzle #" + std::to_string(p.value("puzzle", 0)) + " (" + p.value("address", std::string("?")) + "), " +
-                fmt_rate(p.value("speed", 0.0)) + " from " + std::to_string(p.value("active", 0)) + " searchers; a finder gets " +
-                std::to_string(p.value("finder_btc", 0)) + " of " + p.value("prize_btc", json(0)).dump() + " BTC.");
+                fmt_rate(p.value("speed", 0.0)) + " from " + std::to_string(p.value("active", 0)) + " searchers; a find pays " +
+                p.value("finder_btc", json(0)).dump() + " BTC to the finder" +
+                (p.value("work_btc", 0.0) > 0 ? " and " + p.value("work_btc", json(0)).dump() + " BTC to the top " + std::to_string(p.value("work_top", 50)) + " searchers by keys" : std::string()) +
+                ", of " + p.value("prize_btc", json(0)).dump() + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
     say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + std::to_string(ws.size()) + " card(s). Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
