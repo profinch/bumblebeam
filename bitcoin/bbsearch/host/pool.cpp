@@ -919,8 +919,10 @@ int run_pool(const Options &o) {
         json p = json::parse(r.body, nullptr, false);
         if (r.status == 200 && p.is_object())
             say("Pool: puzzle #" + std::to_string(p.value("puzzle", 0)) + " (" + p.value("address", std::string("?")) + "), " +
-                fmt_rate(p.value("speed", 0.0)) + " from " + std::to_string(p.value("active", 0)) + " searchers; a finder gets " +
-                std::to_string(p.value("finder_btc", 0)) + " of " + p.value("prize_btc", json(0)).dump() + " BTC.");
+                fmt_rate(p.value("speed", 0.0)) + " from " + std::to_string(p.value("active", 0)) + " searchers; a find pays " +
+                p.value("finder_btc", json(0)).dump() + " BTC to the finder" +
+                (p.value("work_btc", 0.0) > 0 ? " and " + p.value("work_btc", json(0)).dump() + " BTC to the top " + std::to_string(p.value("work_top", 50)) + " searchers by keys" : std::string()) +
+                ", of " + p.value("prize_btc", json(0)).dump() + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
     say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + std::to_string(ws.size()) + " card(s). Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
