@@ -959,3 +959,7 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 }
 /* the home page's speed: room for 9999.99 G */
 #pl-gauge .gauge-value { font-size: 16px; }
+
+/* /proof: a find's work shares (ui's .faq opens them in place), up to 50 rows, scrolling past about 10 */
+.proof-shares { margin: 0 0 14px; }
+.proof-shares .table-wrap { max-height: 386px; overflow: auto; }

@@ -62,7 +62,7 @@
       var good = fits && K.receiptVerify(rc), pubOk = rc.pub === K.RECEIPT_PUB;
       var at = ''; try { at = when(b.received); } catch (_) { at = 'an unreadable date'; }
       out.push(line(good && pubOk ? 'ok' : 'bad', 'Pool receipt', !fits ? 'it is about another find' : !good ? 'its signature does not hold' : !pubOk ? 'signed, but not with the published key of the pool' :
-        'signed with the published key at ' + esc(at) + ', ' + (window.BBRender.swept(f) ? 'no finder’s share: the prize goes to the pool (' + esc(f.payout) + ')' : esc(K.btc(b.finder_sats)) + ' BTC to ' + esc(f.payout)) +
+        'signed with the published key at ' + esc(at) + ', ' + (window.BBRender.swept(f) ? ((f.shares || []).length ? 'no finder: its bonus goes to the pool (' + esc(f.payout) + '), the work shares to the top searchers' : 'no finder’s share: the prize goes to the pool (' + esc(f.payout) + ')') : esc(K.btc(b.finder_sats)) + ' BTC to ' + esc(f.payout)) +
         (f.spend && f.spend.txid && b.txids.indexOf(f.spend.txid) < 0 ? ' (the transaction mined is a later fee bump of the same split)' : '')));
     }
     out.push(await claim(f, key, b));
@@ -75,6 +75,20 @@
       var a = await esplora('/address/' + PZ.address(f.puzzle) + '/utxo'), big = a.j.filter(function (u) { return u.value >= K.MIN_COIN; });
       return line(big.length ? 'bad' : 'ok', 'Prize spent', (big.length ? big.length + ' coins of the prize are still on the address' : 'no coin of the prize is left on the address') + ' (' + a.by + ')');
     } catch (e) { return line('warn', 'Prize spent', NONE); }
+  }
+  // What the claim must pay, by the rules (BBKit, as the server's split): { finder: the finder's output at least, mine:
+  // the finder's own work share is in it, others: [{ address, value }] the other searchers' }. f.shares: the work part
+  // fixed at the find (null: a find from before it, the searchers' part all to the finder). A swept find has no finder:
+  // its bonus is the pool's, every share still paid. The outputs come in this order out of what the coins hold less
+  // the fee (BBKit.split): a prize too small pays the finder first, then the others; a part below dust is not an output
+  function owed(f, outs) {
+    var n = Number(f.puzzle), sh = f.shares || [], pooled = window.BBRender.swept(f);
+    var mine = pooled ? null : sh.filter(function (x) { return x.addr === f.payout; })[0];
+    var finder = pooled ? 0 : sh.length ? K.finderSats(n) + (mine ? Number(mine.sats) : 0) : K.searchersSats(n);
+    var left = outs == null ? Infinity : outs, fin = Math.min(finder, left); left -= fin;
+    var others = sh.filter(function (x) { return x !== mine; }).map(function (x) { var v = Math.min(Number(x.sats), left); left -= v; return { address: x.addr, value: v }; })
+      .filter(function (x) { return x.value >= K.DUST; });
+    return { finder: fin, mine: !!mine, others: others };
   }
   async function claim(f, key, rb) {
     if (f.status === 'taken') return line('bad', 'Transaction', 'the coins were spent by ' + esc(h88(f.spend.txid)) + ', not by the claim of the pool');
@@ -94,16 +108,26 @@
       } catch (e) { if (/confirmed/.test(e.message)) note = by + ' does not show it confirmed'; else if (by) note = 'the coins as our server lists them (' + by + '’s answer cannot be read)'; }
       var total = 0;
       tx.ins.forEach(function (x) { var v = values[x.txid + ':' + x.vout]; if (v == null) throw new Error('it spends ' + h88(x.txid) + ':' + x.vout + ', not a coin of the puzzle'); total += v; });
-      var spk = S.toHex(T.addressScript(f.payout).script), paid = 0;
-      tx.outs.forEach(function (o) { if (S.toHex(o.script) === spk) paid += o.value; });
-      // the share is fixed per puzzle (BBKit.finderSats); a smaller prize goes to the finder whole, less the fee
-      var outs = 0; tx.outs.forEach(function (o) { outs += o.value; });
-      var fixed = K.finderSats(Number(f.puzzle)), share = Math.min(fixed, outs);
-      if (paid < share) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the share of ' + K.btc(share) + ' BTC');
-      if (rb && Number(rb.finder_sats) > paid) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the ' + K.btc(rb.finder_sats) + ' BTC the receipt promised');
-      // the pool's own sweep: no finder, so no share to name
-      if (window.BBRender.swept(f)) return line('ok', 'Transaction', 'signed with the key, spends ' + K.btc(total) + ' BTC and pays ' + K.btc(paid) + ' BTC to the pool’s address ' + esc(f.payout) + ' (no finder: the prize went to the pool), ' + esc(note));
-      return line('ok', 'Transaction', 'signed with the key, spends ' + K.btc(total) + ' BTC and pays ' + K.btc(paid) + ' BTC to ' + esc(f.payout) + ' (the share is ' + K.btc(share) + ' BTC), ' + esc(note));
+      // what each address got (an address may hold more than one output)
+      var got = {}, outs = 0;
+      tx.outs.forEach(function (o) { var k = S.toHex(o.script); got[k] = (got[k] || 0) + o.value; outs += o.value; });
+      var spk = S.toHex(T.addressScript(f.payout).script), paid = got[spk] || 0, pooled = window.BBRender.swept(f);
+      var want = owed(f, outs), shares = f.shares || [];
+      // the finder's output: the bonus (and its own work share), never less than the receipt promised
+      if (!pooled && paid < want.finder) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the finder’s ' + K.btc(want.finder) + ' BTC');
+      if (!pooled && rb && Number(rb.finder_sats) > paid) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the ' + K.btc(rb.finder_sats) + ' BTC the receipt promised');
+      // each share of the work part to its address, at least its sats (summed per address, the finder's apart)
+      var short = [];
+      want.others.forEach(function (x) {
+        var k; try { k = S.toHex(T.addressScript(x.address).script); } catch (_) { short.push(x.address + ' (not an address)'); return; }
+        var need = x.value + (k === spk && !pooled ? want.finder : 0);
+        if ((got[k] || 0) < need) short.push(x.address + ' ' + K.btc(got[k] || 0) + ' of ' + K.btc(x.value) + ' BTC');
+      });
+      if (short.length) throw new Error('it pays less than their work share to ' + short.length + (short.length === 1 ? ' searcher: ' : ' searchers: ') + short.slice(0, 3).join(', ') + (short.length > 3 ? ', …' : ''));
+      var n = want.others.length, sharesSaid = shares.length ? ' and ' + K.btc(want.others.reduce(function (a, x) { return a + x.value; }, 0)) + ' BTC to ' + n + (want.mine ? ' other' : '') + (n === 1 ? ' searcher' : ' searchers') + ' of the top, each at least its work share' : '';
+      // the pool's own sweep: no finder, so no bonus to name
+      if (pooled) return line('ok', 'Transaction', 'signed with the key, spends ' + K.btc(total) + ' BTC and pays ' + K.btc(paid) + ' BTC to the pool’s address ' + esc(f.payout) + ' (no finder: ' + (shares.length ? 'the bonus went to the pool' : 'the prize went to the pool') + ')' + esc(sharesSaid) + ', ' + esc(note));
+      return line('ok', 'Transaction', 'signed with the key, spends ' + K.btc(total) + ' BTC and pays ' + K.btc(paid) + ' BTC to the finder ' + esc(f.payout) + ' (' + (want.mine ? 'the bonus and its own work share, ' : '') + 'at least ' + K.btc(want.finder) + ' BTC)' + esc(sharesSaid) + ', ' + esc(note));
     } catch (e) { return line('bad', 'Transaction', esc(e.message)); }
   }
 
@@ -143,7 +167,7 @@
     // the key, or a sweep not listed here)
     var f = list.filter(function (x) { return x.commitment === b.commitment; })[0], none = Number(b.finder_sats) === 0;
     rows.push(line('info', 'To the finder', !none ? '<span class="accent-text">' + esc(K.btc(Number(b.finder_sats))) + ' BTC</span> to ' + esc(b.payout)
-      : f && window.BBRender.swept(f) ? 'none: no finder, the prize went to the pool (' + esc(b.payout) + ')'
+      : f && window.BBRender.swept(f) ? 'none: no finder, ' + ((f.shares || []).length ? 'its bonus' : 'the prize') + ' went to the pool (' + esc(b.payout) + ')'
       : 'none: a receipt with no share (another find of the key came first, or the prize went to the pool)'));
     rows.push(line('info', 'Commitment', hh(b.commitment)));
     rows.push(line('info', 'Transaction', (b.txids || []).map(hh).join(', ') || 'none'));

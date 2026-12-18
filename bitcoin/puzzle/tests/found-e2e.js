@@ -875,6 +875,13 @@ scenario('/proof: a published find verifies in the browser; tampered ones are fl
   ok(await s.page.eval("/To the finder\\s*none: no finder, the prize went to the pool/i.test(document.querySelector('.proof-find').innerText) && /Payout address \\(the pool’s\\)/i.test(document.querySelector('.proof-find').innerText)"), '... its card: "To the finder: none", the payout address the pool\'s', await s.page.eval("document.querySelector('.proof-find').innerText"));
   rf = await checkFile(false, rc0);
   ok(/To the finder\s+none: no finder, the prize went to the pool/.test(rf.text), '... its receipt file: "none: no finder, the prize went to the pool"', rf.text);
+  // the work shares (#20 has no work part: these are made up): each paid at least its sats to its address, or flagged;
+  // the card lists them
+  v = await verifyWith({ shares: [{ addr: POOL, keys: 5e9, sats: 1000 }] });
+  ok(v.result === 'ok' && /Transaction\s+signed with the key, .*BTC to the finder .* and 0\.00001 BTC to 1 searcher of the top, each at least its work share/.test(v.text), 'a work share the claim pays (to the pool\'s address here): Verify passes, naming it', v.text);
+  ok(await s.page.eval("/Work shares: 0\\.00001 BTC to 1 searcher of #20/.test(document.querySelector('.proof-find').innerText)"), '... the card lists the shares', await s.page.eval("document.querySelector('.proof-find').innerText"));
+  v = await verifyWith({ shares: [{ addr: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', keys: 5e9, sats: 1e6 }] });
+  ok(v.result === 'bad' && v.bad.includes('Transaction') && /less than their work share to 1 searcher: bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq 0 of 0\.01 BTC/.test(v.text), 'a work share the claim does not pay: the transaction is flagged', v.text);
   v = await verifyWith({ salt: 'ab'.repeat(32) });
   ok(v.result === 'bad' && v.bad.includes('Commitment'), 'a changed salt: the commitment is flagged', v.bad);
   v = await verifyWith({ key: '0xd2c56' });

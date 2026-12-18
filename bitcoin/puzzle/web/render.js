@@ -280,12 +280,14 @@
     var noAddr = f.commit_payout === '' && !!f.payout;
     // the pool's own sweep (no finder): its payout address is the pool's, its finder's share none
     var pooled = swept(f);
+    // the work part's shares the claim pays (null: a find from before them); own: the finder's own, in its output
+    var sh = f.shares || [], own = pooled ? null : sh.filter(function (x) { return x.addr === f.payout; })[0];
     var html = '<section class="panel proof-find" data-id="' + esc(f.commitment) + '"><div class="panel-head"><h2 class="panel-title"><a href="/puzzle/' + esc(f.puzzle) + '">Puzzle #' + esc(f.puzzle) + '</a></h2><div class="panel-meta">' + esc(STATUS[f.status] || f.status) + '</div></div>';
     // the same rows, order and names as the find's receipt
     html += '<div class="target-grid proof-grid">' +
       kv('Found', day(f.created)) +
       kv('Puzzle address', val(f.address, gov('/puzzle/' + f.puzzle, 'The page of puzzle #' + f.puzzle))) +
-      (spent && pooled ? kv('To the finder', 'none: no finder, the prize went to the pool') : spent && f.finder_sats ? kv('To the finder', '<span class="accent-text">' + esc(btcOf(f.finder_sats)) + ' BTC</span>') : '') +
+      (spent && pooled ? kv('To the finder', 'none: no finder, ' + (sh.length ? 'its bonus went to the pool' : 'the prize went to the pool')) : spent && f.finder_sats ? kv('To the finder', '<span class="accent-text">' + esc(btcOf(f.finder_sats)) + ' BTC</span>' + (own ? ' <span class="dim">(the bonus and its own work share, ' + esc(btcOf(own.sats)) + ' BTC)</span>' : '')) : '') +
       kv(pooled ? 'Payout address (the pool’s)' : 'Payout address', '<span class="proof-v"><a href="/pool/' + encodeURIComponent(f.payout) + '">' + esc(f.payout) + '</a>' + cpv(f.payout) + '</span>') +
       kv('Commitment', val(f.commitment));
     if (spent) {
@@ -294,7 +296,7 @@
         kv('Piece', f.piece ? esc(f.piece.from) + ' … ' + esc(f.piece.to) : noPiece(f) || 'none') +
         kv('Transaction', val(f.spend.txid, gov('/api/go/tx/' + f.spend.txid, 'The transaction on the block explorer', true)));
     }
-    html += '</div><div class="actions-row proof-actions">' +
+    html += '</div>' + (spent ? sharesTable(f) : '') + '<div class="actions-row proof-actions">' +
       '<button class="btn solid" type="button" data-verify' + (spent && f.key ? '' : ' disabled title="Once the prize is spent and the key published"') + '>Verify</button>' +
       (f.ots ? '<a class="btn ghost" href="/api/pool/finds/' + esc(f.commitment) + '.ots" download="puzzle-find-' + esc(c12) + '.ots" title="The OpenTimestamps proof that this commitment existed when its calendars wrote it to Bitcoin">Timestamp proof (.ots)</a>' : '<span class="dim">no calendar stamped it</span>') +
       (spent && f.key ? '<button class="btn ghost" type="button" data-bytes title="' + (noAddr ? 'The bytes key ‖ salt (the key was found with no payout address, given after it)' : 'The bytes key ‖ payout address ‖ salt') + ': their SHA-256 is the commitment">Committed data<svg class="btn-fp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 18v-6a8 8 0 0 1 13.9-5.4"/><path d="M20 10.5V18"/><path d="M8 21v-9a4 4 0 0 1 8 0v6"/><path d="M12 12v9"/></svg></button>' : '') +
@@ -303,6 +305,17 @@
         ? 'The time of the commitment: open <a href="https://opentimestamps.org" target="_blank" rel="noopener">opentimestamps.org</a> and drop the timestamp proof there, then the committed data (key, ' + (noAddr ? 'no payout address' : 'payout address') + ' and salt, whose SHA-256 is the commitment). Once the calendars have written it to Bitcoin (a few hours after the find), it shows when the commitment existed: compare it with the block of the transaction.'
         : 'The timestamp proof shows when this commitment existed. The key, the salt and the transaction come once the claim is six blocks deep, and with them the committed data to check it on opentimestamps.org.') + '</p></section>';
     return html;
+  }
+  // The top searchers' shares of the work part the claim pays, fixed at the find (opens in place: up to 50 rows)
+  function sharesTable(f) {
+    var sh = f.shares || [];
+    if (!sh.length) return '';
+    var all = sh.reduce(function (a, x) { return a + Number(x.sats); }, 0);
+    return '<div class="faq proof-shares"><details><summary>Work shares: ' + esc(btcOf(all)) + ' BTC to ' + sh.length + (sh.length === 1 ? ' searcher' : ' searchers') + ' of #' + esc(f.puzzle) + ', by keys checked</summary><div><div class="table-wrap"><table>' +
+      '<thead><tr><th class="num">#</th><th>Address</th><th class="num">Keys</th><th class="num">Share</th></tr></thead><tbody>' +
+      sh.map(function (x, i) {
+        return '<tr' + (x.addr === f.payout && !swept(f) ? ' class="ours"' : '') + '><td class="num name">' + (i + 1) + '</td><td><a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '">' + esc(x.addr) + '</a>' + (x.addr === f.payout && !swept(f) ? ' <span class="badge ok">finder</span>' : '') + '</td><td class="num">' + esc(sci(Number(x.keys))) + '</td><td class="num">' + esc(btcOf(x.sats)) + ' BTC</td></tr>';
+      }).join('') + '</tbody></table></div></div></details></div>';
   }
   // a /play or lucky key has no piece, found outside the pool's pieces: what its Piece row says (the card, the
   // check in proof.js); null for a pool find
@@ -393,7 +406,7 @@
     STR: STR, esc: esc, fmtBtc: fmtBtc, fmtInt: fmtInt, sup: sup, sci: sci, date: date, rate: rate, words: words, hexStart: hexStart, hexEnd: hexEnd,
     cardYears: cardYears, RTX4090: RTX4090, rangePct: rangePct, keysTip: keysTip, C: C, txLink: txLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
     home: home, poolFacts: poolFacts, radarList: radarList, radarIds: radarIds, rows: rows, bySort: bySort,
-    poolTiles: poolTiles, prizeSplit: prizeSplit, splitHtml: splitHtml, benchRows: benchRows, proof: proof, proofCard: proofCard, noPiece: noPiece, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
+    poolTiles: poolTiles, prizeSplit: prizeSplit, splitHtml: splitHtml, benchRows: benchRows, proof: proof, proofCard: proofCard, sharesTable: sharesTable, noPiece: noPiece, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.BBRender;
 })(typeof self !== 'undefined' ? self : globalThis);
