@@ -76,12 +76,14 @@ static void usage() {
 
 static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished and reported first (Ctrl-C again quits at once)...\n";
 static const char SENDING_MSG[] = "\nA find is being sent to the pool: if this quits first, the next start sends it again. Ctrl-C again quits.\n";
+static const char UNSAVED_MSG[] = "\nA find is in this program's memory only (no file took it): if this quits now it is LOST. Keep it running; Ctrl-C again quits anyway.\n";
+static const char *stop_msg() { return g_unsaved ? UNSAVED_MSG : g_sending ? SENDING_MSG : STOP_MSG; }
 
 #ifdef _WIN32
 static BOOL WINAPI on_ctrl(DWORD ev) {
     if (g_stop) ExitProcess(130);
     g_stop = true;
-    fputs(g_sending ? SENDING_MSG : STOP_MSG, stdout);
+    fputs(stop_msg(), stdout);
     fflush(stdout);
     // a closed console window ends the process ~5 s after this returns: time for the releases and reports in flight
     if (ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT) Sleep(4500);
@@ -92,7 +94,7 @@ static void keys_restore();
 static void on_sig(int) {
     if (g_stop) { keys_restore(); _exit(130); }
     g_stop = true;
-    const char *m = g_sending ? SENDING_MSG : STOP_MSG;
+    const char *m = stop_msg();
     if (write(1, m, strlen(m)) < 0) {}
 }
 #endif

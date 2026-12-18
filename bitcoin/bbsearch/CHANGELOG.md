@@ -3,6 +3,20 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## 0.3.3 (unreleased)
+
+A found key is never kept in the clear any more, as in the browser and on the 3BMiner:
+- The key is sealed for the pool the moment it is found and kept only sealed: `bbsearch-FOUND-*.bbfind`, the site's
+  own sealed format (send it from any device on puzzle.bumblebeam.org/send, or mail it to support). No
+  `bbsearch-FOUND-*.txt` with the key in hex and WIF, and the key is never shown on screen or written to a log, also
+  when no file can be written: then the find stays in memory, bbsearch says not to stop it, tries to write the file
+  again before every send and goes on sending.
+- A restart sends every `.bbfind` the pool has not answered, as it is (the same sealed bytes), and reads its state
+  with the file's sealed check. A `.txt` left by 0.3.2 or older is still sent; delete it once the pool has it.
+- The pool can now refuse versions below a minimum (0.3.3 once this release is out): an older bbsearch gets no piece
+  and stops with exit code 3 and the version to update to. Its finds are still taken.
+- The search itself is the same as 0.3.2 (same kernels, same speed).
+
 ## 0.3.2 (2026-12-14)
 
 Your page of the pool (`/pool/<address>`) now shows what the native client does, not only a browser's search:

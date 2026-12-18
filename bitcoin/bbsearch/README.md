@@ -63,10 +63,19 @@ payout address's daily limit); Ctrl-C again quits at once. On Windows a window o
 closes, its title shows the speed, power and pieces, a click in it does not pause the search (QuickEdit off), and the
 computer does not sleep while it searches. Under `nohup` a closed SSH session does not stop it.
 
-**A find.** The moment a hit is checked on the host, the key is written to `bbsearch-FOUND-*.txt` (readable by the
-owner only), with a `.bbfind` beside it: the same find sealed for the pool, safe to mail or to post on
-[puzzle.bumblebeam.org/send](https://puzzle.bumblebeam.org/send). It is then sent until the pool's own sealed answer
-comes; one the pool has not answered is sent again at the next start.
+**A find.** The moment a hit is checked on the host, the key is sealed for the pool alone and kept only so: a
+`bbsearch-FOUND-*.bbfind` file (readable by the owner only), the same sealed find as the site's own `.bbfind`, safe to
+mail or to post on [puzzle.bumblebeam.org/send](https://puzzle.bumblebeam.org/send) from any device. The key is never
+written in the clear, shown or logged; only the pool's server opens the file (the pool claims the prize through a
+private relay and pays the finder's share). The file is written to `--out`, else the home directory, else the current
+one; if none takes it, the find is in the program's memory only: it says so, keeps trying to write the file before
+each send, and must not be stopped until the pool has the find. It is then sent until the pool's own sealed answer
+comes (the same sealed bytes each time), noted in `<file>.answer.json`; a `.bbfind` without one is sent again at the
+next start, as it is. A `.txt` left by bbsearch 0.3.2 or older (the key in the clear) is still read and sent; once the
+pool has it, delete that file.
+
+The pool may refuse versions below a minimum (`/api/pool` `bbsearch_min`): such a version gets no piece and stops with
+exit code 3 and the version to update to. A find is taken from any version.
 
 Exit codes: 0 stopped or found, 1 no usable card, 2 bad setup (an option, `--out`, sealing), 3 the pool refused this
 client (an old version, a bad address), 4 the pool refused a find.
@@ -144,6 +153,9 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   start without options) to seal for a local stack's key; release builds take neither. The Mac build likewise
   (`make test-mac`): 30 pieces credited and the find taken (v0.3.0, M5 Pro); on the live pool 11 pieces of 2^33 in a
   row credited by its hidden checks.
+- `tests/find-e2e.js` (`node tests/find-e2e.js` after `make test-linux`, on a card): a find against that stack kept
+  only sealed (no form of the key in the output or a file), the `.bbfind` opened by the server, posted again as /send
+  does, sent from the file after a kill while the pool was down for finds, and a 0.3.2 `.txt` sent.
 - Faults through a proxy in front of that stack: an unsealed 200 on /found, HTML or `{}` for a lease, the clock 3 h
   off, Ctrl-C while a find is sent (sent again at the next start), Ctrl-C mid-piece, pings refused, reports 422/500,
   the server gone.
