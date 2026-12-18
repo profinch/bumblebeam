@@ -3,7 +3,7 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
-## 0.3.3 (unreleased)
+## 0.3.3 (2026-12-18)
 
 A found key is never kept in the clear any more, as in the browser and on the 3BMiner:
 - The key is sealed for the pool the moment it is found and kept only sealed: `bbsearch-FOUND-*.bbfind`, the site's
