@@ -68,8 +68,8 @@ const WEB = path.join(__dirname, '..', 'web');
     ok(bench.includes('id="b-71-k">' + tw + ', 50% chance<') && bench.includes('id="b-71-h">' + tw + ', 50% alone<'), '/bench: the open target\'s name (' + tw + ', /api/puzzles target ' + tn + ') in its tile and column');
     // the pool's puzzle on the test stack is #20: 2 BTC, 1 of it the finder's, no work part
     const rules = await (await get('/rules')).text();
-    ok(rules.includes('go to the searchers (1 of 2 BTC on #20, 1 of 2.1 on #21).') && rules.includes('the rest (none on #20) is shared') && rules.includes('hidden: #20 today, the next one when it falls. Its range of 2¹⁹ keys')
-      && rules.includes('checks the range of #20 here at about 1.7 × 10⁹ keys a second, so one such card needs under a second for half the range. A thousand such cards bring that to under a second,'), '/rules: the split, the range and the years of the puzzle the pool searches (#20 here) and of the next one');
+    ok(rules.includes('go to the searchers (1 of 2 BTC on #20).') && rules.includes('the rest (none on #20) is shared') && rules.includes('hidden: #20 today, the next one when it falls. Its range of 2¹⁹ keys')
+      && rules.includes('checks the range of #20 here at about 1.7 × 10⁹ keys a second, so one such card needs under a second for half the range. A thousand such cards bring that to under a second,'), '/rules: the split, the range and the years of the puzzle the pool searches (#20 here)');
     ok(/<meta name="description" content="[^"]*\(on #20, 1 BTC to the finder\)/.test(rules) && /<meta property="og:description" content="[^"]*\(on #20, 1 BTC to the finder\)/.test(rules), '/rules: its description and preview name #20\'s split');
     const poolPage = await (await get('/pool')).text();
     ok(poolPage.includes('Take your own slice of #<span class="g-n">20</span>') && poolPage.includes('<span id="g-hay-lo">2¹⁹</span>') && /<meta name="description" content="[^"]*\(on #20\)\.">/.test(poolPage), '/pool: #20 in its pitch, its haystack and its description');

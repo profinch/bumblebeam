@@ -278,9 +278,9 @@
   function rules(s) {
     var n = s && s.puzzle;
     if (!n) return { text: {}, html: {} };
-    var sp = prizeSplit(n, s), nx = prizeSplit(n + 1), half = Math.pow(2, n - 2) / HOME_GPU;
+    var sp = prizeSplit(n, s), half = Math.pow(2, n - 2) / HOME_GPU;
     return { text: {
-      'r-split': (sp.finder + sp.work) + ' of ' + fmtBtc(sp.prize) + ' BTC on #' + n + ', ' + (nx.finder + nx.work) + ' of ' + fmtBtc(nx.prize) + ' on #' + (n + 1),
+      'r-split': (sp.finder + sp.work) + ' of ' + fmtBtc(sp.prize) + ' BTC on #' + n,
       'r-work': sp.work ? sp.work + ' BTC on #' + n : 'none on #' + n,
       'r-n': '#' + n,
       'r-keys': '2' + sup(n - 1),

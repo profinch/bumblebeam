@@ -30,14 +30,14 @@ console.log('/rules: the split, the range and the years for the puzzle searched 
   eq(ogDesc(html), desc(html), '... its preview\'s too');
   ok(!/#\d/.test((html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/) || [])[1]), 'rules.html: its structured data names no puzzle');
   const t72 = R.rules(pool(72)).text;
-  eq(t72['r-split'], '6 of 7.2 BTC on #72, 6 of 7.3 on #73', '#72: the searchers\' part of its prize and the next one\'s');
+  eq(t72['r-split'], '6 of 7.2 BTC on #72', '#72: the searchers\' part of its prize (not the next one\'s)');
   eq(t72['r-work'], '5 BTC on #72', '#72: the work part');
   eq(t72['r-n'] + ' ' + t72['r-keys'], '#72 2⁷¹', '#72: its number and range');
   eq(t72['r-alone'] + ' / ' + t72['r-many'], 'around 20,000 years / 20 years', '#72: one RTX 3090 on the page and a thousand of them, for half the range');
   const t80 = R.rules(pool(80)).text;
-  eq(t80['r-split'] + ' / ' + t80['r-work'], '7 of 8 BTC on #80, 7 of 8.1 on #81 / 6 BTC on #80', '#80: 7 of 8 BTC, 6 of them the work part');
+  eq(t80['r-split'] + ' / ' + t80['r-work'], '7 of 8 BTC on #80 / 6 BTC on #80', '#80: 7 of 8 BTC, 6 of them the work part');
   const t20 = R.rules(pool(20));
-  eq(t20.text['r-split'] + ' / ' + t20.text['r-work'] + ' / ' + t20.text['r-alone'], '1 of 2 BTC on #20, 1 of 2.1 on #21 / none on #20 / under a second', '#20 (the test stack\'s): no work part, no years');
+  eq(t20.text['r-split'] + ' / ' + t20.text['r-work'] + ' / ' + t20.text['r-alone'], '1 of 2 BTC on #20 / none on #20 / under a second', '#20 (the test stack\'s): no work part, no years');
   ok(/\(on #20, 1 BTC to the finder\)/.test(t20.head.description), '#20: its description names the finder\'s bonus only', t20.head.description);
   eq(JSON.stringify(R.rules({ puzzle: null })), '{"text":{},"html":{}}', 'no puzzle to search: the page\'s own words');
 }
