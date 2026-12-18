@@ -31,16 +31,19 @@ function createPages(o) {
   function fill(html, v) {
     html = html.replace(/<!--ssr:([a-z0-9-]+)-->([\s\S]*?)<!--\/ssr-->/g, (m, id, stub) => (v.html[id] != null ? v.html[id] : v.text[id] != null ? R.esc(v.text[id]) : stub));
     if (v.head) {
+      // each one given (a page may give only its description); the rest stays the page's own
       const h = v.head, e = R.esc;
-      html = html.replace(/<title>[^<]*<\/title>/, '<title>' + e(h.title) + '</title>')
-        .replace(/<meta name="description" content="[^"]*">/, '<meta name="description" content="' + e(h.description) + '">')
-        .replace(/<meta property="og:title" content="[^"]*">/, '<meta property="og:title" content="' + e(h.ogTitle) + '">')
-        .replace(/<meta property="og:description" content="[^"]*">/, '<meta property="og:description" content="' + e(h.description) + '">');
+      if (h.title != null) html = html.replace(/<title>[^<]*<\/title>/, '<title>' + e(h.title) + '</title>');
+      if (h.ogTitle != null) html = html.replace(/<meta property="og:title" content="[^"]*">/, '<meta property="og:title" content="' + e(h.ogTitle) + '">');
+      if (h.description != null) {
+        html = html.replace(/<meta name="description" content="[^"]*">/, '<meta name="description" content="' + e(h.description) + '">')
+          .replace(/<meta property="og:description" content="[^"]*">/, '<meta property="og:description" content="' + e(h.description) + '">');
+      }
     }
     return html;
   }
-  const FILES = { index: 'index.html', pool: 'pool.html', bench: 'bench.html', proof: 'proof.html', puzzle: 'puzzle.html' };
-  // name: index | pool | bench | proof | puzzle; arg: the puzzle's number. -> [status, html | null]
+  const FILES = { index: 'index.html', pool: 'pool.html', bench: 'bench.html', proof: 'proof.html', rules: 'rules.html', puzzle: 'puzzle.html' };
+  // name: index | pool | bench | proof | rules | puzzle; arg: the puzzle's number. -> [status, html | null]
   async function page(name, arg) {
     const key = name + '/' + (arg || ''), c = pages.get(key);
     if (c && Date.now() - c.at < PAGE_FRESH) return [200, c.html];
@@ -55,7 +58,7 @@ function createPages(o) {
   }
   // true when it answered
   async function handle(req, res, url) {
-    const m = url.pathname.match(/^\/api\/page\/(index|pool|bench|proof|puzzle\/(\d{1,3}))$/);
+    const m = url.pathname.match(/^\/api\/page\/(index|pool|bench|proof|rules|puzzle\/(\d{1,3}))$/);
     if (!m) return false;
     const name = m[2] ? 'puzzle' : m[1], n = m[2] ? Number(m[2]) : 0;
     const [code, html] = await page(name, n);

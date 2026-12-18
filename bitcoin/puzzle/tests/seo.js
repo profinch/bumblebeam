@@ -60,7 +60,19 @@ const WEB = path.join(__dirname, '..', 'web');
     ok(/<h1[^>]*>Bitcoin Puzzle #71</.test(pz) && pz.includes(PZ.address(71)) && /0x400000000000000000/.test(pz) && /BreadcrumbList/.test(pz), '/puzzle/71: its title, address, range and breadcrumbs in the HTML');
     eq((await get('/puzzle/161')).status, 404, '/puzzle/161: no such puzzle, a 404');
     eq((await get('/puzzle/0')).status, 404, '/puzzle/0 too');
-    ok(/id="b-table"><tr>/.test(await (await get('/bench')).text()), '/bench: the table in the HTML');
+    const bench = await (await get('/bench')).text();
+    ok(/id="b-table"><tr>/.test(bench), '/bench: the table in the HTML');
+    const tn = (await (await get('/api/puzzles')).json()).target;
+    // (none on the test stack's made-up chain: the pool's puzzle, #20)
+    const tw = '#' + (tn || 20);
+    ok(bench.includes('id="b-71-k">' + tw + ', 50% chance<') && bench.includes('id="b-71-h">' + tw + ', 50% alone<'), '/bench: the open target\'s name (' + tw + ', /api/puzzles target ' + tn + ') in its tile and column');
+    // the pool's puzzle on the test stack is #20: 2 BTC, 1 of it the finder's, no work part
+    const rules = await (await get('/rules')).text();
+    ok(rules.includes('go to the searchers (1 of 2 BTC on #20, 1 of 2.1 on #21).') && rules.includes('the rest (none on #20) is shared') && rules.includes('hidden: #20 today, the next one when it falls. Its range of 2¹⁹ keys')
+      && rules.includes('checks the range of #20 at about 10⁸ keys a second, so one such card needs under a second for half the range. A thousand browsers bring that to under a second,'), '/rules: the split, the range and the years of the puzzle the pool searches (#20 here) and of the next one');
+    ok(/<meta name="description" content="[^"]*\(on #20, 1 BTC to the finder\)/.test(rules) && /<meta property="og:description" content="[^"]*\(on #20, 1 BTC to the finder\)/.test(rules), '/rules: its description and preview name #20\'s split');
+    const poolPage = await (await get('/pool')).text();
+    ok(poolPage.includes('Take your own slice of #<span class="g-n">20</span>') && poolPage.includes('<span id="g-hay-lo">2¹⁹</span>') && /<meta name="description" content="[^"]*\(on #20\)\.">/.test(poolPage), '/pool: #20 in its pitch, its haystack and its description');
     ok(/"@type":"Dataset"/.test(home) && /"contentUrl":"https:\/\/puzzle\.bumblebeam\.org\/api\/puzzles"/.test(home), '/: a Dataset with the JSON as its download');
     ok(/1000 BTC puzzle/.test(home), '/: the other name people search for (the 1000 BTC puzzle)');
 
@@ -89,7 +101,7 @@ const WEB = path.join(__dirname, '..', 'web');
 
     console.log('the API down: the pages as they are');
     const dead = await serve(0, 1), base2 = 'http://127.0.0.1:' + dead.address().port;
-    for (const p of ['/', '/pool', '/bench', '/proof']) {
+    for (const p of ['/', '/pool', '/bench', '/proof', '/rules']) {
       const x = await fetch(base2 + p), t = await x.text();
       ok(x.status === 200 && /bb-wait|…/.test(t) && /rel="canonical"/.test(t), p + ': 200, the page with its loaders');
     }

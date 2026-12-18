@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="/ui/components.css?v=dev">
 <link rel="stylesheet" href="/puzzle.css?v=dev">
 <script src="/ui/components/bb.js?v=dev"></script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"BumbleBeam Puzzle Pool","url":"https://puzzle.bumblebeam.org/pool","description":"A community pool that searches the easiest unsolved Bitcoin puzzle (#71) in visitors' browsers on WebGPU: each browser gets its own piece of the key range with hidden check keys, and a find pays 1 BTC to the finder and the rest of the prize's whole bitcoins but one to the top 50 searchers by keys checked.","applicationCategory":"UtilitiesApplication","operatingSystem":"Any (a browser with WebGPU)","browserRequirements":"WebGPU","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"provider":{"@type":"Organization","name":"BumbleBeam","url":"https://bumblebeam.org","email":"support@bumblebeam.org"},"isPartOf":{"@type":"WebSite","name":"BumbleBeam Puzzle","url":"https://puzzle.bumblebeam.org/"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"BumbleBeam Puzzle Pool","url":"https://puzzle.bumblebeam.org/pool","description":"A community pool that searches the easiest unsolved Bitcoin puzzle in visitors' browsers on WebGPU: each browser gets its own piece of the key range with hidden check keys, and a find pays 1 BTC to the finder and the rest of the prize's whole bitcoins but one to the top 50 searchers by keys checked.","applicationCategory":"UtilitiesApplication","operatingSystem":"Any (a browser with WebGPU)","browserRequirements":"WebGPU","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"provider":{"@type":"Organization","name":"BumbleBeam","url":"https://bumblebeam.org","email":"support@bumblebeam.org"},"isPartOf":{"@type":"WebSite","name":"BumbleBeam Puzzle","url":"https://puzzle.bumblebeam.org/"}}</script>
 </head>
 <body>
 <header class="top">
@@ -74,7 +74,7 @@
     <section class="panel g-join" id="g-join">
       <div class="panel-head"><h2 class="panel-title" id="g-join-title">Join</h2></div>
       <div class="g-new">
-        <p class="g-pitch">Take your own slice of #<span class="g-n">71</span>. If the key is in it, our server sends <b class="g-finder">1&nbsp;BTC</b> to your address, and the top 50 by keys checked share <b class="g-work">5&nbsp;BTC</b>.</p>
+        <p class="g-pitch">Take your own slice of #<span class="g-n"><!--ssr:g-n-->71<!--/ssr--></span>. If the key is in it, our server sends <b class="g-finder"><!--ssr:g-finder-->1&nbsp;BTC<!--/ssr--></b> to your address, and the top 50 by keys checked share <b class="g-work"><!--ssr:g-work-->5&nbsp;BTC<!--/ssr--></b>.</p>
         <div class="join-row">
           <label class="field"><span><span class="tipped" title="An address from your own wallet. Your credit and invites are counted under it, it gets its own page, and if your browser finds the key, your share goes to it in the claim our server sends.">Your Bitcoin address</span></span><input id="g-addr" spellcheck="false" autocomplete="off" placeholder="bc1q…"></label>
           <!-- over the page: it moves nothing when it comes or goes -->
@@ -87,8 +87,8 @@
            never reads "the key is found" as news; pooldash.js shows it only when the API announces a find -->
       <div class="g-found" id="g-found" hidden>
         <div class="g-who"><div class="av">★</div><div class="g-who-t"><div class="k">Key found</div><div class="g-a">Puzzle #<span id="g-found-n">71</span>’s key is found</div><div class="g-s mono" id="g-found-s">&nbsp;</div></div></div>
-        <p class="g-pitch g-found-p">A searcher on this site found the key, and its claim is in a block. <span id="g-found-next">The pool has moved on to #<span class="g-n">72</span></span>; the key and the proof follow once the claim is 6 blocks deep.</p>
-        <button class="btn solid g-go" type="button" id="g-found-go">Search #<span class="g-n">72</span></button>
+        <p class="g-pitch g-found-p">A searcher on this site found the key, and its claim is in a block. <span id="g-found-next">The pool has moved on to #<span class="g-n"><!--ssr:g-n-->72<!--/ssr--></span></span>; the key and the proof follow once the claim is 6 blocks deep.</p>
+        <button class="btn solid g-go" type="button" id="g-found-go">Search #<span class="g-n"><!--ssr:g-n-->72<!--/ssr--></span></button>
         <div class="dim mono sub g-note"><a href="/proof">The proof page</a></div>
       </div>
       <div class="g-back">
@@ -110,7 +110,7 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="Eligible for the rewards: when the key is found, these 50 share the work part of the prize (5 BTC on #71) in proportion to the keys each checked on this puzzle, paid in the same claim as the finder's bonus. Each puzzle counts from zero; Share now is what a find right now would pay each.">Top 50 searchers</span></h2><div class="panel-meta tagline" id="top-meta">of #<span class="g-n">71</span> by keys checked</div></div>
+    <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="Eligible for the rewards: when the key is found, these 50 share the work part of the prize (the whole bitcoins of the prize but one, less the finder's bonus) in proportion to the keys each checked on this puzzle, paid in the same claim as the finder's bonus. Each puzzle counts from zero; Share now is what a find right now would pay each.">Top 50 searchers</span></h2><div class="panel-meta tagline" id="top-meta">of #<span class="g-n"><!--ssr:g-n-->71<!--/ssr--></span> by keys checked</div></div>
     <div class="table-wrap rows-box" id="top-box"><table>
       <thead id="top-head"><tr><th class="num sortable" data-sort="rank" title="Rank by keys checked" tabindex="0">#</th><th>Address</th><th class="num sortable" data-sort="keys" tabindex="0"><span class="tipped" title="Keys checked on the puzzle searched now, in credited pieces and slices.">Keys</span></th><th class="num sortable" data-sort="share_sats" tabindex="0"><span class="tipped" title="What a find right now would pay this address out of the work part of the prize, in proportion to its keys. Fixed only at the find.">Share now</span></th><th class="num sortable" data-sort="speed" tabindex="0"><span class="tipped" title="Keys a second this address searches now, all its devices together, as they report it (read every half minute). Offline: nothing searching right now.">Speed</span></th><th class="num sortable" data-sort="chunks" tabindex="0"><span class="tipped" title="Whole pieces searched and credited: 2^33 keys (about 8.6 billion) each, as a graphics card searches them. Each one passed its hidden check keys.">Pieces</span></th><th class="num sortable" data-sort="slices" tabindex="0"><span class="tipped" title="Slices searched and credited: 1/512 of a piece, 2^24 keys (about 16.8 million) each, as a processor or a board such as the 3BMiner searches them. Each one passed its hidden check keys, and 512 slices are worth one piece.">Slices</span></th><th class="num sortable" data-sort="refs" tabindex="0">Invited</th><th class="sortable" data-sort="last" tabindex="0">Last seen</th></tr></thead>
       <tbody id="top"></tbody>
@@ -120,7 +120,7 @@
   <section class="panel">
     <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="The whole range of the puzzle as one line. Each speck is a piece the pool has searched.">The haystack</span></h2><div class="panel-meta tagline" id="g-hay-m">&nbsp;</div></div>
     <div class="hay" id="g-hay"></div>
-    <div class="hay-scale mono"><span id="g-hay-lo">2⁷⁰</span><span id="g-hay-mid">&nbsp;</span><span id="g-hay-hi">2⁷¹</span></div>
+    <div class="hay-scale mono"><span id="g-hay-lo"><!--ssr:g-hay-lo-->2⁷⁰<!--/ssr--></span><span id="g-hay-mid">&nbsp;</span><span id="g-hay-hi"><!--ssr:g-hay-hi-->2⁷¹<!--/ssr--></span></div>
     <!-- the range in pieces: how many there are, how many are searched (slices as their share of a piece), how many are left -->
     <div class="hay-sum hay-pieces">
       <div><div class="k"><span class="tipped" title="The puzzle's range cut into pieces of 2^33 keys (about 8.6 billion), each handed to one device at a time.">Pieces in the range</span></div><div class="v" id="g-pc-all">&nbsp;</div></div>

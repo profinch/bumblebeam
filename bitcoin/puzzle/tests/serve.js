@@ -26,6 +26,12 @@ function fwd(q) {
   delete h.host;
   return h;
 }
+// a page with live numbers: [the API's page, the page's file], as default.conf's $puzzle_ssr and $puzzle_page; else null
+function ssrOf(u) {
+  let m;
+  return u === '/' ? ['/api/page/index', 'index.html'] : (m = u.match(/^\/(pool|bench|proof|rules)$/)) ? ['/api/page/' + m[1], m[1] + '.html']
+    : (m = u.match(/^\/puzzle\/([1-9][0-9]{0,2})$/)) ? ['/api/page/puzzle/' + m[1], 'puzzle.html'] : null;
+}
 function serve(port, apiPort, host) {
   const api = () => (typeof apiPort === 'function' ? apiPort() : apiPort);
   const srv = http.createServer((q, s) => {
@@ -44,9 +50,7 @@ function serve(port, apiPort, host) {
     const robots = /^\/(pool|_tpl|_raw)\//.test(u) ? { 'x-robots-tag': 'noindex' } : {};
     // the pages with live numbers, as nginx: written in by the API (/api/page/...), the page as it is when it cannot
     // (an unknown puzzle: the 404; a puzzle without the API: its page with a 503)
-    let m;
-    const ssr = u === '/' ? ['/api/page/index', 'index.html'] : (m = u.match(/^\/(pool|bench|proof)$/)) ? ['/api/page/' + m[1], m[1] + '.html']
-      : (m = u.match(/^\/puzzle\/([1-9][0-9]{0,2})$/)) ? ['/api/page/puzzle/' + m[1], 'puzzle.html'] : null;
+    const ssr = ssrOf(u);
     if (ssr) {
       const page = (code) => fs.readFile(path.join(WEB, ssr[1]), (e, b) => { s.writeHead(code, Object.assign({ 'content-type': 'text/html', 'cache-control': 'no-cache' }, HEADERS, robots)); s.end(b); });
       const r0 = http.get({ host: '127.0.0.1', port: api(), path: ssr[0], timeout: 4000 }, (r) => {
@@ -80,4 +84,4 @@ function serve(port, apiPort, host) {
 }
 
 if (require.main === module) serve(Number(process.argv[2] || 18181), Number(process.argv[3] || 18180), process.argv[4]).then(() => console.log('serving on', process.argv[2] || 18181));
-module.exports = { serve };
+module.exports = { serve, ssrOf };

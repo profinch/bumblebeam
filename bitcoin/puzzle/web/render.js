@@ -141,7 +141,9 @@
       return '<tr><td class="dim">' + date(p.solved.time) + '</td><td class="name">' + puzzleLink(p.n, p) + '</td><td class="num">' + fmtBtc(p.solved.amount) + ' BTC</td><td>' + (p.exposed ? '<span class="badge solo">' + esc(s.method.kg) + '</span>' : '<span class="badge pending">' + esc(s.method.bf) + '</span>') + '</td><td>' + txLink(p.solved.txid) + '</td></tr>';
     }).join('');
     html.rows = rows(d);
-    return { text: text, html: html, solved: solved };
+    // the server's <head>: its description names the puzzle searched now
+    var head = t ? { description: 'The Bitcoin puzzle live from a Bitcoin node: all 160 puzzle addresses, prizes, which keys are found, the shared search for #' + t.n + ' and the puzzle radar.' } : null;
+    return { text: text, html: html, head: head, solved: solved };
   }
   // a share of the range as a percentage with two significant digits, never in exponent form ("0.00026%")
   function rangePct(x) {
@@ -160,7 +162,7 @@
       'pl-active': on ? String(p.active) : 'nobody',
       'pl-active-s': on ? (p.active === 1 ? 'device' : 'devices') : 'yet: be the first',
       'pl-keys': words(p.keys_done || 0),
-      'pl-of': rangePct(p.share_done != null ? p.share_done : (p.keys_done || 0) / Math.pow(2, (p.puzzle || 71) - 1)) + ' of the range',
+      'pl-of': rangePct(p.share_done != null ? p.share_done : p.puzzle ? (p.keys_done || 0) / Math.pow(2, p.puzzle - 1) : 0) + ' of the range',
     };
   }
   function radarNow(ps) {
@@ -221,6 +223,8 @@
     if (s && s.prize_btc != null) sp.prize = s.prize_btc;
     return sp;
   }
+  // the same in plain words, for a page's description: "1 BTC to the finder and 5 BTC to the top 50 searchers by keys checked"
+  function payWords(sp) { return sp.finder + ' BTC to the finder' + (sp.work ? ' and ' + sp.work + ' BTC to the top ' + sp.top + ' searchers by keys checked' : ''); }
   // the /pool intro's words for it
   function splitHtml(sp) {
     return '<b>' + esc(sp.finder) + '&nbsp;BTC</b> to the finder' + (sp.work ? ' and <b>' + esc(sp.work) + '&nbsp;BTC</b> to the top ' + esc(sp.top) + ' searchers of the puzzle, shared by the keys each checked' : '') + ', of the prize of <b>' + esc(sp.prize) + '&nbsp;BTC</b>';
@@ -245,14 +249,53 @@
       't-prize-s': sp.work ? 'finder + top ' + sp.top + ' shares' : 'to the finder, of ' + sp.prize + ' BTC',
       't-shuffle': s.shuffle ? s.shuffle.number + '/' + s.shuffle.of : 'not yet',
       't-shuffle-s': s.shuffle ? 'next at block ' + s.shuffle.next : 'starts with the first piece',
-    }, html: s.prize_btc ? { 'pl-split': splitHtml(sp) } : {} };
+    }, html: s.prize_btc ? { 'pl-split': splitHtml(sp) } : {}, head: s.puzzle ? { description: 'Search the easiest unsolved Bitcoin puzzle together: each browser is given its own piece of the range, and a find pays ' + payWords(sp) + ' (on #' + s.puzzle + ').' } : null };
+  }
+  // the /pool page's numbers that stand in several places (classes, filled by pooldash.js) and its haystack's scale
+  function poolMarks(s) {
+    if (!s.puzzle) return { text: {}, html: {} };
+    var sp = prizeSplit(s.puzzle, s);
+    return { text: {}, html: {
+      'g-n': esc(s.puzzle),
+      'g-finder': esc(sp.finder) + '&nbsp;BTC',
+      'g-work': esc(sp.work) + '&nbsp;BTC',
+      'g-hay-lo': '2' + sup(s.puzzle - 1),
+      'g-hay-hi': '2' + sup(s.puzzle),
+    } };
+  }
+
+  // ---------- /rules ----------
+  // how long a search takes, roughly (one significant digit): "around 200,000 years", "under a second"
+  function roughly(sec) {
+    if (!(sec >= 1)) return 'under a second';
+    var y = sec / 31557600;
+    if (y < 2) return C.dur(sec);
+    var e = Math.pow(10, Math.floor(Math.log10(y))), r = Math.round(y / e) * e;
+    return (r >= 1e6 ? C.sci(r) : fmtInt(r)) + ' years';
+  }
+  // the rules' numbers for the puzzle searched now (n) and the one after it: s is /api/pool
+  var HOME_GPU = 1e8;
+  function rules(s) {
+    var n = s && s.puzzle;
+    if (!n) return { text: {}, html: {} };
+    var sp = prizeSplit(n, s), nx = prizeSplit(n + 1), half = Math.pow(2, n - 2) / HOME_GPU;
+    return { text: {
+      'r-split': (sp.finder + sp.work) + ' of ' + fmtBtc(sp.prize) + ' BTC on #' + n + ', ' + (nx.finder + nx.work) + ' of ' + fmtBtc(nx.prize) + ' on #' + (n + 1),
+      'r-work': sp.work ? sp.work + ' BTC on #' + n : 'none on #' + n,
+      'r-n': '#' + n,
+      'r-keys': '2' + sup(n - 1),
+      'r-alone': (half >= 1 ? 'around ' : '') + roughly(half),
+      'r-many': roughly(half / 1000),
+    }, html: {}, head: { description: 'How the BumbleBeam puzzle pool works: pieces and slices, check keys, the fixed split (on #' + n + ', ' + payWords(sp) + '), how a find is sealed for the pool and claimed, the public proof of every find, what is stored, and what is not promised.' } };
   }
 
   // ---------- /bench: the table ----------
   var UNSURE = '<span class="badge pending">not sure</span>';
-  // n: the open target the last column is about (#71 unless told)
+  // the tiles' and the column's names for the open target n
+  function benchHeads(n) { return { 'b-71-k': '#' + n + ', 50% chance', 'b-71-h': '#' + n + ', 50% alone' }; }
+  // n: the open target the last column is about
   function benchRows(list, n) {
-    var half = Math.pow(2, (n || 71) - 2);
+    var half = Math.pow(2, n - 2);
     return list.length ? list.map(function (r) {
       return '<tr><td>' + esc(r.gpu) + (r.kind === 'cpu' ? ' <span class="badge info" title="Processors are grouped by their thread count: browsers do not tell the model">cpu</span>' : '') + (r.sure === false ? ' ' + UNSURE : '') + '</td><td class="num">' + (r.runs >= 3 ? C.rate(r.best) : '<span class="dim">none</span>') + '</td><td class="num">' + C.rate(r.median) + '</td><td class="num">' + esc(r.runs) + '</td><td class="num">' + C.dur(half / r.median) + '</td></tr>';
     }).join('') : '<tr><td colspan="5" class="dim">No results yet: be the first.</td></tr>';
@@ -406,7 +449,7 @@
     STR: STR, esc: esc, fmtBtc: fmtBtc, fmtInt: fmtInt, sup: sup, sci: sci, date: date, rate: rate, words: words, hexStart: hexStart, hexEnd: hexEnd,
     cardYears: cardYears, RTX4090: RTX4090, rangePct: rangePct, keysTip: keysTip, C: C, txLink: txLink, pzAddrLink: pzAddrLink, puzzleLink: puzzleLink,
     home: home, poolFacts: poolFacts, radarList: radarList, radarIds: radarIds, rows: rows, bySort: bySort,
-    poolTiles: poolTiles, prizeSplit: prizeSplit, splitHtml: splitHtml, benchRows: benchRows, proof: proof, proofCard: proofCard, sharesTable: sharesTable, noPiece: noPiece, cpv: cpv, gov: gov, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
+    poolTiles: poolTiles, poolMarks: poolMarks, rules: rules, roughly: roughly, payWords: payWords, benchHeads: benchHeads, prizeSplit: prizeSplit, splitHtml: splitHtml, benchRows: benchRows, proof: proof, proofCard: proofCard, sharesTable: sharesTable, noPiece: noPiece, cpv: cpv, gov: gov, swept: swept, NO_FINDS: NO_FINDS, puzzle: puzzle,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.BBRender;
 })(typeof self !== 'undefined' ? self : globalThis);

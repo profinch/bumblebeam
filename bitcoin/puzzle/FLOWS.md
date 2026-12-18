@@ -284,7 +284,7 @@ card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wr
    pieces…", "\"Start by itself\"…".
 4. `head.js BBLive`: polling and the SSE stream only while the tab is visible. T: pages.js "a hidden tab asks the
    server nothing and holds no stream open".
-5. SSR: nginx proxies `/`, `/pool`, `/bench`, `/proof`, `/puzzle/<n>` to `/api/page/…` (1 s connect, 4 s read); on
+5. SSR: nginx proxies `/`, `/pool`, `/bench`, `/proof`, `/rules`, `/puzzle/<n>` to `/api/page/…` (1 s connect, 4 s read); on
    5xx it serves the file from `/_tpl/` (`/puzzle/<n>` with 503) (`default.conf:266-286`); `pages.js` caches the
    template 60 s (kept 1 h if puzzle-web fails) and a page 10 s. T: seo.js "the pages with the API down".
 6. "A GPU search runs" (`bb-gpu-busy` on `<html>`: nothing animates, the home page's lucky key draws nothing:

@@ -41,8 +41,8 @@
   var ROUTES = [
     { url: '/', file: '/index.html', live: true }, { url: '/pool', file: '/pool.html', live: true },
     { url: '/proof', file: '/proof.html', live: true }, { url: '/bench', file: '/bench.html', live: true },
-    { url: '/puzzle/71', file: '/puzzle.html', live: true },
-    { url: '/play', file: '/play.html' }, { url: '/learn', file: '/learn.html' }, { url: '/rules', file: '/rules.html' },
+    { url: '/rules', file: '/rules.html', live: true }, { url: '/puzzle/71', file: '/puzzle.html', live: true },
+    { url: '/play', file: '/play.html' }, { url: '/learn', file: '/learn.html' },
     { url: '/send', file: '/send.html' }, { url: '/verify', file: '/verify.html' }, { url: '/api', file: '/api.html' },
     { url: '/donate', file: '/donate.html' },
     { url: '/pool/' + EXAMPLE, file: '/searcher.html' }, { url: '/no-such-page', file: '/404.html', status: 404 },

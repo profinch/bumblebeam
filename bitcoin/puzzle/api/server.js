@@ -832,8 +832,15 @@ const pages = require('./pages.js').createPages({
     const d = prev || snapshot();
     let v;
     if (name === 'index') v = RENDER.home(d, state.events.slice(0, 100), knocks(0, 1000).knocks, coordinator.stats(), { knocks: 40 });
-    else if (name === 'pool') v = RENDER.poolTiles(coordinator.stats());
-    else if (name === 'bench') v = { text: {}, html: { 'b-table': RENDER.benchRows(benchTable()) } };
+    else if (name === 'pool') {
+      const s = coordinator.stats(), m = RENDER.poolMarks(s);
+      v = RENDER.poolTiles(s);
+      Object.assign(v.html, m.html);
+    } else if (name === 'bench') {
+      // the open target's even chance (as /api/puzzles names it, else the pool's puzzle; neither: the page's own)
+      const n = d.target || coordinator.stats().puzzle;
+      v = n ? { text: RENDER.benchHeads(n), html: { 'b-table': RENDER.benchRows(benchTable(), n) } } : { text: {}, html: {} };
+    } else if (name === 'rules') v = RENDER.rules(coordinator.stats());
     else if (name === 'proof') v = RENDER.proof(coordinator.finds.list().finds);
     else if (name === 'puzzle') {
       if (!(n >= 1 && n <= state.addr.length)) return null;

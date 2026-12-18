@@ -210,14 +210,15 @@
     engine = b.dataset.e; failed = ''; paintEngine(); strip(); if (!live.pts.length) frame('press Run to see your speed here');
   });
 
-  // the open target (the page says #71 until /api/puzzles is read): its even chance, alone
-  var tgt = 71;
+  // the open target: its even chance, alone. The page names it (our server writes it in) until /api/puzzles is read
+  var tgt = Number((/#(\d+)/.exec($('b-71-k').textContent) || [])[1]);
   function target() {
     return P.get('/api/puzzles').then(function (d) {
       if (!(d && d.target >= 1 && d.target <= 160)) return;
       tgt = d.target;
-      ['b-71-k', 'b-71-h'].forEach(function (id) { var el = $(id); if (el) el.textContent = el.textContent.replace(/#\d+/, '#' + tgt); });
-    }).catch(function () { /* #71 */ });
+      var h = window.BBRender.benchHeads(tgt);
+      Object.keys(h).forEach(function (id) { $(id).textContent = h[id]; });
+    }).catch(function () { /* the page's own */ });
   }
   function table() {
     P.get('/api/bench').then(function (d) {

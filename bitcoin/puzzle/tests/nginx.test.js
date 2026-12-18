@@ -24,7 +24,7 @@ const HOST = fs.readFileSync(path.join(ROOT, 'nginx', 'conf', 'bumblebeam.conf')
 function mapOf(text, from, name) {
   const m = new RegExp('map \\$' + from + ' \\$' + name + ' \\{([\\s\\S]*?)\\n\\}').exec(text);
   if (!m) return null;
-  const rules = [];
+  const rules = [], exact = new Map();
   let def = null;
   for (const line of m[1].split('\n')) {
     const t = line.trim();
@@ -32,11 +32,16 @@ function mapOf(text, from, name) {
     const d = /^default\s+"?([^";]*)"?;$/.exec(t);
     if (d) { def = d[1]; continue; }
     const q = /^"(~\*?)(.*?)"\s+"?([^";]*)"?;$/.exec(t) || /^(~\*?)(\S+)\s+"?([^";]*)"?;$/.exec(t);
-    if (q) rules.push({ re: new RegExp(q[2], q[1] === '~*' ? 'i' : ''), to: q[3] });
+    if (q) { rules.push({ re: new RegExp(q[2], q[1] === '~*' ? 'i' : ''), to: q[3] }); continue; }
+    const e = /^"?([^"~\s]\S*?)"?\s+"?([^";]*)"?;$/.exec(t);
+    if (e) exact.set(e[1], e[2]);
   }
-  const fill = (s, g, vars) => s.replace(/\$([a-z_0-9]+)/g, (_, v) => (g && g[v] !== undefined ? g[v] : vars && vars[v] !== undefined ? vars[v] : '$' + v));
+  // a regex's named groups and its numbered ones ($1)
+  const fill = (s, x, vars) => s.replace(/\$([a-z_0-9]+)/g, (_, v) => (x && /^\d$/.test(v) && x[v] !== undefined ? x[v] : x && x.groups && x.groups[v] !== undefined ? x.groups[v] : vars && vars[v] !== undefined ? vars[v] : '$' + v));
+  // as nginx: an exact value first, then the regexes in order
   return (value, vars) => {
-    for (const r of rules) { const x = r.re.exec(value); if (x) return fill(r.to, x.groups, vars); }
+    if (exact.has(value)) return fill(exact.get(value), null, vars);
+    for (const r of rules) { const x = r.re.exec(value); if (x) return fill(r.to, x, vars); }
     return fill(def, null, vars);
   };
 }
@@ -240,4 +245,36 @@ console.log('the dash stats (puzzle-api DASH_PORT) are never reached through puz
   ok(/\nPUZZLE_DASH_TOKEN=\n/.test(env) && /\nPUZZLE_DASH_BIND=\n/.test(env), '.env.example lists PUZZLE_DASH_TOKEN and PUZZLE_DASH_BIND');
   ok(/dash stats \(8095 in the container, published on host port 8098/.test(env) && !/dash stats \(port 8095\)/.test(env), '.env.example names the host port 8098 for the dash stats');
 }
-done();
+console.log('the pages with live numbers: default.conf, serve.js, api/pages.js and the release\'s checks name the same');
+(async () => {
+  const { ssrOf } = require('./serve.js');
+  const ssr = mapOf(WEB, 'uri', 'puzzle_ssr'), page = mapOf(WEB, 'uri', 'puzzle_page');
+  const LIVE = ['/', '/pool', '/bench', '/proof', '/rules', '/puzzle/1', '/puzzle/71', '/puzzle/160'];
+  const STATIC = ['/play', '/learn', '/send', '/verify', '/donate', '/api', '/pools', '/rules.html', '/x/rules', '/pool/bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'];
+  for (const u of LIVE.concat(STATIC)) {
+    const s = ssrOf(u);
+    eq(ssr(u), s ? s[0] : '', u + ': $puzzle_ssr is serve.js\'s');
+    if (!/^\/puzzle\//.test(u)) eq(page(u), s ? s[1] : '', u + ': $puzzle_page is serve.js\'s');
+  }
+  // the locations that proxy to $puzzle_ssr take every page with live numbers, and the static pages' location none
+  const live = blocks(WEB).filter((b) => /proxy_pass http:\/\/\$api\$puzzle_ssr;/.test(b.body)).map((b) => new RegExp(b.at.replace(/^~\s*"?|"?\s*$/g, '')));
+  const plain = blocks(WEB).filter((b) => /try_files \/\$1\.html =404;/.test(b.body)).map((b) => new RegExp(b.at.replace(/^~\s*"?|"?\s*$/g, '')));
+  ok(LIVE.filter((u) => !/^\/puzzle\//.test(u)).every((u) => live.some((re) => re.test(u))), 'every page with live numbers has a location that fills it', live.map(String));
+  ok(/\n {4}location ~ "\^\/puzzle\/\(\[1-9\]\[0-9\]\{0,2\}\)\$" \{\n[^}]*proxy_pass http:\/\/\$api\$puzzle_ssr;/.test(WEB), '... a puzzle\'s page too');
+  ok(LIVE.every((u) => !plain.some((re) => re.test(u))), '... and none of them is served as a plain file', plain.map(String));
+  // api/pages.js answers for each (a page it knows: parts() asked; null here, so 404), and for nothing else
+  const asked = [];
+  const P = require('../api/pages.js').createPages({ R: require('../web/render.js'), webUrl: 'http://127.0.0.1:1', parts: (name, n) => { asked.push(name + (n ? '/' + n : '')); return null; } });
+  const res = () => ({ code: 0, writeHead(c) { this.code = c; }, end() {} });
+  for (const u of LIVE) {
+    const r = res(), url = new URL('http://x' + ssrOf(u)[0]);
+    ok(await P.handle({ method: 'GET' }, r, url) && r.code === 404, ssrOf(u)[0] + ': api/pages.js knows the page');
+  }
+  eq(asked.join(' '), 'index pool bench proof rules puzzle/1 puzzle/71 puzzle/160', 'parts() asked for each by its name');
+  ok(!(await P.handle({ method: 'GET' }, res(), new URL('http://x/api/page/play'))), '/api/page/play: no such page there');
+  // /verify checks a page with live numbers by its pins, not its bytes
+  const R = require('../web/release.js');
+  const routes = R.ROUTES.filter((r) => r.live).map((r) => r.url).sort();
+  eq(routes.join(' '), ['/', '/bench', '/pool', '/proof', '/puzzle/71', '/rules'].join(' '), 'release.js: the pages it checks as live are these');
+  done();
+})();
