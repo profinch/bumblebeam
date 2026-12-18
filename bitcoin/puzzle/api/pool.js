@@ -1769,6 +1769,29 @@ function createPool(o) {
   every(300000, dropIdle);
   every(25000, () => { for (const res of live) liveWrite(res, ': keep\n\n'); });
 
+  // ---------- the oldest bbsearch taken ----------
+  // POOL_BBSEARCH_MIN (e.g. 0.3.3; empty: none): a native client older than it (User-Agent bbsearch/<version>) gets no
+  // piece and no credit, 426 with the reason (every bbsearch release, 0.2.2 on, stops on a lease's 426 with its words, exit code 3; a
+  // report's 426 it counts as refused and does not send again). Only leases and reports: a find (/found and the rest,
+  // finds.js) is taken from any version, and browsers, boards and anything else are not looked at. Checked before the
+  // body is read: a refused client costs no database work
+  const BBSEARCH_MIN = String(process.env.POOL_BBSEARCH_MIN || '').trim();
+  if (BBSEARCH_MIN && !/^\d+(\.\d+){1,3}$/.test(BBSEARCH_MIN)) throw new Error('POOL_BBSEARCH_MIN: a version such as 0.3.3, or empty');
+  const BBSEARCH_RELEASES = 'https://github.com/profinch/bumblebeam/releases';
+  // -1, 0, 1 as version a is below, equal to or above b (missing parts are 0)
+  function versionCmp(a, b) {
+    const x = a.split('.').map(Number), y = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; }
+    return 0;
+  }
+  // [426, { error }] for a bbsearch below the minimum, else null
+  function tooOld(ua) {
+    if (!BBSEARCH_MIN) return null;
+    const m = /^bbsearch\/(\d+(?:\.\d+){1,3})\b/.exec(String(ua || '').slice(0, 300));
+    if (!m || versionCmp(m[1], BBSEARCH_MIN) >= 0) return null;
+    return [426, { error: 'bbsearch ' + m[1] + ' is no longer taken by the pool: update to bbsearch ' + BBSEARCH_MIN + ' or newer (' + BBSEARCH_RELEASES + ')', min: BBSEARCH_MIN, releases: BBSEARCH_RELEASES }];
+  }
+
   // ---------- HTTP ----------
   // JSON content type only: another site can't send it without a CORS preflight (so it can't spend its visitors' IPs)
   function readJson(req, max) {
@@ -1800,7 +1823,7 @@ function createPool(o) {
     const p = url.pathname;
     try {
       if (await finds.handle(req, res, url, send, readJson, client)) return true;
-      if (req.method === 'GET' && p === '/api/pool') { send(res, 200, stats(), 5); return true; }
+      if (req.method === 'GET' && p === '/api/pool') { send(res, 200, Object.assign(stats(), { bbsearch_min: BBSEARCH_MIN || null }), 5); return true; }
       if (req.method === 'GET' && p === '/api/pool/live') { liveOpen(req, res, client); return true; }
       if (req.method === 'GET' && p === '/api/pool/top') { send(res, 200, top(), 30); return true; }
       if (req.method === 'GET' && p === '/api/pool/history') { send(res, 200, history(url.searchParams.get('range') || '24h'), 60); return true; }
@@ -1809,6 +1832,8 @@ function createPool(o) {
       if (req.method === 'GET' && p === '/api/pool/me/history') { const r = meHistory(url.searchParams.get('addr') || '', url.searchParams.get('range') || '24h'); send(res, r[0], r[1]); return true; }
       if (req.method === 'GET' && p === '/api/pool/me/devices') { const r = meDevices(url.searchParams.get('addr') || ''); send(res, r[0], r[1]); return true; }
       if (req.method === 'POST' && ['/api/pool/lease', '/api/pool/report', '/api/pool/release', '/api/pool/ping'].includes(p)) {
+        const old = (p === '/api/pool/lease' || p === '/api/pool/report') && tooOld(req.headers['user-agent']);
+        if (old) { req.resume(); send(res, old[0], old[1]); return true; }
         // a report carries up to 254 check keys: 32 KB holds them for #160 (8 KB is too little past ~#105)
         const body = await readJson(req, p === '/api/pool/report' ? 32768 : 8192);
         if (!body) { send(res, 400, { error: 'JSON body' }); return true; }

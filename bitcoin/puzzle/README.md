@@ -147,6 +147,7 @@ taken only where it means something: `POOL_MAX_BACK_ADDR`/`_NET` (no piece given
 | `POOL_TRANSPORT_KEYS_OLD` | empty | the transport keys it replaced, 64 hex each, comma-separated, tried after it, so a `.bbfind` sealed before a change still opens |
 | `POOL_VAULT_KEY` | required (`DATA_DIR/vault-key` only in testing) | 64 hex: seals the vault (`PUZZLE_VAULT_KEY` in `.env`, with a copy kept off the server: without it the keys cannot be read) |
 | `POOL_VAULT_KEY_ID` | unset | optional: the vault key's fingerprint, the first 8 hex digits of sha256("vault-id" ‖ key), as the log and the owner's Telegram tell it when the vault's check file is made. Set, a key that doesn't match it stops the start (worth it on a new, empty vault, where nothing else can tell a wrong key) |
+| `POOL_BBSEARCH_MIN` | empty | the oldest bbsearch taken, e.g. `0.3.3` (empty: any). A client whose User-Agent is `bbsearch/<older>` gets 426 on `/api/pool/lease` and `/api/pool/report` with where to get the new one (every release stops on a lease's 426, exit code 3); finds, pings and releases are taken from any version, browsers and boards are not looked at. `GET /api/pool` tells it as `bbsearch_min`. Set it only once that release is published |
 | `POOL_ALLOW_TEST_KEYS` | unset | `1`: start with unpublished keys, no payout address or no vault key (testing) |
 | `POOL_TEST_PUZZLE` | unset | tests only: search this solved puzzle instead of the radar's target |
 | `POOL_CHUNK_BITS` | 33 | a piece is 2^this keys |
