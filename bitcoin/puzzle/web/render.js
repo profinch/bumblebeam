@@ -274,7 +274,7 @@
     return (r >= 1e6 ? C.sci(r) : fmtInt(r)) + ' years';
   }
   // the rules' numbers for the puzzle searched now (n) and the one after it: s is /api/pool
-  var HOME_GPU = 1e8;
+  var HOME_GPU = 1.7e9; // an RTX 3090 on the page (WebGPU), as /rules says
   function rules(s) {
     var n = s && s.puzzle;
     if (!n) return { text: {}, html: {} };

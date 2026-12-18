@@ -33,7 +33,7 @@ console.log('/rules: the split, the range and the years for the puzzle searched 
   eq(t72['r-split'], '6 of 7.2 BTC on #72, 6 of 7.3 on #73', '#72: the searchers\' part of its prize and the next one\'s');
   eq(t72['r-work'], '5 BTC on #72', '#72: the work part');
   eq(t72['r-n'] + ' ' + t72['r-keys'], '#72 2⁷¹', '#72: its number and range');
-  eq(t72['r-alone'] + ' / ' + t72['r-many'], 'around 400,000 years / 400 years', '#72: one home GPU and a thousand browsers, for half the range');
+  eq(t72['r-alone'] + ' / ' + t72['r-many'], 'around 20,000 years / 20 years', '#72: one RTX 3090 on the page and a thousand of them, for half the range');
   const t80 = R.rules(pool(80)).text;
   eq(t80['r-split'] + ' / ' + t80['r-work'], '7 of 8 BTC on #80, 7 of 8.1 on #81 / 6 BTC on #80', '#80: 7 of 8 BTC, 6 of them the work part');
   const t20 = R.rules(pool(20));
