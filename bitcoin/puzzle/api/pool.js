@@ -1001,6 +1001,7 @@ function createPool(o) {
     const per = new Map();
     const add = (pz, addr, n, ns) => {
       if (!addr) return;
+      addr = normAddr(addr); // early leases kept the address as typed
       const k = pz + ' ' + addr, x = per.get(k) || { pz, addr, n: 0, ns: 0 };
       x.n += n; x.ns += ns; per.set(k, x);
     };
@@ -1020,8 +1021,15 @@ function createPool(o) {
   // The top KIT.TOP of `puzzle` by its keys (pieces, then the address break a tie, as /api/pool/top). extra: a lease
   // whose work counts too (a find's own piece: 'found', never credited), added to its address before the ranking
   function workRows(puzzle, extra) {
-    const rows = db.prepare('SELECT addr, chunks, slices, keys FROM puzzle_players WHERE puzzle = ? ORDER BY keys DESC, chunks DESC, addr LIMIT ?').all(puzzle, KIT.TOP);
-    if (extra && extra.addr && extra.puzzle === puzzle && extra.status !== 'done') {
+    // never a share to an address a claim cannot pay or must not (one a lease of an early version took: not a mainnet
+    // address as this build reads them, or a puzzle's own); the next ones move up
+    const payable = (a) => TX.isAddress(a) && !isPuzzle(a);
+    const rows = [];
+    for (const r of db.prepare('SELECT addr, chunks, slices, keys FROM puzzle_players WHERE puzzle = ? ORDER BY keys DESC, chunks DESC, addr').iterate(puzzle)) {
+      if (payable(r.addr)) rows.push(r);
+      if (rows.length >= KIT.TOP) break;
+    }
+    if (extra && extra.addr && extra.puzzle === puzzle && extra.status !== 'done' && payable(extra.addr)) {
       let r = rows.find((x) => x.addr === extra.addr);
       if (!r) {
         r = db.prepare('SELECT addr, chunks, slices, keys FROM puzzle_players WHERE puzzle = ? AND addr = ?').get(puzzle, extra.addr) || { addr: extra.addr, chunks: 0, slices: 0, keys: 0 };

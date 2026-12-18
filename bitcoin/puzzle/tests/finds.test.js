@@ -2292,6 +2292,27 @@ const outTo = (hex, addr) => T.parse(hex).outs.filter((x) => S.toHex(x.script) =
     }
   }
 
+  console.log('the work part: a failed read writes no find (never all of it to the finder); a lucky key\'s shares fixed when it came');
+  {
+    reset();
+    const told = [], KB = Object.assign({}, K, { workSats: () => { throw new Error('disk I/O error'); } });
+    const f = await fresh(told, { kit: KB });
+    let rr;
+    try { rr = await f.p.finds.found(honest(f.L)); } catch (e) { rr = [500, { error: e.message }]; }
+    ok(rr[0] >= 500 && !f.p.db.prepare('SELECT 1 FROM finds').get(), 'the shares cannot be read: no find written', rr);
+    ok(told.some((m) => /could not read the work shares/.test(m)) && f.p.db.prepare('SELECT 1 FROM vault').get(), '... the owner told, the key kept in the vault to resume it', told);
+    ok(posts().length === 0, '... no claim sent');
+    f.p.stop(); await wait(50); fs.rmSync(f.d, { recursive: true, force: true });
+    reset();
+    const KX = Object.assign({}, K, { workSats: () => 300000000 }), A2 = p2wpkh(7);
+    const g = await fresh([], { kit: KX });
+    g.p.db.prepare('INSERT INTO puzzle_players (puzzle, addr, chunks, keys) VALUES (?, ?, ?, ?)').run(PUZZLE, A2, 3, 3 * 65536);
+    const lk = await g.p.finds.solo({ key: '0x' + KEY.toString(16), puzzle: PUZZLE, source: 'lucky' });
+    const vs = g.p.db.prepare('SELECT shares FROM vault').get();
+    ok(lk[0] === 200 && vs && JSON.stringify(JSON.parse(vs.shares).map((x) => [x.addr, x.sats])) === JSON.stringify([[A2, 300000000]]), 'a lucky key with no address: the shares fixed in the vault the moment it came', [lk, vs]);
+    g.p.stop(); await wait(50); fs.rmSync(g.d, { recursive: true, force: true });
+  }
+
   await mock.close();
   fs.rmSync(dir, { recursive: true, force: true });
   done();

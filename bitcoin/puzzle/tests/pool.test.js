@@ -382,6 +382,13 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
     ok(q(24, B1).chunks === 3 && q(24, B1).keys === 3 * 65536 && q(24, B2).chunks === 1, 'a credited piece counts for its puzzle', [q(24, B1), q(24, B2)]);
     let [, tp] = await new Promise((res) => p2.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('/api/pool/top', 'http://x'), (_, c, b) => res([c, b])));
     ok(tp.puzzle === 24 && tp.work_btc === 3 && tp.players[0].addr === B1 && tp.players[0].share_sats === 225000000 && tp.players[1].share_sats === 75000000, '/api/pool/top: the current puzzle\'s top with what a find now pays each', tp);
+    // a row an early version's lease left (a puzzle's own address, a string no claim can pay): never a share
+    p2.db.prepare('INSERT INTO puzzle_players (puzzle, addr, chunks, keys) VALUES (?, ?, ?, ?)').run(24, PZ.address(30), 50, 1e9);
+    p2.db.prepare('INSERT INTO puzzle_players (puzzle, addr, chunks, keys) VALUES (?, ?, ?, ?)').run(24, 'not-an-address', 50, 1e9);
+    clock += 11;
+    [, tp] = await new Promise((res) => p2.handle({ method: 'GET', headers: {}, socket: {} }, null, new URL('/api/pool/top', 'http://x'), (_, c, b) => res([c, b])));
+    const sh = Object.fromEntries(tp.players.map((x) => [x.addr, x.share_sats]));
+    ok(sh[B1] === 225000000 && sh[B2] === 75000000 && !sh[PZ.address(30)] && !sh['not-an-address'], '... a puzzle\'s address or one no claim can pay gets no share, the others theirs as before', sh);
     // the pool moves on to #25 (#24 found and its claim mined: here the targets change): it starts from zero
     tg = [25, 26];
     await work(B2, 1, 'w3');

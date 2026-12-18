@@ -839,10 +839,12 @@ scenario('/proof: a published find verifies in the browser; tampered ones are fl
   ok(/waiting for the prize to be spent/.test(t) && !(await keyOnScreen(s.page)), 'pending: commitment and .ots only, no key');
   s.st.mock.tip += 5;
   for (let i = 0; i < 50 && !((await findsOf(s.st)).finds[0] || {}).key; i++) await sleep(200);
-  async function verifyWith(tamper) {
+  // work: the work part BBKit.workSats gives on the page (#20 has none: made-up shares need one to check against)
+  async function verifyWith(tamper, work) {
     await s.page.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__tamper = ${JSON.stringify(tamper || null)}; (function(){ var f = window.fetch; window.fetch = function (u, o) { return f.apply(this, arguments).then(function (r) { if (!window.__tamper || String(u).indexOf('/api/pool/finds') < 0 || /\\.ots$/.test(String(u))) return r; return r.json().then(function (j) { var x = j.finds[0], t = window.__tamper; Object.keys(t).forEach(function (k) { x[k] = t[k]; }); return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } }); }); }); }; })();` });
     await s.page.go(s.st.base + '/proof');
     await waitFor(s.page, "!!document.querySelector('[data-verify]') && !document.querySelector('[data-verify]').disabled");
+    if (work != null) await s.page.eval(`window.BBKit.workSats = function () { return ${Number(work)}; }; 1`);
     await s.page.eval("document.querySelector('[data-verify]').click(); 1");
     await waitFor(s.page, "document.querySelector('.proof-checks').dataset.result");
     return s.page.eval("({ result: document.querySelector('.proof-checks').dataset.result, bad: [...document.querySelectorAll('.proof-checks li.bad b')].map(function (b) { return b.textContent; }), text: document.querySelector('.proof-checks').innerText })");
@@ -877,11 +879,13 @@ scenario('/proof: a published find verifies in the browser; tampered ones are fl
   ok(/To the finder\s+none: no finder, the prize went to the pool/.test(rf.text), '... its receipt file: "none: no finder, the prize went to the pool"', rf.text);
   // the work shares (#20 has no work part: these are made up): each paid at least its sats to its address, or flagged;
   // the card lists them
-  v = await verifyWith({ shares: [{ addr: POOL, keys: 5e9, sats: 1000 }] });
+  v = await verifyWith({ shares: [{ addr: POOL, keys: 5e9, sats: 1000 }] }, 1000);
   ok(v.result === 'ok' && /Transaction\s+signed with the key, .*BTC to the finder .* and 0\.00001 BTC to 1 searcher of the top, each at least its work share/.test(v.text), 'a work share the claim pays (to the pool\'s address here): Verify passes, naming it', v.text);
   ok(await s.page.eval("/Work shares: 0\\.00001 BTC to 1 searcher of #20/.test(document.querySelector('.proof-find').innerText)"), '... the card lists the shares', await s.page.eval("document.querySelector('.proof-find').innerText"));
-  v = await verifyWith({ shares: [{ addr: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', keys: 5e9, sats: 1e6 }] });
+  v = await verifyWith({ shares: [{ addr: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', keys: 5e9, sats: 1e6 }] }, 1e6);
   ok(v.result === 'bad' && v.bad.includes('Transaction') && /less than their work share to 1 searcher: bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq 0 of 0\.01 BTC/.test(v.text), 'a work share the claim does not pay: the transaction is flagged', v.text);
+  v = await verifyWith({ shares: [{ addr: POOL, keys: 1, sats: 700 }, { addr: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', keys: 1, sats: 600 }] }, 1300);
+  ok(v.result === 'bad' && v.bad.includes('Transaction') && /not the work part split by the keys listed/.test(v.text), 'work shares that are not the work part split by the keys listed: flagged', v.text);
   v = await verifyWith({ salt: 'ab'.repeat(32) });
   ok(v.result === 'bad' && v.bad.includes('Commitment'), 'a changed salt: the commitment is flagged', v.bad);
   v = await verifyWith({ key: '0xd2c56' });

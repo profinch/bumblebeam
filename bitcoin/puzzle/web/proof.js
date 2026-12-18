@@ -117,12 +117,19 @@
       if (!pooled && paid < want.finder) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the finder’s ' + K.btc(want.finder) + ' BTC');
       if (!pooled && rb && Number(rb.finder_sats) > paid) throw new Error('it pays ' + f.payout + ' ' + K.btc(paid) + ' BTC, less than the ' + K.btc(rb.finder_sats) + ' BTC the receipt promised');
       // each share of the work part to its address, at least its sats (summed per address, the finder's apart)
-      var short = [];
+      // the shares themselves: each in proportion to the keys listed, the whole work part among them (BBKit.workSplit
+      // on the same rows; which addresses are the top is the server's count, not checkable here)
+      if (shares.length) {
+        var again = K.workSplit(shares.map(function (x) { return { addr: x.addr, keys: x.keys }; }), K.workSats(Number(f.puzzle)));
+        if (again.length !== shares.length || again.some(function (x, i) { return x.addr !== shares[i].addr || x.sats !== Number(shares[i].sats); })) throw new Error('the work shares listed are not the work part split by the keys listed');
+      }
+      // per address (an address may be named twice: what it needs is summed, the finder's with it)
+      var short = [], need = {}, who = {};
       want.others.forEach(function (x) {
         var k; try { k = S.toHex(T.addressScript(x.address).script); } catch (_) { short.push(x.address + ' (not an address)'); return; }
-        var need = x.value + (k === spk && !pooled ? want.finder : 0);
-        if ((got[k] || 0) < need) short.push(x.address + ' ' + K.btc(got[k] || 0) + ' of ' + K.btc(x.value) + ' BTC');
+        need[k] = (need[k] || (k === spk && !pooled ? want.finder : 0)) + x.value; who[k] = x.address;
       });
+      Object.keys(need).forEach(function (k) { if ((got[k] || 0) < need[k]) short.push(who[k] + ' ' + K.btc(got[k] || 0) + ' of ' + K.btc(need[k]) + ' BTC'); });
       if (short.length) throw new Error('it pays less than their work share to ' + short.length + (short.length === 1 ? ' searcher: ' : ' searchers: ') + short.slice(0, 3).join(', ') + (short.length > 3 ? ', …' : ''));
       var n = want.others.length, sharesSaid = shares.length ? ' and ' + K.btc(want.others.reduce(function (a, x) { return a + x.value; }, 0)) + ' BTC to ' + n + (want.mine ? ' other' : '') + (n === 1 ? ' searcher' : ' searchers') + ' of the top, each at least its work share' : '';
       // the pool's own sweep: no finder, so no bonus to name
