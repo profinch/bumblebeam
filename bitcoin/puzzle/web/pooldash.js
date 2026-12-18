@@ -88,19 +88,72 @@
   function setSt(v) { st = v; document.documentElement.setAttribute('data-pool-st', v); $('g-found').hidden = v !== 'found'; }
   // write only on change: join() runs every second while a search runs
   function prop(id, k, v) { var el = $(id); if (k === 'href' ? el.getAttribute('href') !== v : el[k] !== v) { if (k === 'href') el.setAttribute('href', v); else el[k] = v; } }
+  // the card's numbers for an address: /api/pool/me and its devices, read at most every 30 s (join() runs every second
+  // while a search runs) and drawn by join()
+  var meOf = { addr: null, t: 0, m: null, n: null, busy: false };
+  function loadMe(a) {
+    if (meOf.busy || (meOf.addr === a && Date.now() - meOf.t < 30000)) return;
+    meOf.busy = true;
+    var q = encodeURIComponent(a);
+    Promise.all([P.get('/api/pool/me?addr=' + q), P.get('/api/pool/me/devices?addr=' + q).catch(function () { return null; })]).then(function (r) {
+      meOf = { addr: a, t: Date.now(), m: r[0], n: r[1] && r[1].devices ? r[1].devices.length : null, busy: false };
+      join(); fadeIn($('g-back-s'));
+    }).catch(function () { meOf.busy = false; meOf.t = Date.now(); meOf.addr = a; });
+  }
+  // sats as BTC to 4 places (the share of a big searcher), small ones in sats
+  function btcS(v) { return v >= 1e4 ? (Math.floor(v / 1e4) / 1e4).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + ' BTC' : P.int(v) + ' sats'; }
+  // The searcher's card, one look whether this browser searches or not: the place and keys on the puzzle searched now,
+  // what a find would pay the address now (its share of the work part if it is in the top 50; with the finder's bonus
+  // if its own device finds the key), and what is searched here now (or its devices of the last 24 hours)
+  function card(a, on, bp) {
+    var m = meOf.addr === a ? meOf.m : null, L = [];
+    if (!m) L.push('&nbsp;', '&nbsp;', '&nbsp;');
+    else {
+      var pz = m.puzzle ? ' on #' + esc(m.puzzle) : '';
+      L.push(m.puzzle_rank ? 'rank #' + esc(m.puzzle_rank) + pz + ' · ' + esc(P.sci(m.puzzle_keys)) + ' keys' : m.rank ? 'not ranked' + pz + ' yet' : 'no piece finished yet');
+      var bonus = stats && stats.finder_btc ? Math.round(stats.finder_btc * 1e8) : 1e8, sh = m.share_sats || 0;
+      var tipIn = 'What a find right now would pay this address: its share of the work part as one of the top 50, by keys checked on this puzzle. It moves as everyone searches and is fixed at the moment of the find. If its own device finds the key, the finder’s bonus comes with it.';
+      var tipOut = 'The top 50 of this puzzle by keys checked share the work part of a find. Outside it, only the finder’s bonus, if your own device finds the key.';
+      if (sh > 0) L.push('<span class="g-rw tipped" title="' + esc(tipIn) + '">reward now ≈ <b>' + esc(btcS(sh)) + '</b></span>', esc(btcS(sh + bonus)) + ' if you find the key');
+      else {
+        var last = topRows && topRows.length >= 50 ? topRows[49] : null, gap = last && (m.puzzle_keys || 0) < last.keys ? last.keys - (m.puzzle_keys || 0) : 0;
+        L.push('<span class="g-rw tipped" title="' + esc(tipOut) + '">' + (gap ? 'top 50 in ' + esc(P.sci(gap)) + ' more keys' : 'not in the top 50 yet') + '</span>', esc(btcS(bonus)) + ' if you find the key');
+      }
+    }
+    if (on) L.push(bp.pct >= 0 ? esc(bp.part || 'piece ' + (bp.pieces + 1)) + ' · ' + esc(bp.pct) + '%' + (bp.rate ? ' · ' + esc(bp.rate) : '') : 'starting');
+    else L.push(m && meOf.n != null ? (meOf.n ? P.int(meOf.n) + (meOf.n === 1 ? ' device' : ' devices') + ' in 24 h' : 'no device in 24 h') : '&nbsp;');
+    return L.join('<br>');
+  }
   function join() {
     var bp = window.BBPool && window.BBPool.state ? window.BBPool.state() : null, w = window.BBKeep.get('pool'), mine = window.BB.addr();
-    if (bp && (bp.running || bp.won) || w) {
+    var on = !!(bp && bp.running);
+    if (!on && (bp && bp.won || w)) {
       setSt('run');
-      var a = bp ? bp.addr : w && w.payout, on = bp && bp.running;
-      prop('g-join-title', 'textContent', on ? 'Searching' : 'Your key');
-      prop('g-back-k', 'textContent', on ? 'Searching now' : '★ A key was found in this browser');
+      var a = bp ? bp.addr : w && w.payout;
+      prop('g-join-title', 'textContent', 'Your key');
+      prop('g-back-k', 'textContent', '★ A key was found in this browser');
       prop('g-back-a', 'textContent', a ? short(a) : 'without an address'); prop('g-back-a', 'title', a || '');
-      // a line each: what it searches, how far, how fast (the card keeps three lines)
-      prop('g-back-s', 'innerHTML', on ? (bp.pct >= 0 ? esc(bp.part || 'piece ' + (bp.pieces + 1)) + '<br>' + esc(bp.pct) + '% searched' : 'starting') + (bp.rate ? '<br>' + esc(bp.rate) : '') : 'its claim is on your page');
-      prop('g-open', 'textContent', on ? 'Open my search' : 'Open my find');
+      prop('g-back-s', 'innerHTML', 'its claim is on your page');
+      prop('g-open', 'textContent', 'Open my find');
       prop('g-open', 'href', (bp && bp.path) || (a ? '/pool/' + a : '/pool'));
-      prop('g-back-note', 'innerHTML', on ? 'It keeps going while you look around the site' : 'This browser keeps it until a week after the key is published.');
+      prop('g-back-note', 'innerHTML', 'This browser keeps it until a week after the key is published.');
+      return;
+    }
+    var you = on ? bp.addr : mine && T.isAddress(mine) && st !== 'edit' ? mine : null;
+    if (you && (on || !foundShown())) {
+      setSt(on ? 'run' : 'back');
+      loadMe(you);
+      prop('g-join-title', 'textContent', 'Your search');
+      prop('g-back-k', 'innerHTML', on ? '<i class="live-dot on"></i>Searching now' : 'Not searching now');
+      prop('g-back-a', 'textContent', short(you)); prop('g-back-a', 'title', you);
+      prop('g-back-s', 'innerHTML', card(you, on, bp));
+      prop('g-open', 'textContent', on ? 'Open my search' : 'Open my page');
+      prop('g-open', 'href', on ? (bp.path || '/pool/' + you) : '/pool/' + you);
+      if (on) prop('g-back-note', 'innerHTML', 'It keeps going while you look around the site');
+      else if (!$('g-other')) {
+        $('g-back-note').innerHTML = '<span>Not you? <a href="#" id="g-other">Use another address</a></span>';
+        $('g-other').addEventListener('click', function (e) { e.preventDefault(); setSt('new'); st = 'edit'; $('g-join-title').textContent = 'Join'; $('g-addr').value = ''; onAddr(); $('g-addr').focus(); });
+      }
       return;
     }
     if (foundShown()) {
@@ -111,24 +164,6 @@
       $('g-found-go').onclick = function () { foundSeen = stats.found && stats.found.puzzle; join(); };
       $('g-found-go').hidden = !stats.puzzle;
       $('g-found-next').textContent = stats.puzzle ? 'The pool has moved on to #' + stats.puzzle : 'There is no open puzzle for the pool to move on to yet';
-      return;
-    }
-    if (mine && T.isAddress(mine) && st !== 'edit') {
-      setSt('back');
-      $('g-join-title').textContent = 'Your page';
-      $('g-back-k').textContent = 'Welcome back';
-      $('g-back-a').textContent = short(mine); $('g-back-a').title = mine;
-      $('g-open').textContent = 'Open my page'; $('g-open').href = '/pool/' + mine;
-      $('g-back-note').innerHTML = '<span>Not you? <a href="#" id="g-other">Use another address</a></span>';
-      $('g-other').addEventListener('click', function (e) { e.preventDefault(); setSt('new'); st = 'edit'; $('g-join-title').textContent = 'Join'; $('g-addr').value = ''; onAddr(); $('g-addr').focus(); });
-      // the rank, the keys and the devices (of the last 24 hours), a line each
-      var q = encodeURIComponent(mine);
-      Promise.all([P.get('/api/pool/me?addr=' + q), P.get('/api/pool/me/devices?addr=' + q).catch(function () { return null; })]).then(function (r) {
-        if (window.BB.addr() !== mine) return;
-        var m = r[0], n = r[1] && r[1].devices ? r[1].devices.length : null;
-        $('g-back-s').innerHTML = (m.rank ? 'rank #' + esc(m.rank) + '<br>' + esc(P.sci(m.keys)) + ' keys' : 'no piece finished yet') + (n != null ? '<br>' + P.int(n) + (n === 1 ? ' device' : ' devices') : '');
-        fadeIn($('g-back-s'));
-      }).catch(function () { /* keep */ });
       return;
     }
     // (another address being typed stays so)
@@ -543,7 +578,7 @@
   if (!es) poll();
   timers.push(live.every(function () { if (!feedLive()) feed(); top(); }, 60000));
   timers.push(live.every(chart, 300000));
-  timers.push(setInterval(function () { if (st === 'run') join(); }, 1000));
+  timers.push(setInterval(function () { if (st === 'run' || st === 'back') join(); }, 1000));
   window.addEventListener('bb:leave', function () {
     timers.forEach(function (t) { if (t && t.stop) t.stop(); else clearInterval(t); }); if (es) es.stop(); removeEventListener('resize', resize); clearTimeout(resizeT); clearTimeout(hiveT); cancelAnimationFrame(hiveF); cancelAnimationFrame(topF); clearTimeout(checkTimer); clearTimeout(listsTimer); clearTimeout(ticker);
   }, { once: true });

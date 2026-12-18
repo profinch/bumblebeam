@@ -117,7 +117,12 @@
       m.pieces = (m.chunks || 0) + (m.slices || 0) / 512; // the badges: slices as their share of a piece
       put('m-rank', m.rank ? '#' + m.rank : 'not yet');
       // under it: the place on the puzzle searched now and what a find now would pay it (the top 50 only)
-      $('m-rank-s').textContent = m.puzzle_rank ? '#' + m.puzzle_rank + ' on #' + m.puzzle + (m.share_sats ? ', share ' + (m.share_sats < 1e4 ? P.int(m.share_sats) + ' sats' : (Math.floor(m.share_sats / 1e4) / 1e4).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + ' BTC') : '') : m.rank ? 'by keys checked' : 'after the first piece';
+      $('m-rank-s').textContent = m.puzzle_rank ? '#' + m.puzzle_rank + ' on #' + m.puzzle : m.rank ? 'by keys checked' : 'after the first piece';
+      // what a find now would pay it: its work share in the top 50, and with the finder's bonus if it finds the key
+      var bonus = stats && stats.finder_btc ? Math.round(stats.finder_btc * 1e8) : 1e8, sh = m.share_sats || 0;
+      var bs = function (v) { return v >= 1e4 ? (Math.floor(v / 1e4) / 1e4).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + ' BTC' : P.int(v) + ' sats'; };
+      put('m-reward', sh > 0 ? bs(sh) : 'none yet');
+      $('m-reward-s').textContent = sh > 0 ? bs(sh + bonus) + ' if it finds the key' : 'not in the top 50 yet';
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
       put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = 'and ' + P.int(m.slices || 0) + (m.slices === 1 ? ' slice' : ' slices');
       put('m-refs', P.int(m.refs)); $('m-refs-s').textContent = m.refs ? P.sci(m.ref_keys) + ' keys by them' : 'nobody yet';
