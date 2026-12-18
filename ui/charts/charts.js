@@ -50,6 +50,7 @@
     if (span <= 36 * 3600) return hm;
     return MONTHS[d.getMonth()] + ' ' + d.getDate() + (perTick < 2 * 86400 ? ' ' + pad2(d.getHours()) + ':00' : '');
   }
+  function secLabel(t) { var d = new Date(t * 1000); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }   // a zoomed-in window
   function fullTime(t) {
     var d = new Date(t * 1000);
     return MONTHS[d.getMonth()] + ' ' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
@@ -158,7 +159,7 @@
     for (var i = 0; i <= xTicks; i++) {
       var t = t0 + (span / xTicks) * i, xx = f1(x(t));
       if (i > 0 && i < xTicks) g += '<line class="grid" x1="' + xx + '" x2="' + xx + '" y1="' + T + '" y2="' + (H - B) + '"/>';
-      g += '<text x="' + xx + '" y="' + (H - 8) + '" text-anchor="' + (i === 0 ? 'start' : i === xTicks ? 'end' : 'middle') + '">' + esc(opts.xLabel ? opts.xLabel(t) : timeLabel(t, span, span / xTicks)) + '</text>';
+      g += '<text x="' + xx + '" y="' + (H - 8) + '" text-anchor="' + (i === 0 ? 'start' : i === xTicks ? 'end' : 'middle') + '">' + esc(opts.xLabel ? opts.xLabel(t) : pan && span <= 900 ? secLabel(t) : timeLabel(t, span, span / xTicks)) + '</text>';
     }
     g += '<line class="grid" x1="' + L + '" x2="' + L + '" y1="' + T + '" y2="' + (H - B) + '"/><line class="grid" x1="' + (W - R) + '" x2="' + (W - R) + '" y1="' + T + '" y2="' + (H - B) + '"/>';
 
@@ -264,7 +265,7 @@
     var g = svg.querySelector('.hover'), m = svg.getScreenCTM();
     if (!g || !m) return;
     var px = (e.clientX - m.e) / m.a, py = (e.clientY - m.f) / m.d;
-    if (e.type === 'pointerleave' || px < c.L || px > c.W - c.R || (drag && drag.moved)) { g.setAttribute('visibility', 'hidden'); return; }
+    if (e.type === 'pointerleave' || px < c.L || px > c.W - c.R || (drag && drag.moved) || pinch) { g.setAttribute('visibility', 'hidden'); return; }
     var hits = c.series.map(function (s) { return nearest(s.pts, px); });
     var best = 0;
     hits.forEach(function (h, i) { if (Math.abs(h[1] - py) < Math.abs(hits[best][1] - py)) best = i; });
@@ -287,19 +288,25 @@
   ['pointermove', 'pointerdown'].forEach(function (ev) { document.addEventListener(ev, hover); });
   document.addEventListener('pointerleave', hover, true);
 
-  // ---------------------------------------------------------------- window + pan (opt-in: opts.window)
+  // ---------------------------------------------------------------- window + pan + zoom (opt-in: opts.window)
   // opts.window: seconds in view, out of all the points given; opts.end: the view's right edge (default: the newest
-  // point = live); opts.onView(start, end, live, min, max): called when the user moved it (drag, wheel, keys, 'now'),
-  // so the page can keep the view across redraws (pass end back) and load older points before `min`. Without
-  // opts.window nothing here runs and the chart is drawn as before.
+  // point = live, following new points); opts.home: the window double-click / 'now' returns to (default: keep the
+  // zoom); opts.minWindow / opts.maxWindow: the zoom's limits (default: about 12 points of the densest line / all
+  // the points); opts.onView(start, end, live, min, max): called when the user moved or zoomed it, so the page can
+  // keep the view across redraws (pass end and end - start back) and load older points before `min`.
+  // Moves: drag, a sideways wheel or shift + wheel, arrow keys, Home / End. Zoom: the wheel (at the pointer), two
+  // fingers (pinch), + / - keys. Without opts.window nothing here runs and the chart is drawn as before.
   function viewOf(series, opts, raw) {
     if (!(opts.window > 0)) return null;
     arm();
-    var mn = Infinity, mx = -Infinity;
-    series.forEach(function (s) { mn = Math.min(mn, s.points[0][0]); mx = Math.max(mx, s.points[s.points.length - 1][0]); });
-    var win = opts.window, end = opts.end != null && isFinite(opts.end) ? Math.min(opts.end, mx) : mx;
+    var mn = Infinity, mx = -Infinity, n = 2;
+    series.forEach(function (s) { mn = Math.min(mn, s.points[0][0]); mx = Math.max(mx, s.points[s.points.length - 1][0]); n = Math.max(n, s.points.length); });
+    var maxW = opts.maxWindow > 0 ? opts.maxWindow : Math.max(opts.window, mx - mn);
+    var minW = Math.min(maxW, opts.minWindow > 0 ? opts.minWindow : Math.max(1e-9, (mx - mn) / (n - 1) * 12));
+    var win = Math.min(maxW, Math.max(minW, opts.window));
+    var end = opts.end != null && isFinite(opts.end) ? Math.min(opts.end, mx) : mx;
     end = Math.max(end, Math.min(mx, mn + win));
-    return { raw: raw, opts: opts, min: mn, max: mx, win: win, start: end - win, end: end, live: end >= mx - 1e-6 };
+    return { raw: raw, opts: opts, min: mn, max: mx, win: win, minW: minW, maxW: maxW, start: end - win, end: end, live: end >= mx - 1e-6 };
   }
   function clipTo(s, a, b) {
     var p = s.points, i = 0, j = p.length - 1;
@@ -310,23 +317,30 @@
     if (s.band) out.band = s.band.filter(function (q) { return q[0] >= a && q[0] <= b; });
     return out;
   }
-  function withEnd(o, end) { var r = {}; for (var k in o) r[k] = o[k]; r.end = end; return r; }
-  var drag = null, told = {};
-  function redraw(svg, c, end) {
+  function withView(o, end, win) { var r = {}; for (var k in o) r[k] = o[k]; r.end = end; if (win) r.window = win; return r; }
+  var drag = null, pinch = null, touches = {};
+  function redraw(svg, c, end, win) {
     var box = document.createElement('div');
-    box.innerHTML = line(c.pan.raw, withEnd(c.pan.opts, end));
+    box.innerHTML = line(c.pan.raw, withView(c.pan.opts, end, win));
     var n = box.firstChild, had = document.activeElement === svg, kb = svg.classList.contains('kb');
     if (!n || !svg.parentNode) return svg;
     svg.parentNode.replaceChild(n, svg);
     if (had && n.focus) { n.focus({ preventScroll: true }); if (kb) n.classList.add('kb'); }   // the keys keep working on the redrawn chart
     return n;
   }
-  function tell(svg) {                             // onView, once the moves settle (120 ms)
+  function home(svg, c) { return redraw(svg, c, c.pan.max, c.pan.opts.home > 0 ? c.pan.opts.home : c.pan.win); }
+  // zoom by f (> 1: out) keeping the time at `frac` of the plot's width where it is; a live view stays live
+  function zoom(svg, c, f, frac, base) {
+    var p = base || c.pan, win = Math.min(p.maxW, Math.max(p.minW, p.win * f));
+    if (Math.abs(win - c.pan.win) < 1e-9) return svg;
+    var at = p.start + frac * p.win, end = p.live ? p.max : at + (1 - frac) * win;
+    return redraw(svg, c, end, win);
+  }
+  function tell(svg) {                             // onView at once: a page redraw right after must already draw this view
     var c = svg && svg.getAttribute && CHARTS[svg.getAttribute('data-bbc')];
     if (!c || !c.pan || !c.pan.opts.onView) return;
-    var cb = c.pan.opts.onView, v = c.pan;
-    clearTimeout(told.t);
-    told.t = setTimeout(function () { cb(v.start, v.end, v.live, v.min, v.max); }, 120);
+    var v = c.pan;
+    c.pan.opts.onView(v.start, v.end, v.live, v.min, v.max);
   }
   function chartAt(e) {
     var svg = e.target && e.target.closest && e.target.closest('svg.chart.pan[data-bbc]');
@@ -334,8 +348,13 @@
     return c && c.pan ? [svg, c] : null;
   }
   function perPx(svg, c) { var m = svg.getScreenCTM(); return m ? c.pan.win / ((c.W - c.L - c.R) * m.a) : 0; }
-  // the listeners come with the first windowed chart: a page without one (every BumbleBeam chart so far) gets
-  // none, in particular no non-passive wheel listener that could slow its scrolling
+  function fracAt(svg, c, clientX) {
+    var m = svg.getScreenCTM();
+    return m ? Math.min(1, Math.max(0, ((clientX - m.e) / m.a - c.L) / (c.W - c.L - c.R))) : 1;
+  }
+  function svgOf(el) { var c = el && el.getAttribute && CHARTS[el.getAttribute('data-bbc')]; return c && c.pan ? c : null; }
+  // the listeners come with the first windowed chart: a page without one gets none, in particular no non-passive
+  // wheel listener that could slow its scrolling
   var armed = false;
   function arm() {
     if (armed) return;
@@ -343,10 +362,33 @@
     document.addEventListener('pointerdown', function (e) {
       var h = chartAt(e);
       if (!h || e.button > 0) return;
-      if (e.target.closest('.bb-live')) { tell(redraw(h[0], h[1], h[1].pan.max)); e.preventDefault(); return; }
+      if (e.target.closest('.bb-live')) { tell(home(h[0], h[1])); e.preventDefault(); return; }
+      if (e.pointerType !== 'mouse') touches[e.pointerId] = e.clientX + ',' + e.clientY;
+      var ids = Object.keys(touches);
+      if (ids.length >= 2) {                     // a second finger: pinch, from the view as it is now
+        drag = null;
+        var a = touches[ids[0]].split(','), b = touches[ids[1]].split(',');
+        pinch = { svg: h[0], d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, base: h[1].pan, frac: fracAt(h[0], h[1], (+a[0] + +b[0]) / 2), raf: 0, f: 1 };
+        return;
+      }
       drag = { svg: h[0], x0: e.clientX, end0: h[1].pan.end, k: perPx(h[0], h[1]), end: h[1].pan.end, moved: false, raf: 0 };
     });
     document.addEventListener('pointermove', function (e) {
+      if (touches[e.pointerId] != null) touches[e.pointerId] = e.clientX + ',' + e.clientY;
+      if (pinch) {
+        var ids = Object.keys(touches);
+        if (ids.length < 2) return;
+        var a = touches[ids[0]].split(','), b = touches[ids[1]].split(',');
+        pinch.f = pinch.d0 / (Math.hypot(a[0] - b[0], a[1] - b[1]) || 1);       // fingers apart: a shorter window
+        e.preventDefault();
+        if (!pinch.raf) pinch.raf = requestAnimationFrame(function () {
+          if (!pinch) return;
+          pinch.raf = 0;
+          var c = svgOf(pinch.svg);
+          if (c) pinch.svg = zoom(pinch.svg, c, pinch.f, pinch.frac, pinch.base);
+        });
+        return;
+      }
       if (!drag) return;
       var dx = e.clientX - drag.x0;
       if (!drag.moved && Math.abs(dx) < 4) return;
@@ -356,41 +398,60 @@
       if (!drag.raf) drag.raf = requestAnimationFrame(function () {
         if (!drag) return;
         drag.raf = 0;
-        var c = CHARTS[drag.svg.getAttribute('data-bbc')];
+        var c = svgOf(drag.svg);
         if (c) { drag.svg = redraw(drag.svg, c, drag.end); drag.svg.classList.add('grabbing'); }
       });
-    });
-    function up() {
+    }, { passive: false });
+    function up(e) {
+      delete touches[e.pointerId];
+      if (pinch) {
+        if (Object.keys(touches).length >= 2) return;
+        var p = pinch; pinch = null;
+        if (p.raf) cancelAnimationFrame(p.raf);
+        var pc = svgOf(p.svg);
+        if (pc) tell(zoom(p.svg, pc, p.f, p.frac, p.base));
+        return;
+      }
       if (!drag) return;
       var d = drag; drag = null;
       if (d.raf) cancelAnimationFrame(d.raf);
       if (!d.moved) return;
-      var c = CHARTS[d.svg.getAttribute('data-bbc')];
+      var c = svgOf(d.svg);
       if (c) tell(redraw(d.svg, c, d.end));
     }
     document.addEventListener('pointerup', up);
     document.addEventListener('pointercancel', up);
-    document.addEventListener('dblclick', function (e) { var h = chartAt(e); if (h && !h[1].pan.live) tell(redraw(h[0], h[1], h[1].pan.max)); });
-    // a sideways wheel (trackpad) or shift + wheel moves it; a plain wheel still scrolls the page
+    document.addEventListener('dblclick', function (e) { var h = chartAt(e); if (h) tell(home(h[0], h[1])); });
+    // the wheel zooms at the pointer (a trackpad's pinch comes as ctrl + wheel); a sideways wheel or shift + wheel moves
     document.addEventListener('wheel', function (e) {
       var h = chartAt(e);
       if (!h) return;
-      var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
-      if (!d) return;
+      var px = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
       e.preventDefault();
-      tell(redraw(h[0], h[1], h[1].pan.end + d * perPx(h[0], h[1])));
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
+        var d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * px;
+        tell(redraw(h[0], h[1], h[1].pan.end + d * perPx(h[0], h[1])));
+        return;
+      }
+      var f = Math.exp(Math.max(-0.5, Math.min(0.5, e.deltaY * px * (e.ctrlKey ? 0.01 : 0.002))));
+      tell(zoom(h[0], h[1], f, fracAt(h[0], h[1], e.clientX)));
     }, { passive: false });
     document.addEventListener('keydown', function (e) {
       var h = chartAt(e);
       if (!h) return;
-      var c = h[1], step = c.pan.win / 10, end = { ArrowLeft: c.pan.end - step, ArrowRight: c.pan.end + step, End: c.pan.max, Home: c.pan.min + c.pan.win }[e.key];
-      if (end == null) return;
+      var c = h[1], p = c.pan, step = p.win / 10, n = null;
+      h[0].classList.add('kb');                    // the focus ring only for the keyboard
+      if (e.key === '+' || e.key === '=') n = zoom(h[0], c, 1 / 1.25, p.live ? 1 : 0.5);
+      else if (e.key === '-' || e.key === '_') n = zoom(h[0], c, 1.25, p.live ? 1 : 0.5);
+      else {
+        var end = { ArrowLeft: p.end - step, ArrowRight: p.end + step, End: p.max, Home: p.min + p.win }[e.key];
+        if (end == null) return;
+        n = redraw(h[0], c, end);
+      }
       e.preventDefault();
-      h[0].classList.add('kb');                      // the focus ring only for the keyboard
-      tell(redraw(h[0], c, end));
+      tell(n);
     });
   }
-
 
   // ---------------------------------------------------------------- donut
   /** items: [{name, value, color}], colour by default from the series tokens. Returns the donut
@@ -426,5 +487,5 @@
   document.addEventListener('pointerout', donutHover);
 
   window.BBCharts = { spark: spark, line: line, donut: donut, theme: theme, compact: compact, niceStep: niceStep, frame: frame,
-    busy: function () { return !!(drag && drag.moved); } };
+    busy: function () { return !!((drag && drag.moved) || pinch); } };
 })();

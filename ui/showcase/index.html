@@ -74,7 +74,7 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2 class="panel-title">Price, 15 min window</h2><div class="panel-meta">opt-in <code>window</code>: drag back in time, arrow keys, double-click or "now" to return</div></div>
+    <div class="panel-head"><h2 class="panel-title">Price, 15 min window</h2><div class="panel-meta">opt-in <code>window</code>: drag back in time, wheel or two fingers to zoom, double-click or "now" to return</div></div>
     <div id="chart-window"></div>
     <p class="hint" id="window-at">live</p>
   </section>
@@ -182,11 +182,14 @@
   // for the next redraw (a live page passes `end` back, or nothing to follow the newest point)
   var px = [], p0 = 64000;
   for (var k = 0; k < 2160; k++) { p0 += (rnd() - 0.5) * 40; px.push([now - (2160 - k) * 10, p0]); }
-  var winEnd = null;
+  var winEnd = null, winSpan = 900;
   function drawWindow() {
     document.getElementById('chart-window').innerHTML = BBCharts.line([{ name: 'Market', points: px, area: false }], {
-      title: 'Price', zero: false, window: 900, end: winEnd, label: function (v) { return v.toFixed(0); },
-      onView: function (start, end, live) { winEnd = live ? null : end; document.getElementById('window-at').textContent = live ? 'live' : 'looking back ' + Math.round((now - end) / 60) + ' min'; } });
+      title: 'Price', zero: false, window: winSpan, end: winEnd, home: 900, label: function (v) { return v.toFixed(0); },
+      onView: function (start, end, live) {
+        winEnd = live ? null : end; winSpan = end - start;
+        document.getElementById('window-at').textContent = Math.round(winSpan / 60) + ' min in view, ' + (live ? 'live' : 'looking back ' + Math.round((now - end) / 60) + ' min');
+      } });
   }
   drawWindow();
 

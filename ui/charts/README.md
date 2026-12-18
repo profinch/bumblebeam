@@ -49,13 +49,16 @@ BBCharts.line(points or series, {
   labelChars: undefined,   // the right column at least this wide (a live chart that must not shift)
   height: undefined, empty: 'No data yet',
   // opt-in, a window over more history (a price chart's 15 min): without `window` nothing below changes the chart
-  window: undefined,       // seconds in view out of all the points given; drag, a sideways wheel (or shift +
-                           // wheel) and the arrow keys move it, Home / End / double-click / its "now" pill jump
+  window: undefined,       // seconds in view out of all the points given. Move: drag, a sideways wheel or shift +
+                           // wheel, arrow keys, Home / End. Zoom: the wheel (at the pointer), two fingers, + / -.
+                           // Double-click or its "now" pill: back to the newest point (and to `home`)
   end: undefined,          // the view's right edge (default: the newest point = live, follows new points)
-  onView: undefined,       // (start, end, live, min, max) after a move settles: keep `end` for the next redraw,
-                           // load points older than `min` when `start` gets near it
+  home: undefined,         // the window double-click / "now" returns to (default: keep the zoom)
+  minWindow: undefined, maxWindow: undefined,   // the zoom's limits (default: ~12 points of the densest line / all the points)
+  onView: undefined,       // (start, end, live, min, max) on every move or zoom: keep end and end - start for the
+                           // next redraw, load points older than `min` when `start` gets near it
 })
-BBCharts.busy()            // true while a windowed chart is being dragged (skip a live redraw then)
+BBCharts.busy()            // true while a windowed chart is dragged or pinched (skip a live redraw then)
 BBCharts.donut([{ name, value, color }], { total, sub, label, title })
 BBCharts.frame(text, { labelChars, narrow, height }) // an empty line() of the same box, before its data comes
 BBCharts.theme()           // resolved colours for canvas charts (BeeChart's ChartTheme)
