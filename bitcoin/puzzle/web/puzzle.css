@@ -772,7 +772,8 @@ html[data-pool-st="found"] .g-back { display: none; }
 .g-who .k { font: 700 10px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .g-a { margin-top: 3px; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-s { margin-top: 3px; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#g-back-s { line-height: 16px; height: 80px; } /* the card's five lines (place, keys, pool effort reward, with finder reward, what searches) kept from the start: its height never changes, the button under it stays put */
+#g-back-s { line-height: 16px; height: 80px; } /* the card's five lines (place, keys, effort reward, if you're the finder, devices) kept from the start: its height never changes, the button under it stays put */
+html[data-pool-st="run"] #g-back-s { height: 96px; } /* and this browser's search under them while it runs */
 .g-who .k .live-dot { display: inline-block; margin-right: 6px; vertical-align: 1px; }
 .g-rw b { color: var(--accent); }
 /* what happened lately: the radar's scrolling table */
@@ -834,7 +835,7 @@ html[data-pool="other"] .note.s-other { display: block; }
 html[data-pool="other"] #run-panel, html[data-pool="other"] #dev-panel, html[data-pool="other"] #inv-panel, html[data-pool="other"] #claim { display: none; }
 .me-badges { margin: -4px 0 16px; }
 #me-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-@media (max-width: 1240px) { #me-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1360px) { #me-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 700px) { #me-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 #run-panel .run-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 560px) { #run-panel .run-tiles { grid-template-columns: minmax(0, 1fr); } }

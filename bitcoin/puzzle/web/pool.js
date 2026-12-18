@@ -115,14 +115,15 @@
     P.get('/api/pool/me?addr=' + encodeURIComponent(a)).then(function (m) {
       if (a !== pageAddr) return; // another page meanwhile
       m.pieces = (m.chunks || 0) + (m.slices || 0) / 512; // the badges: slices as their share of a piece
-      put('m-rank', m.rank ? '#' + m.rank : 'not yet');
       // under it: the place on the puzzle searched now and what a find now would pay it (the top 50 only)
-      $('m-rank-s').innerHTML = m.puzzle_rank ? '#' + esc(m.puzzle_rank) + ' on <a href="/puzzle/' + esc(m.puzzle) + '">puzzle #' + esc(m.puzzle) + '</a>' : m.rank ? 'by keys checked' : 'after the first piece';
+      $('m-rank-s').innerHTML = m.puzzle_rank ? 'on <a href="/puzzle/' + esc(m.puzzle) + '">puzzle #' + esc(m.puzzle) + '</a>' : m.rank ? 'by keys checked' : 'after the first piece';
+      // the place on the puzzle searched now (each puzzle counts from zero); none there yet: the place over all
+      put('m-rank', m.puzzle_rank ? '#' + m.puzzle_rank : m.rank ? '#' + m.rank : 'not yet');
       // what a find now would pay it: its work share in the top 50, and with the finder's bonus if it finds the key
       var bonus = stats && stats.finder_btc ? Math.round(stats.finder_btc * 1e8) : 1e8, sh = m.share_sats || 0;
       var bs = function (v) { return v >= 1e4 ? (Math.floor(v / 1e4) / 1e4).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') + ' BTC' : P.int(v) + ' sats'; };
       put('m-reward', sh > 0 ? bs(sh) : 'none yet');
-      $('m-reward-s').innerHTML = sh > 0 ? 'with finder reward <b class="accent-text">' + esc(bs(sh + bonus)) + '</b>' : 'not in the top 50 yet';
+      $('m-reward-s').innerHTML = sh > 0 ? 'if you’re the finder <b class="accent-text">' + esc(bs(sh + bonus)) + '</b>' : 'not in the top 50 yet';
       put('m-keys', P.sci(m.keys)); $('m-keys-s').textContent = m.first ? 'since ' + day(m.first) : 'no piece finished yet';
       put('m-pieces', P.int(m.chunks || 0)); $('m-pieces-s').textContent = (stats && stats.chunk_keys && stats.chunk_keys !== Math.pow(2, 33) ? P.sci(stats.chunk_keys) : '8.6 billion') + ' keys each';
       var ns = m.slices || 0, eqv = ns / 512;

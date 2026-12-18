@@ -242,7 +242,7 @@
       't-players': C.int(s.players),
       't-players-s': (s.players_week || 0) + ' this week',
       't-prize': sp.work ? sp.finder + ' + ' + sp.work + ' BTC' : sp.finder + ' BTC',
-      't-prize-s': (sp.work ? 'finder + top ' + sp.top + ', ' : '') + 'of ' + sp.prize + ' BTC',
+      't-prize-s': sp.work ? 'finder + top ' + sp.top + ' effort' : 'to the finder, of ' + sp.prize + ' BTC',
       't-shuffle': s.shuffle ? s.shuffle.number + '/' + s.shuffle.of : 'not yet',
       't-shuffle-s': s.shuffle ? 'next at block ' + s.shuffle.next : 'starts with the first piece',
     }, html: s.prize_btc ? { 'pl-split': splitHtml(sp) } : {} };

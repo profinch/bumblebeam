@@ -114,14 +114,15 @@
       var bonus = stats && stats.finder_btc ? Math.round(stats.finder_btc * 1e8) : 1e8, sh = m.share_sats || 0;
       var tipIn = 'What a find right now would pay this address: its share of the work part as one of the top 50, by keys checked on this puzzle. It moves as everyone searches and is fixed at the moment of the find. If its own device finds the key, the finder’s bonus comes with it.';
       var tipOut = 'The top 50 of this puzzle by keys checked share the work part of a find. Outside it, only the finder’s bonus, if your own device finds the key.';
-      if (sh > 0) L.push('<span class="g-rw tipped" title="' + esc(tipIn) + '">pool effort reward ≈ <b>' + esc(btcS(sh)) + '</b></span>', '<span class="g-rw">with finder reward ≈ <b>' + esc(btcS(sh + bonus)) + '</b></span>');
+      if (sh > 0) L.push('<span class="g-rw tipped" title="' + esc(tipIn) + '">effort reward ≈ <b>' + esc(btcS(sh)) + '</b></span>', '<span class="g-rw">if you’re the finder <b>' + esc(btcS(sh + bonus)) + '</b></span>');
       else {
         var last = topRows && topRows.length >= 50 ? topRows[49] : null, gap = last && (m.puzzle_keys || 0) < last.keys ? last.keys - (m.puzzle_keys || 0) : 0;
-        L.push('<span class="g-rw tipped" title="' + esc(tipOut) + '">' + (gap ? 'top 50 in ' + esc(P.sci(gap)) + ' more keys' : 'not in the top 50 yet') + '</span>', 'finder reward ' + esc(btcS(bonus)));
+        L.push('<span class="g-rw tipped" title="' + esc(tipOut) + '">' + (gap ? 'top 50 in ' + esc(P.sci(gap)) + ' more keys' : 'not in the top 50 yet') + '</span>', '<span class="g-rw">if you’re the finder <b>' + esc(btcS(bonus)) + '</b></span>');
       }
     }
-    if (on) L.push(bp.pct >= 0 ? esc(bp.part || 'piece ' + (bp.pieces + 1)) + ' at ' + esc(bp.pct) + '%' + (bp.rate ? ', ' + esc(bp.rate) : '') : 'starting');
-    else L.push(m && meOf.n != null ? (meOf.n ? P.int(meOf.n) + (meOf.n === 1 ? ' device' : ' devices') + ' in 24 h' : 'no device in 24 h') : '&nbsp;');
+    // its devices of the last 24 hours, and under them this browser's own search while it runs
+    L.push(m && meOf.n != null ? (meOf.n ? P.int(meOf.n) + (meOf.n === 1 ? ' device' : ' devices') + ' in 24 h' : 'no device in 24 h') : '&nbsp;');
+    if (on) L.push('<span title="This browser’s search">' + (bp.pct >= 0 ? esc(bp.part || 'piece ' + (bp.pieces + 1)) + ' at ' + esc(bp.pct) + '%' + (bp.rate ? ', ' + esc(bp.rate) : '') : 'starting') + '</span>');
     return L.join('<br>');
   }
   function join() {
