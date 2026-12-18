@@ -97,6 +97,13 @@ scenario('the home page\'s table is not built again when its data did not change
   await page.close();
 });
 
+// the stack's made-up chain has every puzzle solved and names no target: #71 made the open one the pool searches, for
+// /play's lottery (which takes the target from /api/puzzles)
+const OPEN71 = `(function(){ var f = window.fetch; window.fetch = function (u) { return f.apply(this, arguments).then(function (r) {
+    if (!/\\/api\\/puzzles$/.test(String(u))) return r;
+    return r.json().then(function (d) { var p = d.puzzles[70]; p.status = 'open'; p.solved = null; p.balance = 7.1; d.target = 71; return new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } }); });
+  }); }; })();`;
+
 scenario('/play\'s CPU lottery ticket never runs past the puzzle\'s last key', async (b, st) => {
   // the CPU search stubbed (its range kept); the random start drawn at the very top of the range
   const CPU = `(function(){ var b; Object.defineProperty(window, 'BBP', { configurable: true, get: function () { return b; }, set: function (v) { b = v;
@@ -105,7 +112,7 @@ scenario('/play\'s CPU lottery ticket never runs past the puzzle\'s last key', a
     var g = crypto.getRandomValues.bind(crypto);
     crypto.getRandomValues = function (a) { if (a instanceof Uint32Array && a.length === 3) { a.fill(0xffffffff); return a; } return g(a); };
   })();`;
-  const { page, errors } = await open(b, st, null, [CPU]);
+  const { page, errors } = await open(b, st, null, [CPU, OPEN71]);
   await page.go(st.base + '/play?n=lottery');
   ok(await waitFor(page, "!!document.getElementById('p-start') && !document.getElementById('p-start').disabled && !!document.querySelector('#p-engine button[data-e=cpu]')", 15000), '/play is ready');
   await sleep(500);
@@ -132,7 +139,7 @@ scenario('/play: a Stop while the card starts stops it; a search that ends witho
         return h; } }; };
     } });
   })();`;
-  const { page, errors } = await open(b, st, '/play?n=20', [STUB]);
+  const { page, errors } = await open(b, st, '/play?n=20', [STUB, OPEN71]);
   const stateT = () => page.eval("document.getElementById('p-state-t').textContent");
   const logT = () => page.eval("document.getElementById('r-log').innerText");
   ok(await waitFor(page, "!!document.getElementById('p-start') && !document.getElementById('p-start').disabled && /#20/.test(document.getElementById('p-puzzle').textContent)", 15000), '/play on #20 (solved) is ready');

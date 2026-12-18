@@ -8,7 +8,7 @@
   var esc = window.BB.esc;
   function date(t) { return t ? new Date(t * 1000).toISOString().slice(0, 10) : ''; }
 
-  var puzzles = [], target = 71, engine = P.hasGpu() && !poolBusy() ? 'gpu' : 'cpu', run = null;
+  var puzzles = [], target = 0, engine = P.hasGpu() && !poolBusy() ? 'gpu' : 'cpu', run = null;
   var LOTTERY = 'lottery';
   function knownRate() {
     if (engine === 'cpu') return P.threads() * 250000;
@@ -24,7 +24,8 @@
     var opts = puzzles.filter(function (p) { return p.status === 'solved' && !p.unread && p.n >= 10 && p.n <= 48; }).map(function (p) {
       return { v: p.n, label: '#' + p.n + ', solved ' + date(p.solved && p.solved.time).slice(0, 4) };
     });
-    opts.push({ v: LOTTERY, label: '#' + target + ', open' });
+    // the lottery: the open puzzle the pool searches (none while /api/puzzles names none)
+    if (target) opts.push({ v: LOTTERY, label: '#' + target + ', open' });
     var want = new URLSearchParams(location.search).get('n');
     var ok = opts.some(function (o) { return String(o.v) === want; });
     if (!pick) pick = window.BB.dropdown($('p-puzzle'), show);
@@ -354,7 +355,17 @@
   $('p-start').addEventListener('click', start);
   $('p-stop').addEventListener('click', function () { stopAsked = true; if (run) run.stop(); });
 
-  P.get('/api/puzzles').then(function (d) { puzzles = d.puzzles; target = d.target || 71; fillSelect(); }).catch(function () {
+  P.get('/api/puzzles').then(function (d) {
+    puzzles = d.puzzles;
+    // the server's target; while it names none (not every address read yet), the smallest open puzzle read so far
+    // whose public key is hidden
+    var open = puzzles.filter(function (p) { return p.status === 'open' && !p.unread && !p.exposed; })[0];
+    target = d.target || (open ? open.n : 0);
+    // the intro's link to the open puzzle (the page's own words until the list is read)
+    var a = $('p-tn'), p = puzzles[target - 1];
+    if (p) { a.textContent = 'puzzle #' + target; a.href = '/puzzle/' + target; a.title = p.address; }
+    fillSelect();
+  }).catch(function () {
     $('p-status').textContent = 'the puzzle list is not available right now';
   });
 })();

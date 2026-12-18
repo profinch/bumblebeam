@@ -1,6 +1,6 @@
 # BumbleBeam Puzzle
 
-> The Bitcoin puzzle (also called the 1000 BTC puzzle) read live from a Bitcoin node, and a community pool that searches the easiest unsolved puzzle (#71 now) on its searchers' devices: in the browser (WebGPU or the CPU) or with the native client for NVIDIA cards and Apple silicon. Open source.
+> The Bitcoin puzzle (also called the 1000 BTC puzzle) read live from a Bitcoin node, and a community pool that searches the easiest unsolved puzzle (`puzzle` in /api/pool) on its searchers' devices: in the browser (WebGPU or the CPU) or with the native client for NVIDIA cards and Apple silicon. Open source.
 
 Prizes, statuses and the pool's numbers change every minute: quote them from the JSON API below with its `updated` time, not from a cached copy of a page. Every GET endpoint below is public, sends `Access-Control-Allow-Origin: *`, is cached for 5 to 60 seconds and is limited to about 10 requests a second per client.
 
@@ -9,7 +9,7 @@ Prizes, statuses and the pool's numbers change every minute: quote them from the
 - In January 2015 one transaction (08389f34c98c606322740c0be6a7125d9860bb8d5cb182c02f98461e5fa6cd15) sent bitcoin to 256 addresses, 160 of which still count.
 - The private key of puzzle #N is a number in [2^(N-1), 2^N - 1]: #71 has 2^70 keys to try.
 - From #65 on, every fifth puzzle has its public key on the blockchain, which makes it far easier (Pollard's kangaroo); the others can only be searched key by key.
-- The pool hands each browser its own piece of the range (2^33 keys) with hidden check keys; a find pays the searchers the prize's whole bitcoins but one (6 of 7.1 BTC on #71): 1 BTC to the finder (`finder_btc` in /api/pool) and the rest (5 BTC on #71, `work_btc`) to the top 50 searchers of that puzzle, in proportion to the keys each checked on it (`share_sats` in /api/pool/top), all in the one claim transaction; the pool keeps the rest and pays the fee. A key found on /play or by the home page's lucky key is split the same way. Rules: https://puzzle.bumblebeam.org/rules
+- The pool hands each browser its own piece of the range (2^33 keys) with hidden check keys; a find pays the searchers the prize's whole bitcoins but one (on puzzle #N, whose prize is N/10 BTC, floor(N/10) - 1 BTC): 1 BTC to the finder (`finder_btc` in /api/pool) and the rest (`work_btc`) to the top 50 searchers of that puzzle, in proportion to the keys each checked on it (`share_sats` in /api/pool/top), all in the one claim transaction; the pool keeps the rest and pays the fee. A key found on /play or by the home page's lucky key is split the same way. Rules: https://puzzle.bumblebeam.org/rules
 - A find: the finder's browser seals the key for the pool's server (which alone can open it) with a commitment sha256(key ‖ payout address ‖ salt) timestamped on OpenTimestamps, keeps the sealed find and sends it; the server sends the claim, signs a receipt at once, and publishes the key once the claim is 6 blocks deep. A sealed find that could not be sent from its browser can be sent from any device on the send page. The browser itself never shows the key before it is published.
 
 ## API

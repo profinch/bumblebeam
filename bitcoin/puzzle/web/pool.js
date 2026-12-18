@@ -529,7 +529,7 @@
         session.keys += L.keys;
         view.done = sessionDone(); view.keys = P.sci(session.keys) + ' keys'; paint();
       }
-      log('✓ ' + (saved ? 'The report of ' + what + ' got through: credited.' : partName(L, pieceNo) + ' done' + (resumed ? '' : ' in ' + P.dur(took)) + ' at ' + P.rate(rate) + ', credited. ' + odds() + '.'));
+      log('✓ ' + (saved ? 'The report of ' + what + ' got through: credited.' : partName(L, pieceNo) + ' done' + (resumed ? '' : ' in ' + P.dur(took)) + ' at ' + P.rate(rate) + ', credited. ' + odds(L) + '.'));
       reread();
     }
   }
@@ -636,8 +636,10 @@
     log('The search stays paused: it starts again by itself at ' + hhmm(Math.max(CARD.paused(), Date.now()) / 1000) + ', with a full test of the card first.');
     resumeLater();
   }
-  function odds() {
-    var range = Math.pow(2, ((stats && stats.puzzle) || 71) - 1);
+  // L: the lease just credited, whose puzzle it is
+  function odds(L) {
+    var n = (L && L.puzzle) || (stats && stats.puzzle), range = Math.pow(2, n - 1);
+    if (!n) return 'Odds this session: tiny';
     return 'Odds this session: 1 in ' + P.words(range / Math.max(1, session.keys));
   }
   // ---------- kept pieces: Stop or closing the tab keeps the lease and position; the next Start under the same
@@ -772,7 +774,8 @@
   }
   // what a find pays this address (the finder's bonus) and the top (the work part), from /api/pool
   function split() {
-    var f = stats && stats.prize_btc ? stats.finder_btc : 1, w = stats && stats.prize_btc ? stats.work_btc : 5, top = (stats && stats.work_top) || 50;
+    if (!(stats && stats.puzzle && stats.finder_btc != null)) return 'the finder\'s bonus goes to this address, and the top searchers by keys checked share the work part (this address among them if its keys put it there)';
+    var f = stats.finder_btc, w = stats.work_btc, top = stats.work_top;
     return f + ' BTC go' + (f === 1 ? 'es' : '') + ' to this address' + (w ? ', and the top ' + top + ' by keys checked share ' + w + ' BTC (this address among them if its keys put it there)' : '');
   }
   function hhmm(t) { var d = new Date(t * 1000); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
@@ -1238,7 +1241,7 @@
     $('inv-clear').addEventListener('change', function () { store('bb-qr-clear', this.checked ? '1' : '0'); invite(); });
     $('inv-share').addEventListener('click', function () {
       var b = this, a = addr(); if (!a) return;
-      var link = inviteLink(a), title = 'Search Bitcoin Puzzle #' + ((stats && stats.puzzle) || 71) + ' together', text = 'Join me in the search for the next key of the Bitcoin puzzle, right in your browser';
+      var link = inviteLink(a), title = stats && stats.puzzle ? 'Search Bitcoin Puzzle #' + stats.puzzle + ' together' : 'Search the Bitcoin puzzle together', text = 'Join me in the search for the next key of the Bitcoin puzzle, right in your browser';
       function copied() {
         var t = text + ': ' + link, done = function () { b.classList.add('done'); clearTimeout(b._t); b._t = setTimeout(function () { b.classList.remove('done'); }, 2000); };
         if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(done).catch(function () {}); else done();

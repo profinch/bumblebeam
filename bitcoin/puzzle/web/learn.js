@@ -531,8 +531,9 @@
   function finishRace() {
     $('r-go').disabled = false; $('r-stop').disabled = true; drawAll();
     // the speed brute force really ran at, never the fast-forward's count
-    var B = lanes.brute, sec = B.realSec || (B.done ? B.done.sec : jobs.brute ? jobs.brute.seconds() : 0), ops = B.realOps || B.ops || 0, n = (data && data.target) || 71;
-    if (sec > 0.5 && ops > 0) {
+    var B = lanes.brute, sec = B.realSec || (B.done ? B.done.sec : jobs.brute ? jobs.brute.seconds() : 0), ops = B.realOps || B.ops || 0, n = data && data.target;
+    // the target not known yet (the list not read): the page's own words stay
+    if (sec > 0.5 && ops > 0 && n) {
       var p = data && data.puzzles[n - 1], pz = '<a href="/puzzle/' + n + '"' + (p ? ' title="' + esc(p.address) + '"' : '') + '>Puzzle #' + n + '</a>';
       $('r-after').innerHTML = '<span class="key-info-badge" aria-hidden="true">i</span>On this device, checking one by one through ' + pz + ' would take <b>' + esc(when(Math.pow(2, n - 1) / 2 / (ops / sec))) + '</b> for an even chance. That is why <a href="/pool">a pool</a> splits the range across many browsers.';
       $('r-after').classList.remove('pending');
