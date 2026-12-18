@@ -47,16 +47,23 @@ BBCharts.line(points or series, {
   xLabel: undefined,       // t -> text for the time axis and the crosshair (default: clock time)
   marks: [],               // [[t, label], ...]: dotted vertical lines, the label at the top
   labelChars: undefined,   // the right column at least this wide (a live chart that must not shift)
-  height: undefined, empty: 'No data yet',
+  width: undefined, height: undefined, empty: 'No data yet',
+  utc: false,              // times in UTC (axis, crosshair) instead of local
+  timeTicks: undefined,    // 'round': ticks on round times (10 s, 1 min, 15 min, 1 h, a day...), one every ~60 px;
+                           // 'even': the span in 6 parts (the default without a window, 'round' with one)
+  // a series may be {step: true}: its value holds until the next point (an oracle's price), drawn as steps
   // opt-in, a window over more history (a price chart's 15 min): without `window` nothing below changes the chart
   window: undefined,       // seconds in view out of all the points given. Move: drag, a sideways wheel or shift +
                            // wheel, arrow keys, Home / End. Zoom: the wheel (at the pointer), two fingers, + / -.
                            // Double-click or its "now" pill: back to the newest point (and to `home`)
-  end: undefined,          // the view's right edge (default: the newest point = live, follows new points)
+  end: undefined,          // the view's right edge (default: the newest point + ahead = live, follows new points;
+                           // it may run up to half a window past the newest point, empty space on the right)
+  ahead: 0,                // a live view's space past the newest point (seconds)
+  yOff: 0,                 // the price axis moved up / down by this share of its height (at most 0.4)
   home: undefined,         // the window double-click / "now" returns to (default: keep the zoom)
   minWindow: undefined, maxWindow: undefined,   // the zoom's limits (default: ~12 points of the densest line / all the points)
-  onView: undefined,       // (start, end, live, min, max) on every move or zoom: keep end and end - start for the
-                           // next redraw, load points older than `min` when `start` gets near it
+  onView: undefined,       // (start, end, live, min, max, yOff) on every move or zoom: keep end (or end - max when
+                           // live), end - start and yOff for the next redraw, load points older than `min` as `start` nears it
 })
 BBCharts.busy()            // true while a windowed chart is dragged or pinched (skip a live redraw then)
 BBCharts.donut([{ name, value, color }], { total, sub, label, title })
