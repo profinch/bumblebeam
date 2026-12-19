@@ -23,7 +23,9 @@ else
     . ~/esp/esp-idf/export.sh >/dev/null 2>&1
 fi
 idf.py -C $F -B build/$D -DIDF_TARGET=$T -DSDKCONFIG=$R/build/$D/sdkconfig -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/$B/sdkconfig.defaults$S" "${@:-build}"
-[ "$F" != firmware ] && cp $F/dependencies.lock firmware/boards/$B/dependencies.lock
+# a local component (override_path, firmware/vendor) is locked by its absolute path in the staged copy: kept relative to
+# firmware/ instead (no machine's paths in the repository; the component manager resolves it again on the next build)
+[ "$F" != firmware ] && sed "s#$(cd $F && pwd)/##" $F/dependencies.lock > firmware/boards/$B/dependencies.lock
 V=$(grep -m1 'FW_VERSION "' firmware/main/version.h | cut -d'"' -f2)
 mkdir -p dist && cp build/$D/3bminer.bin dist/3bminer-$B-$V$X.bin
 cp build/$D/bootloader/bootloader.bin dist/bootloader-$B.bin; cp build/$D/partition_table/partition-table.bin dist/partition-table.bin; cp build/$D/ota_data_initial.bin dist/ota_data_initial.bin

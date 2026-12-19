@@ -15,7 +15,6 @@
 #include "usb/usb_host.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/vcp_ch34x.h"
-#include "hal/usb_dwc_ll.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +45,6 @@ typedef struct { int port; int n; char path[48]; char *body; } job_t;
 static QueueHandle_t s_jobs, s_new;
 typedef struct { uint8_t addr, hub_port; uint16_t vid, pid; } newdev_t;
 static usb_host_client_handle_t s_client;
-void hcd_dwc_fsls_only(bool on);    // vendor/idf-5.5/usb (patched): FSLSSupp set again on every root-port power-on
 static unsigned s_jobs_dropped;
 
 static const char *kind(uint16_t vid, uint16_t pid) {
@@ -231,7 +229,9 @@ static void client_cb(const usb_host_client_event_msg_t *m, void *arg) {
     usb_device_handle_t dev; usb_device_info_t info; const usb_device_desc_t *dd;
     if (usb_host_device_open(s_client, m->new_dev.address, &dev) != ESP_OK) return;
     if (usb_host_device_info(dev, &info) == ESP_OK && usb_host_get_device_descriptor(dev, &dd) == ESP_OK && dd->bDeviceClass != USB_CLASS_HUB) {
-        newdev_t nd = { m->new_dev.address, info.parent.dev_hdl ? info.parent.port_num : 0, dd->idVendor, dd->idProduct };
+        // the hub port from parent.port_num alone: esp-usb's usb 1.7 leaves parent.dev_hdl NULL for devices behind a hub too
+        // (hub.c, IDF-10023); a device on the root port has port_num 0
+        newdev_t nd = { m->new_dev.address, info.parent.port_num, dd->idVendor, dd->idProduct };
         xQueueSend(s_new, &nd, 0);
     }
     usb_host_device_close(s_client, dev);
@@ -283,12 +283,11 @@ static void usb_task(void *arg) {
 
 void head_start(void) {
     s_lock = xSemaphoreCreateMutex(); s_jobs = xQueueCreate(16, sizeof(job_t)); s_new = xQueueCreate(8, sizeof(newdev_t));
-    // Full Speed only (HCFG.FSLSSupp, before the root port gets power): the hub then connects at Full Speed and passes
-    // the boards on without a transaction translator
-    usb_host_config_t hc = { .root_port_unpowered = true, .intr_flags = ESP_INTR_FLAG_LEVEL1 };
+    // Full Speed only (esp-usb's fsls_only: HCFG.FSLSSupp, kept through every port reset and recovery): the hub then
+    // connects at Full Speed and passes the boards on without a transaction translator, which the host library lacks.
+    // The root port gets power once the CDC driver is in (below)
+    usb_host_config_t hc = { .root_port_unpowered = true, .intr_flags = ESP_INTR_FLAG_LEVEL1, .fsls_only = true };
     if (usb_host_install(&hc) != ESP_OK) { ESP_LOGE(TAG, "USB host not installed: no head mode"); return; }
-    usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(0));
-    hcd_dwc_fsls_only(true);        // and again after each recovery (a hub that lost power), by the patched host driver
     xTaskCreatePinnedToCore(lib_task, "usblib", 4096, NULL, 6, NULL, APP_CORE);
     usb_host_client_config_t cc = { .is_synchronous = false, .max_num_event_msg = 16, .async = { .client_event_callback = client_cb } };
     if (usb_host_client_register(&cc, &s_client) != ESP_OK || cdc_acm_host_install(NULL) != ESP_OK) { ESP_LOGE(TAG, "USB client not registered"); return; }

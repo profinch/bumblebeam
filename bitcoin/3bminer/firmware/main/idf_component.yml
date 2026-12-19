@@ -12,6 +12,12 @@ dependencies:
     rules:
       - if: "target in [esp32p4]"
   # head mode on the P4 (head.c): the boards on its USB hub, as serial ports: CDC-ACM (USB Serial/JTAG, CH343), CP210x, CH34x
+  # the USB Host library from esp-usb in place of the one bundled with ESP-IDF 5.5 (allowed from 5.5.3): fsls_only (the
+  # CH334 hub and its Full Speed boards without a transaction translator), and a hub gone mid-transfer no longer asserts
+  espressif/usb:
+    version: "^1.7.0"
+    rules:
+      - if: "target in [esp32p4]"
   # carried in vendor/ with a patch (vendor/README.md): its close aborted the P4 when a board lost power behind the hub
   espressif/usb_host_cdc_acm:
     version: "2.4.1"

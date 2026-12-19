@@ -31,9 +31,10 @@ posts, failed).
 ## The head on the P4 (`firmware/main/head.c`, Kconfig `PZ_HEAD`)
 
 - The EXT board's right switch to the right ("hub"): the P4's USB 2.0 OTG port goes to its CH334 4-port hub.
-- **Full Speed only.** The CH334 is a High Speed hub and the boards are Full Speed (USB 1.1). ESP-IDF has no
-  transaction translator, so at High Speed every board behind the hub is refused. With HCFG.FSLSSupp set before the
-  root port gets power, the hub connects at Full Speed and passes the boards on. 12 Mbit/s is plenty.
+- **Full Speed only.** The CH334 is a High Speed hub and the boards are Full Speed (USB 1.1). The USB host library has
+  no transaction translator, so at High Speed every board behind the hub is refused. With `fsls_only` in
+  `usb_host_install()` (esp-usb's USB Host library, below) the root port runs Full Speed only, also after every
+  recovery, and the hub passes the boards on. 12 Mbit/s is plenty.
 - **16 host channels**, one for each open pipe. USB Serial/JTAG boards are opened at their data interface (1) without
   the notification pipe (3 channels each). CH343 is opened as CDC-ACM (4). CP210x is opened by USB address with its
   UART switched on by two vendor requests (3), so two devkits on one hub both open. Four boards and the hub fit. A second hub
@@ -56,10 +57,19 @@ at a given USB address, so a second CH340 board would be left out. Such boards s
   WROVER and DevKitC-38 went from ~65.9K to ~68.7K keys/s, the C3 SuperMinis from ~20.5K to ~22.2K.
 - A head that goes away: within 30 s the boards with Wi-Fi go back to it. Seen with the P4 on a build without head
   mode: four boards back on Wi-Fi, no slice lost.
+- **A board or the whole hub losing power does not restart the head.** A gone board's port is closed from the head's
+  own task (retried every second), not in the CDC driver's callback, and `usb_host_cdc_acm` is carried in
+  `firmware/vendor` with its close and open made non-fatal (`firmware/vendor/README.md`; upstream's `ESP_ERROR_CHECK`
+  aborted the P4, esp-usb PR #533 rewrites that path). Tested 2026-12-19 with four boards: one board unplugged 5x,
+  the hub's power cut 3x and 5x (`POST /api/head/cycle`): no restart, the four boards back within ~1 s each time.
+- `POST /api/head/cycle`: the hub's power off for 1 s and on (a restart of the hub, and the test for the paths above).
 
-The P4 builds with **ESP-IDF 5.5** (external hubs came in 5.5): `firmware/boards/p4-mini/idf` names it, and
-`tools/build.sh p4-mini` uses `~/esp/esp-idf-v5.5`, builds from a copy of `firmware/` in `build/p4-mini-src` and keeps
-that board's component lock in its folder. The other boards stay on 5.3.2. Two 5.5 points:
+The P4 builds with **ESP-IDF 5.5.7** (external hubs came in 5.5): `firmware/boards/p4-mini/idf` names it, and
+`tools/build.sh p4-mini` uses `~/esp/esp-idf-v5.5.7`, builds from a copy of `firmware/` in `build/p4-mini-src` and keeps
+that board's component lock in its folder. The other boards stay on 5.3.2. The USB Host library is esp-usb's
+`espressif/usb` (^1.7.0) in place of the one bundled with 5.5 (allowed from 5.5.3): it has `fsls_only` (with 5.5.7's
+USB-DWC HAL) and the fix for a hub gone mid-transfer (an assert in `ext_hub.c` `device_release()` on 5.5.6's bundled
+copy restarted the P4). 5.5 points:
 - The P4 Mini is chip revision v1.3: `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` (5.5 builds for v3.x otherwise).
 - At -O2, GCC inlines 5.5's IRAM clock switch (`esp_clk_cpu_freq_set_config_isolated`) into `esp_clk_init`, which
   runs from flash. The board then dies at start ("Cache error" right after the PSRAM test). `firmware/CMakeLists.txt`
@@ -74,5 +84,5 @@ with DTR and RTS low, so a devkit is not reset. The board's log is printed along
 
 ## Test
 
-`tools/usbscan` is a separate IDF 5.5 image that lists what sits on the P4's hub and prints the boards' logs. It was
+`tools/usbscan` is a separate IDF 5.5.6 image (still the manual HCFG.FSLSSupp write) that lists what sits on the P4's hub and prints the boards' logs. It was
 step 1 and is kept for checking a new hub or board.

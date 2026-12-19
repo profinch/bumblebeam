@@ -77,22 +77,36 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.6.5
-  espressif/usb_host_cdc_acm:
-    component_hash: 5bc1372b46de79ccae1dd17de48e30dfa1e8ab75269c2ebf54da01370f9e42fb
+  espressif/usb:
+    component_hash: aea02ec226fdd661ab7fed4e760436e5409773f23a70a42127df97508040a379
     dependencies:
     - name: idf
       require: private
+      version: '>=5.5.3'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    - esp32h4
+    - linux
+    version: 1.7.0
+  espressif/usb_host_cdc_acm:
+    dependencies:
+    - name: idf
       version: '>=5.0'
     - name: espressif/usb
-      registry_url: https://components.espressif.com
-      require: public
+      public: true
       rules:
       - if: idf_version >=6.0
       - if: target not in ["linux"]
       version: ^1.0.0
     source:
-      registry_url: https://components.espressif.com/
-      type: service
+      path: vendor/usb_host_cdc_acm
+      type: local
     targets:
     - esp32s2
     - esp32s3
@@ -143,14 +157,15 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.6
+    version: 5.5.7
 direct_dependencies:
 - espressif/esp32-camera
 - espressif/esp_hosted
 - espressif/esp_wifi_remote
+- espressif/usb
 - espressif/usb_host_cdc_acm
 - espressif/usb_host_ch34x_vcp
 - espressif/usb_host_cp210x_vcp
-manifest_hash: 7adfa935569c2af81c28c7cf435d1212100bdcc55333cf725c3480ea2bcdfced
+manifest_hash: 2213f4872e783f8b3e71dc0ce92f5398208546f1fba6c1bc423554ca3dfc1d40
 target: esp32p4
 version: 2.0.0
