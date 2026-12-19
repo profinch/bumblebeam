@@ -18,6 +18,8 @@ void hash8_plain(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t 
 void hash8_avx2(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]);
 void hash8_shani_avx2(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]);
 void hash8_shani(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]);
+// RIPEMD-160 of eight SHA-256 digests with AVX2 (hash_avx2.cpp), for hash8_shani_avx2
+void ripemd8_avx2(const uint32_t sha[LANES][8], uint32_t out[LANES][5]);
 #endif
 
 // the best for this processor, and its name ("AVX2", "SHA-NI + AVX2", "SSE2", "NEON", ...)

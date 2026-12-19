@@ -15,6 +15,7 @@ std::string fmt_dur(double s);
 // the disk; never replaces a file; false with the reason
 bool write_private(const std::string &path, const std::string &text, std::string &why);
 std::string timestamp_utc();
+std::string trim(const std::string &s);       // without leading and trailing blanks
 // unix time of an HTTP Date ("Wed, 09 Dec 2026 10:11:12 GMT"); 0 if it does not parse
 int64_t parse_http_date(const std::string &s);
 int64_t unix_from_utc(int y, int mon, int d, int h, int mi, int s);

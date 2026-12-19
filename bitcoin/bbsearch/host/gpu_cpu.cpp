@@ -15,7 +15,6 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
-#include "cpu/field.hpp"
 #include "cpu/field52.hpp"
 #if defined(__x86_64__) || defined(_M_X64)
 #include "cpu/field_adx.hpp"
@@ -24,14 +23,9 @@
 #endif
 #include "cpu/hash.hpp"
 #include "util.hpp"
-#if defined(__x86_64__) || defined(_M_X64)
-#include <cpuid.h>
-#endif
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
-
-using cpuf::Fe;
 
 int g_cpu_threads = 0;
 
@@ -41,13 +35,6 @@ constexpr uint32_t HALF = 512;                       // B: a group is 2B+1 keys 
 constexpr uint32_t GROUP = 2 * HALF + 1;
 constexpr uint32_t UNIT_GROUPS = 256;                // a thread's unit of work: 256 groups (262,400 keys, ~0.1 s)
 constexpr uint64_t UNIT_KEYS = (uint64_t)UNIT_GROUPS * GROUP;
-
-Fe fe_of(const U256 &v) { Fe r; for (int i = 0; i < 4; i++) r.d[i] = v.v[i]; return r; }
-
-std::string trim(const std::string &s) {
-    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
-    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
-}
 
 // the processor's name: its brand string (x86), the system's (macOS), or /proc/cpuinfo's (Linux on ARM)
 std::string cpu_name() {
@@ -89,16 +76,29 @@ std::string cpu_name() {
 #endif
 }
 
-#ifdef BB_HAS_ADX
 // the processor has BMI2 and ADX (MULX, ADCX/ADOX): the fast 4x64 field. BBSEARCH_FIELD=52 forces the portable one
-bool has_adx() {
+bool use_adx() {
+#ifdef BB_HAS_ADX
     if (const char *f = getenv("BBSEARCH_FIELD")) return !(f[0] == '5' && f[1] == '2');
     unsigned a, b, c, d;
     if (__get_cpuid_max(0, nullptr) < 7) return false;
     __cpuid_count(7, 0, a, b, c, d);
     return ((b >> 8) & 1) && ((b >> 19) & 1);          // BMI2 (ebx bit 8), ADX (ebx bit 19)
-}
+#else
+    return false;
 #endif
+}
+
+// the hash code: BBSEARCH_HASH's (plain, avx2, shani, shani-avx2) or the best this processor has; null if the named one
+// does not run here
+cpuh::Hash8 hash_wanted(const char **name, std::string &why) {
+    const char *forced = getenv("BBSEARCH_HASH");
+    if (!forced || !*forced) return cpuh::best(name);
+    *name = forced;
+    cpuh::Hash8 h = cpuh::by_name(forced);
+    if (!h) why = std::string("BBSEARCH_HASH=") + forced + ": not on this processor (plain, avx2, shani, shani-avx2)";
+    return h;
+}
 
 int threads_wanted() {
     const int hw = (int)std::max(1u, std::thread::hardware_concurrency());
@@ -110,21 +110,19 @@ int threads_wanted() {
 struct Gpu::Cpu {
     int nthreads = 1;
     cpuh::Hash8 hash = nullptr;
-    const char *hashName = "";
-    std::vector<Fe> gx, gy;                          // iG, i = 1..B, affine
-    Fe sx, sy;                                       // (2B+1)G: the step from one centre to the next
-    std::vector<f52::Fe> gx5, gy5;                   // the same in the 52-bit field
+    // iG for i = 1..B (affine) and (2B+1)G, the step from one centre to the next, in the field this processor uses
+    std::vector<f52::Fe> gx5, gy5;                   // the 52-bit field
     f52::Fe sx5, sy5;
-    const char *fieldName = "52-bit";
-#ifdef BB_HAS_ADX
     bool useAdx = false;
-    std::vector<fadx::Fe> gxA, gyA;                  // the same in the BMI2/ADX 4x64 field
+#ifdef BB_HAS_ADX
+    std::vector<fadx::Fe> gxA, gyA;                  // the BMI2/ADX 4x64 field
     fadx::Fe sxA, syA;
 #endif
 };
 
 std::vector<GpuInfo> gpu_list(std::string &why) {
-    (void)why;
+    const char *hashName = "";
+    if (!hash_wanted(&hashName, why)) return {};
     GpuInfo g{};
     g.index = 0;
     g.name = cpu_name();
@@ -133,6 +131,7 @@ std::vector<GpuInfo> gpu_list(std::string &why) {
     g.mem = 0;
     g.pci_domain = g.pci_bus = g.pci_device = 0;
     g.watchdog = false;
+    g.detail = std::string(use_adx() ? "4x64 (BMI2+ADX)" : "52-bit") + " field, hashes with " + hashName;
     return {g};
 }
 
@@ -141,41 +140,30 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     gi = g;
     c = new Cpu();
     c->nthreads = std::max(1, g.sms);
-    const char *forced = getenv("BBSEARCH_HASH");
-    if (forced && *forced) {
-        c->hash = cpuh::by_name(forced);
-        c->hashName = forced;
-        if (!c->hash) { why = std::string("BBSEARCH_HASH=") + forced + ": not on this processor (plain, avx2, shani, shani-avx2)"; return false; }
-    } else c->hash = cpuh::best(&c->hashName);
+    const char *hashName = "";
+    c->hash = hash_wanted(&hashName, why);
+    if (!c->hash) return false;
     // iG for i = 1..B by additions (the host's reference arithmetic), and (2B+1)G
-    c->gx.resize(HALF);
-    c->gy.resize(HALF);
-    const Affine G = secp::G();
-    Affine p = G;
-    for (uint32_t i = 0; i < HALF; i++) {
-        if (i) p = secp::add(p, G);
-        c->gx[i] = fe_of(p.x);
-        c->gy[i] = fe_of(p.y);
-    }
+    std::vector<Affine> ig(HALF);
+    ig[0] = secp::G();
+    for (uint32_t i = 1; i < HALF; i++) ig[i] = secp::add(ig[i - 1], ig[0]);
     const Affine s = secp::mul_g(U256::from_u64(GROUP));
-    c->sx = fe_of(s.x);
-    c->sy = fe_of(s.y);
-    c->gx5.resize(HALF);
-    c->gy5.resize(HALF);
-    for (uint32_t i = 0; i < HALF; i++) { c->gx5[i] = f52::from64(c->gx[i].d); c->gy5[i] = f52::from64(c->gy[i].d); }
-    c->sx5 = f52::from64(c->sx.d);
-    c->sy5 = f52::from64(c->sy.d);
-#ifdef BB_HAS_ADX
-    c->useAdx = has_adx();
+    c->useAdx = use_adx();
     if (c->useAdx) {
-        c->fieldName = "4x64 (BMI2+ADX)";
+#ifdef BB_HAS_ADX
         c->gxA.resize(HALF);
         c->gyA.resize(HALF);
-        for (uint32_t i = 0; i < HALF; i++) { c->gxA[i] = fadx::from64(c->gx[i].d); c->gyA[i] = fadx::from64(c->gy[i].d); }
-        c->sxA = fadx::from64(c->sx.d);
-        c->syA = fadx::from64(c->sy.d);
-    }
+        for (uint32_t i = 0; i < HALF; i++) { c->gxA[i] = fadx::from64(ig[i].x.v); c->gyA[i] = fadx::from64(ig[i].y.v); }
+        c->sxA = fadx::from64(s.x.v);
+        c->syA = fadx::from64(s.y.v);
 #endif
+    } else {
+        c->gx5.resize(HALF);
+        c->gy5.resize(HALF);
+        for (uint32_t i = 0; i < HALF; i++) { c->gx5[i] = f52::from64(ig[i].x.v); c->gy5[i] = f52::from64(ig[i].y.v); }
+        c->sx5 = f52::from64(s.x.v);
+        c->sy5 = f52::from64(s.y.v);
+    }
     // the GPU's names for the layout, so the shared self-test plants keys at the edges of groups, units and threads:
     // a "thread" is a group, a "block" a thread's unit of groups
     B = HALF;
@@ -188,27 +176,30 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
 
 Gpu::~Gpu() { delete c; }
 
-const char *Gpu::hash_kind() const { return c ? c->hashName : ""; }
-const char *Gpu::field_kind() const { return c ? c->fieldName : ""; }
 
 namespace {
 
 struct Targets {
-    std::vector<uint32_t> bitmap;                    // 2^20 bits over word 0's low 20 bits
+    // word 0's low bits: 4096 bits a target, 2^15 at least (4 KB, in L1 for a lease's few targets), 2^20 at most
+    std::vector<uint32_t> bitmap;
+    uint32_t mask = 0;
     struct E { uint32_t w[5]; uint32_t idx; };
     std::vector<E> es;                               // sorted by word 0
     void set(const std::vector<H160> &t) {
-        bitmap.assign(1u << 15, 0);
+        uint32_t bits = 1u << 15;
+        while (bits < (1u << 20) && bits < 4096 * t.size()) bits <<= 1;
+        mask = bits - 1;
+        bitmap.assign(bits / 32, 0);
         es.resize(t.size());
         for (size_t i = 0; i < t.size(); i++) {
             memcpy(es[i].w, t[i].data(), 20);
             es[i].idx = (uint32_t)i;
-            const uint32_t b = es[i].w[0] & 0xfffff;
+            const uint32_t b = es[i].w[0] & mask;
             bitmap[b >> 5] |= 1u << (b & 31);
         }
         std::sort(es.begin(), es.end(), [](const E &a, const E &b) { return a.w[0] < b.w[0]; });
     }
-    inline bool maybe(uint32_t w0) const { const uint32_t b = w0 & 0xfffff; return (bitmap[b >> 5] >> (b & 31)) & 1; }
+    inline bool maybe(uint32_t w0) const { const uint32_t b = w0 & mask; return (bitmap[b >> 5] >> (b & 31)) & 1; }
     // every target equal to h (a list may hold one twice)
     template <class F> void each(const uint32_t h[5], F f) const {
         auto it = std::lower_bound(es.begin(), es.end(), h[0], [](const E &e, uint32_t v) { return e.w[0] < v; });
@@ -218,6 +209,21 @@ struct Targets {
 };
 
 struct Hit { uint64_t index; uint32_t target; };
+
+// Montgomery's trick: every dx[i] (i = 0..HALF) replaced by its inverse, one field inversion for all; acc is scratch
+template <class Fe> static inline void batch_inv(Fe *dx, Fe *acc) {
+    acc[0] = dx[0];
+    for (uint32_t i = 1; i <= HALF; i++) mul(acc[i], acc[i - 1], dx[i]);
+    Fe iv;
+    inv(iv, acc[HALF]);
+    for (uint32_t i = HALF; i > 0; i--) {
+        Fe t;
+        mul(t, iv, acc[i - 1]);
+        mul(iv, iv, dx[i]);
+        dx[i] = t;
+    }
+    dx[0] = iv;
+}
 
 // one thread's search of a unit: groups from key `first` (an index into the range), the keys below `count` only
 struct Walker {
@@ -243,13 +249,14 @@ struct Walker {
         }
         n = 0;
     }
-    // a key from its normalized x and y
-    inline void emit5(const f52::Fe &px, const f52::Fe &py, uint64_t index) {
-        f52::words_be(x[n], px);
-        odd[n] = (uint8_t)(py.n[0] & 1);
+    // a key from its x and y (each field's words_be gives the bytes of x; odd is y's parity)
+    template <class Fe> inline void emit(const Fe &px, bool yOdd, uint64_t index) {
+        words_be(x[n], px);
+        odd[n] = (uint8_t)yOdd;
         idx[n] = index;
         if (++n == cpuh::LANES) flush();
     }
+    inline void emit5(const f52::Fe &px, const f52::Fe &py, uint64_t index) { emit(px, py.n[0] & 1, index); }
 
     std::vector<f52::Fe> dx5, acc5;
     // run() in the 52-bit field
@@ -267,17 +274,7 @@ struct Walker {
             neg(ncy, cy, 1);
             for (uint32_t i = 0; i < HALF; i++) add(dx5[i], c->gx5[i], ncx);
             add(dx5[HALF], c->sx5, ncx);
-            acc5[0] = dx5[0];
-            for (uint32_t i = 1; i <= HALF; i++) mul(acc5[i], acc5[i - 1], dx5[i]);
-            f52::Fe iv;
-            inv(iv, acc5[HALF]);
-            for (uint32_t i = HALF; i > 0; i--) {
-                f52::Fe t;
-                mul(t, iv, acc5[i - 1]);
-                mul(iv, iv, dx5[i]);
-                dx5[i] = t;
-            }
-            dx5[0] = iv;
+            batch_inv(dx5.data(), acc5.data());
             emit5(cx, cy, centre);
             for (uint32_t i = 0; i < HALF; i++) {
                 const f52::Fe &gxi = c->gx5[i], &gyi = c->gy5[i], &di = dx5[i];
@@ -330,18 +327,9 @@ struct Walker {
     }
 
 #ifdef BB_HAS_ADX
-    inline void emitA(const fadx::Fe &px, const fadx::Fe &py, uint64_t index) {
-        fadx::Fe x0 = px, y0 = py;
-        fadx::normalize(x0);
-        fadx::normalize(y0);
-        uint32_t *w = x[n];
-        w[0] = (uint32_t)(x0.d[3] >> 32); w[1] = (uint32_t)x0.d[3];
-        w[2] = (uint32_t)(x0.d[2] >> 32); w[3] = (uint32_t)x0.d[2];
-        w[4] = (uint32_t)(x0.d[1] >> 32); w[5] = (uint32_t)x0.d[1];
-        w[6] = (uint32_t)(x0.d[0] >> 32); w[7] = (uint32_t)x0.d[0];
-        odd[n] = (uint8_t)(y0.d[0] & 1);
-        idx[n] = index;
-        if (++n == cpuh::LANES) flush();
+    inline void emitA(const fadx::Fe &px, fadx::Fe py, uint64_t index) {
+        fadx::normalize(py);
+        emit(px, py.d[0] & 1, index);
     }
 
     std::vector<fadx::Fe> dxA, accA;
@@ -358,27 +346,17 @@ struct Walker {
             if (centre - HALF >= count) break;
             for (uint32_t i = 0; i < HALF; i++) sub(dxA[i], c->gxA[i], cx);
             sub(dxA[HALF], c->sxA, cx);
-            accA[0] = dxA[0];
-            for (uint32_t i = 1; i <= HALF; i++) mul(accA[i], accA[i - 1], dxA[i]);
-            fadx::Fe iv;
-            inv(iv, accA[HALF]);
-            for (uint32_t i = HALF; i > 0; i--) {
-                fadx::Fe t;
-                mul(t, iv, accA[i - 1]);
-                mul(iv, iv, dxA[i]);
-                dxA[i] = t;
-            }
-            dxA[0] = iv;
+            batch_inv(dxA.data(), accA.data());
             emitA(cx, cy, centre);
             for (uint32_t i = 0; i < HALF; i++) {
                 const fadx::Fe &gxi = c->gxA[i], &gyi = c->gyA[i], &di = dxA[i];
-                fadx::Fe l, l2, px, py, t;
+                fadx::Fe s, l, l2, px, py, t;
+                add(s, cx, gxi);
                 // C + (i+1)G: lambda = (gy - cy) / (gx - cx)
                 sub(t, gyi, cy);
                 mul(l, t, di);
                 sqr(l2, l);
-                sub(px, l2, cx);
-                sub(px, px, gxi);
+                sub(px, l2, s);
                 sub(t, cx, px);
                 mul(py, l, t);
                 sub(py, py, cy);
@@ -387,8 +365,7 @@ struct Walker {
                 add(t, gyi, cy);
                 mul(l, t, di);
                 sqr(l2, l);
-                sub(px, l2, cx);
-                sub(px, px, gxi);
+                sub(px, l2, s);
                 sub(t, px, cx);
                 mul(py, l, t);
                 sub(py, py, cy);
@@ -480,6 +457,13 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
     for (int i = 0; i < nt; i++) ts.emplace_back(worker);
 
     const double t0 = now_s();
+    // keys done and the rate so far (kept in last_rate)
+    auto progress = [&]() {
+        const uint64_t done = std::min<uint64_t>(doneKeys.load(), count);
+        const double secs = now_s() - t0;
+        last_rate = secs > 0 ? done / secs : 0;
+        return Progress{done, count, last_rate, secs};
+    };
     std::string bad;
     size_t nhits = 0;
     bool userStop = false;
@@ -506,11 +490,9 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
             if (doneKeys.load() >= count || stop) break;
         }
         drain();
-        const uint64_t done = std::min<uint64_t>(doneKeys.load(), count);
-        const double secs = now_s() - t0;
-        last_rate = secs > 0 ? done / secs : 0;
-        if (done >= count || stop) break;
-        if (onProgress && !onProgress(Progress{done, count, last_rate, secs})) {
+        const Progress p = progress();
+        if (p.done >= count || stop) break;
+        if (onProgress && !onProgress(p)) {
             userStop = true;
             stop = true;
             break;
@@ -523,10 +505,8 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
         if (!err.empty() && bad.empty()) bad = err;
     }
     if (!bad.empty()) throw std::runtime_error(bad);
-    const uint64_t done = std::min<uint64_t>(doneKeys.load(), count);
-    const double secs = now_s() - t0;
-    last_rate = secs > 0 ? done / secs : 0;
+    const Progress p = progress();
     if (userStop) { if (stopped) *stopped = true; }
-    else if (onProgress) onProgress(Progress{done, count, last_rate, secs});
+    else if (onProgress) onProgress(p);
     return found;
 }

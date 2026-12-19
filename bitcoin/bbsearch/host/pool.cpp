@@ -20,15 +20,6 @@
 
 using json = nlohmann::json;
 
-// what searches, in messages: a card, or the processor (the processor build, BB_CPU)
-#ifdef BB_CPU
-#define DEV "processor"
-#define DEVS "processor"
-#else
-#define DEV "card"
-#define DEVS "card(s)"
-#endif
-
 // the public half of the pool server's transport key (web/engine/seal.js TRANSPORT_PUB)
 static const char *TRANSPORT_PUB =
     "042ecd9a89e7c560fe99cb8115556137f1269e7b9f2749f2a17bbd7785614cb9dd26903eea456bea0c4c76b3166ac3bb16299f78511049fe4acbe875294a1c176e";
@@ -177,12 +168,12 @@ static constexpr int RUN_MAX = 16;
 static LeaseResult lease_once(const Options &o, const std::string &who, int pieces = 1) {
     LeaseResult r;
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
-#ifdef BB_CPU
-    // a processor asks for slices (runs of up to 64 of 2^24 keys, as many as it proved it searches in 15 minutes); the
-    // pool gives a whole piece instead once this processor proved it searches one in 30 minutes
-    body["size"] = "slice";
-    body["slices"] = 64;
-#endif
+    if (SLICES) {
+        // runs of slices of 2^24 keys, as many as the pool gives (its BATCH_MAX, 64, and what this device proved it
+        // searches in 15 minutes); a whole piece instead once it proved it searches one in 30 minutes
+        body["size"] = "slice";
+        body["slices"] = 64;
+    }
     if (!o.ref.empty()) body["ref"] = o.ref;
     if (!o.worker.empty()) body["worker"] = o.worker;
     // always sent (1 too): the pool lets a lease asked for so hold what its network earned over the open limit
@@ -945,10 +936,7 @@ static std::string who_of(const Options &o, const GpuInfo &g) {
 static std::vector<GpuInfo> pick(const Options &o) {
     std::string why;
     auto all = gpu_list(why);
-#ifdef BB_CPU
-    return all;                          // one device, the processor: --gpus does not apply
-#endif
-    if (all.empty()) { say("No usable " GPU_KIND " GPU: " + why); return all; }
+    if (all.empty()) { say("No usable " DEVICE ": " + why); return all; }
     if (o.gpus.empty()) return all;
     std::vector<GpuInfo> out;
     for (int i : o.gpus) {
@@ -962,7 +950,7 @@ static std::vector<GpuInfo> pick(const Options &o) {
 static std::string describe(const GpuInfo &g) {
     char b[256];
 #if defined(BB_CPU)
-    snprintf(b, sizeof b, "CPU: %s, %d thread%s", g.name.c_str(), g.sms, g.sms == 1 ? "" : "s");
+    snprintf(b, sizeof b, "CPU: %s, %d thread%s, %s", g.name.c_str(), g.sms, g.sms == 1 ? "" : "s", g.detail.c_str());
     return b;
 #elif defined(__APPLE__)
     snprintf(b, sizeof b, "GPU %d: %s, %d cores, Apple GPU family %d, %.1f GB usable", g.index, g.name.c_str(), g.sms, g.major, g.mem / 1073741824.0);
@@ -975,13 +963,7 @@ static std::string describe(const GpuInfo &g) {
 int run_list() {
     std::string why;
     auto all = gpu_list(why);
-    if (all.empty()) { printf("No usable " GPU_KIND " GPU: %s\n", why.c_str()); return 1; }
-#ifdef BB_CPU
-    {
-        Gpu probe;
-        if (probe.open(all[0], 0, why)) { for (auto &g : all) printf("%s, %s field, hashes with %s\n", describe(g).c_str(), probe.field_kind(), probe.hash_kind()); return 0; }
-    }
-#endif
+    if (all.empty()) { printf("No usable " DEVICE ": %s\n", why.c_str()); return 1; }
     for (auto &g : all) printf("%s\n", describe(g).c_str());
     return 0;
 }
@@ -993,9 +975,6 @@ static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
     w.gpu->allow_blackwell = allowBlackwell;
     const double t0 = now_s();
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
-#ifdef BB_CPU
-    say(w.tag() + ": " + w.gpu->field_kind() + " field, hashes with " + w.gpu->hash_kind() + ".");
-#endif
     if (now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
     if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
     if (!w.gpu->bw_note.empty()) say(w.tag() + ": " + w.gpu->bw_note + ".");
@@ -1029,26 +1008,15 @@ int run_selftest(const Options &o, bool bench) {
         from.v[1] = (rnd[8] & 0x3f) | 0x40;      // a random place in #71's range
         std::vector<H160> t(256);
         for (auto &h : t) os_random(h.data(), 20);
-        // as the pool runs it: pieces of 2^33 keys, each one a search of its own (its start set up anew); a processor
-        // runs slices' runs of 2^28 keys (16 slices of 2^24)
+        // pieces of 2^BENCH_PIECE_BITS keys (gpu.hpp), each one a search of its own (its start set up anew)
         bool st = false;
-#ifdef BB_CPU
-        const uint64_t piece = 1ULL << 26;
-        const char *pieceName = " runs of 2^26 keys, ";
-#else
-        const uint64_t piece = 1ULL << 33;
-        const char *pieceName = " pool pieces of 2^33 keys, ";
-#endif
+        const uint64_t piece = 1ULL << BENCH_PIECE_BITS;
+        const std::string pieceName = std::string(SLICES ? " runs of 2^" : " pool pieces of 2^") + std::to_string(BENCH_PIECE_BITS) + " keys, ";
         // below full power two whole work-and-rest cycles at least, so the rate is the cycle's average
         int pieces = 0;
         const double t0 = now_s();
         try {
-#ifdef BB_CPU
-            // a processor: 20 s at least (its speed settles after the first seconds: clocks, heat)
-            while (!g_stop && (pieces < 2 || now_s() - t0 < 20 || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
-#else
-            while (!g_stop && (pieces < 4 || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
-#endif
+            while (!g_stop && (pieces < BENCH_MIN_PIECES || now_s() - t0 < BENCH_MIN_S || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
                 w.gpu->search(from.add(pieces * piece), piece, t, [&](const Progress &) { return !g_stop; }, &st);
                 pieces++;
             }

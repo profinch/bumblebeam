@@ -2,8 +2,9 @@
 // when needed. Each value has a magnitude m: every limb at most m times p's (2m(2^52 - 1) for limbs 0..3 at most):
 // additions add magnitudes, a product or square takes inputs of magnitude 8 at most and gives magnitude 1, and
 // normalize() gives the one value below p. The scheme of libsecp256k1's 5x52 field (MIT), written here for this
-// search; tests/cpu_test.cpp checks it against a bitwise reference and the 4x64 field (field.hpp).
+// search; tests/cpu_test.cpp checks it against a bitwise reference.
 #pragma once
+#include "field_common.hpp"
 #include <stdint.h>
 
 namespace f52 {
@@ -149,33 +150,9 @@ static inline void sqr(Fe &r, const Fe &A) {
 }
 
 // r = a^(p-2) (a != 0, magnitude 8 at most); magnitude 1
-static inline void inv(Fe &r, const Fe &a) {
-    Fe x2, x3, x6, x9, x11, x22, x44, x88, x176, x220, x223, t1;
-    sqr(x2, a); mul(x2, x2, a);
-    sqr(x3, x2); mul(x3, x3, a);
-    x6 = x3; for (int j = 0; j < 3; j++) { sqr(x6, x6); } mul(x6, x6, x3);
-    x9 = x6; for (int j = 0; j < 3; j++) { sqr(x9, x9); } mul(x9, x9, x3);
-    x11 = x9; for (int j = 0; j < 2; j++) { sqr(x11, x11); } mul(x11, x11, x2);
-    x22 = x11; for (int j = 0; j < 11; j++) { sqr(x22, x22); } mul(x22, x22, x11);
-    x44 = x22; for (int j = 0; j < 22; j++) { sqr(x44, x44); } mul(x44, x44, x22);
-    x88 = x44; for (int j = 0; j < 44; j++) { sqr(x88, x88); } mul(x88, x88, x44);
-    x176 = x88; for (int j = 0; j < 88; j++) { sqr(x176, x176); } mul(x176, x176, x88);
-    x220 = x176; for (int j = 0; j < 44; j++) { sqr(x220, x220); } mul(x220, x220, x44);
-    x223 = x220; for (int j = 0; j < 3; j++) { sqr(x223, x223); } mul(x223, x223, x3);
-    t1 = x223; for (int j = 0; j < 23; j++) { sqr(t1, t1); } mul(t1, t1, x22);
-    for (int j = 0; j < 5; j++) { sqr(t1, t1); } mul(t1, t1, a);
-    for (int j = 0; j < 3; j++) { sqr(t1, t1); } mul(t1, t1, x2);
-    for (int j = 0; j < 2; j++) { sqr(t1, t1); } mul(r, t1, a);
-}
+static inline void inv(Fe &r, const Fe &a) { fcommon::inv_chain(r, a); }
 
 // a normalized value as 8 big-endian 32-bit words (word 0 the most significant), for the hash
-static inline void words_be(uint32_t w[8], const Fe &a) {
-    uint64_t d[4];
-    to64(d, a);
-    w[0] = (uint32_t)(d[3] >> 32); w[1] = (uint32_t)d[3];
-    w[2] = (uint32_t)(d[2] >> 32); w[3] = (uint32_t)d[2];
-    w[4] = (uint32_t)(d[1] >> 32); w[5] = (uint32_t)d[1];
-    w[6] = (uint32_t)(d[0] >> 32); w[7] = (uint32_t)d[0];
-}
+static inline void words_be(uint32_t w[8], const Fe &a) { uint64_t d[4]; to64(d, a); fcommon::words_be64(w, d); }
 
 }  // namespace f52

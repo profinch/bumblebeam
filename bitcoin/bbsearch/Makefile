@@ -87,8 +87,9 @@ MAC_MIN  ?= 12.0
 MAC_TARGET = $(MAC_ARCH)-apple-macos$(MAC_MIN)
 MAC_SRC  = $(filter-out host/gpu.cpp host/cudrv.cpp host/fatbin.cpp,$(HSRC)) host/net_curl.cpp host/seal_apple.cpp
 MAC_FLAGS = $(CXXFLAGS) -target $(MAC_TARGET)
-MAC_LIBS = -framework Metal -framework Foundation -framework IOKit -framework CoreFoundation -framework CryptoKit \
+MAC_SYS_LIBS = -framework Foundation -framework IOKit -framework CoreFoundation -framework CryptoKit \
            -L$(shell xcrun --show-sdk-path)/usr/lib/swift -L$(dir $(shell xcrun -f swiftc))../lib/swift/macosx -Wl,-rpath,/usr/lib/swift
+MAC_LIBS = -framework Metal $(MAC_SYS_LIBS)
 METALSRC = kernel/build/search.metal.src
 
 # search.metal with its two headers inlined: the one text the program compiles at run time
@@ -118,6 +119,10 @@ CPUCC ?= g++
 CPU_FLAGS = $(CXXFLAGS) -O3 -DBB_CPU -Wno-psabi
 CPU_X86 = host/cpu/hash_avx2.cpp host/cpu/hash_shani.cpp
 
+# the hash objects of each x86 target; mingw (and its unaligned AVX2 moves) for the Windows ones
+CPU_X86_OBJ = build/cpu-$(1)/hash_avx2.o build/cpu-$(1)/hash_shani.o
+build/cpu-win/%.o: CPUCC = $(MINGW)
+build/cpu-win/%.o: CPU_AVX2_EXTRA = -Wa,-muse-unaligned-vector-move
 build/cpu-%/hash_avx2.o: host/cpu/hash_avx2.cpp $(CPU_HDRS)
 	mkdir -p $(dir $@)
 	$(CPUCC) $(CPU_FLAGS) -mavx2 $(CPU_AVX2_EXTRA) -c -o $@ $<
@@ -125,20 +130,18 @@ build/cpu-%/hash_shani.o: host/cpu/hash_shani.cpp $(CPU_HDRS)
 	mkdir -p $(dir $@)
 	$(CPUCC) $(CPU_FLAGS) -msha -msse4.1 -c -o $@ $<
 
+CPU_LINUX = $(CPU_SRC) host/net_curl.cpp host/seal_ossl.cpp $(call CPU_X86_OBJ,linux)
 cpu-linux: bbsearch-cpu
-bbsearch-cpu: CPUCC = g++
-bbsearch-cpu: $(CPU_SRC) $(CPU_HDRS) build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o
-	g++ $(CPU_FLAGS) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_ossl.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o $(LINUX_LIBS)
+bbsearch-cpu: $(CPU_LINUX) $(CPU_HDRS)
+	g++ $(CPU_FLAGS) -o $@ $(CPU_LINUX) $(LINUX_LIBS)
 test-cpu-linux: bbsearch-cpu-test
-bbsearch-cpu-test: CPUCC = g++
-bbsearch-cpu-test: $(CPU_SRC) $(CPU_HDRS) build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o
-	g++ $(CPU_FLAGS) -DBB_TEST -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_ossl.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o $(LINUX_LIBS)
+bbsearch-cpu-test: $(CPU_LINUX) $(CPU_HDRS)
+	g++ $(CPU_FLAGS) -DBB_TEST -o $@ $(CPU_LINUX) $(LINUX_LIBS)
 
+CPU_WIN = $(CPU_SRC) host/net_win.cpp host/seal_cng.cpp $(call CPU_X86_OBJ,win)
 cpu-windows: bbsearch-cpu.exe
-bbsearch-cpu.exe: CPUCC = $(MINGW)
-bbsearch-cpu.exe: CPU_AVX2_EXTRA = -Wa,-muse-unaligned-vector-move
-bbsearch-cpu.exe: $(CPU_SRC) $(CPU_HDRS) build/cpu-win/hash_avx2.o build/cpu-win/hash_shani.o
-	$(MINGW) $(CPU_FLAGS) -o $@ $(CPU_SRC) host/net_win.cpp host/seal_cng.cpp build/cpu-win/hash_avx2.o build/cpu-win/hash_shani.o $(WIN_LIBS)
+bbsearch-cpu.exe: $(CPU_WIN) $(CPU_HDRS)
+	$(MINGW) $(CPU_FLAGS) -o $@ $(CPU_WIN) $(WIN_LIBS)
 
 # Linux on ARM64 (a Raspberry Pi 4/5, a Graviton server): plain hashes on NEON; ARM_CC a cross compiler or g++ there
 ARM_CC ?= aarch64-linux-gnu-g++
@@ -149,17 +152,15 @@ bbsearch-cpu-arm64: $(CPU_SRC) $(CPU_HDRS)
 # macOS (Apple silicon), on a Mac: the processor build with CryptoKit's seal and the system's libcurl
 cpu-mac: bbsearch-cpu-mac
 bbsearch-cpu-mac: $(CPU_SRC) $(CPU_HDRS) kernel/build/seal_ck.o
-	clang++ $(CPU_FLAGS) -target $(MAC_TARGET) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_apple.cpp kernel/build/seal_ck.o \
-		-framework Foundation -framework IOKit -framework CoreFoundation -framework CryptoKit \
-		-L$(shell xcrun --show-sdk-path)/usr/lib/swift -L$(dir $(shell xcrun -f swiftc))../lib/swift/macosx -Wl,-rpath,/usr/lib/swift
+	clang++ $(CPU_FLAGS) -target $(MAC_TARGET) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_apple.cpp kernel/build/seal_ck.o $(MAC_SYS_LIBS)
 
 # the processor build's own tests: field and hashes against the host's reference, every hash build this processor runs
-cpu-test: tests/cpu_test.cpp $(CPU_HDRS) host/secp.cpp host/util.cpp host/cpu/hash.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o
-	g++ $(CPU_FLAGS) -Ihost -o build/cpu_test tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o -lpthread
+CPU_TEST = tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp $(call CPU_X86_OBJ,linux)
+cpu-test: $(CPU_TEST) $(CPU_HDRS) tests/cpu_ref.hpp tests/cpu_field_ref.hpp
+	g++ $(CPU_FLAGS) -Ihost -o build/cpu_test $(CPU_TEST) -lpthread
 	./build/cpu_test
-cpu-test: CPUCC = g++
 # the BMI2/ADX field alone (a processor with both only)
-cpu-test-adx: tests/cpu_test_adx.cpp host/cpu/field_adx.hpp host/util.cpp
+cpu-test-adx: tests/cpu_test_adx.cpp tests/cpu_ref.hpp host/cpu/field_adx.hpp host/cpu/field_common.hpp host/util.cpp
 	mkdir -p build
 	g++ $(CPU_FLAGS) -mbmi2 -madx -Ihost -o build/cpu_test_adx tests/cpu_test_adx.cpp host/util.cpp
 	./build/cpu_test_adx

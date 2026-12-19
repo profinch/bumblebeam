@@ -68,6 +68,11 @@ std::string fmt_dur(double s) {
     else snprintf(b, sizeof b, "%d h %d min", (int)s / 3600, ((int)s % 3600) / 60);
     return b;
 }
+std::string trim(const std::string &s) {
+    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
 std::string timestamp_utc() {
     time_t t = time(nullptr);
     struct tm g;

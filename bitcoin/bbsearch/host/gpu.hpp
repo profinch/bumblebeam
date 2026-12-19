@@ -11,18 +11,37 @@
 
 // the kind of GPU this build drives, for messages. BB_CPU: the processor build (gpu_cpu.cpp), which drives the
 // processor through the same interface: one device, its threads as the "multiprocessors"
+// DEVICE: what searches, in messages ("No usable ..."); DEV, DEVS: it, one or more ("the card(s)"); FINDER: who found
+// a key. SLICES: the search stops exactly at a slice's end, so the build asks the pool for slices (the GPU kernels
+// search whole launches). BENCH_*: --bench's runs, PIECE_BITS keys each, MIN_PIECES and MIN_S at least
 #if defined(BB_CPU)
 #define GPU_KIND "CPU"
-#elif defined(__APPLE__)
+#define DEVICE "processor"
+#define DEV "processor"
+#define DEVS "processor"
+#define FINDER "this computer"
+constexpr bool SLICES = true;
+constexpr int BENCH_PIECE_BITS = 26, BENCH_MIN_PIECES = 2;
+constexpr double BENCH_MIN_S = 20;                    // a processor's speed settles after the first seconds (clocks, heat)
+#else
+#if defined(__APPLE__)
 #define GPU_KIND "Apple"
 #else
 #define GPU_KIND "NVIDIA"
 #endif
+#define DEVICE GPU_KIND " GPU"
+#define DEV "card"
+#define DEVS "card(s)"
+#define FINDER "one of your cards"
+constexpr bool SLICES = false;
+constexpr int BENCH_PIECE_BITS = 33, BENCH_MIN_PIECES = 4;   // as the pool runs it: pieces of 2^33 keys
+constexpr double BENCH_MIN_S = 0;
+#endif
 
 // watchdog: the driver limits a kernel's run time (the card drives a display, or any card under Windows' WDDM).
-// On a Mac (gpu_metal.mm): sms = the GPU's cores, major.minor = its Apple GPU family (e.g. 9.0 for apple9), mem = the
+// detail: what describe() adds after the name (the processor build: its field and hash code). On a Mac (gpu_metal.mm): sms = the GPU's cores, major.minor = its Apple GPU family (e.g. 9.0 for apple9), mem = the
 // memory it may use (unified with the CPU's), pci_* = 0.
-struct GpuInfo { int index; std::string name; int sms, major, minor; size_t mem; int pci_domain, pci_bus, pci_device; bool watchdog; };
+struct GpuInfo { int index; std::string name; int sms, major, minor; size_t mem; int pci_domain, pci_bus, pci_device; bool watchdog; std::string detail; };
 std::vector<GpuInfo> gpu_list(std::string &why);
 
 struct Found { uint64_t index; uint32_t target; U256 key; };   // key = from + index, re-derived on the host
@@ -74,10 +93,6 @@ public:
     // planted keys at the edges of threads, iterations and the range's end must be found exactly (and nothing else)
     bool selftest(std::string &report);
     const GpuInfo &info() const { return gi; }
-#ifdef BB_CPU
-    const char *hash_kind() const;      // the hash code in use: "SHA-NI + AVX2", "AVX2", "SSE2", "NEON", ...
-    const char *field_kind() const;     // the field in use: "4x64 (BMI2+ADX)" or "52-bit"
-#endif
     uint64_t keys_per_iter() const { return (uint64_t)threads * (2 * B + 1); }
     double last_rate = 0;
     bool blackwell = false;             // CUDA: the card runs the Blackwell module (kernel-blackwell.fatbin)

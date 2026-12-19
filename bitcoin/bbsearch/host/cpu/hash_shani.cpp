@@ -1,12 +1,10 @@
-// SHA-256 of one compressed key with the x86 SHA extensions (this file only: -msha -msse4.1), one key at a time (the
-// SHA rounds are a single instruction stream); then RIPEMD-160 eight lanes at a time, with AVX2 or plain.
+// SHA-256 of compressed keys with the x86 SHA extensions (this file only: -msha -msse4.1), four streams interleaved;
+// then RIPEMD-160 eight lanes at a time, with AVX2 or plain.
 #include <immintrin.h>
 #include <string.h>
 #include "hash_impl.hpp"
 
 namespace cpuh {
-
-void ripemd8_avx2(const uint32_t sha[LANES][8], uint32_t out[LANES][5]);
 
 // SHA-256 of N one-block messages at once (16 big-endian words each, as integers), from the initial state; out the 8
 // state words of each. N independent streams interleaved: one SHA256RNDS2 waits for the last, so N of them hide that

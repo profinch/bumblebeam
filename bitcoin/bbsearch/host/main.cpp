@@ -200,12 +200,6 @@ static void keys_start() {
 static bool isatty_in() { return isatty(0) != 0; }
 #endif
 
-#ifdef BB_CPU
-#define FINDER "this computer"
-#else
-#define FINDER "one of your cards"
-#endif
-
 struct ArgError : std::runtime_error { using std::runtime_error::runtime_error; };
 
 static int int_arg(const std::string &name, const std::string &v, int lo, int hi) {
@@ -217,10 +211,6 @@ static int int_arg(const std::string &name, const std::string &v, int lo, int hi
 
 // --worker: the pool keeps letters, digits, . _ - and spaces, at most 32 (api/pool.js), and drops any other name, so a
 // wrong one is refused here, where it can be fixed
-static std::string trim(const std::string &s) {
-    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
-    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
-}
 static std::string worker_arg(const std::string &v) {
     std::string w = trim(v);
     bool ok = !w.empty() && w.size() <= 32;
@@ -257,7 +247,6 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
         else if (a == "--threads") g_cpu_threads = int_arg("--threads", val("--threads"), 1, 4096);
 #else
         else if (a == "--grid") o.grid = int_arg("--grid", val("--grid"), 1, 64);
-#endif
         else if (a == "--gpus") {
             std::string s = val("--gpus");
             o.gpus.clear();
@@ -270,7 +259,9 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
                     p = q + 1;
                 }
             }
-        } else if (a == "--list") o.list = true;
+        }
+#endif
+        else if (a == "--list") o.list = true;
         else if (a == "--selftest") o.selftest_only = true;
         else if (a == "--bench") o.bench = true;
         else if (a == "--version") { printf("bbsearch %s\n", BBSEARCH_VERSION); return 0; }
@@ -286,10 +277,8 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
 static const char CONF_NAME[] = "bbsearch.conf";
 #ifdef BB_CPU
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "threads", "out", "server", "stats"};
-#define CONF_LIST "addr, ref, worker, power, threads, out, server, stats"
 #else
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "gpus", "grid", "out", "server", "stats"};
-#define CONF_LIST "addr, ref, worker, power, gpus, grid, out, server, stats"
 #endif
 
 
@@ -309,7 +298,11 @@ static std::vector<std::string> conf_args(const std::string &path, const std::st
         const std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "" : trim(l.substr(eq + 1));
         bool known = false;
         for (const char *c : CONF_KEYS) known = known || k == c;
-        if (!known || eq == std::string::npos) throw ArgError(path + " line " + std::to_string(line) + ": \"" + l + "\" is not one of: " CONF_LIST " (as key = value)");
+        if (!known || eq == std::string::npos) {
+            std::string list;
+            for (const char *c : CONF_KEYS) list += (list.empty() ? "" : ", ") + std::string(c);
+            throw ArgError(path + " line " + std::to_string(line) + ": \"" + l + "\" is not one of: " + list + " (as key = value)");
+        }
         if (v.empty()) continue;
         args.push_back("--" + k);
         args.push_back(v);

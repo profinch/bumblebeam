@@ -1,60 +1,17 @@
-// The processor build's own checks (make cpu-test): its field (host/cpu/field.hpp) against a slow bitwise reference
-// and the host's points, its hashes (host/cpu/hash*.cpp, every build this processor runs) against the host's
-// sha256/ripemd160, then a speed line for each hash build and for the field.
+// The processor build's own checks (make cpu-test): its fields (host/cpu/field52.hpp, and the 4x64 reference
+// tests/cpu_field_ref.hpp) against a slow bitwise reference (tests/cpu_ref.hpp) and the host's points, its hashes
+// (host/cpu/hash*.cpp, every build this processor runs) against the host's sha256/ripemd160, then a speed line for
+// each hash build and for the field.
 #include <stdio.h>
 #include <string.h>
-#include <chrono>
-#include "cpu/field.hpp"
+#include "cpu_field_ref.hpp"
+#include "cpu_ref.hpp"
 #include "cpu/field52.hpp"
 #include "cpu/hash.hpp"
 #include "secp.hpp"
 #include "util.hpp"
 
 using cpuf::Fe;
-
-static int fails = 0;
-#define CHECK(c, ...) do { if (!(c)) { if (fails++ < 20) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } } while (0)
-
-static const uint64_t P[4] = {0xFFFFFFFEFFFFFC2FULL, ~0ULL, ~0ULL, ~0ULL};
-
-// the reference: 256-bit values as 4 limbs, plain compare/add/sub, mul by double-and-add (slow, obviously right)
-static bool lt(const uint64_t a[4], const uint64_t b[4]) {
-    for (int i = 3; i >= 0; i--) if (a[i] != b[i]) return a[i] < b[i];
-    return false;
-}
-static uint64_t raw_add(uint64_t r[4], const uint64_t a[4], const uint64_t b[4]) {
-    unsigned __int128 c = 0;
-    for (int i = 0; i < 4; i++) { c += (unsigned __int128)a[i] + b[i]; r[i] = (uint64_t)c; c >>= 64; }
-    return (uint64_t)c;
-}
-static uint64_t raw_sub(uint64_t r[4], const uint64_t a[4], const uint64_t b[4]) {
-    uint64_t br = 0;
-    for (int i = 0; i < 4; i++) {
-        const uint64_t x = a[i] - b[i], y = x - br;
-        br = (a[i] < b[i]) || (x < br);
-        r[i] = y;
-    }
-    return br;
-}
-static void ref_add(uint64_t r[4], const uint64_t a[4], const uint64_t b[4]) {
-    uint64_t t[4];
-    const uint64_t c = raw_add(t, a, b);
-    if (c || !lt(t, P)) raw_sub(t, t, P);
-    memcpy(r, t, 32);
-}
-static void ref_sub(uint64_t r[4], const uint64_t a[4], const uint64_t b[4]) {
-    uint64_t t[4];
-    if (raw_sub(t, a, b)) raw_add(t, t, P);
-    memcpy(r, t, 32);
-}
-static void ref_mul(uint64_t r[4], const uint64_t a[4], const uint64_t b[4]) {
-    uint64_t acc[4] = {0, 0, 0, 0};
-    for (int i = 255; i >= 0; i--) {
-        ref_add(acc, acc, acc);
-        if ((b[i >> 6] >> (i & 63)) & 1) ref_add(acc, acc, a);
-    }
-    memcpy(r, acc, 32);
-}
 
 static Fe rnd_fe() {
     Fe a;
@@ -182,8 +139,6 @@ static void hash_tests(const char *name, cpuh::Hash8 f) {
     }
 }
 
-static double secs_since(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); }
-
 int main() {
     field_tests();
     printf("field: %s\n", fails ? "FAILED" : "ok");
@@ -199,30 +154,30 @@ int main() {
         uint32_t x[cpuh::LANES][8], out[cpuh::LANES][5];
         uint8_t odd[cpuh::LANES] = {0, 1, 0, 1, 0, 1, 0, 1};
         os_random(x, sizeof x);
-        auto t = std::chrono::steady_clock::now();
+        double t = now_s();
         uint64_t keys = 0;
-        while (secs_since(t) < 0.5) { for (int i = 0; i < 1000; i++) { f(x, odd, out); x[0][0] += out[0][0]; } keys += 1000 * cpuh::LANES; }
-        printf("hash %-10s %s  %.2f M keys/s a thread\n", n, fails == before ? "ok    " : "FAILED", keys / secs_since(t) / 1e6);
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 1000; i++) { f(x, odd, out); x[0][0] += out[0][0]; } keys += 1000 * cpuh::LANES; }
+        printf("hash %-10s %s  %.2f M keys/s a thread\n", n, fails == before ? "ok    " : "FAILED", keys / (now_s() - t) / 1e6);
     }
     const char *bn = "";
     cpuh::best(&bn);
     printf("best: %s\n", bn);
     {
         Fe a = rnd_fe(), b = rnd_fe();
-        auto t = std::chrono::steady_clock::now();
+        double t = now_s();
         uint64_t n = 0;
-        while (secs_since(t) < 0.5) { for (int i = 0; i < 100000; i++) cpuf::mul(a, a, b); n += 100000; }
-        printf("field mul: %.1f ns\n", secs_since(t) / n * 1e9);
-        t = std::chrono::steady_clock::now(); n = 0;
-        while (secs_since(t) < 0.5) { for (int i = 0; i < 100000; i++) cpuf::sqr(a, a); n += 100000; }
-        printf("field sqr: %.1f ns (%llx)\n", secs_since(t) / n * 1e9, (unsigned long long)a.d[0]);
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 100000; i++) cpuf::mul(a, a, b); n += 100000; }
+        printf("field mul: %.1f ns\n", (now_s() - t) / n * 1e9);
+        t = now_s(); n = 0;
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 100000; i++) cpuf::sqr(a, a); n += 100000; }
+        printf("field sqr: %.1f ns (%llx)\n", (now_s() - t) / n * 1e9, (unsigned long long)a.d[0]);
         f52::Fe x = f52::from64(a.d), y = f52::from64(b.d);
-        t = std::chrono::steady_clock::now(); n = 0;
-        while (secs_since(t) < 0.5) { for (int i = 0; i < 100000; i++) f52::mul(x, x, y); n += 100000; }
-        printf("field52 mul: %.1f ns\n", secs_since(t) / n * 1e9);
-        t = std::chrono::steady_clock::now(); n = 0;
-        while (secs_since(t) < 0.5) { for (int i = 0; i < 100000; i++) f52::sqr(x, x); n += 100000; }
-        printf("field52 sqr: %.1f ns (%llx)\n", secs_since(t) / n * 1e9, (unsigned long long)x.n[0]);
+        t = now_s(); n = 0;
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 100000; i++) f52::mul(x, x, y); n += 100000; }
+        printf("field52 mul: %.1f ns\n", (now_s() - t) / n * 1e9);
+        t = now_s(); n = 0;
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 100000; i++) f52::sqr(x, x); n += 100000; }
+        printf("field52 sqr: %.1f ns (%llx)\n", (now_s() - t) / n * 1e9, (unsigned long long)x.n[0]);
     }
     printf(fails ? "FAILED: %d\n" : "all ok\n", fails);
     return fails ? 1 : 0;
