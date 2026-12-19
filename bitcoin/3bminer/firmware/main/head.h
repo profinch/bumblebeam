@@ -10,6 +10,7 @@
 #if CONFIG_PZ_HEAD
 void head_start(void);
 size_t head_json(char *b, size_t n);   // /api/head: the hub's ports and the boards on them
+void head_hub_cycle(void);              // POST /api/head/cycle: the hub's power off for 1 s and on (a hub that lost power)
 #else
 static inline void head_start(void) {}
 #endif

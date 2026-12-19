@@ -37,6 +37,8 @@ typedef struct {
     unsigned posts, failed; int last_status; char last_path[48];
     double rate;                    // keys/s from its last ping
     char log[120];                  // its last log line
+    cdc_acm_dev_hdl_t gone;         // a board gone from the hub: its handle, closed by usb_task (not in the driver's callback)
+    int64_t gone_at; int gone_tries;
 } port_t;
 static port_t P[PORTS];
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
@@ -44,6 +46,7 @@ typedef struct { int port; int n; char path[48]; char *body; } job_t;
 static QueueHandle_t s_jobs, s_new;
 typedef struct { uint8_t addr, hub_port; uint16_t vid, pid; } newdev_t;
 static usb_host_client_handle_t s_client;
+void hcd_dwc_fsls_only(bool on);    // vendor/idf-5.5/usb (patched): FSLSSupp set again on every root-port power-on
 static unsigned s_jobs_dropped;
 
 static const char *kind(uint16_t vid, uint16_t pid) {
@@ -112,8 +115,11 @@ static void on_event(const cdc_acm_host_dev_event_data_t *e, void *arg) {
     const int i = (int)(intptr_t)arg; port_t *p = &P[i];
     if (e->type == CDC_ACM_HOST_DEVICE_DISCONNECTED) {
         ESP_LOGI(TAG, "port %u: board gone", p->hub_port);
-        xSemaphoreTake(s_lock, portMAX_DELAY); p->open = false; p->info[0] = 0; xSemaphoreGive(s_lock);
-        cdc_acm_host_close(e->data.cdc_hdl);
+        // closed later by usb_task: the close waits for the driver's task to finish the board's IN transfer, and this
+        // callback runs in that task (closing here failed and, before the vendor/ patch, aborted the head)
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        p->open = false; p->info[0] = 0; p->gone = e->data.cdc_hdl; p->gone_at = esp_timer_get_time() + 100000; p->gone_tries = 0;
+        xSemaphoreGive(s_lock);
     }
 }
 
@@ -181,7 +187,8 @@ static void relay_task(void *arg) {
 
 static void open_board(const newdev_t *d) {
     int i = -1;
-    for (int k = 0; k < PORTS; k++) if (!P[k].open && (i < 0 || P[k].hub_port == d->hub_port)) i = k;   // its old slot if it had one
+    // its old slot if it had one, else a free one without a close still pending
+    for (int k = 0; k < PORTS; k++) if (!P[k].open && (P[k].hub_port == d->hub_port || (i < 0 && !P[k].gone))) { i = k; if (P[k].hub_port == d->hub_port) break; }
     if (i < 0) { ESP_LOGW(TAG, "no slot for the board on port %u", d->hub_port); return; }
     port_t *p = &P[i];
     if (!p->line) p->line = heap_caps_malloc(LINE_CAP + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -229,11 +236,42 @@ static void client_cb(const usb_host_client_event_msg_t *m, void *arg) {
     }
     usb_host_device_close(s_client, dev);
 }
+// the handles of boards gone from the hub, closed here: retried every second, given up after 10 tries (the handle and
+// its host channels then stay taken, logged; the slot is free again for a board that comes back)
+static void close_gone(void) {
+    const int64_t now = esp_timer_get_time();
+    for (int i = 0; i < PORTS; i++) {
+        port_t *p = &P[i];
+        if (!p->gone || now < p->gone_at) continue;
+        xSemaphoreTake(p->tx, portMAX_DELAY);   // a write in progress on it ends first (it fails on a gone board)
+        const esp_err_t e = cdc_acm_host_close(p->gone);
+        xSemaphoreGive(p->tx);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (e == ESP_OK) p->gone = NULL;
+        else if (++p->gone_tries >= 10) { ESP_LOGE(TAG, "port %u: the gone board's handle could not be closed: %s", p->hub_port, esp_err_to_name(e)); p->gone = NULL; }
+        else p->gone_at = now + 1000000;
+        xSemaphoreGive(s_lock);
+    }
+}
+// the root port's power off for 1 s, then on: the hub and every board behind it go away mid-transfer and come back, as
+// when the hub loses power (a restart of the hub from the page; the test for the gone-hub paths). In usb_task's loop
+static volatile bool s_cycle;
+void head_hub_cycle(void) { s_cycle = true; }
+static void hub_cycle(void) {
+    s_cycle = false;
+    ESP_LOGI(TAG, "hub power off");
+    usb_host_lib_set_root_port_power(false);
+    for (int i = 0; i < 5; i++) { usb_host_client_handle_events(s_client, pdMS_TO_TICKS(200)); close_gone(); }
+    usb_host_lib_set_root_port_power(true);
+    ESP_LOGI(TAG, "hub power on");
+}
 static void lib_task(void *arg) { for (;;) { uint32_t f; usb_host_lib_handle_events(portMAX_DELAY, &f); } }
 static void usb_task(void *arg) {
     newdev_t d; int64_t hello = 0;
     for (;;) {
         usb_host_client_handle_events(s_client, pdMS_TO_TICKS(200));
+        close_gone();
+        if (s_cycle) hub_cycle();
         while (xQueueReceive(s_new, &d, 0) == pdTRUE) open_board(&d);
         if (esp_timer_get_time() - hello > HELLO_S * 1000000LL) {
             hello = esp_timer_get_time();
@@ -250,6 +288,7 @@ void head_start(void) {
     usb_host_config_t hc = { .root_port_unpowered = true, .intr_flags = ESP_INTR_FLAG_LEVEL1 };
     if (usb_host_install(&hc) != ESP_OK) { ESP_LOGE(TAG, "USB host not installed: no head mode"); return; }
     usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(0));
+    hcd_dwc_fsls_only(true);        // and again after each recovery (a hub that lost power), by the patched host driver
     xTaskCreatePinnedToCore(lib_task, "usblib", 4096, NULL, 6, NULL, APP_CORE);
     usb_host_client_config_t cc = { .is_synchronous = false, .max_num_event_msg = 16, .async = { .client_event_callback = client_cb } };
     if (usb_host_client_register(&cc, &s_client) != ESP_OK || cdc_acm_host_install(NULL) != ESP_OK) { ESP_LOGE(TAG, "USB client not registered"); return; }
