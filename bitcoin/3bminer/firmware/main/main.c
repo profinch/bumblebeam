@@ -88,8 +88,9 @@ void app_main(void) {
         int64_t now = esp_timer_get_time();
         // with the set-up network open the board waits for its own (and for whoever is setting it up), no restarts; a new
         // image does not: one that cannot reach the saved network in 5 min restarts, which takes the previous one back
-        // a head on USB carries the puzzle's requests (link.h): no Wi-Fi needed then
-        if (wifi_connected() || (wifi_ap_active() && !trial) || PZ_LINK_UP()) wifi_ok = now; else if (now - wifi_ok > 300LL * 1000000) restart_because(trial ? "new image: no wifi 5 min" : "wifi down 5 min");
+        // a head on USB carries the puzzle's requests (link.h): no Wi-Fi needed then, except for a new image (it must reach
+        // Wi-Fi, which updates come over, or go back)
+        if (wifi_connected() || (wifi_ap_active() && !trial) || (PZ_LINK_UP() && !trial)) wifi_ok = now; else if (now - wifi_ok > 300LL * 1000000) restart_because(trial ? "new image: no wifi 5 min" : "wifi down 5 min");
         if (!g_ota_busy && !g_web_long) { if (web_alive()) web_miss = 0; else if (++web_miss >= 5) restart_because("web server not answering"); }
         else web_miss = 0;   // a long request holds the server: no verdict
         // a new image is kept once it is on the network and its page answers (the bootloader goes back to the previous one if

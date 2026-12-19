@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 static const char *TAG = "head";
 
 #define PORTS 8                     // hub ports tracked (a hub has 4; a second hub behind it adds more)
@@ -57,6 +58,9 @@ static const char *kind(uint16_t vid, uint16_t pid) {
     return "cdc";
 }
 
+// a string into JSON as it is: no quote, backslash or control character
+static void jsafe(char *d, size_t n, const char *s) { size_t k = 0; for (; *s && k + 1 < n; s++) d[k++] = *s == '"' ? '\'' : (*s == '\\' || (unsigned char)*s < 32) ? ' ' : *s; d[k] = 0; }
+
 // ---------------------------------------------------------------- to a board
 
 static void port_write(port_t *p, const char *s, size_t n) {
@@ -81,7 +85,7 @@ static void on_line(int i, char *l) {
     }
     if (l[0] == 'I' && l[1] == ' ') {
         // kept only as a JSON object that parses and fits (/api/head writes it as it is; any USB device can send this)
-        const size_t n = strlen(l + 2); cJSON *j = n < sizeof p->info ? cJSON_Parse(l + 2) : NULL;
+        const size_t n = strlen(l + 2); cJSON *j = n < sizeof p->info ? cJSON_ParseWithOpts(l + 2, NULL, true) : NULL;   // nothing after the object
         const bool ok = cJSON_IsObject(j); cJSON_Delete(j);
         if (!ok) return;
         xSemaphoreTake(s_lock, portMAX_DELAY); memcpy(p->info, l + 2, n + 1); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
@@ -180,7 +184,7 @@ static void relay_task(void *arg) {
             st = pool_post(j.path, j.body, ans, ANSWER_CAP, &len);
         else s_jobs_dropped++;
         double rate = -1;
-        if (!strcmp(j.path, "/api/pool/ping")) { const char *r = strstr(j.body, "\"rate\":"); if (r) rate = atof(r + 7); }
+        if (!strcmp(j.path, "/api/pool/ping")) { const char *r = strstr(j.body, "\"rate\":"); if (r) { rate = atof(r + 7); if (!isfinite(rate) || rate > 1e12) rate = -1; } }
         free(j.body);
         int k = snprintf(out, 48, "@3B R %d %d ", j.n, st);
         for (int i = 0; i < len; i++) out[k++] = ans[i] == '\n' || ans[i] == '\r' ? ' ' : ans[i];
@@ -188,7 +192,7 @@ static void relay_task(void *arg) {
         port_write(p, out, k);
         xSemaphoreTake(s_lock, portMAX_DELAY);
         p->posts++; if (!st) p->failed++; p->last_status = st; p->req_us = esp_timer_get_time(); if (rate >= 0) p->rate = rate;
-        snprintf(p->last_path, sizeof p->last_path, "%.37s", j.path + 10);
+        jsafe(p->last_path, sizeof p->last_path, j.path + 10);   // a refused path lands here too: no quote in /api/head
         xSemaphoreGive(s_lock);
     }
 }
@@ -314,8 +318,6 @@ void head_start(void) {
     ESP_LOGI(TAG, "head mode: boards on the USB hub reach %s through this board", pool_url());
 }
 
-// a string into JSON as it is: no quote, backslash or control character
-static void jsafe(char *d, size_t n, const char *s) { size_t k = 0; for (; *s && k + 1 < n; s++) d[k++] = *s == '"' ? '\'' : (*s == '\\' || (unsigned char)*s < 32) ? ' ' : *s; d[k] = 0; }
 size_t head_json(char *b, size_t n) {
     size_t k = snprintf(b, n, "{\"pool\":\"%s\",\"dropped\":%u,\"ports\":[", pool_url(), s_jobs_dropped);
     const int64_t now = esp_timer_get_time(); bool first = true;

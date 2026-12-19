@@ -906,8 +906,10 @@ static void in_xfer_cb(usb_transfer_t *transfer)
         }
     }
 
-    ESP_LOGD(TAG, "Submitting poll for BULK IN transfer");
-    cdc_acm_submit_poll(cdc_dev->data.in_xfer, &cdc_dev->data.in_polling, "BULK IN");
+    if (cdc_dev->data.in_cb) {   // 3BMiner patch: not re-armed once a close or a failed open has taken the callback away
+        ESP_LOGD(TAG, "Submitting poll for BULK IN transfer");
+        cdc_acm_submit_poll(cdc_dev->data.in_xfer, &cdc_dev->data.in_polling, "BULK IN");
+    }
 }
 
 static void notif_xfer_cb(usb_transfer_t *transfer)
