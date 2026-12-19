@@ -19,12 +19,14 @@ Farms are no longer held back by the pool's limit on requests from one IP:
 
 A processor build, `bbsearch-cpu` (`make cpu-linux` / `cpu-windows` / `cpu-mac` / `cpu-linux-arm64`):
 - Searches on the CPU, no card needed — for a laptop with no usable GPU, a server, or an ARM board. It takes the pool's
-  slices (whole pieces once it proves it is fast) and credits the same payout address; the protocol is unchanged.
+  slices (whole pieces once it proves it is fast) and credits the same payout address. Its User-Agent says
+  `bbsearch/<version> (cpu)` and its reports carry no card name.
 - The same search as the kernels (windows of 2B+1 keys around a centre, one batch inversion a window), every logical
   processor a thread (`--threads`). The best field and hash code the processor has, chosen at run time: a BMI2/ADX 4x64
   secp256k1 field and SHA-256 with the x86 SHA extensions (four messages interleaved) on recent x86, a portable 52-bit
   field and SSE2/NEON hashes elsewhere. RIPEMD-160 runs eight lanes at a time (AVX2 or SSE2/NEON).
-- ~104 M keys/s on a Ryzen 9 5900X (24 threads), ~8 M a thread. `BBSEARCH_FIELD=52` forces the portable field,
+- ~104 M keys/s on a Ryzen 9 5900X (12 cores, 24 threads; ~8.5 M with one thread alone), against a lease's 65,536
+  targets. `BBSEARCH_FIELD=52` forces the portable field,
   `BBSEARCH_HASH=...` a given hash build. New tests: `make cpu-test`, `make cpu-test-adx`, `tests/cpu-slices-e2e.js`.
 
 ## 0.3.3 (2026-12-18)
