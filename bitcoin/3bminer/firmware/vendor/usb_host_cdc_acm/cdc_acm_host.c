@@ -230,7 +230,8 @@ static esp_err_t cdc_acm_start(cdc_dev_t *cdc_dev, cdc_acm_host_dev_callback_t e
     cdc_dev->cb_arg = user_arg;
     CDC_ACM_EXIT_CRITICAL();
 
-    // Claim data interface and start polling its IN endpoint
+    // 3BMiner patch: both interfaces claimed before any poll is submitted, and a poll already submitted is stopped on the
+    // err path (upstream claimed the notification interface after the BULK IN poll and released with it in flight)
     ESP_GOTO_ON_ERROR(
         usb_host_interface_claim(
             p_cdc_acm_obj->cdc_acm_client_hdl,
@@ -238,25 +239,23 @@ static esp_err_t cdc_acm_start(cdc_dev_t *cdc_dev, cdc_acm_host_dev_callback_t e
             cdc_dev->data.intf_desc->bInterfaceNumber,
             cdc_dev->data.intf_desc->bAlternateSetting),
         err, TAG, "Could not claim interface");
+    if (cdc_dev->notif.xfer && cdc_dev->notif.intf_desc != cdc_dev->data.intf_desc) {
+        ESP_GOTO_ON_ERROR(
+            usb_host_interface_claim(
+                p_cdc_acm_obj->cdc_acm_client_hdl,
+                cdc_dev->dev_hdl,
+                cdc_dev->notif.intf_desc->bInterfaceNumber,
+                cdc_dev->notif.intf_desc->bAlternateSetting),
+            err, TAG, "Could not claim interface");
+    }
+    // a board gone while it is being opened fails a submit: an error for the caller, not an abort
     if (cdc_dev->data.in_xfer) {
         ESP_LOGD(TAG, "Submitting poll for BULK IN transfer");
-        // 3BMiner patch: a board gone while it is being opened fails the submit: an error for the caller, not an abort
         ESP_GOTO_ON_ERROR(cdc_acm_submit_poll(cdc_dev->data.in_xfer, &cdc_dev->data.in_polling, "BULK IN"), err, TAG, "BULK IN poll");
     }
-
-    // If notification are supported, claim its interface and start polling its IN endpoint
     if (cdc_dev->notif.xfer) {
-        if (cdc_dev->notif.intf_desc != cdc_dev->data.intf_desc) {
-            ESP_GOTO_ON_ERROR(
-                usb_host_interface_claim(
-                    p_cdc_acm_obj->cdc_acm_client_hdl,
-                    cdc_dev->dev_hdl,
-                    cdc_dev->notif.intf_desc->bInterfaceNumber,
-                    cdc_dev->notif.intf_desc->bAlternateSetting),
-                err, TAG, "Could not claim interface");
-        }
         ESP_LOGD(TAG, "Submitting poll for INTR IN transfer");
-        ESP_GOTO_ON_ERROR(cdc_acm_submit_poll(cdc_dev->notif.xfer, &cdc_dev->notif.xfer_polling, "INTR IN"), err, TAG, "INTR IN poll");   // 3BMiner patch
+        ESP_GOTO_ON_ERROR(cdc_acm_submit_poll(cdc_dev->notif.xfer, &cdc_dev->notif.xfer_polling, "INTR IN"), err, TAG, "INTR IN poll");
     }
 
     // Everything OK, add the device into list and return
@@ -266,7 +265,19 @@ static esp_err_t cdc_acm_start(cdc_dev_t *cdc_dev, cdc_acm_host_dev_callback_t e
     return ret;
 
 err:
-    usb_host_interface_release(p_cdc_acm_obj->cdc_acm_client_hdl, cdc_dev->dev_hdl, cdc_dev->data.intf_desc->bInterfaceNumber);
+    CDC_ACM_ENTER_CRITICAL();
+    cdc_dev->notif.cb = NULL;
+    cdc_dev->data.in_cb = NULL;
+    CDC_ACM_EXIT_CRITICAL();
+    if (cdc_dev->data.in_polling) {   // 3BMiner patch: the BULK IN poll stopped, its release retried until the transfer is back
+        ESP_ERROR_CHECK_WITHOUT_ABORT(cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.in_xfer));
+        for (int tries = 0; tries < 50 && usb_host_interface_release(p_cdc_acm_obj->cdc_acm_client_hdl, cdc_dev->dev_hdl,
+                                                                     cdc_dev->data.intf_desc->bInterfaceNumber) != ESP_OK; tries++) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+    } else {
+        usb_host_interface_release(p_cdc_acm_obj->cdc_acm_client_hdl, cdc_dev->dev_hdl, cdc_dev->data.intf_desc->bInterfaceNumber);
+    }
     if (cdc_dev->notif.xfer && (cdc_dev->notif.intf_desc != cdc_dev->data.intf_desc)) {
         usb_host_interface_release(p_cdc_acm_obj->cdc_acm_client_hdl, cdc_dev->dev_hdl, cdc_dev->notif.intf_desc->bInterfaceNumber);
     }
@@ -759,17 +770,20 @@ esp_err_t cdc_acm_host_close(cdc_acm_dev_hdl_t cdc_hdl)
     }
 
     // Release all interfaces
-    esp_err_t rel = ESP_FAIL;
+    // (an interface released by an earlier close that failed on the other one is not released again)
+    esp_err_t rel = cdc_dev->data.released ? ESP_OK : ESP_FAIL;
     for (int tries = 0; tries < 50 && rel != ESP_OK; tries++) {
         if (tries) vTaskDelay(pdMS_TO_TICKS(20));
         rel = usb_host_interface_release(p_cdc_acm_obj->cdc_acm_client_hdl, cdc_dev->dev_hdl, cdc_dev->data.intf_desc->bInterfaceNumber);
     }
-    if (rel == ESP_OK && (cdc_dev->notif.intf_desc != NULL) && (cdc_dev->notif.intf_desc != cdc_dev->data.intf_desc)) {
+    if (rel == ESP_OK) cdc_dev->data.released = true;
+    if (rel == ESP_OK && !cdc_dev->notif.released && (cdc_dev->notif.intf_desc != NULL) && (cdc_dev->notif.intf_desc != cdc_dev->data.intf_desc)) {
         rel = ESP_FAIL;
         for (int tries = 0; tries < 50 && rel != ESP_OK; tries++) {
             if (tries) vTaskDelay(pdMS_TO_TICKS(20));
             rel = usb_host_interface_release(p_cdc_acm_obj->cdc_acm_client_hdl, cdc_dev->dev_hdl, cdc_dev->notif.intf_desc->bInterfaceNumber);
         }
+        if (rel == ESP_OK) cdc_dev->notif.released = true;
     }
     if (rel != ESP_OK) {
         ESP_LOGE(TAG, "close: interface not released (%s), device kept", esp_err_to_name(rel));

@@ -3,14 +3,19 @@
 # pool and answered, its log printed (or only the head's lines with --quiet).
 #   python head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]
 # Needs pyserial. A port is opened with DTR and RTS low, so a devkit is not reset by it.
-import sys, time, threading, json, urllib.request, urllib.error, serial
+import sys, time, threading, json, re, urllib.request, urllib.error, serial
 
+USAGE = 'python head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]'
 URL = 'https://puzzle.bumblebeam.org'
-args = [a for a in sys.argv[1:]]
+args = sys.argv[1:]
 quiet = '--quiet' in args
-if '--url' in args: URL = args[args.index('--url') + 1].rstrip('/')
-ports = [a for a in args if not a.startswith('--') and a != URL]
-if not ports: sys.exit(__doc__ or 'python head.py COM6 [COM7 ...]')
+ports, i = [], 0
+while i < len(args):
+    if args[i] == '--url' and i + 1 < len(args): URL = args[i + 1].rstrip('/'); i += 2; continue
+    if not args[i].startswith('--'): ports.append(args[i])
+    i += 1
+if not ports: sys.exit(USAGE)
+PATH_OK = re.compile(r'/api/pool/[a-z/]{1,37}$')   # as the P4 head: the pool's API only, no '..', '?' or '%'
 NAME = 'pc-head'
 out = threading.Lock()
 
@@ -45,7 +50,7 @@ def serve(port):
             if kind == 'I': say(port, 'board: ' + rest)
             elif kind == 'P':
                 n, _, rest = rest.partition(' '); path, _, body = rest.partition(' ')
-                if not path.startswith('/api/pool/'): send('@3B R %s 0 ' % n); say(port, 'refused path ' + path); continue
+                if not PATH_OK.match(path): send('@3B R %s 0 ' % n); say(port, 'refused path ' + path); continue
                 def carry(n=n, path=path, body=body):
                     t0 = time.time(); st, ans = post(path, body)
                     send('@3B R %s %d %s' % (n, st, ans))

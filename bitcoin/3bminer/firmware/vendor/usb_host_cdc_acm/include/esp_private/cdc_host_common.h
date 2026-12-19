@@ -45,6 +45,7 @@ struct cdc_dev_s {
         const usb_intf_desc_t *intf_desc; // Pointer to data interface descriptor
         SemaphoreHandle_t out_mux;        // OUT mutex
         bool in_polling;                  // BULK IN poll transfer is submitted
+        bool released;                    // 3BMiner patch: data interface released by a close that failed later
     } data;
 
     struct {
@@ -52,6 +53,7 @@ struct cdc_dev_s {
         const usb_intf_desc_t *intf_desc; // Pointer to notification interface descriptor, can be NULL if there is no notification channel in the device
         cdc_acm_host_dev_callback_t cb;   // User's callback for device events
         bool xfer_polling;                // INTR IN poll transfer is submitted
+        bool released;                    // 3BMiner patch: notification interface released by a close that failed later
     } notif;                              // Structure with Notif pipe data
 
     usb_transfer_t *ctrl_transfer;        // CTRL (endpoint 0) transfer

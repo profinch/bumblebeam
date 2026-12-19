@@ -29,6 +29,6 @@ dependencies:
     version: 5.3.2
 direct_dependencies:
 - espressif/esp32-camera
-manifest_hash: 7adfa935569c2af81c28c7cf435d1212100bdcc55333cf725c3480ea2bcdfced
+manifest_hash: 2213f4872e783f8b3e71dc0ce92f5398208546f1fba6c1bc423554ca3dfc1d40
 target: esp32
 version: 2.0.0

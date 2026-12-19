@@ -15,6 +15,7 @@
 #include "usb/usb_host.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/vcp_ch34x.h"
+#include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@ static const char *TAG = "head";
 #define LINE_CAP (24 * 1024)        // a board's line: a report with all its check keys fits
 #define ANSWER_CAP (20 * 1024)      // the pool's answer: a lease with 256 targets is ~12 KB
 #define HELLO_S 10
+#define JOB_MAX_AGE_US (25LL * 1000000)   // a board gives up on its request after 30 s: older jobs are not sent
 #define PZ_URL_DEFAULT "https://puzzle.bumblebeam.org"
 
 typedef struct {
@@ -41,7 +43,7 @@ typedef struct {
 } port_t;
 static port_t P[PORTS];
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
-typedef struct { int port; int n; char path[48]; char *body; } job_t;
+typedef struct { int port; int n; char path[48]; char *body; int64_t at; } job_t;
 static QueueHandle_t s_jobs, s_new;
 typedef struct { uint8_t addr, hub_port; uint16_t vid, pid; } newdev_t;
 static usb_host_client_handle_t s_client;
@@ -78,9 +80,13 @@ static void on_line(int i, char *l) {
         return;
     }
     if (l[0] == 'I' && l[1] == ' ') {
-        xSemaphoreTake(s_lock, portMAX_DELAY); snprintf(p->info, sizeof p->info, "%s", l + 2); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
+        // kept only as a JSON object that parses and fits (/api/head writes it as it is; any USB device can send this)
+        const size_t n = strlen(l + 2); cJSON *j = n < sizeof p->info ? cJSON_Parse(l + 2) : NULL;
+        const bool ok = cJSON_IsObject(j); cJSON_Delete(j);
+        if (!ok) return;
+        xSemaphoreTake(s_lock, portMAX_DELAY); memcpy(p->info, l + 2, n + 1); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
     } else if (l[0] == 'P' && l[1] == ' ') {
-        job_t j = { .port = i };
+        job_t j = { .port = i, .at = esp_timer_get_time() };
         int k = 0;
         if (sscanf(l + 2, "%d %47s %n", &j.n, j.path, &k) < 2 || !k) return;
         const char *body = l + 2 + k; size_t bl = strlen(body);
@@ -116,7 +122,8 @@ static void on_event(const cdc_acm_host_dev_event_data_t *e, void *arg) {
         // closed later by usb_task: the close waits for the driver's task to finish the board's IN transfer, and this
         // callback runs in that task (closing here failed and, before the vendor/ patch, aborted the head)
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        p->open = false; p->info[0] = 0; p->gone = e->data.cdc_hdl; p->gone_at = esp_timer_get_time() + 100000; p->gone_tries = 0;
+        p->open = false; p->info[0] = 0;
+        if (!p->gone) { p->gone = e->data.cdc_hdl; p->gone_at = esp_timer_get_time() + 100000; p->gone_tries = 0; }
         xSemaphoreGive(s_lock);
     }
 }
@@ -134,8 +141,9 @@ static int pool_post(const char *path, const char *body, char *ans, int cap, int
     char url[128]; snprintf(url, sizeof url, "%s%s", pool_url(), path);
     *len = 0; ans[0] = 0;
     if (s_http && esp_timer_get_time() - s_http_us > 30000000LL) http_drop();
-    const int n = strlen(body);
+    const int n = strlen(body); const int64_t t0 = esp_timer_get_time();
     for (int attempt = 0; attempt < 2; attempt++) {
+        if (attempt && esp_timer_get_time() - t0 > 5000000LL) break;   // the first try took long: no time for a second within the board's wait
         const bool kept = s_http != NULL;
         if (!s_http) {
             esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
@@ -166,17 +174,21 @@ static void relay_task(void *arg) {
         if (xQueueReceive(s_jobs, &j, portMAX_DELAY) != pdTRUE) continue;
         port_t *p = &P[j.port]; int st = 0, len = 0;
         // only the puzzle pool's API: a board cannot use the head to reach anything else
-        if (!strncmp(j.path, "/api/pool/", 10) && strspn(j.path, "abcdefghijklmnopqrstuvwxyz/") == strlen(j.path) && wifi_connected())
+        // a job its board has given up on by now (the relay was busy with others: a slow pool) is answered 0 unsent
+        if (!strncmp(j.path, "/api/pool/", 10) && strspn(j.path, "abcdefghijklmnopqrstuvwxyz/") == strlen(j.path) && wifi_connected()
+            && esp_timer_get_time() - j.at < JOB_MAX_AGE_US)
             st = pool_post(j.path, j.body, ans, ANSWER_CAP, &len);
-        if (!strcmp(j.path, "/api/pool/ping")) { const char *r = strstr(j.body, "\"rate\":"); if (r) p->rate = atof(r + 7); }
+        else s_jobs_dropped++;
+        double rate = -1;
+        if (!strcmp(j.path, "/api/pool/ping")) { const char *r = strstr(j.body, "\"rate\":"); if (r) rate = atof(r + 7); }
         free(j.body);
         int k = snprintf(out, 48, "@3B R %d %d ", j.n, st);
         for (int i = 0; i < len; i++) out[k++] = ans[i] == '\n' || ans[i] == '\r' ? ' ' : ans[i];
         out[k++] = '\n';
         port_write(p, out, k);
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        p->posts++; if (!st) p->failed++; p->last_status = st; p->req_us = esp_timer_get_time();
-        snprintf(p->last_path, sizeof p->last_path, "%s", j.path + 10);
+        p->posts++; if (!st) p->failed++; p->last_status = st; p->req_us = esp_timer_get_time(); if (rate >= 0) p->rate = rate;
+        snprintf(p->last_path, sizeof p->last_path, "%.37s", j.path + 10);
         xSemaphoreGive(s_lock);
     }
 }
@@ -185,8 +197,9 @@ static void relay_task(void *arg) {
 
 static void open_board(const newdev_t *d) {
     int i = -1;
-    // its old slot if it had one, else a free one without a close still pending
-    for (int k = 0; k < PORTS; k++) if (!P[k].open && (P[k].hub_port == d->hub_port || (i < 0 && !P[k].gone))) { i = k; if (P[k].hub_port == d->hub_port) break; }
+    // its old slot if it had one, else a free one; never a slot whose gone board's close is still pending (its handle
+    // would be lost)
+    for (int k = 0; k < PORTS; k++) if (!P[k].open && !P[k].gone && (P[k].hub_port == d->hub_port || i < 0)) { i = k; if (P[k].hub_port == d->hub_port) break; }
     if (i < 0) { ESP_LOGW(TAG, "no slot for the board on port %u", d->hub_port); return; }
     port_t *p = &P[i];
     if (!p->line) p->line = heap_caps_malloc(LINE_CAP + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -243,11 +256,13 @@ static void close_gone(void) {
     for (int i = 0; i < PORTS; i++) {
         port_t *p = &P[i];
         if (!p->gone || now < p->gone_at) continue;
+        cdc_acm_dev_hdl_t h = p->gone;
         xSemaphoreTake(p->tx, portMAX_DELAY);   // a write in progress on it ends first (it fails on a gone board)
-        const esp_err_t e = cdc_acm_host_close(p->gone);
+        const esp_err_t e = cdc_acm_host_close(h);
         xSemaphoreGive(p->tx);
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        if (e == ESP_OK) p->gone = NULL;
+        if (p->gone != h) {}   // not this handle any more (cannot happen while open_board skips such slots): left alone
+        else if (e == ESP_OK) p->gone = NULL;
         else if (++p->gone_tries >= 10) { ESP_LOGE(TAG, "port %u: the gone board's handle could not be closed: %s", p->hub_port, esp_err_to_name(e)); p->gone = NULL; }
         else p->gone_at = now + 1000000;
         xSemaphoreGive(s_lock);
@@ -273,7 +288,9 @@ static void usb_task(void *arg) {
         close_gone();
         if (s_cycle) hub_cycle();
         while (xQueueReceive(s_new, &d, 0) == pdTRUE) open_board(&d);
-        if (esp_timer_get_time() - hello > HELLO_S * 1000000LL) {
+        // the hello only while this head reaches the pool: without it the boards' link goes down within 30 s and they use
+        // their own Wi-Fi (a head that said hello would hold them on a dead path)
+        if (esp_timer_get_time() - hello > HELLO_S * 1000000LL && wifi_connected()) {
             hello = esp_timer_get_time();
             char b[64]; int n = snprintf(b, sizeof b, "@3B H %lld %s\n", (long long)time(NULL), wifi_hostname());
             for (int i = 0; i < PORTS; i++) if (P[i].open) port_write(&P[i], b, n);
@@ -303,7 +320,7 @@ size_t head_json(char *b, size_t n) {
     size_t k = snprintf(b, n, "{\"pool\":\"%s\",\"dropped\":%u,\"ports\":[", pool_url(), s_jobs_dropped);
     const int64_t now = esp_timer_get_time(); bool first = true;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    for (int i = 0; i < PORTS && k < n; i++) {
+    for (int i = 0; i < PORTS && k + 600 < n; i++) {   // a port's entry is under 600 bytes: never a cut one
         const port_t *p = &P[i]; if (!p->vid) continue;
         char lg[sizeof p->log]; jsafe(lg, sizeof lg, p->log);
         k += snprintf(b + k, n - k, "%s{\"port\":%u,\"usb\":\"%04x:%04x\",\"kind\":\"%s\",\"open\":%s,\"board\":%s,\"heard\":%lld,\"posts\":%u,\"failed\":%u,"

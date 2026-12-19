@@ -25,8 +25,10 @@ Setting `pzlink` (`/api/config`): 1 (default) uses a head whenever one is there,
 only while the board has no Wi-Fi. So a board on 1.3.4 plugged into a head's hub moves to USB within ~10 s (the next
 hello) and back to its Wi-Fi within 30 s of being unplugged. Behind a head a board is faster (its TLS handshakes run on
 the head). Boards updated from an older firmware get 1 too (the field is new in their saved settings). With a head up,
-the board neither waits for Wi-Fi nor restarts for the lack of it. `/api/puzzle` has a `link` block (up, use, head,
-posts, failed).
+the board neither waits for Wi-Fi nor restarts for the lack of it. Updates still need Wi-Fi: a new image is kept only
+once it is on Wi-Fi (or the board has no network saved), never on the strength of a head, so an image with broken Wi-Fi
+still goes back to the previous one. The link is in puzzle mode only: a board in mining mode does not listen for a head
+(a find left from puzzle mode goes out over Wi-Fi). `/api/puzzle` has a `link` block (up, use, head, posts, failed).
 
 ## The head on the P4 (`firmware/main/head.c`, Kconfig `PZ_HEAD`)
 
@@ -44,7 +46,11 @@ posts, failed).
 CP2102 or CH343 bridge (the devkits, the WROVER). **Boards behind a CH340 do not go on the hub**: the ESP32-CAM on its
 ESP32-CAM-MB, and any devkit sold with a CH340. The CH34x driver opens only the first such device on the bus, not one
 at a given USB address, so a second CH340 board would be left out. Such boards stay on their own Wi-Fi.
-- Every 10 s the head sends a hello to each board. Each board's `@3B P` request goes to the relay task (one at a time,
+- Every 10 s the head sends a hello to each board, only while the head itself is on Wi-Fi: a head that lost its network
+  stops saying hello, and within 30 s the boards use their own Wi-Fi. A request older than 25 s (the board gives up
+  after 30 s) is answered 0 without being sent, so a slow pool does not leave the relay working through dead requests.
+  The board's answer to the hello is shown only if it is a JSON object that parses.
+- Each board's `@3B P` request goes to the relay task (one at a time,
   the P4's own pool URL: `pzurl` or puzzle.bumblebeam.org), and the answer is written back. All of them share one kept
   HTTPS connection. A TLS handshake for each request cost the P4 ~18% of a core with four boards (~100K instead of
   ~114K keys/s). A connection idle for 30 s is replaced, and a request that fails on a kept connection before its

@@ -19,12 +19,15 @@
 #include "driver/uart.h"
 #endif
 static const char *TAG = "link";
-#define LK_LINE_MAX (20 * 1024)        // a lease's answer with 256 targets is ~12 KB
+#define LK_LINE_MAX (20 * 1024 + 64)   // the head's longest answer line (its 20 KB cap + "R n status "); a lease with 256 targets is ~12 KB
 #define UP_US (30LL * 1000000)
 static volatile int64_t s_hello_us;   // the last hello
 static char s_head[32];
 static SemaphoreHandle_t s_req, s_got;
-static volatile int s_want_n = -1, s_status; static char *volatile s_body; static volatile int s_cap;
+// the answer handed from rx_task to link_post: published under s_mux with the request number it answers, so a late
+// answer to a request given up on is never taken for the next one
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static int s_want_n = -1, s_got_n = -1, s_status; static char *s_body; static volatile int s_cap;
 static int s_n; static unsigned s_posts, s_fails;
 
 bool link_up(void) { return s_hello_us && esp_timer_get_time() - s_hello_us < UP_US; }
@@ -33,6 +36,8 @@ bool link_use(void) { return link_up() && (g_cfg.pzlink == 1 || !wifi_connected(
 // one line out, whole: one fwrite holds stdout's lock for all of it, and the log prints through the same stream, so no
 // log line lands inside it
 static void send_line(const char *s, size_t n) { fwrite(s, 1, n, stdout); fflush(stdout); }
+// a string into JSON as it is: no quote, backslash or control character
+static void jsafe(char *d, size_t n, const char *s) { size_t k = 0; for (; *s && k + 1 < n; s++) d[k++] = *s == '"' ? '\'' : (*s == '\\' || (unsigned char)*s < 32) ? ' ' : *s; d[k] = 0; }
 
 static int rx(uint8_t *b, int n) {
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
@@ -50,19 +55,23 @@ static void hello(const char *a) {
     if (sscanf(a, "%lld %31s", &t, name) < 1) return;
     if (time(NULL) < 1700000000 && t > 1700000000) { struct timeval tv = { .tv_sec = t }; settimeofday(&tv, NULL); ESP_LOGI(TAG, "clock set by the head"); }
     if (!link_up()) ESP_LOGI(TAG, "head %s on the console port", name[0] ? name : "?");
-    snprintf(s_head, sizeof s_head, "%s", name); s_hello_us = esp_timer_get_time();
+    jsafe(s_head, sizeof s_head, name); s_hello_us = esp_timer_get_time();
+    char nm[48]; jsafe(nm, sizeof nm, g_cfg.name[0] ? g_cfg.name : g_cfg.worker);
     char b[200]; int n = snprintf(b, sizeof b, "@3B I {\"board\":\"%s\",\"name\":\"%s\",\"ver\":\"%s\",\"wifi\":%s}\n", CONFIG_BOARD_ID,
-                                  g_cfg.name[0] ? g_cfg.name : g_cfg.worker, FW_VERSION, wifi_connected() ? "true" : "false");
+                                  nm, FW_VERSION, wifi_connected() ? "true" : "false");
     send_line(b, n);
 }
 static void answer(char *a) {
     int n = -1, st = 0, k = 0;
     if (sscanf(a, "%d %d %n", &n, &st, &k) < 2 || n != s_want_n) return;   // an answer nobody waits for any more
     const char *body = k ? a + k : "";
-    char *o = malloc(s_cap + 1);
-    if (o) { size_t l = strlen(body); if (l > (size_t)s_cap) l = s_cap; memcpy(o, body, l); o[l] = 0; }
-    s_body = o; s_status = o ? st : 0; s_want_n = -1;
-    xSemaphoreGive(s_got);
+    const int cap = s_cap; char *o = malloc(cap + 1);
+    if (o) { size_t l = strlen(body); if (l > (size_t)cap) l = cap; memcpy(o, body, l); o[l] = 0; }
+    bool taken = false;
+    portENTER_CRITICAL(&s_mux);
+    if (n == s_want_n) { s_body = o; s_status = o ? st : 0; s_got_n = n; s_want_n = -1; taken = true; }
+    portEXIT_CRITICAL(&s_mux);
+    if (taken) xSemaphoreGive(s_got); else free(o);   // given up on in between
 }
 static void rx_task(void *arg) {
     (void)arg;
@@ -99,14 +108,22 @@ int link_post(const char *path, const char *json, char **body, int cap) {
     const size_t jl = strlen(json), pl = strlen(path);
     char *b = malloc(jl + pl + 32); int st = 0;
     if (b) {
-        xSemaphoreTake(s_got, 0);   // a late answer's give from before: cleared
-        s_cap = cap; s_body = NULL; s_status = 0; s_want_n = ++s_n;
-        int n = sprintf(b, "@3B P %d %s ", s_n, path);
+        xSemaphoreTake(s_got, 0);   // a give from before: cleared
+        const int me = ++s_n;
+        portENTER_CRITICAL(&s_mux); s_cap = cap; s_body = NULL; s_status = 0; s_got_n = -1; s_want_n = me; portEXIT_CRITICAL(&s_mux);
+        int n = sprintf(b, "@3B P %d %s ", me, path);
         for (size_t i = 0; i < jl; i++) b[n++] = json[i] == '\n' || json[i] == '\r' ? ' ' : json[i];
         b[n++] = '\n';
         send_line(b, n); free(b); s_posts++;
-        if (xSemaphoreTake(s_got, pdMS_TO_TICKS(30000)) == pdTRUE) { st = s_status; *body = s_body; }
-        else { s_want_n = -1; if (xSemaphoreTake(s_got, 0) == pdTRUE) { free(s_body); } }   // no answer in 30 s; one landing just now is dropped
+        const bool got = xSemaphoreTake(s_got, pdMS_TO_TICKS(30000)) == pdTRUE;
+        char *mine = NULL, *stale = NULL;
+        portENTER_CRITICAL(&s_mux);
+        if (s_got_n == me) { mine = s_body; st = s_status; }   // the answer to this request (it may land just after the 30 s too)
+        else stale = s_body;
+        s_body = NULL; s_got_n = -1; s_want_n = -1;
+        portEXIT_CRITICAL(&s_mux);
+        if (!got && mine) xSemaphoreTake(s_got, 0);   // landed after the wait: its give cleared
+        free(stale); *body = mine; if (!mine) st = 0;
     }
     if (!st) s_fails++;
     xSemaphoreGive(s_req);
