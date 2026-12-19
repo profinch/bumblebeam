@@ -108,7 +108,60 @@ test-mac: bbsearch-mac-test
 bbsearch-mac-test: $(MAC_SRC) host/gpu_metal.mm $(HDRS) $(METALSRC) kernel/build/seal_ck.o
 	clang++ $(MAC_FLAGS) -DBB_TEST -fobjc-arc -o $@ $(filter %.cpp,$(MAC_SRC)) -x objective-c++ host/gpu_metal.mm -x none kernel/build/seal_ck.o $(MAC_LIBS)
 
+# The processor build (BB_CPU): host/gpu_cpu.cpp in place of the GPU back ends, no CUDA or Metal. Its hashes come in
+# three builds of one code (host/cpu/): plain (SSE2 / NEON), AVX2, and SHA-256 with the SHA extensions; the program
+# picks the best the processor has. -O3 for the search code. On Windows the AVX2 file's aligned moves are made
+# unaligned (-muse-unaligned-vector-move): mingw does not align the stack for 32-byte spills.
+CPU_SRC  = host/main.cpp host/gpu_cpu.cpp host/gpu_common.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp host/cpu/hash.cpp
+CPU_HDRS = $(HDRS) $(wildcard host/cpu/*.hpp)
+CPUCC ?= g++
+CPU_FLAGS = $(CXXFLAGS) -O3 -DBB_CPU -Wno-psabi
+CPU_X86 = host/cpu/hash_avx2.cpp host/cpu/hash_shani.cpp
+
+build/cpu-%/hash_avx2.o: host/cpu/hash_avx2.cpp $(CPU_HDRS)
+	mkdir -p $(dir $@)
+	$(CPUCC) $(CPU_FLAGS) -mavx2 $(CPU_AVX2_EXTRA) -c -o $@ $<
+build/cpu-%/hash_shani.o: host/cpu/hash_shani.cpp $(CPU_HDRS)
+	mkdir -p $(dir $@)
+	$(CPUCC) $(CPU_FLAGS) -msha -msse4.1 -c -o $@ $<
+
+cpu-linux: bbsearch-cpu
+bbsearch-cpu: CPUCC = g++
+bbsearch-cpu: $(CPU_SRC) $(CPU_HDRS) build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o
+	g++ $(CPU_FLAGS) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_ossl.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o $(LINUX_LIBS)
+test-cpu-linux: bbsearch-cpu-test
+bbsearch-cpu-test: CPUCC = g++
+bbsearch-cpu-test: $(CPU_SRC) $(CPU_HDRS) build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o
+	g++ $(CPU_FLAGS) -DBB_TEST -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_ossl.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o $(LINUX_LIBS)
+
+cpu-windows: bbsearch-cpu.exe
+bbsearch-cpu.exe: CPUCC = $(MINGW)
+bbsearch-cpu.exe: CPU_AVX2_EXTRA = -Wa,-muse-unaligned-vector-move
+bbsearch-cpu.exe: $(CPU_SRC) $(CPU_HDRS) build/cpu-win/hash_avx2.o build/cpu-win/hash_shani.o
+	$(MINGW) $(CPU_FLAGS) -o $@ $(CPU_SRC) host/net_win.cpp host/seal_cng.cpp build/cpu-win/hash_avx2.o build/cpu-win/hash_shani.o $(WIN_LIBS)
+
+# Linux on ARM64 (a Raspberry Pi 4/5, a Graviton server): plain hashes on NEON; ARM_CC a cross compiler or g++ there
+ARM_CC ?= aarch64-linux-gnu-g++
+cpu-linux-arm64: bbsearch-cpu-arm64
+bbsearch-cpu-arm64: $(CPU_SRC) $(CPU_HDRS)
+	$(ARM_CC) $(CPU_FLAGS) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_ossl.cpp $(LINUX_LIBS)
+
+# macOS (Apple silicon), on a Mac: the processor build with CryptoKit's seal and the system's libcurl
+cpu-mac: bbsearch-cpu-mac
+bbsearch-cpu-mac: $(CPU_SRC) $(CPU_HDRS) kernel/build/seal_ck.o
+	clang++ $(CPU_FLAGS) -target $(MAC_TARGET) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_apple.cpp kernel/build/seal_ck.o \
+		-framework Foundation -framework IOKit -framework CoreFoundation -framework CryptoKit \
+		-L$(shell xcrun --show-sdk-path)/usr/lib/swift -L$(dir $(shell xcrun -f swiftc))../lib/swift/macosx -Wl,-rpath,/usr/lib/swift
+
+# the processor build's own tests: field and hashes against the host's reference, every hash build this processor runs
+cpu-test: tests/cpu_test.cpp $(CPU_HDRS) host/secp.cpp host/util.cpp host/cpu/hash.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o
+	g++ $(CPU_FLAGS) -Ihost -o build/cpu_test tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o -lpthread
+	./build/cpu_test
+cpu-test: CPUCC = g++
+
 clean:
 	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe bbsearch-mac bbsearch-mac-test
+	rm -f bbsearch-cpu bbsearch-cpu.exe bbsearch-cpu-test bbsearch-cpu-arm64 bbsearch-cpu-mac
+	rm -rf build
 
-.PHONY: hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: cpu-linux cpu-windows cpu-linux-arm64 cpu-mac test-cpu-linux cpu-test hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

@@ -20,6 +20,15 @@
 
 using json = nlohmann::json;
 
+// what searches, in messages: a card, or the processor (the processor build, BB_CPU)
+#ifdef BB_CPU
+#define DEV "processor"
+#define DEVS "processor"
+#else
+#define DEV "card"
+#define DEVS "card(s)"
+#endif
+
 // the public half of the pool server's transport key (web/engine/seal.js TRANSPORT_PUB)
 static const char *TRANSPORT_PUB =
     "042ecd9a89e7c560fe99cb8115556137f1269e7b9f2749f2a17bbd7785614cb9dd26903eea456bea0c4c76b3166ac3bb16299f78511049fe4acbe875294a1c176e";
@@ -168,6 +177,12 @@ static constexpr int RUN_MAX = 16;
 static LeaseResult lease_once(const Options &o, const std::string &who, int pieces = 1) {
     LeaseResult r;
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
+#ifdef BB_CPU
+    // a processor asks for slices (runs of up to 64 of 2^24 keys, as many as it proved it searches in 15 minutes); the
+    // pool gives a whole piece instead once this processor proved it searches one in 30 minutes
+    body["size"] = "slice";
+    body["slices"] = 64;
+#endif
     if (!o.ref.empty()) body["ref"] = o.ref;
     if (!o.worker.empty()) body["worker"] = o.worker;
     // always sent (1 too): the pool lets a lease asked for so hold what its network earned over the open limit
@@ -245,7 +260,11 @@ struct Worker {
     std::string cur;               // the lease being searched, and its end as the last ping moved it
     int64_t curExpires = 0, curHold = 0;
     std::thread th;
+#ifdef BB_CPU
+    std::string tag() const { return "CPU"; }
+#else
     std::string tag() const { return "GPU " + std::to_string(gi.index); }
+#endif
 };
 
 class Requests {
@@ -404,7 +423,7 @@ private:
             if (n > 0) w->solved = n;
         }
         if (a.status == 422 && a.refused()) {
-            say(w->tag() + ": the pool's hidden checks found keys missing in a piece: this card may skip keys. It is tested again before it searches on.");
+            say(w->tag() + ": the pool's hidden checks found keys missing in a piece: this " DEV " may skip keys. It is tested again before it searches on.");
             w->fault = true;
         }
         return false;
@@ -768,7 +787,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         const double t = now_s();
         faults.push_back(t);
         faults.erase(std::remove_if(faults.begin(), faults.end(), [&](double x) { return t - x > 1800; }), faults.end());
-        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this card stops (a driver update or undoing an overclock may help)."); return false; }
+        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this " DEV " stops (a driver update or undoing an overclock may help)."); return false; }
         if (!card_test(w)) { say(w.tag() + ": stops."); return false; }
         return true;
     };
@@ -917,7 +936,7 @@ static std::string who_of(const Options &o, const GpuInfo &g) {
     uint8_t r[16];
     os_random(r, 16);
     w[id] = hex(r, 16);
-    if (!write_replace(path, st.dump(1) + "\n")) say("Cannot write " + path + ": the card gets a new name in the pool at every start.");
+    if (!write_replace(path, st.dump(1) + "\n")) say("Cannot write " + path + ": the " DEV " gets a new name in the pool at every start.");
     return w[id].get<std::string>();
 }
 
@@ -926,6 +945,9 @@ static std::string who_of(const Options &o, const GpuInfo &g) {
 static std::vector<GpuInfo> pick(const Options &o) {
     std::string why;
     auto all = gpu_list(why);
+#ifdef BB_CPU
+    return all;                          // one device, the processor: --gpus does not apply
+#endif
     if (all.empty()) { say("No usable " GPU_KIND " GPU: " + why); return all; }
     if (o.gpus.empty()) return all;
     std::vector<GpuInfo> out;
@@ -939,7 +961,10 @@ static std::vector<GpuInfo> pick(const Options &o) {
 
 static std::string describe(const GpuInfo &g) {
     char b[256];
-#ifdef __APPLE__
+#if defined(BB_CPU)
+    snprintf(b, sizeof b, "CPU: %s, %d thread%s", g.name.c_str(), g.sms, g.sms == 1 ? "" : "s");
+    return b;
+#elif defined(__APPLE__)
     snprintf(b, sizeof b, "GPU %d: %s, %d cores, Apple GPU family %d, %.1f GB usable", g.index, g.name.c_str(), g.sms, g.major, g.mem / 1073741824.0);
 #else
     snprintf(b, sizeof b, "GPU %d: %s, %d SMs, compute %d.%d, %.1f GB", g.index, g.name.c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
@@ -951,6 +976,12 @@ int run_list() {
     std::string why;
     auto all = gpu_list(why);
     if (all.empty()) { printf("No usable " GPU_KIND " GPU: %s\n", why.c_str()); return 1; }
+#ifdef BB_CPU
+    {
+        Gpu probe;
+        if (probe.open(all[0], 0, why)) { for (auto &g : all) printf("%s, hashes with %s\n", describe(g).c_str(), probe.hash_kind()); return 0; }
+    }
+#endif
     for (auto &g : all) printf("%s\n", describe(g).c_str());
     return 0;
 }
@@ -962,6 +993,9 @@ static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
     w.gpu->allow_blackwell = allowBlackwell;
     const double t0 = now_s();
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
+#ifdef BB_CPU
+    say(w.tag() + ": hashes with " + w.gpu->hash_kind() + ".");
+#endif
     if (now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
     if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
     if (!w.gpu->bw_note.empty()) say(w.tag() + ": " + w.gpu->bw_note + ".");
@@ -995,21 +1029,33 @@ int run_selftest(const Options &o, bool bench) {
         from.v[1] = (rnd[8] & 0x3f) | 0x40;      // a random place in #71's range
         std::vector<H160> t(256);
         for (auto &h : t) os_random(h.data(), 20);
-        // as the pool runs it: pieces of 2^33 keys, each one a search of its own (its start set up anew)
+        // as the pool runs it: pieces of 2^33 keys, each one a search of its own (its start set up anew); a processor
+        // runs slices' runs of 2^28 keys (16 slices of 2^24)
         bool st = false;
+#ifdef BB_CPU
+        const uint64_t piece = 1ULL << 26;
+        const char *pieceName = " runs of 2^26 keys, ";
+#else
         const uint64_t piece = 1ULL << 33;
+        const char *pieceName = " pool pieces of 2^33 keys, ";
+#endif
         // below full power two whole work-and-rest cycles at least, so the rate is the cycle's average
         int pieces = 0;
         const double t0 = now_s();
         try {
+#ifdef BB_CPU
+            // a processor: 20 s at least (its speed settles after the first seconds: clocks, heat)
+            while (!g_stop && (pieces < 2 || now_s() - t0 < 20 || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
+#else
             while (!g_stop && (pieces < 4 || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
+#endif
                 w.gpu->search(from.add(pieces * piece), piece, t, [&](const Progress &) { return !g_stop; }, &st);
                 pieces++;
             }
         } catch (std::exception &e) { say(w.tag() + ": " + e.what()); bad++; continue; }
         const double dt = now_s() - t0;
         if (!pieces) continue;
-        say(w.tag() + ": " + fmt_rate(pieces * piece / dt) + " (" + std::to_string(pieces) + " pool pieces of 2^33 keys, " + fmt_dur(dt / pieces) +
+        say(w.tag() + ": " + fmt_rate(pieces * piece / dt) + " (" + std::to_string(pieces) + pieceName + fmt_dur(dt / pieces) +
             " each" + (g_power < 100 ? ", power " + std::to_string(g_power.load()) + "%" : std::string("")) + ")");
     }
     return bad ? 1 : 0;
@@ -1046,7 +1092,7 @@ int run_pool(const Options &o) {
         if (!open_tested(o, *w)) { say(w->tag() + ": left out."); continue; }
         ws.push_back(std::move(w));
     }
-    if (ws.empty()) { say("No card passed its self-test: nothing to search with."); if (resend.joinable()) resend.join(); return 1; }
+    if (ws.empty()) { say("No " DEV " passed its self-test: nothing to search with."); if (resend.joinable()) resend.join(); return 1; }
     // the pool's state, once, so the searcher sees what it joins
     {
         HttpResp r = http_request("GET", o.server + "/api/pool", "", 20);
@@ -1059,7 +1105,7 @@ int run_pool(const Options &o) {
                 ", of " + p.value("prize_btc", json(0)).dump() + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
-    say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + std::to_string(ws.size()) + " card(s). Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
+    say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + std::to_string(ws.size()) + " " DEVS ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
     say("Power " + std::to_string(g_power.load()) + "% (--power; keys 1..5 in a terminal: 10, 25, 50, 75, 100%).");
     Requests rq(o);
     for (auto &w : ws) {

@@ -31,7 +31,11 @@
 #define BBSEARCH_VERSION "dev"
 #endif
 
-#ifdef _WIN32
+#if defined(BB_CPU)
+#define GRID_DEFAULT "-"
+#define GRID_HEADLESS_S "-"
+#define NEEDS_LINE "Needs nothing else: x86-64 (SSE2, AVX2, SHA extensions used when present) or ARM64"
+#elif defined(_WIN32)
 #define GRID_DEFAULT "4"
 #define GRID_HEADLESS_S "32"
 #define NEEDS_LINE "Needs only the NVIDIA driver"
@@ -45,6 +49,33 @@
 #define NEEDS_LINE "Needs only the NVIDIA driver and libcurl"
 #endif
 
+#ifdef BB_CPU
+static void usage() {
+    printf(
+        "bbsearch-cpu " BBSEARCH_VERSION ": search the Bitcoin puzzle with the BumbleBeam pool on this computer's processor\n"
+        "\n"
+        "  bbsearch-cpu --addr <your Bitcoin address> [options]\n"
+        "  bbsearch-cpu      (no options: the settings in bbsearch.conf next to the program; asked at the first start)\n"
+        "\n"
+        "  --addr ADDR     payout address: your work share (top 50) and, if this computer finds the key, the finder's bonus go there\n"
+        "  --ref ADDR      the address of whoever invited you (optional)\n"
+        "  --worker NAME   this machine's name on your page of the pool: letters, digits, . _ - and spaces, at most 32\n"
+        "  --threads N     how many threads search (default: one a logical processor; see --list)\n"
+        "  --power P       10, 25, 50, 75 or 100 (default): the share of the time the threads work, so the draw and\n"
+        "                  heat; keys 1..5 change it while running (1 = 10%%, 2 = 25%%, 3 = 50%%, 4 = 75%%, 5 = 100%%)\n"
+        "  --out DIR       where a found key is saved, and this processor's name in the pool (default: the current\n"
+        "                  directory); a find the pool has not answered is sent again at the next start\n"
+        "  --stats FILE    the speed and credited work as JSON every 2 s (for a rig's monitor)\n"
+        "  --server URL    the pool (default https://puzzle.bumblebeam.org)\n"
+        "  --list          show the processor, its threads and the hash code it uses, and exit\n"
+        "  --selftest      test the search (planted keys must be found exactly) and exit\n"
+        "  --bench         self-test and measure the speed, then exit\n"
+        "  --version\n"
+        "\n"
+        NEEDS_LINE ".\nA slow processor gets slices (small pieces), a fast one whole pieces, as the pool decides.\n"
+        "Ctrl-C stops once the work in progress is finished and reported; Ctrl-C again quits at once.\n");
+}
+#else
 static void usage() {
     printf(
         "bbsearch " BBSEARCH_VERSION ": search the Bitcoin puzzle with the BumbleBeam pool on " GPU_KIND " GPUs\n"
@@ -73,6 +104,7 @@ static void usage() {
         NEEDS_LINE ". Ctrl-C stops once the pieces in progress are finished and reported;\n"
         "Ctrl-C again quits at once.\n");
 }
+#endif
 
 static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished and reported first (Ctrl-C again quits at once)...\n";
 static const char SENDING_MSG[] = "\nA find is being sent to the pool: if this quits first, the next start sends it again. Ctrl-C again quits.\n";
@@ -168,6 +200,12 @@ static void keys_start() {
 static bool isatty_in() { return isatty(0) != 0; }
 #endif
 
+#ifdef BB_CPU
+#define FINDER "this computer"
+#else
+#define FINDER "one of your cards"
+#endif
+
 struct ArgError : std::runtime_error { using std::runtime_error::runtime_error; };
 
 static int int_arg(const std::string &name, const std::string &v, int lo, int hi) {
@@ -215,7 +253,11 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
         else if (a == "--transport-pub") o.transport_pub = val("--transport-pub");   // test builds only: a local stack's key
 #endif
         else if (a == "--power") o.power = power_arg(val("--power"));
+#ifdef BB_CPU
+        else if (a == "--threads") g_cpu_threads = int_arg("--threads", val("--threads"), 1, 4096);
+#else
         else if (a == "--grid") o.grid = int_arg("--grid", val("--grid"), 1, 64);
+#endif
         else if (a == "--gpus") {
             std::string s = val("--gpus");
             o.gpus.clear();
@@ -242,7 +284,13 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
 
 // "key = value" lines next to the program (# comments): the options without their "--"
 static const char CONF_NAME[] = "bbsearch.conf";
+#ifdef BB_CPU
+static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "threads", "out", "server", "stats"};
+#define CONF_LIST "addr, ref, worker, power, threads, out, server, stats"
+#else
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "gpus", "grid", "out", "server", "stats"};
+#define CONF_LIST "addr, ref, worker, power, gpus, grid, out, server, stats"
+#endif
 
 
 static std::vector<std::string> conf_args(const std::string &path, const std::string &text) {
@@ -261,7 +309,7 @@ static std::vector<std::string> conf_args(const std::string &path, const std::st
         const std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "" : trim(l.substr(eq + 1));
         bool known = false;
         for (const char *c : CONF_KEYS) known = known || k == c;
-        if (!known || eq == std::string::npos) throw ArgError(path + " line " + std::to_string(line) + ": \"" + l + "\" is not one of: addr, ref, worker, power, gpus, grid, out, server, stats (as key = value)");
+        if (!known || eq == std::string::npos) throw ArgError(path + " line " + std::to_string(line) + ": \"" + l + "\" is not one of: " CONF_LIST " (as key = value)");
         if (v.empty()) continue;
         args.push_back("--" + k);
         args.push_back(v);
@@ -278,12 +326,16 @@ static bool read_line(std::string &out) {
 
 // first start without options: the address and the power asked, kept in bbsearch.conf
 static bool first_setup(const std::string &path) {
+#ifdef BB_CPU
+    printf("bbsearch-cpu %s: the BumbleBeam puzzle pool's searcher for processors (https://puzzle.bumblebeam.org)\n\n"
+#else
     printf("bbsearch %s: the BumbleBeam puzzle pool's searcher for " GPU_KIND " GPUs (https://puzzle.bumblebeam.org)\n\n"
+#endif
            "First start: two questions. The answers are kept in\n  %s\n(edit that file to change them, or delete it to be asked again).\n\n",
            BBSEARCH_VERSION, path.c_str());
     std::string addr, why;
     while (true) {
-        printf("Your Bitcoin address (your work share as one of the top 50, and the finder's bonus if one of your cards finds the key):\n> ");
+        printf("Your Bitcoin address (your work share as one of the top 50, and the finder's bonus if " FINDER " finds the key):\n> ");
         fflush(stdout);
         if (!read_line(addr)) return false;
         if (addr.empty()) continue;
@@ -306,8 +358,12 @@ static bool first_setup(const std::string &path) {
         "power = " + std::to_string(power) + "\n"
         "# ref = the address of whoever invited you\n"
         "# worker = this machine's name on your page of the pool\n"
+#ifdef BB_CPU
+        "# threads = 8         (how many threads search; default one a logical processor)\n"
+#else
         "# gpus = 0,1          (which cards: see bbsearch --list; default all)\n"
         "# grid = 4            (blocks per multiprocessor: lower keeps the desktop smoother)\n"
+#endif
         "# out = C:\\finds      (where a found key is saved; default next to the program)\n";
     if (!write_replace(path, text)) { printf("Cannot write %s: run it from a folder you can write to.\n", path.c_str()); return false; }
     printf("\nSaved. Starting.\n\n");

@@ -4,13 +4,16 @@
 #include <functional>
 #include <string>
 #include <vector>
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(BB_CPU)
 #include "cudrv.hpp"
 #endif
 #include "secp.hpp"
 
-// the kind of GPU this build drives, for messages
-#ifdef __APPLE__
+// the kind of GPU this build drives, for messages. BB_CPU: the processor build (gpu_cpu.cpp), which drives the
+// processor through the same interface: one device, its threads as the "multiprocessors"
+#if defined(BB_CPU)
+#define GPU_KIND "CPU"
+#elif defined(__APPLE__)
 #define GPU_KIND "Apple"
 #else
 #define GPU_KIND "NVIDIA"
@@ -31,6 +34,11 @@ struct Progress { uint64_t done, total; double rate, seconds; };
 // then 33 W idle), so short pauses save nearly nothing: a 3090 at 10% draws ~75 W with this cycle, 161 W with pauses
 // of a second. Read before every launch: a raise ends a rest at once.
 extern std::atomic<int> g_power;
+#ifdef BB_CPU
+// the processor build: the threads to search with (--threads; 0: every logical processor) and the hash code to use
+// (BBSEARCH_HASH in the environment: plain, avx2, shani, shani-avx2; empty: the best this processor has)
+extern int g_cpu_threads;
+#endif
 extern std::atomic<bool> g_stop;      // Ctrl-C (pool.cpp): ends a rest, the piece in progress is finished at full speed
 constexpr double POWER_CYCLE_S = 60;
 
@@ -66,6 +74,9 @@ public:
     // planted keys at the edges of threads, iterations and the range's end must be found exactly (and nothing else)
     bool selftest(std::string &report);
     const GpuInfo &info() const { return gi; }
+#ifdef BB_CPU
+    const char *hash_kind() const;      // the hash code in use: "SHA-NI + AVX2", "AVX2", "SSE2", "NEON", ...
+#endif
     uint64_t keys_per_iter() const { return (uint64_t)threads * (2 * B + 1); }
     double last_rate = 0;
     bool blackwell = false;             // CUDA: the card runs the Blackwell module (kernel-blackwell.fatbin)
@@ -78,7 +89,12 @@ private:
     double ipl = 1;                     // iterations per launch, adapted to ~150 ms (Metal: LAUNCH_S in gpu_metal.mm)
     double worked = 0, lastBusy = 0;    // GPU seconds since the last rest (power below 100), the last launch's
     static constexpr uint32_t MAX_HITS = 16384;
-#ifdef __APPLE__
+#if defined(BB_CPU)
+public:
+    struct Cpu;                         // the processor's tables (gpu_cpu.cpp)
+private:
+    Cpu *c = nullptr;
+#elif defined(__APPLE__)
     struct Mtl;                         // the Metal objects (gpu_metal.mm)
     Mtl *m = nullptr;
 #else
