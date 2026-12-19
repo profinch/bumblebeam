@@ -79,7 +79,7 @@ std::string cpu_name() {
 // the processor has BMI2 and ADX (MULX, ADCX/ADOX): the fast 4x64 field. BBSEARCH_FIELD=52 forces the portable one
 bool use_adx() {
 #ifdef BB_HAS_ADX
-    if (const char *f = getenv("BBSEARCH_FIELD")) return !(f[0] == '5' && f[1] == '2');
+    if (const char *f = getenv("BBSEARCH_FIELD"); f && !strcmp(f, "52")) return false;
     unsigned a, b, c, d;
     if (__get_cpuid_max(0, nullptr) < 7) return false;
     __cpuid_count(7, 0, a, b, c, d);
@@ -180,14 +180,15 @@ Gpu::~Gpu() { delete c; }
 namespace {
 
 struct Targets {
-    // word 0's low bits: 4096 bits a target, 2^15 at least (4 KB, in L1 for a lease's few targets), 2^20 at most
+    // word 0's low bits: 4096 bits a target, 2^15 at least (4 KB, in L1 for a few targets), 2^22 at most (512 KB, a
+    // Zen 3 core's L2: a lease's 65,536 targets pass 1.6% of keys to the sorted list; measured best of 2^20..2^24)
     std::vector<uint32_t> bitmap;
     uint32_t mask = 0;
     struct E { uint32_t w[5]; uint32_t idx; };
     std::vector<E> es;                               // sorted by word 0
     void set(const std::vector<H160> &t) {
         uint32_t bits = 1u << 15;
-        while (bits < (1u << 20) && bits < 4096 * t.size()) bits <<= 1;
+        while (bits < (1u << 22) && bits < 4096 * t.size()) bits <<= 1;
         mask = bits - 1;
         bitmap.assign(bits / 32, 0);
         es.resize(t.size());
@@ -258,6 +259,23 @@ struct Walker {
     }
     inline void emit5(const f52::Fe &px, const f52::Fe &py, uint64_t index) { emit(px, py.n[0] & 1, index); }
 
+    // A group whose centre C is key 1025 or below (a range from key 513 at most): C - jG for j = 1025 (the step) or
+    // j <= 512 is no longer a point the formulas can take (its dx is 0, and one 0 makes the whole batch's inverse 0).
+    // Only puzzle #10's range comes this low: its keys are made one at a time by the host's reference arithmetic
+    static bool low(const U256 &from, uint64_t centre) {
+        const U256 k = from.add(centre);
+        return !k.v[1] && !k.v[2] && !k.v[3] && k.v[0] <= GROUP;
+    }
+    void group_ref(const U256 &from, uint64_t centre) {
+        for (uint64_t i = centre - HALF; i <= centre + HALF && i < count; i++) {
+            const Affine a = secp::mul_g(from.add(i));
+            fcommon::words_be64(x[n], a.x.v);
+            odd[n] = (uint8_t)(a.y.v[0] & 1);
+            idx[n] = i;
+            if (++n == cpuh::LANES) flush();
+        }
+    }
+
     std::vector<f52::Fe> dx5, acc5;
     // run() in the 52-bit field
     void run5(const U256 &from, uint64_t g0, uint32_t ng) {
@@ -269,6 +287,13 @@ struct Walker {
         for (uint32_t g = 0; g < ng; g++) {
             const uint64_t centre = (g0 + g) * GROUP + HALF;
             if (centre - HALF >= count) break;
+            if (low(from, centre)) {
+                group_ref(from, centre);
+                const Affine b = secp::mul_g(from.add(centre + GROUP));
+                cx = from64(b.x.v);
+                cy = from64(b.y.v);
+                continue;
+            }
             f52::Fe ncx, ncy;
             neg(ncx, cx, 1);
             neg(ncy, cy, 1);
@@ -344,6 +369,13 @@ struct Walker {
         for (uint32_t g = 0; g < ng; g++) {
             const uint64_t centre = (g0 + g) * GROUP + HALF;
             if (centre - HALF >= count) break;
+            if (low(from, centre)) {
+                group_ref(from, centre);
+                const Affine b = secp::mul_g(from.add(centre + GROUP));
+                cx = from64(b.x.v);
+                cy = from64(b.y.v);
+                continue;
+            }
             for (uint32_t i = 0; i < HALF; i++) sub(dxA[i], c->gxA[i], cx);
             sub(dxA[HALF], c->sxA, cx);
             batch_inv(dxA.data(), accA.data());
@@ -454,6 +486,13 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
         }
     };
     std::vector<std::thread> ts;
+    // whatever leaves this function (a throw from onFound or onProgress, a thread that did not start) stops and joins
+    // the threads first: a running std::thread destroyed would end the program
+    struct Joiner {
+        std::vector<std::thread> &ts;
+        std::atomic<bool> &stop;
+        ~Joiner() { stop = true; for (auto &t : ts) if (t.joinable()) t.join(); }
+    } joiner{ts, stop};
     for (int i = 0; i < nt; i++) ts.emplace_back(worker);
 
     const double t0 = now_s();
@@ -472,7 +511,8 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
         std::vector<Hit> h;
         { std::lock_guard<std::mutex> l(mu); h.swap(pending); }
         for (const Hit &x : h) {
-            if (++nhits > MAX_HITS) { if (bad.empty()) bad = "too many hits (" + std::to_string(nhits) + ")"; break; }
+            // past MAX_HITS only the puzzle's own key (target 0) is still checked
+            if (++nhits > MAX_HITS) { if (bad.empty()) bad = "too many hits (" + std::to_string(nhits) + ")"; if (x.target) continue; }
             if (x.target >= targets.size() || x.index >= count) { if (bad.empty()) bad = "the processor reported an impossible hit"; continue; }
             Found f{x.index, x.target, from.add(x.index)};
             if (secp::hash160_of_key(f.key) != targets[x.target]) {

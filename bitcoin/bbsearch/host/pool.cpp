@@ -900,7 +900,8 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         for (auto &f : found) keys.push_back(f.key.hex());
         Job j{Job::REPORT};
         j.w = &w; j.lease = L.id; j.keys = L.count;
-        j.body = {{"lease", L.id}, {"keys", keys}, {"rate", (double)(int64_t)(L.count / std::max(secs, 1e-3))}, {"gpu", w.gi.name}};
+        j.body = {{"lease", L.id}, {"keys", keys}, {"rate", (double)(int64_t)(L.count / std::max(secs, 1e-3))}};
+        if (CARD_NAME) j.body["gpu"] = w.gi.name;
         { std::lock_guard<std::mutex> l(w.m); j.deadline = w.curExpires + 600 + w.curHold; }
         rq.push(std::move(j));
     }
@@ -1006,7 +1007,7 @@ int run_selftest(const Options &o, bool bench) {
         os_random(rnd, 16);
         memcpy(&from.v[0], rnd, 8);
         from.v[1] = (rnd[8] & 0x3f) | 0x40;      // a random place in #71's range
-        std::vector<H160> t(256);
+        std::vector<H160> t(BENCH_TARGETS);
         for (auto &h : t) os_random(h.data(), 20);
         // pieces of 2^BENCH_PIECE_BITS keys (gpu.hpp), each one a search of its own (its start set up anew)
         bool st = false;

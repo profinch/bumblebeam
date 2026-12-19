@@ -1,7 +1,8 @@
 // The CPU search's field on x86-64 processors with BMI2 and ADX (Intel since Broadwell, AMD since Zen): p on four
 // 64-bit limbs, the product by MULX with two carry chains (ADCX / ADOX) in inline assembly. Values are kept below
-// 2^256 but not always below p ("weak"); normalize() gives the one below p. Only built into the file compiled with
-// -mbmi2 -madx (walker_adx.cpp), run only when the processor has both (cpuh::has_adx()).
+// 2^256 but not always below p ("weak"); normalize() gives the one below p. Built on any x86-64 (the assembler takes
+// MULX/ADCX/ADOX without -mbmi2 -madx), run only when the processor has both (use_adx() in gpu_cpu.cpp). Needs -O1 or
+// more: at -O0 GCC cannot find registers for mul's operands.
 #pragma once
 #include "field_common.hpp"
 #include <stdint.h>

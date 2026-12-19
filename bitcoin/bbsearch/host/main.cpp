@@ -438,7 +438,7 @@ static int run(int argc, char **argv) {
             return 2;
         }
     }
-    if (!http_init("bbsearch/" BBSEARCH_VERSION, why)) { fprintf(stderr, "No HTTPS: %s\n", why.c_str()); return 2; }
+    if (!http_init("bbsearch/" BBSEARCH_VERSION UA_TAG, why)) { fprintf(stderr, "No HTTPS: %s\n", why.c_str()); return 2; }
 #ifdef BB_TEST
     if (!o.transport_pub.empty()) printf("TEST BUILD: finds are sealed for %s\n", o.transport_pub.c_str());
 #endif

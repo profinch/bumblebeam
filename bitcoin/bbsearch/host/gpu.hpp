@@ -13,15 +13,18 @@
 // processor through the same interface: one device, its threads as the "multiprocessors"
 // DEVICE: what searches, in messages ("No usable ..."); DEV, DEVS: it, one or more ("the card(s)"); FINDER: who found
 // a key. SLICES: the search stops exactly at a slice's end, so the build asks the pool for slices (the GPU kernels
-// search whole launches). BENCH_*: --bench's runs, PIECE_BITS keys each, MIN_PIECES and MIN_S at least
+// search whole launches). BENCH_*: --bench's runs, PIECE_BITS keys each, MIN_PIECES and MIN_S at least, against
+// TARGETS targets. UA_TAG: after "bbsearch/<version>" in the User-Agent. CARD_NAME: the reports carry the device's name
+// (the pool's gpuname.js names cards from it; a processor's brand would read as its built-in graphics)
 #if defined(BB_CPU)
 #define GPU_KIND "CPU"
 #define DEVICE "processor"
 #define DEV "processor"
 #define DEVS "processor"
 #define FINDER "this computer"
-constexpr bool SLICES = true;
-constexpr int BENCH_PIECE_BITS = 26, BENCH_MIN_PIECES = 2;
+#define UA_TAG " (cpu)"
+constexpr bool SLICES = true, CARD_NAME = false;
+constexpr int BENCH_PIECE_BITS = 26, BENCH_MIN_PIECES = 2, BENCH_TARGETS = 65536;   // a lease's slots
 constexpr double BENCH_MIN_S = 20;                    // a processor's speed settles after the first seconds (clocks, heat)
 #else
 #if defined(__APPLE__)
@@ -33,8 +36,9 @@ constexpr double BENCH_MIN_S = 20;                    // a processor's speed set
 #define DEV "card"
 #define DEVS "card(s)"
 #define FINDER "one of your cards"
-constexpr bool SLICES = false;
-constexpr int BENCH_PIECE_BITS = 33, BENCH_MIN_PIECES = 4;   // as the pool runs it: pieces of 2^33 keys
+#define UA_TAG ""
+constexpr bool SLICES = false, CARD_NAME = true;
+constexpr int BENCH_PIECE_BITS = 33, BENCH_MIN_PIECES = 4, BENCH_TARGETS = 256;   // as the pool runs it: pieces of 2^33 keys
 constexpr double BENCH_MIN_S = 0;
 #endif
 

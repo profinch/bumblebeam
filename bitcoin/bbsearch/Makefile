@@ -155,7 +155,8 @@ bbsearch-cpu-mac: $(CPU_SRC) $(CPU_HDRS) kernel/build/seal_ck.o
 	clang++ $(CPU_FLAGS) -target $(MAC_TARGET) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_apple.cpp kernel/build/seal_ck.o $(MAC_SYS_LIBS)
 
 # the processor build's own tests: field and hashes against the host's reference, every hash build this processor runs
-CPU_TEST = tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp $(call CPU_X86_OBJ,linux)
+# the x86 hash builds only on an x86-64 machine (an ARM box or a Mac runs the plain one)
+CPU_TEST = tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp $(if $(filter x86_64,$(shell uname -m)),$(call CPU_X86_OBJ,linux))
 cpu-test: $(CPU_TEST) $(CPU_HDRS) tests/cpu_ref.hpp tests/cpu_field_ref.hpp
 	g++ $(CPU_FLAGS) -Ihost -o build/cpu_test $(CPU_TEST) -lpthread
 	./build/cpu_test
