@@ -979,7 +979,7 @@ int run_list() {
 #ifdef BB_CPU
     {
         Gpu probe;
-        if (probe.open(all[0], 0, why)) { for (auto &g : all) printf("%s, hashes with %s\n", describe(g).c_str(), probe.hash_kind()); return 0; }
+        if (probe.open(all[0], 0, why)) { for (auto &g : all) printf("%s, %s field, hashes with %s\n", describe(g).c_str(), probe.field_kind(), probe.hash_kind()); return 0; }
     }
 #endif
     for (auto &g : all) printf("%s\n", describe(g).c_str());
@@ -994,7 +994,7 @@ static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
     const double t0 = now_s();
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
 #ifdef BB_CPU
-    say(w.tag() + ": hashes with " + w.gpu->hash_kind() + ".");
+    say(w.tag() + ": " + w.gpu->field_kind() + " field, hashes with " + w.gpu->hash_kind() + ".");
 #endif
     if (now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
     if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");

@@ -76,6 +76,7 @@ public:
     const GpuInfo &info() const { return gi; }
 #ifdef BB_CPU
     const char *hash_kind() const;      // the hash code in use: "SHA-NI + AVX2", "AVX2", "SSE2", "NEON", ...
+    const char *field_kind() const;     // the field in use: "4x64 (BMI2+ADX)" or "52-bit"
 #endif
     uint64_t keys_per_iter() const { return (uint64_t)threads * (2 * B + 1); }
     double last_rate = 0;

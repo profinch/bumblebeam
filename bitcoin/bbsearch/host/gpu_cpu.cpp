@@ -17,6 +17,11 @@
 #include <thread>
 #include "cpu/field.hpp"
 #include "cpu/field52.hpp"
+#if defined(__x86_64__) || defined(_M_X64)
+#include "cpu/field_adx.hpp"
+#include <cpuid.h>
+#define BB_HAS_ADX 1
+#endif
 #include "cpu/hash.hpp"
 #include "util.hpp"
 #if defined(__x86_64__) || defined(_M_X64)
@@ -84,6 +89,17 @@ std::string cpu_name() {
 #endif
 }
 
+#ifdef BB_HAS_ADX
+// the processor has BMI2 and ADX (MULX, ADCX/ADOX): the fast 4x64 field. BBSEARCH_FIELD=52 forces the portable one
+bool has_adx() {
+    if (const char *f = getenv("BBSEARCH_FIELD")) return !(f[0] == '5' && f[1] == '2');
+    unsigned a, b, c, d;
+    if (__get_cpuid_max(0, nullptr) < 7) return false;
+    __cpuid_count(7, 0, a, b, c, d);
+    return ((b >> 8) & 1) && ((b >> 19) & 1);          // BMI2 (ebx bit 8), ADX (ebx bit 19)
+}
+#endif
+
 int threads_wanted() {
     const int hw = (int)std::max(1u, std::thread::hardware_concurrency());
     return g_cpu_threads > 0 ? std::min(g_cpu_threads, 4096) : hw;
@@ -99,6 +115,12 @@ struct Gpu::Cpu {
     Fe sx, sy;                                       // (2B+1)G: the step from one centre to the next
     std::vector<f52::Fe> gx5, gy5;                   // the same in the 52-bit field
     f52::Fe sx5, sy5;
+    const char *fieldName = "52-bit";
+#ifdef BB_HAS_ADX
+    bool useAdx = false;
+    std::vector<fadx::Fe> gxA, gyA;                  // the same in the BMI2/ADX 4x64 field
+    fadx::Fe sxA, syA;
+#endif
 };
 
 std::vector<GpuInfo> gpu_list(std::string &why) {
@@ -143,6 +165,17 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     for (uint32_t i = 0; i < HALF; i++) { c->gx5[i] = f52::from64(c->gx[i].d); c->gy5[i] = f52::from64(c->gy[i].d); }
     c->sx5 = f52::from64(c->sx.d);
     c->sy5 = f52::from64(c->sy.d);
+#ifdef BB_HAS_ADX
+    c->useAdx = has_adx();
+    if (c->useAdx) {
+        c->fieldName = "4x64 (BMI2+ADX)";
+        c->gxA.resize(HALF);
+        c->gyA.resize(HALF);
+        for (uint32_t i = 0; i < HALF; i++) { c->gxA[i] = fadx::from64(c->gx[i].d); c->gyA[i] = fadx::from64(c->gy[i].d); }
+        c->sxA = fadx::from64(c->sx.d);
+        c->syA = fadx::from64(c->sy.d);
+    }
+#endif
     // the GPU's names for the layout, so the shared self-test plants keys at the edges of groups, units and threads:
     // a "thread" is a group, a "block" a thread's unit of groups
     B = HALF;
@@ -156,6 +189,7 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
 Gpu::~Gpu() { delete c; }
 
 const char *Gpu::hash_kind() const { return c ? c->hashName : ""; }
+const char *Gpu::field_kind() const { return c ? c->fieldName : ""; }
 
 namespace {
 
@@ -196,7 +230,6 @@ struct Walker {
     uint64_t idx[cpuh::LANES];
     int n = 0;
     std::vector<Hit> hits;
-    std::vector<Fe> dx, acc;
 
     void flush() {
         if (!n) return;
@@ -210,17 +243,6 @@ struct Walker {
         }
         n = 0;
     }
-    inline void emit(const Fe &px, const Fe &py, uint64_t index) {
-        uint32_t *w = x[n];
-        w[0] = (uint32_t)(px.d[3] >> 32); w[1] = (uint32_t)px.d[3];
-        w[2] = (uint32_t)(px.d[2] >> 32); w[3] = (uint32_t)px.d[2];
-        w[4] = (uint32_t)(px.d[1] >> 32); w[5] = (uint32_t)px.d[1];
-        w[6] = (uint32_t)(px.d[0] >> 32); w[7] = (uint32_t)px.d[0];
-        odd[n] = (uint8_t)(py.d[0] & 1);
-        idx[n] = index;
-        if (++n == cpuh::LANES) flush();
-    }
-
     // a key from its normalized x and y
     inline void emit5(const f52::Fe &px, const f52::Fe &py, uint64_t index) {
         f52::words_be(x[n], px);
@@ -307,72 +329,89 @@ struct Walker {
         flush();
     }
 
-    // groups [g0, g0 + ng) of the range starting at `from`; the first centre is from + g0 * (2B+1) + B
-    void run(const U256 &from, uint64_t g0, uint32_t ng) {
-        dx.resize(HALF + 1);
-        acc.resize(HALF + 1);
+#ifdef BB_HAS_ADX
+    inline void emitA(const fadx::Fe &px, const fadx::Fe &py, uint64_t index) {
+        fadx::Fe x0 = px, y0 = py;
+        fadx::normalize(x0);
+        fadx::normalize(y0);
+        uint32_t *w = x[n];
+        w[0] = (uint32_t)(x0.d[3] >> 32); w[1] = (uint32_t)x0.d[3];
+        w[2] = (uint32_t)(x0.d[2] >> 32); w[3] = (uint32_t)x0.d[2];
+        w[4] = (uint32_t)(x0.d[1] >> 32); w[5] = (uint32_t)x0.d[1];
+        w[6] = (uint32_t)(x0.d[0] >> 32); w[7] = (uint32_t)x0.d[0];
+        odd[n] = (uint8_t)(y0.d[0] & 1);
+        idx[n] = index;
+        if (++n == cpuh::LANES) flush();
+    }
+
+    std::vector<fadx::Fe> dxA, accA;
+    // run() in the BMI2/ADX 4x64 field (weak reduction: values stay below 2^256, normalized only to read bytes). The
+    // (gy + cy) / dx the minus side uses is -lambda; px is the same squared, py built from (px - cx) flips it back
+    void run_adx(const U256 &from, uint64_t g0, uint32_t ng) {
+        using namespace fadx;
+        dxA.resize(HALF + 1);
+        accA.resize(HALF + 1);
         const Affine a = secp::mul_g(from.add(g0 * GROUP + HALF));
-        Fe cx = fe_of(a.x), cy = fe_of(a.y);
+        fadx::Fe cx = from64(a.x.v), cy = from64(a.y.v);
         for (uint32_t g = 0; g < ng; g++) {
-            const uint64_t centre = (g0 + g) * GROUP + HALF;          // the centre's index in the range
+            const uint64_t centre = (g0 + g) * GROUP + HALF;
             if (centre - HALF >= count) break;
-            // denominators: iG.x - C.x (i = 1..B) and step.x - C.x, inverted at once
-            for (uint32_t i = 0; i < HALF; i++) cpuf::sub(dx[i], c->gx[i], cx);
-            cpuf::sub(dx[HALF], c->sx, cx);
-            acc[0] = dx[0];
-            for (uint32_t i = 1; i <= HALF; i++) cpuf::mul(acc[i], acc[i - 1], dx[i]);
-            Fe inv;
-            cpuf::inv(inv, acc[HALF]);
+            for (uint32_t i = 0; i < HALF; i++) sub(dxA[i], c->gxA[i], cx);
+            sub(dxA[HALF], c->sxA, cx);
+            accA[0] = dxA[0];
+            for (uint32_t i = 1; i <= HALF; i++) mul(accA[i], accA[i - 1], dxA[i]);
+            fadx::Fe iv;
+            inv(iv, accA[HALF]);
             for (uint32_t i = HALF; i > 0; i--) {
-                Fe t;
-                cpuf::mul(t, inv, acc[i - 1]);       // 1 / dx[i]
-                cpuf::mul(inv, inv, dx[i]);          // 1 / (dx[0] .. dx[i-1])
-                dx[i] = t;
+                fadx::Fe t;
+                mul(t, iv, accA[i - 1]);
+                mul(iv, iv, dxA[i]);
+                dxA[i] = t;
             }
-            dx[0] = inv;
-            emit(cx, cy, centre);
+            dxA[0] = iv;
+            emitA(cx, cy, centre);
             for (uint32_t i = 0; i < HALF; i++) {
-                const Fe &gxi = c->gx[i], &gyi = c->gy[i], &di = dx[i];
-                Fe l, l2, px, py, t;
+                const fadx::Fe &gxi = c->gxA[i], &gyi = c->gyA[i], &di = dxA[i];
+                fadx::Fe l, l2, px, py, t;
                 // C + (i+1)G: lambda = (gy - cy) / (gx - cx)
-                cpuf::sub(t, gyi, cy);
-                cpuf::mul(l, t, di);
-                cpuf::sqr(l2, l);
-                cpuf::sub(px, l2, cx);
-                cpuf::sub(px, px, gxi);
-                cpuf::sub(t, cx, px);
-                cpuf::mul(py, l, t);
-                cpuf::sub(py, py, cy);
-                emit(px, py, centre + i + 1);
-                // C - (i+1)G: the point (gx, -gy): lambda = (-gy - cy) / (gx - cx)
-                cpuf::add(t, gyi, cy);
-                cpuf::neg(t, t);
-                cpuf::mul(l, t, di);
-                cpuf::sqr(l2, l);
-                cpuf::sub(px, l2, cx);
-                cpuf::sub(px, px, gxi);
-                cpuf::sub(t, cx, px);
-                cpuf::mul(py, l, t);
-                cpuf::sub(py, py, cy);
-                emit(px, py, centre - i - 1);
+                sub(t, gyi, cy);
+                mul(l, t, di);
+                sqr(l2, l);
+                sub(px, l2, cx);
+                sub(px, px, gxi);
+                sub(t, cx, px);
+                mul(py, l, t);
+                sub(py, py, cy);
+                emitA(px, py, centre + i + 1);
+                // C - (i+1)G: l' = (gy + cy) / dx = -lambda; px the same, py = l'(px - cx) - cy
+                add(t, gyi, cy);
+                mul(l, t, di);
+                sqr(l2, l);
+                sub(px, l2, cx);
+                sub(px, px, gxi);
+                sub(t, px, cx);
+                mul(py, l, t);
+                sub(py, py, cy);
+                emitA(px, py, centre - i - 1);
             }
             // the next centre: C + (2B+1)G
             {
-                Fe l, l2, nx, ny, t;
-                cpuf::sub(t, c->sy, cy);
-                cpuf::mul(l, t, dx[HALF]);
-                cpuf::sqr(l2, l);
-                cpuf::sub(nx, l2, cx);
-                cpuf::sub(nx, nx, c->sx);
-                cpuf::sub(t, cx, nx);
-                cpuf::mul(ny, l, t);
-                cpuf::sub(ny, ny, cy);
+                fadx::Fe l, l2, nx, ny, t;
+                sub(t, c->syA, cy);
+                mul(l, t, dxA[HALF]);
+                sqr(l2, l);
+                sub(nx, l2, cx);
+                sub(nx, nx, c->sxA);
+                sub(t, cx, nx);
+                mul(ny, l, t);
+                sub(ny, ny, cy);
                 cx = nx;
                 cy = ny;
             }
         }
         flush();
     }
+#endif
 };
 
 }  // namespace
@@ -405,11 +444,11 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
                 const uint64_t u = nextUnit.fetch_add(1);
                 if (u >= units) break;
                 const double t0 = now_s();
-#ifdef BB_F64
-                w.run(from, u * UNIT_GROUPS, UNIT_GROUPS);
-#else
-                w.run5(from, u * UNIT_GROUPS, UNIT_GROUPS);
+#ifdef BB_HAS_ADX
+                if (c->useAdx) w.run_adx(from, u * UNIT_GROUPS, UNIT_GROUPS);
+                else
 #endif
+                    w.run5(from, u * UNIT_GROUPS, UNIT_GROUPS);
                 if (!w.hits.empty()) {
                     std::lock_guard<std::mutex> l(mu);
                     pending.insert(pending.end(), w.hits.begin(), w.hits.end());

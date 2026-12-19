@@ -158,10 +158,15 @@ cpu-test: tests/cpu_test.cpp $(CPU_HDRS) host/secp.cpp host/util.cpp host/cpu/ha
 	g++ $(CPU_FLAGS) -Ihost -o build/cpu_test tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp build/cpu-linux/hash_avx2.o build/cpu-linux/hash_shani.o -lpthread
 	./build/cpu_test
 cpu-test: CPUCC = g++
+# the BMI2/ADX field alone (a processor with both only)
+cpu-test-adx: tests/cpu_test_adx.cpp host/cpu/field_adx.hpp host/util.cpp
+	mkdir -p build
+	g++ $(CPU_FLAGS) -mbmi2 -madx -Ihost -o build/cpu_test_adx tests/cpu_test_adx.cpp host/util.cpp
+	./build/cpu_test_adx
 
 clean:
 	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe bbsearch-mac bbsearch-mac-test
 	rm -f bbsearch-cpu bbsearch-cpu.exe bbsearch-cpu-test bbsearch-cpu-arm64 bbsearch-cpu-mac
 	rm -rf build
 
-.PHONY: cpu-linux cpu-windows cpu-linux-arm64 cpu-mac test-cpu-linux cpu-test hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: cpu-test-adx cpu-linux cpu-windows cpu-linux-arm64 cpu-mac test-cpu-linux cpu-test hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
