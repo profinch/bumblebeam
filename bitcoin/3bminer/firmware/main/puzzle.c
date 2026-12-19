@@ -801,7 +801,7 @@ bool puzzle_pub_ok(const char *hex) { return !hex[0] || (strlen(hex) == 130 && !
 bool puzzle_set_test_pub(const char *hex) { return puzzle_pub_ok(hex) && nvs_put("pub", hex); }
 
 size_t puzzle_json(char *b, size_t n) {
-    char lk[160]; link_json(lk, sizeof lk);
+    char lk[224]; link_json(lk, sizeof lk);
     const int64_t up = (esp_timer_get_time() - g_pz.started_us) / 1000000;
     return snprintf(b, n,
         "{\"state\":\"%s\",\"msg\":\"%s\",\"puzzle\":%d,\"slice\":%u,\"count\":%u,\"done\":%u,\"checks\":%u,"

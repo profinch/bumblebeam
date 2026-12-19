@@ -13,18 +13,31 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | Direction | Line | What |
 |---|---|---|
 | head -> board | `@3B H <unix time> <head name>` | hello, every 10 s: the link counts as up for 30 s; a board without a clock takes the time |
-| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..}` | who answered the hello |
+| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..}` | who answered the hello; its Wi-Fi: connected, its address, the radio off for the head, seconds left of an asked-for Wi-Fi |
 | board -> head | `@3B P <n> <path> <JSON body>` | POST `<path>` on the pool (the head carries `/api/pool/...` only) |
 | head -> board | `@3B R <n> <HTTP status> <body>` | the answer on one line (newlines become spaces), status 0 = none |
+| head -> board | `@3B W <seconds>` | Wi-Fi on for that long (at most an hour, 0 ends it): the Head card's *Wi-Fi 10 min* |
 
 The board reads its USB Serial/JTAG FIFO directly, without the driver (with the driver installed, the log would block
 whenever nobody reads the port, for example on a charger). On a UART board it installs the UART driver for the receive
 side only. A line goes out in one `fwrite`, so no log line lands inside it.
 
-Setting `pzlink` (`/api/config`): 1 (default) uses a head whenever one is there, else the board's own Wi-Fi; 0 uses it
-only while the board has no Wi-Fi. So a board on 1.3.4 plugged into a head's hub moves to USB within ~10 s (the next
-hello) and back to its Wi-Fi within 30 s of being unplugged. Behind a head a board is faster (its TLS handshakes run on
-the head). Boards updated from an older firmware get 1 too (the field is new in their saved settings). With a head up,
+Setting `pzlink` (`/api/config`, Settings > Puzzle > Pool through): 2 (default) uses a head whenever one is there and
+turns the radio off meanwhile; 1 uses the head the same way and keeps Wi-Fi on; 0 uses it only while the board has no
+Wi-Fi. So a board on 1.3.4 plugged into a head's hub moves to USB within ~10 s (the next hello) and back to its Wi-Fi
+within 30 s of being unplugged. Behind a head a board is faster (its TLS handshakes run on the head). Boards updated
+from an older firmware get 2 too (the field is new in their saved settings).
+
+**Wi-Fi off behind a head (`pzlink` 2).** The radio goes off once the head has been up for 30 s and a request has come
+back through it within the last 25 s. It comes on again when the head goes (no hello for 30 s), when nothing has come
+back through the head for 60 s (then it stays on for 10 minutes, so a head whose pool is away does not flap it), when
+the head asks for it (`@3B W`), or when the setting changes. Not turned off: a new image not yet kept (it must reach
+Wi-Fi first), and a board with no network saved (it keeps its set-up network). A board always starts with Wi-Fi on.
+While it is off the board's page is not reachable: the head's Head card shows each board's Wi-Fi (off, or its address
+as a link) with a *Wi-Fi 10 min* button (`POST /api/head/wifi?port=N[&s=600]` on the head), which is also the way to
+update it. Tested 2026-12-19 with four boards: all off ~40 s after start, 0 failed requests, back on for exactly the
+asked time, updated over Wi-Fi so asked for, off again after; three hub power cuts did not flap them (the link gap is
+shorter than 30 s). With a head up,
 the board neither waits for Wi-Fi nor restarts for the lack of it. Updates still need Wi-Fi: a new image is kept only
 once it is on Wi-Fi (or the board has no network saved), never on the strength of a head, so an image with broken Wi-Fi
 still goes back to the previous one. The link is in puzzle mode only: a board in mining mode does not listen for a head
@@ -69,6 +82,7 @@ at a given USB address, so a second CH340 board would be left out. Such boards s
   aborted the P4, esp-usb PR #533 rewrites that path). Tested 2026-12-19 with four boards: one board unplugged 5x,
   the hub's power cut 3x and 5x (`POST /api/head/cycle`): no restart, the four boards back within ~1 s each time.
 - `POST /api/head/cycle`: the hub's power off for 1 s and on (a restart of the hub, and the test for the paths above).
+- `POST /api/head/wifi?port=N[&s=600]`: the board on hub port N turns its Wi-Fi on for s seconds (10 min by default).
 
 The P4 builds with **ESP-IDF 5.5.7** (external hubs came in 5.5): `firmware/boards/p4-mini/idf` names it, and
 `tools/build.sh p4-mini` uses `~/esp/esp-idf-v5.5.7`, builds from a copy of `firmware/` in `build/p4-mini-src` and keeps

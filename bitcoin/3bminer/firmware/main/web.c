@@ -227,8 +227,21 @@ static esp_err_t h_find(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_O
 static esp_err_t h_logs(httpd_req_t *r) { char *b = malloc(LOGBUF_CAP); if (!b) return httpd_resp_send_500(r); size_t n = logbuf_read(b, LOGBUF_CAP); httpd_resp_set_type(r, "text/plain; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); web_cors(r); esp_err_t e = httpd_resp_send(r, b, n); free(b); return e; }
 #if CONFIG_PUZZLE
 #if CONFIG_PZ_HEAD
+// POST /api/head/wifi?port=N[&s=600]: the board on hub port N turns its Wi-Fi on for s seconds (default 10 min), to be
+// reached for its page or an update while it is on the head with its radio off
+static esp_err_t h_head_wifi(httpd_req_t *r) {
+    if (!web_post_allowed(r)) return ESP_OK;
+    char q[48] = "", v[8]; int port = -1, s = 600;
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK) {
+        if (httpd_query_key_value(q, "port", v, sizeof v) == ESP_OK) port = atoi(v);
+        if (httpd_query_key_value(q, "s", v, sizeof v) == ESP_OK) s = atoi(v);
+    }
+    if (s < 0 || s > 3600) s = 600;
+    if (port < 1 || !head_board_wifi(port, s)) { httpd_resp_set_status(r, "404 Not Found"); return web_json(r, "{\"error\":\"no board open on that port\"}"); }
+    return web_json(r, "{\"status\":\"ok\"}");
+}
 static esp_err_t h_head_cycle(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; head_hub_cycle(); return web_json(r, "{\"status\":\"ok\"}"); }
-static esp_err_t h_head(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 4096; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); head_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
+static esp_err_t h_head(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 6144; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); head_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 #endif
 static esp_err_t h_puzzle(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 1536; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); puzzle_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 // GET /api/puzzle/find: the sealed find as a .bbfind file (only the pool's server opens it: puzzle.bumblebeam.org/send)
@@ -286,7 +299,7 @@ static esp_err_t h_config_post(httpd_req_t *r) {   // every value checked before
     #undef DIFF
     bool asked_puzzle = false;
     if (!err && (x = cJSON_GetObjectItem(j, "work"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "work: 0 (mine) or 1 (puzzle)"; else { c.work = x->valueint; asked_puzzle = c.work == 1; } }
-    if (!err && (x = cJSON_GetObjectItem(j, "pzlink"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "pzlink: 0 (Wi-Fi, a USB head only without it) or 1 (the USB head whenever there is one)"; else c.pzlink = x->valueint; }
+    if (!err && (x = cJSON_GetObjectItem(j, "pzlink"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 2) err = "pzlink: 0 (Wi-Fi, a USB head only without it), 1 (the USB head whenever there is one) or 2 (as 1, Wi-Fi off meanwhile)"; else c.pzlink = x->valueint; }
     if (!err && (x = cJSON_GetObjectItem(j, "led"))) { if (!cJSON_IsNumber(x) || x->valueint < 0 || x->valueint > 1) err = "led: 0 (blink on share) or 1 (off)"; else c.led = x->valueint; }
     #define FLAG(k, f) if (!err && (x = cJSON_GetObjectItem(j, k))) { if (!cJSON_IsBool(x)) err = k ": true or false"; else c.f = cJSON_IsTrue(x); }
     FLAG("mining", mining) FLAG("tls", tls) FLAG("tls2", tls2)
@@ -410,7 +423,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 35 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 37 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -425,6 +438,7 @@ void web_start(void) {
 #if CONFIG_PZ_HEAD
     { const httpd_uri_t hu = { .uri = "/api/head", .method = HTTP_GET, .handler = h_head }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/cycle", .method = HTTP_POST, .handler = h_head_cycle }; web_register(s, &hu); }
+    { const httpd_uri_t hu = { .uri = "/api/head/wifi", .method = HTTP_POST, .handler = h_head_wifi }; web_register(s, &hu); }
 #endif
     camera_register_http(s);
 #ifdef CONFIG_BOARD_HAS_CAMERA

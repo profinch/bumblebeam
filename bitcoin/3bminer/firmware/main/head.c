@@ -34,7 +34,7 @@ typedef struct {
     bool open; uint8_t addr, hub_port; uint16_t vid, pid;
     cdc_acm_dev_hdl_t h; SemaphoreHandle_t tx;
     char *line; int len; bool ours, skip; char pre[4]; int pn;
-    char info[160];                 // the board's "@3B I" answer (JSON), "" before one
+    char info[224];                 // the board's "@3B I" answer (JSON), "" before one
     int64_t info_us, req_us;
     unsigned posts, failed; int last_status; char last_path[48];
     double rate;                    // keys/s from its last ping
@@ -274,6 +274,16 @@ static void close_gone(void) {
 }
 // the root port's power off for 1 s, then on: the hub and every board behind it go away mid-transfer and come back, as
 // when the hub loses power (a restart of the hub from the page; the test for the gone-hub paths). In usb_task's loop
+bool head_board_wifi(int hub_port, int seconds) {
+    for (int i = 0; i < PORTS; i++) {
+        port_t *p = &P[i];
+        if (!p->open || p->hub_port != hub_port) continue;
+        char b[24]; int n = snprintf(b, sizeof b, "@3B W %d\n", seconds);
+        port_write(p, b, n);
+        return true;
+    }
+    return false;
+}
 static volatile bool s_cycle;
 void head_hub_cycle(void) { s_cycle = true; }
 static void hub_cycle(void) {
@@ -322,7 +332,7 @@ size_t head_json(char *b, size_t n) {
     size_t k = snprintf(b, n, "{\"pool\":\"%s\",\"dropped\":%u,\"ports\":[", pool_url(), s_jobs_dropped);
     const int64_t now = esp_timer_get_time(); bool first = true;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    for (int i = 0; i < PORTS && k + 600 < n; i++) {   // a port's entry is under 600 bytes: never a cut one
+    for (int i = 0; i < PORTS && k + 700 < n; i++) {   // a port's entry is under 700 bytes: never a cut one
         const port_t *p = &P[i]; if (!p->vid) continue;
         char lg[sizeof p->log]; jsafe(lg, sizeof lg, p->log);
         k += snprintf(b + k, n - k, "%s{\"port\":%u,\"usb\":\"%04x:%04x\",\"kind\":\"%s\",\"open\":%s,\"board\":%s,\"heard\":%lld,\"posts\":%u,\"failed\":%u,"

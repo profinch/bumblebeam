@@ -29,8 +29,9 @@ static volatile bool s_conn = false; static char s_ip[16] = "0.0.0.0";
 // one, that closes again
 #define AP_AFTER_US (120LL * 1000000)
 static volatile bool s_ap = false; static int64_t s_down_since; static char s_ap_name[32], s_host[32];   // set-up network 3BMiner-<MAC tail>; host name: the device name, else the same
+static volatile bool s_paused;   // the radio off for the head link (wifi_pause)
 static void ap_set(bool on) {
-    if (on == s_ap) return;
+    if (on == s_ap || (on && s_paused)) return;
     if (on) { wifi_config_t ac = { .ap = { .max_connection = 2, .authmode = WIFI_AUTH_OPEN, .channel = 1 } };
         int l = snprintf((char *)ac.ap.ssid, sizeof ac.ap.ssid, "%s", s_ap_name); ac.ap.ssid_len = l;
         esp_wifi_set_mode(WIFI_MODE_APSTA); esp_wifi_set_config(WIFI_IF_AP, &ac); ESP_LOGW(TAG, "set-up network %s open: http://192.168.4.1/", s_ap_name); }
@@ -38,6 +39,7 @@ static void ap_set(bool on) {
     s_ap = on;
 }
 static void ap_check(void *arg) {
+    if (s_paused) return;
     int64_t now = esp_timer_get_time();
     static int tick; tick++;
     if (!s_conn) { if (!s_ap && (!g_cfg.ssid[0] || now - s_down_since > AP_AFTER_US)) ap_set(true); else if (s_ap && g_cfg.ssid[0] && tick % 3 == 0) esp_wifi_connect(); }
@@ -46,7 +48,7 @@ static void ap_check(void *arg) {
 bool wifi_ap_active(void) { return s_ap; }
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) { if (g_cfg.ssid[0]) esp_wifi_connect(); }
-    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) { if (s_conn) s_down_since = esp_timer_get_time(); s_conn = false; ESP_LOGW(TAG, "disconnected (reason %d), retry", data ? ((wifi_event_sta_disconnected_t *)data)->reason : 0); if (g_cfg.ssid[0] && !s_ap) esp_wifi_connect(); }   // with the set-up network open, ap_check retries (a scan takes the radio off its channel)
+    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) { if (s_conn) s_down_since = esp_timer_get_time(); s_conn = false; ESP_LOGW(TAG, "disconnected (reason %d), retry", data ? ((wifi_event_sta_disconnected_t *)data)->reason : 0); if (g_cfg.ssid[0] && !s_ap && !s_paused) esp_wifi_connect(); }   // with the set-up network open, ap_check retries (a scan takes the radio off its channel)
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) { ip_event_got_ip_t *e = data; snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&e->ip_info.ip)); s_conn = true; ESP_LOGI(TAG, "got ip %s", s_ip);
         static bool sntp = false; if (!sntp) { esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(2, ESP_SNTP_SERVER_LIST(NTP[0], NTP[1])); c.sync_cb = ntp_synced; esp_netif_sntp_init(&c); sntp = true; } }   // the board's clock (UTC)
 }
@@ -90,6 +92,19 @@ void wifi_start(void) {
     if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 10ULL * 1000000);
 }
 bool wifi_connected(void) { return s_conn; }
+bool wifi_paused(void) { return s_paused; }
+void wifi_pause(bool off) {
+    if (off == s_paused) return;
+    if (off) {
+        s_paused = true; ap_set(false);
+        esp_wifi_disconnect(); esp_wifi_stop(); s_conn = false;
+        ESP_LOGI(TAG, "radio off: the puzzle's pool through the head on USB");
+    } else {
+        s_paused = false; s_down_since = esp_timer_get_time();   // the set-up network only after 2 minutes without the own one, as at start
+        esp_wifi_start();   // STA_START connects
+        ESP_LOGI(TAG, "radio on");
+    }
+}
 int wifi_rssi(void) { wifi_ap_record_t r; return esp_wifi_sta_get_ap_info(&r) == ESP_OK ? r.rssi : 0; }
 const char *wifi_ip(void) { return s_ip; }
 const char *wifi_hostname(void) { return s_host; }

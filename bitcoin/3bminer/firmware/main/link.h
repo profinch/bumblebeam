@@ -4,7 +4,8 @@
 // board's console port, the one its log goes out on (USB Serial/JTAG, or UART0 behind a USB-UART bridge), as lines that
 // start with "@3B " among the log:
 //   head -> board  @3B H <unix time> <head name>            hello, every 10 s: the link is up for 30 s from it
-//   board -> head  @3B I {"board":..,"name":..,"ver":..}     who answers the hello
+//   board -> head  @3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..}   who answers the hello
+//   head -> board  @3B W <seconds>                           Wi-Fi on for that long (the radio is off behind a head with pzlink 2)
 //   board -> head  @3B P <n> <path> <JSON body>              POST <path> on the puzzle pool for the board
 //   head -> board  @3B R <n> <HTTP status> <body>            its answer (status 0 = none), on one line
 // The board's search, leases, pings, reports and seals stay its own: the head only carries the requests (paths
