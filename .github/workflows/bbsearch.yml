@@ -71,7 +71,9 @@ jobs:
         working-directory: /
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq && apt-get install -y -qq g++ make libssl-dev binutils >/dev/null
+          apt-get update -qq && apt-get install -y -qq g++ make libssl-dev binutils software-properties-common >/dev/null
+          # gcc 12 for the processor build: Ubuntu 20.04's gcc 9 makes its search ~10% slower
+          add-apt-repository -y ppa:ubuntu-toolchain-r/test >/dev/null && apt-get install -y -qq g++-12 >/dev/null
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -82,7 +84,7 @@ jobs:
           name: kernel-blackwell.fatbin
           path: bitcoin/bbsearch/kernel/build
       - name: Build
-        run: make linux cpu-linux VERSION=$VER
+        run: make -j4 linux VERSION=$VER && make -j4 cpu-linux CPU_CXX=g++-12 VERSION=$VER
       - name: Checks
         run: |
           for b in bbsearch bbsearch-cpu; do
@@ -97,8 +99,8 @@ jobs:
           ./bbsearch-cpu --list
           ./bbsearch-cpu --selftest
           BBSEARCH_FIELD=52 BBSEARCH_HASH=plain ./bbsearch-cpu --selftest
-          make cpu-test
-          if grep -qw adx /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo; then make cpu-test-adx; fi
+          make cpu-test CPU_CXX=g++-12
+          if grep -qw adx /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo; then make cpu-test-adx CPU_CXX=g++-12; fi
       - name: Package
         run: |
           mkdir -p dist dist-cpu
@@ -130,7 +132,7 @@ jobs:
           apt-get update -qq && apt-get install -y -qq g++ make libssl-dev binutils >/dev/null
       - uses: actions/checkout@v4
       - name: Build
-        run: make cpu-linux-arm64 ARM_CC=g++ VERSION=$VER
+        run: make -j4 cpu-linux-arm64 ARM_CC=g++ VERSION=$VER
       - name: Checks
         run: |
           tools/check-linux.sh bbsearch-cpu-arm64
@@ -170,7 +172,7 @@ jobs:
           name: kernel-blackwell.fatbin
           path: bitcoin/bbsearch/kernel/build
       - name: Build
-        run: make windows cpu-windows VERSION=$VER
+        run: make -j4 windows cpu-windows VERSION=$VER
       - name: Checks
         run: |
           for e in bbsearch.exe bbsearch-cpu.exe; do
@@ -201,7 +203,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: make mac cpu-mac VERSION=$VER
+        run: make -j3 mac cpu-mac VERSION=$VER
       - name: Checks
         run: |
           for b in bbsearch-mac bbsearch-cpu-mac; do

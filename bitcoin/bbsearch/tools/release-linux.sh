@@ -9,8 +9,10 @@ test -s kernel/build/kernel.fatbin || { echo "no (or an empty) kernel/build/kern
 test -s kernel/build/kernel-blackwell.fatbin || { echo "no (or an empty) kernel/build/kernel-blackwell.fatbin: tools/fatbin.sh first" >&2; exit 1; }
 docker run --rm -v "$PWD":/src -w /src -u 0 ubuntu:20.04 sh -c '
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq >/dev/null && apt-get install -y -qq g++ make libssl-dev >/dev/null
-  rm -rf bbsearch bbsearch-cpu build/cpu-linux && make linux cpu-linux
+  apt-get update -qq >/dev/null && apt-get install -y -qq g++ make libssl-dev software-properties-common >/dev/null
+  # gcc 12 for the processor build (the toolchain PPA): gcc 9 makes its search ~10% slower; the glibc stays 20.04'"'"'s
+  add-apt-repository -y ppa:ubuntu-toolchain-r/test >/dev/null && apt-get install -y -qq g++-12 >/dev/null
+  rm -rf bbsearch bbsearch-cpu build/cpu-linux && make linux && make cpu-linux CPU_CXX=g++-12
   chown -R '"$(id -u):$(id -g)"' bbsearch bbsearch-cpu build'
 tools/check-linux.sh bbsearch
 tools/check-linux.sh bbsearch-cpu

@@ -62,8 +62,7 @@ struct Progress { uint64_t done, total; double rate, seconds; };
 // of a second. Read before every launch: a raise ends a rest at once.
 extern std::atomic<int> g_power;
 #ifdef BB_CPU
-// the processor build: the threads to search with (--threads; 0: every logical processor) and the hash code to use
-// (BBSEARCH_HASH in the environment: plain, avx2, shani, shani-avx2; empty: the best this processor has)
+// the processor build: the threads to search with (--threads; 0: every logical processor)
 extern int g_cpu_threads;
 #endif
 extern std::atomic<bool> g_stop;      // Ctrl-C (pool.cpp): ends a rest, the piece in progress is finished at full speed

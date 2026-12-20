@@ -32,8 +32,8 @@
 #endif
 
 #if defined(BB_CPU)
-#define GRID_DEFAULT "-"
-#define GRID_HEADLESS_S "-"
+#define PROG "bbsearch-cpu"
+#define SEARCHES_ON "processors"
 #define NEEDS_LINE "Needs nothing else: x86-64 (SSE2, AVX2, SHA extensions used when present) or ARM64"
 #elif defined(_WIN32)
 #define GRID_DEFAULT "4"
@@ -47,6 +47,10 @@
 #define GRID_DEFAULT "8"
 #define GRID_HEADLESS_S "32"
 #define NEEDS_LINE "Needs only the NVIDIA driver and libcurl"
+#endif
+#ifndef PROG
+#define PROG "bbsearch"
+#define SEARCHES_ON GPU_KIND " GPUs"
 #endif
 
 #ifdef BB_CPU
@@ -319,11 +323,7 @@ static bool read_line(std::string &out) {
 
 // first start without options: the address and the power asked, kept in bbsearch.conf
 static bool first_setup(const std::string &path) {
-#ifdef BB_CPU
-    printf("bbsearch-cpu %s: the BumbleBeam puzzle pool's searcher for processors (https://puzzle.bumblebeam.org)\n\n"
-#else
-    printf("bbsearch %s: the BumbleBeam puzzle pool's searcher for " GPU_KIND " GPUs (https://puzzle.bumblebeam.org)\n\n"
-#endif
+    printf(PROG " %s: the BumbleBeam puzzle pool's searcher for " SEARCHES_ON " (https://puzzle.bumblebeam.org)\n\n"
            "First start: two questions. The answers are kept in\n  %s\n(edit that file to change them, or delete it to be asked again).\n\n",
            BBSEARCH_VERSION, path.c_str());
     std::string addr, why;

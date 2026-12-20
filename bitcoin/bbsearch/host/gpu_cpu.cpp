@@ -18,7 +18,7 @@
 #include "cpu/field52.hpp"
 #if defined(__x86_64__) || defined(_M_X64)
 #include "cpu/field_adx.hpp"
-#include <cpuid.h>
+#include <cpuid.h>                                // the processor's brand string
 #define BB_HAS_ADX 1
 #endif
 #include "cpu/hash.hpp"
@@ -80,10 +80,8 @@ std::string cpu_name() {
 bool use_adx() {
 #ifdef BB_HAS_ADX
     if (const char *f = getenv("BBSEARCH_FIELD"); f && !strcmp(f, "52")) return false;
-    unsigned a, b, c, d;
-    if (__get_cpuid_max(0, nullptr) < 7) return false;
-    __cpuid_count(7, 0, a, b, c, d);
-    return ((b >> 8) & 1) && ((b >> 19) & 1);          // BMI2 (ebx bit 8), ADX (ebx bit 19)
+    const cpuh::Features f = cpuh::features();
+    return f.bmi2 && f.adx;
 #else
     return false;
 #endif
@@ -123,14 +121,9 @@ struct Gpu::Cpu {
 std::vector<GpuInfo> gpu_list(std::string &why) {
     const char *hashName = "";
     if (!hash_wanted(&hashName, why)) return {};
-    GpuInfo g{};
-    g.index = 0;
+    GpuInfo g{};                                     // index 0, no memory, PCI place or watchdog
     g.name = cpu_name();
     g.sms = threads_wanted();
-    g.major = g.minor = 0;
-    g.mem = 0;
-    g.pci_domain = g.pci_bus = g.pci_device = 0;
-    g.watchdog = false;
     g.detail = std::string(use_adx() ? "4x64 (BMI2+ADX)" : "52-bit") + " field, hashes with " + hashName;
     return {g};
 }
@@ -170,7 +163,6 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     tpb = UNIT_GROUPS;
     blocks = (uint32_t)c->nthreads;
     threads = blocks * tpb;
-    gi.name = g.name;
     return true;
 }
 
@@ -266,7 +258,8 @@ struct Walker {
         const U256 k = from.add(centre);
         return !k.v[1] && !k.v[2] && !k.v[3] && k.v[0] <= GROUP;
     }
-    void group_ref(const U256 &from, uint64_t centre) {
+    // ... and gives the next group's centre
+    Affine group_ref(const U256 &from, uint64_t centre) {
         for (uint64_t i = centre - HALF; i <= centre + HALF && i < count; i++) {
             const Affine a = secp::mul_g(from.add(i));
             fcommon::words_be64(x[n], a.x.v);
@@ -274,6 +267,7 @@ struct Walker {
             idx[n] = i;
             if (++n == cpuh::LANES) flush();
         }
+        return secp::mul_g(from.add(centre + GROUP));
     }
 
     std::vector<f52::Fe> dx5, acc5;
@@ -288,8 +282,7 @@ struct Walker {
             const uint64_t centre = (g0 + g) * GROUP + HALF;
             if (centre - HALF >= count) break;
             if (low(from, centre)) {
-                group_ref(from, centre);
-                const Affine b = secp::mul_g(from.add(centre + GROUP));
+                const Affine b = group_ref(from, centre);
                 cx = from64(b.x.v);
                 cy = from64(b.y.v);
                 continue;
@@ -370,8 +363,7 @@ struct Walker {
             const uint64_t centre = (g0 + g) * GROUP + HALF;
             if (centre - HALF >= count) break;
             if (low(from, centre)) {
-                group_ref(from, centre);
-                const Affine b = secp::mul_g(from.add(centre + GROUP));
+                const Affine b = group_ref(from, centre);
                 cx = from64(b.x.v);
                 cy = from64(b.y.v);
                 continue;
@@ -522,8 +514,10 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
             found.push_back(f);
             // the puzzle's key: the search ends here (the pool stops every device on it), so the threads stop now
             // rather than burn the rest of the piece while the find is sealed and sent
-            if (onFound && x.target == 0) stop = true;
-            if (onFound) onFound(f);
+            if (onFound) {
+                if (x.target == 0) stop = true;
+                onFound(f);
+            }
         }
         if (!bad.empty()) stop = true;
     };
