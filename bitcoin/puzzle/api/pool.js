@@ -836,7 +836,7 @@ function createPool(o) {
     return n >= LEASES_PER_MIN && n >= LEASES_PER_MIN + RATE_PER_DONE * provenOf(client).done * 60 / RATE_WINDOW;
   }
   // open pieces at its limit
-  // Pieces asked for ahead in runs (body.pieces) are held open while they wait their turn: a run's lease may take a
+  // Pieces asked for ahead in runs (body.pieces) are held open while they wait their turn: a lease asked with `pieces` may take a
   // network up to twice what it was credited in PIECES_S over the limit, earned by real work only (so past OPEN_CAP
   // too: a farm of 60 cards each holding its run and the next). A flood of leases with no reports earns nothing here;
   // a lease asked for alone is held to the limit as before
@@ -923,8 +923,8 @@ function createPool(o) {
     const want = slice ? Math.max(1, Math.min(BATCH_MAX, Math.floor(Number(body.slices) || 1), Math.floor(proved * BATCH_S / Number(SLICE_SIZE)) || 1)) : 0;
     if (slice ? sliceLimited(client) : limited(client)) { refused(slice ? 'slices' : 'rate', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
     let open = openCount('client', client), openAddr = openCount('addr', addr);
-    // part of a run of pieces (lease() above): the open limit counts what the network earned
-    const run = !slice && Math.floor(Number(body.pieces) || 0) >= 2;
+    // asked for with `pieces` (bbsearch sends it always, 1 too): the open limit counts what the network earned
+    const run = !slice && body.pieces != null;
     const TOO_BACK = [429, { error: 'too many pieces given back unsearched in the last 24 hours: please search the pieces you take to the end' }];
     const TOO_OPEN = [429, { error: 'too many pieces open at once. Finish or release one first' }];
     // the refusal (logged) when open pieces or pieces given back are over their limits, else null

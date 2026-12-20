@@ -121,6 +121,13 @@ function makePool(env) {
     open = a[1].leases ? a[1].leases.length : 0;
     const earned = Math.ceil(2 * 30 * credited / 300);
     eq(open, Math.min(16, 4 + earned), 'open at once: MAX_OPEN plus what ' + credited + ' credited pieces earned (' + earned + ')');
+    // a lease asked for with pieces: 1 has the same allowance; one without `pieces` is held to MAX_OPEN (one of the
+    // run credited first: the network is at its allowance)
+    p2.report({ lease: a[1].leases[0].lease, keys: chk(a[1].leases[0]), rate: 1e6 }, 'net2', '');
+    clock += 1;
+    eq((await p2.lease({ addr: A(601), slots: 256, who: w, pieces: 1 }, 'net2'))[0], 200, 'pieces: 1 past MAX_OPEN: earned, 200');
+    clock += 1;
+    eq((await p2.lease({ addr: A(601), slots: 256, who: w }, 'net2'))[0], 429, 'no `pieces` past MAX_OPEN: 429 as before');
     p2.stop && p2.stop();
   }
 

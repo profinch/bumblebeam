@@ -58,8 +58,10 @@ out, server, stats).
 clocks up for ~15 s after the last kernel, so short pauses save almost nothing; with the cycle an RTX 3090 at a 260 W
 limit draws 79 W at 10%, ~120 W at 25% and 257 W at 100%, and the speed falls with the share exactly.
 
-**Stopping.** Ctrl-C finishes and reports the pieces in progress (a piece given back unsearched counts against the
-payout address's daily limit); Ctrl-C again quits at once. On Windows a window of its own waits for a key before it
+**Stopping.** Ctrl-C finishes and reports the pieces in progress, and the pieces each card holds ahead (it asks for
+~20 s of them at a time: they are searched to the end, or given back if they would take more than 90 s); a piece given
+back unsearched counts against the payout address's daily limit. A closed window or SIGTERM gives the held pieces back
+at once. Ctrl-C again quits at once. On Windows a window of its own waits for a key before it
 closes, its title shows the speed, power and pieces, a click in it does not pause the search (QuickEdit off), and the
 computer does not sleep while it searches. Under `nohup` a closed SSH session does not stop it.
 

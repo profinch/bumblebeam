@@ -86,13 +86,16 @@ static BOOL WINAPI on_ctrl(DWORD ev) {
     fputs(stop_msg(), stdout);
     fflush(stdout);
     // a closed console window ends the process ~5 s after this returns: time for the releases and reports in flight
-    if (ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT) Sleep(4500);
+    // (the pieces held ahead go back at once, not searched first)
+    if (ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT) { g_hurry = true; Sleep(4500); }
     return TRUE;
 }
 #else
 static void keys_restore();
-static void on_sig(int) {
+static void on_sig(int sig) {
     if (g_stop) { keys_restore(); _exit(130); }
+    // SIGTERM (a service manager, docker stop) may kill soon after: the pieces held ahead go back at once
+    if (sig == SIGTERM) g_hurry = true;
     g_stop = true;
     const char *m = stop_msg();
     if (write(1, m, strlen(m)) < 0) {}

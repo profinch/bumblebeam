@@ -25,6 +25,7 @@ static const char *TRANSPORT_PUB =
     "042ecd9a89e7c560fe99cb8115556137f1269e7b9f2749f2a17bbd7785614cb9dd26903eea456bea0c4c76b3166ac3bb16299f78511049fe4acbe875294a1c176e";
 
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_hurry{false};
 std::atomic<int> g_sending{0};
 static std::atomic<bool> g_found{false};      // a key of the puzzle: every card stops at once
 static std::atomic<int> g_exit{0};            // the exit code: 3 once the pool refused this client for good
@@ -169,7 +170,8 @@ static LeaseResult lease_once(const Options &o, const std::string &who, int piec
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
     if (!o.ref.empty()) body["ref"] = o.ref;
     if (!o.worker.empty()) body["worker"] = o.worker;
-    if (pieces > 1) body["pieces"] = std::min(pieces, RUN_MAX);
+    // always sent (1 too): the pool lets a lease asked for so hold what its network earned over the open limit
+    body["pieces"] = std::max(1, std::min(pieces, RUN_MAX));
     Answer a = api_post(o, "/api/pool/lease", body);
     if (a.ok()) {
         // a run ({ leases: [...] }), or a single piece when one was asked for
@@ -236,7 +238,7 @@ struct Worker {
         if (dt >= 5) rate = (keys - pace.front().second) / dt;
     }
     std::atomic<bool> fault{false}, dead{false};
-    std::atomic<bool> solved{false};   // a report said the piece's puzzle is solved: the pieces held ahead go back
+    std::atomic<int> solved{0};        // a report said this puzzle is solved: the pieces held of it go back
     std::atomic<int> pingEvery{5};  // s: doubled up to 60 while pings get no answer
     std::mutex m;
     std::string gone;              // a lease the server said is no longer ours (a ping's refusal)
@@ -374,7 +376,15 @@ private:
     // a report's answer: credited, sent again later (true), or refused
     bool settle(Job &j, const Answer &a) {
         Worker *w = j.w;
-        if (a.ok() || (a.refused() && a.status == 409 && a.error.size() >= 8 && a.error.compare(a.error.size() - 8, 8, " is done") == 0)) {
+        // credited: the pool's own { ok: true } (a proxy's 200 {} is no answer)
+        const bool credited = a.ok() && a.body.value("ok", false) == true;
+        if (!credited && a.ok()) {
+            if (srv_now() + 5 < j.deadline) { j.tries++; j.next_at = now_s() + std::min(120.0, 5.0 * (1 << std::min(5, j.tries))); return true; }
+            w->failed++;
+            say(w->tag() + ": report: no answer from the pool before its deadline.");
+            return false;
+        }
+        if (credited || (a.refused() && a.status == 409 && a.error.size() >= 8 && a.error.compare(a.error.size() - 8, 8, " is done") == 0)) {
             w->credited++;
             w->credited_keys += j.keys;
             return false;
@@ -388,7 +398,11 @@ private:
         }
         w->failed++;
         say(w->tag() + ": report refused: " + a.error);
-        if (a.status == 410 && a.refused() && a.error.find("is solved") != std::string::npos) w->solved = true;
+        if (a.status == 410 && a.refused() && a.error.find("is solved") != std::string::npos) {
+            const size_t h = a.error.find('#');
+            const int n = h == std::string::npos ? 0 : atoi(a.error.c_str() + h + 1);
+            if (n > 0) w->solved = n;
+        }
         if (a.status == 422 && a.refused()) {
             say(w->tag() + ": the pool's hidden checks found keys missing in a piece: this card may skip keys. It is tested again before it searches on.");
             w->fault = true;
@@ -765,15 +779,21 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     auto draining = [&] {
         // a run asked for before the stop came: held as the others
         if (g_stop && !g_found && haveNext && ahead.empty()) { LeaseResult n = next.get(); haveNext = false; if (n.ok) { ahead.push_back(n.L); take(n); } }
-        if (!g_stop || g_found || ahead.empty() || (double)ahead.size() * pieceSecs > 90) return false;
+        if (!g_stop || g_found || g_hurry || ahead.empty() || (double)ahead.size() * pieceSecs > 90) return false;
         if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(ahead.size()) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * pieceSecs) + ")."); }
         return true;
     };
 
     while (!g_found && (!g_stop || draining())) {
         if (w.fault.exchange(false) && !fault("a piece failed the pool's checks")) break;
-        // the puzzle solved (a report said so): the pieces held of it go back
-        if (w.solved.exchange(false)) give_back_ahead();
+        // a puzzle solved (a report said so): the pieces held of it go back (a next puzzle's stay); at a stop no new
+        // piece is asked for
+        if (const int sp = w.solved.exchange(0)) {
+            std::deque<Lease> keep;
+            for (auto &x : ahead) if (x.puzzle > sp) keep.push_back(std::move(x)); else give_back(x);
+            ahead.swap(keep);
+            if (g_stop && ahead.empty()) break;
+        }
         Lease L;
         LeaseResult r;
         bool fromAhead = false;
@@ -790,7 +810,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         if (!r.ok) break;
         L = r.L;
         lastCount = L.count;
-        if (g_found || (g_stop && !fromAhead)) { give_back(L); break; }
+        if (g_found) { give_back(L); break; }
+        // a stop while this was asked for: held as the others (draining() decides)
+        if (g_stop && !fromAhead) { ahead.push_front(L); continue; }
         {
             std::lock_guard<std::mutex> l(w.m);
             w.gone.clear();

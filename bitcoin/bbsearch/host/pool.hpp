@@ -22,6 +22,7 @@ struct Options {
 };
 
 extern std::atomic<bool> g_stop;      // Ctrl-C: the pieces in progress are finished, then the program ends
+extern std::atomic<bool> g_hurry;     // a stop with little time (a closed window, SIGTERM): the pieces held go back at once
 extern std::atomic<int> g_sending;    // finds being sent
 extern std::atomic<int> g_unsaved;    // finds in memory only (not sealed or not saved yet): a quit loses them
 int run_pool(const Options &o);
