@@ -154,20 +154,39 @@ struct LeaseResult {
     bool ok = false, fatal = false;
     double wait = 30;               // before asking again
     Lease L;
+    std::vector<Lease> more;        // the rest of a run of pieces, searched after L
     std::string msg;
 };
 
-static LeaseResult lease_once(const Options &o, const std::string &who) {
+// Pieces in runs: a fast card asks for as many as take it ~RUN_S (at most RUN_MAX; the pool gives at most what the
+// card proved), so a farm makes a lease and a report request every ~RUN_S a card, not one a piece (the pool's front
+// limits requests per network). A run's pieces are leases of their own: each searched, reported and given back alone
+static constexpr double RUN_S = 20;
+static constexpr int RUN_MAX = 16;
+
+static LeaseResult lease_once(const Options &o, const std::string &who, int pieces = 1) {
     LeaseResult r;
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
     if (!o.ref.empty()) body["ref"] = o.ref;
     if (!o.worker.empty()) body["worker"] = o.worker;
+    if (pieces > 1) body["pieces"] = std::min(pieces, RUN_MAX);
     Answer a = api_post(o, "/api/pool/lease", body);
     if (a.ok()) {
-        // an object without a lease is not a lease answer (a proxy's {}): asked again, as no answer is
-        if (!a.body.contains("lease") || !a.body["lease"].is_string()) { r.msg = "an answer that is not a piece (a proxy in the way?)"; return r; }
-        std::string why;
-        if (!parse_lease(a.body, r.L, why)) { r.fatal = true; r.msg = why + ". Stopped: please tell support@bumblebeam.org."; return r; }
+        // a run ({ leases: [...] }) or a single piece (a pool from before runs answers so)
+        std::vector<json> got;
+        if (a.body.contains("leases")) {
+            const json &ls = a.body["leases"];
+            if (!ls.is_array() || ls.empty() || ls.size() > (size_t)RUN_MAX) { r.msg = "an answer that is not a run of pieces (a proxy in the way?)"; return r; }
+            for (auto &x : ls) got.push_back(x);
+        } else got.push_back(a.body);
+        for (size_t i = 0; i < got.size(); i++) {
+            // an object without a lease is not a lease answer (a proxy's {}): asked again, as no answer is
+            if (!got[i].is_object() || !got[i].contains("lease") || !got[i]["lease"].is_string()) { r.msg = "an answer that is not a piece (a proxy in the way?)"; r.more.clear(); return r; }
+            Lease L;
+            std::string why;
+            if (!parse_lease(got[i], L, why)) { r.fatal = true; r.msg = why + ". Stopped: please tell support@bumblebeam.org."; r.more.clear(); return r; }
+            if (i == 0) r.L = L; else r.more.push_back(L);
+        }
         r.ok = true;
         return r;
     }
@@ -232,6 +251,8 @@ public:
         for (int i = 0; i < 4; i++) ths.emplace_back([this] { loop(); });
     }
     void push(Job j) {
+        // a report waits a moment, so the reports of all cards finishing about now go in one request
+        if (j.kind == Job::REPORT && !j.tries) j.next_at = std::max(j.next_at, now_s() + REPORT_GATHER_S);
         { std::lock_guard<std::mutex> l(m); q.push_back(std::move(j)); }
         cv.notify_one();
     }
@@ -269,13 +290,55 @@ private:
             }
             Job j = std::move(*it);
             q.erase(it);
+            // the other reports due, and those still gathering (sent for the first time), go with it, up to a run's most
+            // (the pool answers each on its own)
+            std::vector<Job> run_;
+            run_.push_back(std::move(j));
+            if (run_[0].kind == Job::REPORT && batch)
+                for (auto i = q.begin(); i != q.end() && run_.size() < (size_t)RUN_MAX;) {
+                    if (i->kind == Job::REPORT && (i->next_at <= t || !i->tries)) { run_.push_back(std::move(*i)); i = q.erase(i); }
+                    else ++i;
+                }
             busy++;
             l.unlock();
-            bool again = run(j);
+            std::vector<bool> again = run_.size() > 1 ? run_reports(run_) : std::vector<bool>{run(run_[0])};
             l.lock();
             busy--;
-            if (again) q.push_back(std::move(j));
+            for (size_t i = 0; i < run_.size(); i++) if (again[i]) q.push_back(std::move(run_[i]));
         }
+    }
+    // a run of reports in one request; a pool from before runs (no `results` in its answer) gets them one by one from
+    // now on. true: send that one again later
+    std::vector<bool> run_reports(std::vector<Job> &js) {
+        json body = {{"reports", json::array()}};
+        for (auto &j : js) body["reports"].push_back(j.body);
+        Answer a = api_post(o, "/api/pool/report", body);
+        std::vector<bool> again(js.size(), false);
+        if (a.ok() && a.body.contains("results") && a.body["results"].is_array() && a.body["results"].size() == js.size()) {
+            for (size_t i = 0; i < js.size(); i++) {
+                const json &x = a.body["results"][i];
+                Answer one;
+                if (x.is_array() && x.size() == 2 && x[0].is_number_integer()) {
+                    one.status = x[0].get<int>();
+                    one.body = x[1];
+                    if (one.status == 200) one.api = one.body.is_object();
+                    else one.api = one.body.is_object() && one.body.contains("error") && one.body["error"].is_string();
+                    if (one.status != 200) one.error = one.api ? one.body["error"].get<std::string>() : "HTTP " + std::to_string(one.status);
+                } else { one.status = 0; one.error = "no answer for it in the run"; }
+                again[i] = settle(js[i], one);
+            }
+            return again;
+        }
+        // the pool's own refusal of the run itself (one from before runs reads it as a report of no lease): never again
+        if (a.refused()) {
+            batch = false;
+            say("The pool takes reports one by one: sent so from now on.");
+            for (size_t i = 0; i < js.size(); i++) again[i] = run(js[i]);
+            return again;
+        }
+        // no answer, a 429, a 5xx: each one as if sent alone
+        for (size_t i = 0; i < js.size(); i++) again[i] = settle(js[i], a);
+        return again;
     }
     // true: send again later
     bool run(Job &j) {
@@ -301,10 +364,19 @@ private:
         }
         if (j.kind == Job::RELEASE) {
             Answer a = api_post(o, "/api/pool/release", j.body, 15);
+            // a run of releases a pool from before runs refuses (400 or 404): each one alone
+            if (j.body.contains("leases") && a.refused()) {
+                for (auto &id : j.body["leases"]) api_post(o, "/api/pool/release", json{{"lease", id}}, 15);
+                return false;
+            }
             if (!a.api && ++j.tries < 3) { j.next_at = now_s() + 5; return true; }
             return false;
         }
-        Answer a = api_post(o, "/api/pool/report", j.body);
+        return settle(j, api_post(o, "/api/pool/report", j.body));
+    }
+    // a report's answer: credited, sent again later (true), or refused
+    bool settle(Job &j, const Answer &a) {
+        Worker *w = j.w;
         if (a.ok() || (a.refused() && a.status == 409 && a.error.size() >= 8 && a.error.compare(a.error.size() - 8, 8, " is done") == 0)) {
             w->credited++;
             w->credited_keys += j.keys;
@@ -325,6 +397,7 @@ private:
         }
         return false;
     }
+    static constexpr double REPORT_GATHER_S = 3;
     const Options &o;
     std::mutex m;
     std::condition_variable cv;
@@ -332,6 +405,7 @@ private:
     std::vector<std::thread> ths;
     int busy = 0;
     bool quit = false;
+    std::atomic<bool> batch{true};  // reports in runs (false once the pool refused a run)
 };
 
 // ---------------------------------------------------------------- a find
@@ -651,11 +725,31 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     std::future<LeaseResult> next;
     bool haveNext = false;
     int lost = 0;                   // pieces in a row that ran out or were taken back: a growing pause
+    std::deque<Lease> ahead;        // the rest of a run of pieces, searched in turn
     auto give_back = [&](const Lease &L) {
         Job j{Job::RELEASE};
         j.w = &w; j.lease = L.id; j.body = {{"lease", L.id}};
         rq.push(std::move(j));
     };
+    // the pieces held ahead, given back in runs (never pinged: they cost nothing)
+    auto give_back_ahead = [&] {
+        while (!ahead.empty()) {
+            Job j{Job::RELEASE};
+            j.w = &w;
+            j.body = {{"leases", json::array()}};
+            while (!ahead.empty() && j.body["leases"].size() < (size_t)RUN_MAX) { j.body["leases"].push_back(ahead.front().id); ahead.pop_front(); }
+            if (j.body["leases"].size() == 1) j.body = {{"lease", j.body["leases"][0]}};
+            rq.push(std::move(j));
+        }
+    };
+    // how many pieces to ask for: those that take this card ~RUN_S at its pace (one while its pace is unknown)
+    auto run_of = [&](uint64_t pieceKeys) {
+        const double r = w.rate;
+        if (!(r > 0) || !pieceKeys) return 1;
+        return (int)std::max(1.0, std::min((double)RUN_MAX, std::floor(r * RUN_S / (double)pieceKeys)));
+    };
+    uint64_t lastCount = 0;
+    auto take = [&](LeaseResult &r) { for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
     auto fault = [&](const std::string &why) {
         say(w.tag() + ": " + why);
         const double t = now_s();
@@ -671,16 +765,19 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         if (w.fault.exchange(false) && !fault("a piece failed the pool's checks")) break;
         Lease L;
         LeaseResult r;
-        if (haveNext) { r = next.get(); haveNext = false; }
-        else r = lease_once(o, w.who);
+        if (!ahead.empty()) { r.ok = true; r.L = std::move(ahead.front()); ahead.pop_front(); }
+        else if (haveNext) { r = next.get(); haveNext = false; take(r); }
+        else { r = lease_once(o, w.who, run_of(lastCount)); take(r); }
         while (!r.ok && !halted()) {
             if (r.fatal) { say(w.tag() + ": no piece: " + r.msg); g_exit = 3; g_stop = true; break; }
             say(w.tag() + ": no piece: " + r.msg + ". Trying again in " + std::to_string((int)r.wait) + " s.");
             if (!wait_s(r.wait)) break;
-            r = lease_once(o, w.who);
+            r = lease_once(o, w.who, run_of(lastCount));
+            take(r);
         }
         if (!r.ok) break;
         L = r.L;
+        lastCount = L.count;
         if (halted()) { give_back(L); break; }
         {
             std::lock_guard<std::mutex> l(w.m);
@@ -704,7 +801,8 @@ static void work(const Options &o, Requests &rq, Worker &w) {
                 if (!told) { told = true; say(w.tag() + ": finishing the piece in progress (" + fmt_dur(left) + " left)."); }
             }
             // the next piece asked for shortly before this one ends, so the card goes straight on
-            if (!haveNext && !g_stop && left < 8) { next = std::async(std::launch::async, lease_once, std::cref(o), w.who); haveNext = true; }
+            // (a run's next piece is already here: asked for when the run's last one is under way)
+            if (!haveNext && !g_stop && ahead.empty() && left < 8) { next = std::async(std::launch::async, lease_once, std::cref(o), w.who, run_of(L.count)); haveNext = true; }
             const double t = now_s();
             lastDone = (double)p.done;
             if (w.pace.empty()) w.rate = p.rate;            // the first seconds: the piece's own pace
@@ -761,8 +859,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         { std::lock_guard<std::mutex> l(w.m); j.deadline = w.curExpires + 600 + w.curHold; }
         rq.push(std::move(j));
     }
-    // a piece asked for ahead and never searched: given back (it was never pinged, so it costs nothing)
-    if (haveNext) { LeaseResult n = next.get(); if (n.ok) give_back(n.L); }
+    // pieces asked for ahead and never searched: given back (never pinged, so they cost nothing)
+    if (haveNext) { LeaseResult n = next.get(); if (n.ok) { ahead.push_front(n.L); take(n); } }
+    give_back_ahead();
 }
 
 // ---------------------------------------------------------------- the card's lasting name in the pool (`who`)

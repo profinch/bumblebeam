@@ -173,13 +173,13 @@ console.log('a find, a report, a lease and a ping each count in a zone of their 
   ok(gap >= 5000 && zones.puzzle_read.rate >= 2 * 2 * FARM_PER_MIN / 60 && zones.puzzle_read.rate <= 50 && lim('= /api/pool/me').burst >= 20, 'puzzle_read: ' + zones.puzzle_read.rate + ' a second, twice the farm\'s two reads for each of its ' + FARM_PER_MIN + ' pieces a minute (' + (2 * FARM_PER_MIN / 60).toFixed(1) + ' a second; a tab reads at most once in ' + gap / 1000 + ' s), at most 50');
 }
 
-console.log('found/check takes a sealed .ots (48k, as the API), a report 32k; every other body limit as before');
+console.log('found/check takes a sealed .ots (48k, as the API), a report 512k (a run of 16); every other body limit as before');
 {
   const locs = blocks(WEB), size = (at) => { const l = locs.find((x) => x.at === '= ' + at); const m = l && /client_max_body_size (\w+);/.exec(l.body); return m && m[1]; };
   eq(size('/api/pool/found/check'), '48k', '/api/pool/found/check: 48k (it was 4k: a check carrying a large .ots got 413)');
-  eq(size('/api/pool/report'), '32k', '/api/pool/report: 32k, as the API (254 check keys of #160; 8k did not past ~#105)');
+  eq(size('/api/pool/report'), '512k', '/api/pool/report: 512k, as the API (a run of 16 reports of 254 check keys of #160)');
   const api = fs.readFileSync(path.join(__dirname, '..', 'api', 'pool.js'), 'utf8');
-  ok(/p === '\/api\/pool\/report' \? 32768 : 8192/.test(api), '... the API reads a report up to 32 KB, the rest up to 8 KB');
+  ok(/p === '\/api\/pool\/report' \? 32768 \* PIECES_MAX : 8192/.test(api), '... the API reads a report up to 32 KB a report (a run of PIECES_MAX), the rest up to 8 KB');
   for (const [at, v] of [['/api/pool/found', '2m'], ['/api/pool/solo', '128k'], ['/api/pool/found/address', '16k'], ['/api/pool/lease', '8k'], ['/api/pool/ping', '8k'], ['/api/pool/release', '8k'], ['/api/bench', '4k'], ['/api/bench/challenge', '4k'], ['/api/bench/check', '4k']]) eq(size(at), v, at + ': ' + v + ' as before');
   const host = HOST.slice(HOST.lastIndexOf('server_name puzzle.bumblebeam.org;')); // its server on 443 (the last; the one on 80 only moves to https)
   ok(!/location = \/api\/pool\/found\/check/.test(host) && /\n {4}client_max_body_size 2m;/.test(host), 'the host: no location of its own for found/check, its server-wide 2m above 48k');

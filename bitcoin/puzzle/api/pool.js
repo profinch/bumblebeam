@@ -103,6 +103,12 @@ function createPool(o) {
   // all. At most BATCH_MAX (1/8 of a piece) and at most what its browser (`who`) proved it searches in BATCH_S: an
   // unproven one gets one slice. Consecutive slices of the open split only; a slice given back comes back alone
   const BATCH_MAX = 64, BATCH_S = 900;
+  // Several whole pieces in one request (body.pieces; bbsearch asks for those that take its card ~PIECES_S): a farm
+  // behind one IP crediting ~20 pieces a second would otherwise make ~20 leases and ~20 reports a second, and the
+  // front's limits per network (puzzle-web default.conf) stop it there. Each piece is still a lease of its own (its row,
+  // checks, limits, report): only the requests are fewer. At most PIECES_MAX and what its card (`who`) proved it
+  // searches in PIECES_S: an unproven one gets one. Reports the same way (body.reports, at most PIECES_MAX)
+  const PIECES_MAX = 16, PIECES_S = 30;
   // credited slices older than this fold into one row per address and puzzle (slice_folds): a redo reaches no further
   const SLICE_FOLD_DAYS = REDO_DAYS;
 
@@ -830,7 +836,16 @@ function createPool(o) {
     return n >= LEASES_PER_MIN && n >= LEASES_PER_MIN + RATE_PER_DONE * provenOf(client).done * 60 / RATE_WINDOW;
   }
   // open pieces at its limit
-  const tooOpen = (client, open) => open >= MAX_OPEN && (open >= OPEN_CAP || open >= MAX_OPEN + OPEN_PER_BROWSER * provenOf(client).browsers);
+  // Pieces asked for ahead in runs (body.pieces) are held open while they wait their turn: a run's lease may take a
+  // network up to twice what it was credited in PIECES_S over the limit, earned by real work only (so past OPEN_CAP
+  // too: a farm of 60 cards each holding its run and the next). A flood of leases with no reports earns nothing here;
+  // a lease asked for alone is held to the limit as before
+  const openEarned = (p) => Math.ceil(2 * PIECES_S * p.done / RATE_WINDOW);
+  const tooOpen = (client, open, run) => {
+    if (open < MAX_OPEN) return false;
+    const p = provenOf(client);
+    return open >= Math.min(OPEN_CAP, MAX_OPEN + OPEN_PER_BROWSER * p.browsers) + (run ? openEarned(p) : 0);
+  };
 
   // the radar's first target without a mined claim. Until the claim is mined the pool goes on with a found puzzle as
   // if nothing happened: nothing about a find shows before its claim is in a block. Passed for good once it is (also
@@ -853,7 +868,24 @@ function createPool(o) {
   // At a Shuffle's boundary a lease waits for the block's hash at most this long, then takes the Shuffle before (the
   // new one comes in when the hash does): well under nginx's 30 s, so no lease is written after its 504
   const SHUFFLE_WAIT_MS = envNum('POOL_SHUFFLE_WAIT_MS', 8000, 0, 25000, true);
+  // a lease request: one piece (or a run of slices) as always, or with `pieces` (2..PIECES_MAX, whole pieces only)
+  // { leases: [...] }, each one as a single lease's answer. Asked one by one under every limit: past the first, a
+  // refusal ends the run with what it got
   async function lease(body, client) {
+    const n = Math.floor(Number(body.pieces) || 0);
+    if (n < 2 || body.size === 'slice') return leaseOne(body, client);
+    const who = /^[0-9a-f]{32}$/.test(String(body.who || '')) ? hmac('who', body.who).toString('hex').slice(0, 16) : null;
+    const puzzle = target(), size = puzzle ? Number(chunkSize(puzzle)) : 0;
+    const want = Math.max(1, Math.min(PIECES_MAX, n, size ? Math.floor(provenWhoOnly(who) * PIECES_S / size) : 1));
+    const got = [];
+    for (let i = 0; i < want; i++) {
+      const r = await leaseOne(body, client);
+      if (r[0] !== 200) { if (!got.length) return r; break; }
+      got.push(r[1]);
+    }
+    return [200, { leases: got }];
+  }
+  async function leaseOne(body, client) {
     const puzzle = target();
     if (!puzzle) return [503, { error: 'no open puzzle to search' }];
     // required: the commitment and claim are made the moment a key is found
@@ -878,11 +910,13 @@ function createPool(o) {
     const want = slice ? Math.max(1, Math.min(BATCH_MAX, Math.floor(Number(body.slices) || 1), Math.floor(proved * BATCH_S / Number(SLICE_SIZE)) || 1)) : 0;
     if (slice ? sliceLimited(client) : limited(client)) { refused(slice ? 'slices' : 'rate', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
     let open = openCount('client', client), openAddr = openCount('addr', addr);
+    // part of a run of pieces (lease() above): the open limit counts what the network earned
+    const run = !slice && Math.floor(Number(body.pieces) || 0) >= 2;
     const TOO_BACK = [429, { error: 'too many pieces given back unsearched in the last 24 hours: please search the pieces you take to the end' }];
     const TOO_OPEN = [429, { error: 'too many pieces open at once. Finish or release one first' }];
     // the refusal (logged) when open pieces or pieces given back are over their limits, else null
     const overLimit = () => {
-      if (tooOpen(client, open)) { refused('open', client, addr, open, openAddr); return TOO_OPEN; }
+      if (tooOpen(client, open, run)) { refused('open', client, addr, open, openAddr); return TOO_OPEN; }
       if (tooBack(addr, client)) { refused('back', client, addr, open, openAddr); return TOO_BACK; }
       return null;
     };
@@ -1066,6 +1100,14 @@ function createPool(o) {
   // Its beat goes too: the page pings no more, and a solved puzzle's pages going quiet at once must not look like an
   // outage in front of the API (which would hold everyone's leases)
   const overLease = (l) => { db.prepare('UPDATE leases SET over = 1 WHERE id = ?').run(l.id); beats.delete(l.id); return OVER(l.puzzle); };
+  // reports: one ({ lease, keys, ... }) or a run ({ reports: [...] }, at most PIECES_MAX): { results: [[status,
+  // answer], ...] } in their order, each as its own report's
+  function reports(body, client, ua) {
+    if (!Array.isArray(body.reports)) return report(body, client, ua);
+    if (!body.reports.length || body.reports.length > PIECES_MAX) return [400, { error: 'reports: 1 to ' + PIECES_MAX + ' of them' }];
+    const results = body.reports.map((r) => (r && typeof r === 'object' && !Array.isArray(r) ? report(r, client, ua) : [400, { error: 'a JSON object, please' }]));
+    return [200, { results, credited: results.reduce((a, r) => a + (r[0] === 200 ? r[1].credited : 0), 0) }];
+  }
   function report(body, client, ua) {
     const l = db.prepare('SELECT * FROM leases WHERE id = ?').get(String(body.lease || ''));
     if (!l) return [404, { error: 'no such lease' }];
@@ -1183,6 +1225,13 @@ function createPool(o) {
     return [200, { ok: true, expires: exp, hold: HOLD_MAX - held }];
   }
 
+  // releases: one ({ lease }) or a run ({ leases: [ids] }, at most PIECES_MAX: a stopping bbsearch gives back the
+  // pieces it held ahead): { results: [[status, answer], ...] } in their order
+  function releases(body) {
+    if (!Array.isArray(body.leases)) return release(body);
+    if (!body.leases.length || body.leases.length > PIECES_MAX) return [400, { error: 'leases: 1 to ' + PIECES_MAX + ' of them' }];
+    return [200, { results: body.leases.map((id) => release({ lease: id })) }];
+  }
   function release(body) {
     const l = db.prepare("SELECT * FROM leases WHERE id = ? AND status = 'open'").get(String(body.lease || ''));
     if (!l) return [404, { error: 'no such open lease' }];
@@ -1924,9 +1973,10 @@ function createPool(o) {
         const old = (p === '/api/pool/lease' || p === '/api/pool/report') && tooOld(req.headers['user-agent']);
         if (old) { req.resume(); send(res, old[0], old[1]); return true; }
         // a report carries up to 254 check keys: 32 KB holds them for #160 (8 KB is too little past ~#105)
-        const body = await readJson(req, p === '/api/pool/report' ? 32768 : 8192);
+        // a run of reports (body.reports): up to PIECES_MAX of them
+        const body = await readJson(req, p === '/api/pool/report' ? 32768 * PIECES_MAX : 8192);
         if (!body) { send(res, 400, { error: 'JSON body' }); return true; }
-        const r = p === '/api/pool/lease' ? await lease(body, client) : p === '/api/pool/report' ? report(body, client, req.headers['user-agent']) : p === '/api/pool/ping' ? ping(body) : release(body);
+        const r = p === '/api/pool/lease' ? await lease(body, client) : p === '/api/pool/report' ? reports(body, client, req.headers['user-agent']) : p === '/api/pool/ping' ? ping(body) : releases(body);
         send(res, r[0], r[1]);
         if (r[0] === 200) changed();
         return true;
@@ -1943,7 +1993,7 @@ function createPool(o) {
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
   function stop() { stopped = true; timers.forEach(clearInterval); }
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, release, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, reports, release, releases, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
     _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }

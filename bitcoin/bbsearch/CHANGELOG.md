@@ -3,6 +3,19 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## 0.3.4 (unreleased)
+
+Farms are no longer held back by the pool's limit on requests from one IP:
+- A card asks for its pieces in runs: as many as it searches in ~20 s (at most 16; one while its speed is not known
+  yet, and the pool gives at most what the card proved). Each piece is still a lease of its own, searched, reported and
+  given back alone; only the requests are fewer. A rig of fast cards behind one IP used to stop near 170 G keys/s
+  (20 leases a second, then `HTTP 429 (not the pool's answer)` and a 30 s wait per card); now a card makes about one
+  lease request every 20 s.
+- Reports of all cards finishing within ~3 s go in one request (up to 16), and the pieces held ahead are given back
+  in one request at a stop.
+- Against a pool from before runs it works as 0.3.3 (one piece, one report a request).
+- The search itself is the same as 0.3.3 (same kernels, same speed).
+
 ## 0.3.3 (2026-12-18)
 
 Found keys are stored sealed, as in the browser and on the 3BMiner:
