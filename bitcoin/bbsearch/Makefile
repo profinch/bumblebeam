@@ -153,11 +153,15 @@ bbsearch-cpu-arm64: $(CPU_SRC) $(CPU_HDRS)
 cpu-mac: bbsearch-cpu-mac
 bbsearch-cpu-mac: $(CPU_SRC) $(CPU_HDRS) kernel/build/seal_ck.o
 	clang++ $(CPU_FLAGS) -target $(MAC_TARGET) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_apple.cpp kernel/build/seal_ck.o $(MAC_SYS_LIBS)
+test-cpu-mac: bbsearch-cpu-mac-test
+bbsearch-cpu-mac-test: $(CPU_SRC) $(CPU_HDRS) kernel/build/seal_ck.o
+	clang++ $(CPU_FLAGS) -DBB_TEST -target $(MAC_TARGET) -o $@ $(CPU_SRC) host/net_curl.cpp host/seal_apple.cpp kernel/build/seal_ck.o $(MAC_SYS_LIBS)
 
 # the processor build's own tests: field and hashes against the host's reference, every hash build this processor runs
 # the x86 hash builds only on an x86-64 machine (an ARM box or a Mac runs the plain one)
 CPU_TEST = tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp $(if $(filter x86_64,$(shell uname -m)),$(call CPU_X86_OBJ,linux))
 cpu-test: $(CPU_TEST) $(CPU_HDRS) tests/cpu_ref.hpp tests/cpu_field_ref.hpp
+	mkdir -p build
 	g++ $(CPU_FLAGS) -Ihost -o build/cpu_test $(CPU_TEST) -lpthread
 	./build/cpu_test
 # the BMI2/ADX field alone (a processor with both only)
@@ -168,7 +172,7 @@ cpu-test-adx: tests/cpu_test_adx.cpp tests/cpu_ref.hpp host/cpu/field_adx.hpp ho
 
 clean:
 	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe bbsearch-mac bbsearch-mac-test
-	rm -f bbsearch-cpu bbsearch-cpu.exe bbsearch-cpu-test bbsearch-cpu-arm64 bbsearch-cpu-mac
+	rm -f bbsearch-cpu bbsearch-cpu.exe bbsearch-cpu-test bbsearch-cpu-arm64 bbsearch-cpu-mac bbsearch-cpu-mac-test
 	rm -rf build
 
-.PHONY: cpu-test-adx cpu-linux cpu-windows cpu-linux-arm64 cpu-mac test-cpu-linux cpu-test hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: cpu-test-adx cpu-linux cpu-windows cpu-linux-arm64 cpu-mac test-cpu-linux test-cpu-mac cpu-test hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

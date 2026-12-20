@@ -16,4 +16,5 @@ bbsearch-cpu.exe
 bbsearch-cpu-test
 bbsearch-cpu-arm64
 bbsearch-cpu-mac
+bbsearch-cpu-mac-test
 build/

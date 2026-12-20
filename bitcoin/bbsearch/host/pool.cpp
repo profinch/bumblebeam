@@ -543,7 +543,7 @@ static bool looks_sealed(const std::string &body) {
 // the file (<file>.answer.json: a find with one is not sent again at the next start). Never gives up by itself
 static void send_find(const Options &o, Find &f) {
     g_sending++;
-    for (int tries = 0;; tries++) {
+    for (;;) {
         // a find no directory took yet: tried again before every send
         if (f.path.empty() && !f.text.empty()) {
             std::string whys;

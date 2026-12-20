@@ -173,7 +173,7 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   the server gone.
 - `make cpu-test` (the processor field against a bitwise reference and the host's points, every hash build it runs
   against the host's SHA-256/RIPEMD-160, with speed lines) and `make cpu-test-adx` (the BMI2/ADX field alone, weak
-  values included). `tests/cpu-slices-e2e.js` (`node tests/cpu-slices-e2e.js` after `make test-cpu-linux`): `bbsearch-cpu`
+  values included). `tests/cpu-slices-e2e.js` (`node tests/cpu-slices-e2e.js` after `make test-cpu-linux`, on a Mac `make test-cpu-mac`): `bbsearch-cpu`
   against the local stack takes slices, searches them to the end, and the pool credits its payout address by the hidden
   check keys.
 - The HiveOS scripts in Ubuntu 20.04 with a stand-in gpu-stats. Not yet run on a real HiveOS rig: reports welcome.

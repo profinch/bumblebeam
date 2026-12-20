@@ -1,7 +1,7 @@
 // bbsearch-cpu against the puzzle site's local stack: it takes slices (and, when it proves it is fast, whole pieces),
 // searches them to the end, and the pool credits its payout address. No GPU: the processor build only. Pieces of 2^20
 // keys (slices of 2^11), puzzle #30 (so pieces are sliceable), POOL_SLICES on. Needs the CPU test build:
-// make test-cpu-linux (or BIN=path). Run: node tests/cpu-slices-e2e.js
+// make test-cpu-linux, on a Mac make test-cpu-mac (or BIN=path). Run: node tests/cpu-slices-e2e.js
 'use strict';
 const path = require('path');
 const T = path.join(__dirname, '..', '..', 'puzzle', 'tests') + '/';
@@ -9,7 +9,8 @@ const { stack, TRANSPORT_PUB } = require(T + 'stack.js');
 const { FINDER } = require(T + 'engine.js');
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os');
-const BIN = process.env.BIN || path.join(__dirname, '..', 'bbsearch-cpu-test');
+const MAC = process.platform === 'darwin';
+const BIN = process.env.BIN || path.join(__dirname, '..', MAC ? 'bbsearch-cpu-mac-test' : 'bbsearch-cpu-test');
 let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 300))); };
 
@@ -27,7 +28,7 @@ function run(server, out, until, ms, env) {
 const get = async (base, p) => (await fetch(base + p)).json();
 
 (async () => {
-  if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-cpu-linux first'); process.exit(2); }
+  if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make ' + (MAC ? 'test-cpu-mac' : 'test-cpu-linux') + ' first'); process.exit(2); }
   const env = { POOL_CHUNK_BITS: '20', POOL_TEST_PUZZLE: '30', POOL_SLICES: '1', POOL_SLICES_PER_MINUTE: '100000', POOL_SLICES_PER_MINUTE_CAP: '100000', POOL_LEASES_PER_MINUTE: '100000' };
   const st = await stack(env);
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-cpu-'));
