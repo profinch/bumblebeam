@@ -236,6 +236,7 @@ struct Worker {
         if (dt >= 5) rate = (keys - pace.front().second) / dt;
     }
     std::atomic<bool> fault{false}, dead{false};
+    std::atomic<bool> solved{false};   // a report said the piece's puzzle is solved: the pieces held ahead go back
     std::atomic<int> pingEvery{5};  // s: doubled up to 60 while pings get no answer
     std::mutex m;
     std::string gone;              // a lease the server said is no longer ours (a ping's refusal)
@@ -328,8 +329,17 @@ private:
             }
             return again;
         }
-        // no answer, a 429, a 5xx, a refusal of the run: each one as if sent alone
-        for (size_t i = 0; i < js.size(); i++) again[i] = settle(js[i], a);
+        // the run itself refused (too large: nginx's 413, or the API's 4xx): each report sent alone, never settled by the
+        // run's answer (that would drop their credit)
+        if (a.status == 413 || a.refused()) {
+            for (size_t i = 0; i < js.size(); i++) again[i] = settle(js[i], api_post(o, "/api/pool/report", js[i].body));
+            return again;
+        }
+        // a 200 that is not a run's answer (a proxy's {}) is no answer: sent again, never taken as credited
+        Answer na = a;
+        if (a.ok()) { na.status = 0; na.api = false; na.error = "an answer that is not the pool's (a proxy in the way?)"; }
+        // no answer, a 429, a 5xx: each one as if sent alone
+        for (size_t i = 0; i < js.size(); i++) again[i] = settle(js[i], na);
         return again;
     }
     // true: send again later
@@ -378,6 +388,7 @@ private:
         }
         w->failed++;
         say(w->tag() + ": report refused: " + a.error);
+        if (a.status == 410 && a.refused() && a.error.find("is solved") != std::string::npos) w->solved = true;
         if (a.status == 422 && a.refused()) {
             say(w->tag() + ": the pool's hidden checks found keys missing in a piece: this card may skip keys. It is tested again before it searches on.");
             w->fault = true;
@@ -717,7 +728,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         j.w = &w; j.lease = L.id; j.body = {{"lease", L.id}};
         rq.push(std::move(j));
     };
-    // the pieces held ahead, given back in runs (never pinged: they cost nothing)
+    // the pieces held ahead, given back in runs. Each counts against the payout address's limit on pieces given back
+    // (an unpinged piece given back is offset only by pieces being searched), so a stop searches them first (below)
+    // and only a puzzle solved, a find or a long rest of them goes back
     auto give_back_ahead = [&] {
         while (!ahead.empty()) {
             Job j{Job::RELEASE};
@@ -746,12 +759,25 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         return true;
     };
     auto halted = [] { return g_stop || g_found; };
+    double pieceSecs = 0;            // the last piece's time
+    // a stop searches the pieces held ahead to the end too, while they take at most 90 s (a run is ~RUN_S)
+    bool toldDrain = false;
+    auto draining = [&] {
+        // a run asked for before the stop came: held as the others
+        if (g_stop && !g_found && haveNext && ahead.empty()) { LeaseResult n = next.get(); haveNext = false; if (n.ok) { ahead.push_back(n.L); take(n); } }
+        if (!g_stop || g_found || ahead.empty() || (double)ahead.size() * pieceSecs > 90) return false;
+        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(ahead.size()) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * pieceSecs) + ")."); }
+        return true;
+    };
 
-    while (!halted()) {
+    while (!g_found && (!g_stop || draining())) {
         if (w.fault.exchange(false) && !fault("a piece failed the pool's checks")) break;
+        // the puzzle solved (a report said so): the pieces held of it go back
+        if (w.solved.exchange(false)) give_back_ahead();
         Lease L;
         LeaseResult r;
-        if (!ahead.empty()) { r.ok = true; r.L = std::move(ahead.front()); ahead.pop_front(); }
+        bool fromAhead = false;
+        if (!ahead.empty()) { r.ok = true; r.L = std::move(ahead.front()); ahead.pop_front(); fromAhead = true; }
         else if (haveNext) { r = next.get(); haveNext = false; take(r); }
         else { r = lease_once(o, w.who, run_of(lastCount)); take(r); }
         while (!r.ok && !halted()) {
@@ -764,7 +790,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         if (!r.ok) break;
         L = r.L;
         lastCount = L.count;
-        if (halted()) { give_back(L); break; }
+        if (g_found || (g_stop && !fromAhead)) { give_back(L); break; }
         {
             std::lock_guard<std::mutex> l(w.m);
             w.gone.clear();
@@ -837,6 +863,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             continue;
         }
         lost = 0;
+        pieceSecs = secs;
         json keys = json::array();
         for (auto &f : found) keys.push_back(f.key.hex());
         Job j{Job::REPORT};

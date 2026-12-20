@@ -877,15 +877,28 @@ function createPool(o) {
     const who = /^[0-9a-f]{32}$/.test(String(body.who || '')) ? hmac('who', body.who).toString('hex').slice(0, 16) : null;
     const puzzle = target(), size = puzzle ? Number(chunkSize(puzzle)) : 0;
     const want = Math.max(1, Math.min(PIECES_MAX, n, size ? Math.floor(provenWhoOnly(who) * PIECES_S / size) : 1));
-    const got = [];
+    const got = [], t0 = Date.now();
     for (let i = 0; i < want; i++) {
-      const r = await leaseOne(body, client);
+      // only the first piece waits for a Shuffle (each wait could be SHUFFLE_WAIT_MS: a run must answer well inside
+      // nginx's 30 s, or its leases are written after the client gave up); the run ends with what it got at a
+      // boundary still pending, or past SHUFFLE_WAIT_MS in all
+      if (i && Date.now() - t0 > SHUFFLE_WAIT_MS) break;
+      const r = await leaseOne(body, client, i > 0);
       if (r[0] !== 200) { if (!got.length) return r; break; }
       got.push(r[1]);
+      runIds.set(r[1].lease, now());
+      // the event loop free between pieces (pings and the live stream wait out no whole run)
+      await new Promise((res) => setImmediate(res));
     }
+    // kept only while it counts in liveRates (issued within ALIVE)
+    if (runIds.size > 20000) for (const [id, t] of runIds) if (t <= now() - ALIVE) runIds.delete(id);
     return [200, { leases: got }];
   }
-  async function leaseOne(body, client) {
+  // the leases of runs issued lately (id -> issued, s): one not pinged yet waits its turn on its card, so liveRates
+  // counts a card's such leases as one tab at most, not one for every two
+  const runIds = new Map();
+  const RUN_PENDING = [503, { error: 'a Shuffle is pending' }];
+  async function leaseOne(body, client, noWait) {
     const puzzle = target();
     if (!puzzle) return [503, { error: 'no open puzzle to search' }];
     // required: the commitment and claim are made the moment a key is found
@@ -923,6 +936,7 @@ function createPool(o) {
     const over = overLimit();
     if (over) return over;
     const shuffle = maybeShuffle(puzzle);
+    if (shuffle && noWait) return RUN_PENDING;
     if (shuffle) {
       let t;
       await Promise.race([shuffle, new Promise((r) => { t = setTimeout(r, SHUFFLE_WAIT_MS); })]);
@@ -1450,19 +1464,22 @@ function createPool(o) {
         if (!provens.has(k)) provens.set(k, provenRate(client, who));
         return provens.get(k);
       };
+      for (const [id, t] of runIds) if (t <= tn - ALIVE) runIds.delete(id);
       for (const r of db.prepare("SELECT id, client, issued, who, addr, worker FROM leases WHERE puzzle = ? AND status = 'open' AND expires > ?").all(puzzle, tn)) {
         const b = beats.get(r.id);
         if (b ? b.idle || b.seen <= tn - ALIVE : r.issued <= tn - ALIVE) continue;
         const v = (b && b.rate) || 0;
         if (!r.who) { active++; const x = v || proven(r.client); add(r.client, x); if (r.addr) parts.push([r.client, r.addr, '', x, r.worker]); continue; }
-        const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0, addrs: new Map(), worker: null };
+        const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0, q: 0, addrs: new Map(), worker: null };
         g.n++; if (v) g.rates.push(v);
+        if (!b && runIds.has(r.id)) g.q++;
         if (r.worker) g.worker = r.worker;
         if (r.addr) g.addrs.set(r.addr, (g.addrs.get(r.addr) || 0) + 1);
         byWho.set(k, g);
       }
       for (const g of byWho.values()) {
-        const tabs = Math.max(g.rates.length, Math.ceil(g.n / 2));
+        // a run's leases not pinged yet (waiting their turn on the card): one of them at most
+        const tabs = Math.max(g.rates.length, Math.ceil((g.n - g.q + Math.min(g.q, 1)) / 2));
         active += tabs;
         const x = g.rates.reduce((a, y) => a + y, 0) + (tabs - g.rates.length) * (tabs > g.rates.length ? proven(g.client, g.who) : 0);
         add(g.client, x);

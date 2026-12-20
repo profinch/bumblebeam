@@ -79,9 +79,12 @@ function proxy(port) {
       const db = new DatabaseSync(path.join(st.dir, 'pool.db'), { readOnly: true });
       const open = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'open'").get().n;
       const failed = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'failed'").get().n;
+      const released = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'released'").get().n;
       db.close();
       ok(open === 0, 'no lease left open', open);
       ok(failed === 0, 'no piece failed its checks', failed);
+      // a stop searches the pieces held to the end: none given back (each would count against the payout address)
+      ok(released === 0, 'none given back at the stop', released);
     }
     px.s.close();
     await st.stop();

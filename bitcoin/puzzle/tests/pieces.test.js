@@ -124,6 +124,57 @@ function makePool(env) {
     p2.stop && p2.stop();
   }
 
+  // ---- a Shuffle boundary whose block hash does not come: only the run's first piece waits for it
+  {
+    const keep = process.env.POOL_SHUFFLE_WAIT_MS;
+    process.env.POOL_SHUFFLE_WAIT_MS = '300';
+    const box = { tip: 900000 };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-pieces-sh-'));
+    for (const k of Object.keys(base)) process.env[k] = base[k];
+    const p3 = require('../api/pool.js').createPool({
+      dataDir: dir, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node'); },
+      target: () => 24, targets: () => [24], solved: () => false, address: (n) => PZ.address(n), tip: () => box.tip,
+      // the first boundary's hash comes, a later one's never
+      blockHash: (h) => (h <= 900000 ? Promise.resolve(h.toString(16).padStart(64, '0')) : new Promise(() => {})),
+    });
+    if (keep === undefined) delete process.env.POOL_SHUFFLE_WAIT_MS; else process.env.POOL_SHUFFLE_WAIT_MS = keep;
+    const db3 = p3.db, w = who();
+    const chk = (L) => { const l = db3.prepare('SELECT * FROM leases WHERE id = ?').get(L.lease), { from } = p3.piece(l); return JSON.parse(db3.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
+    clock += 1;
+    let a = await p3.lease({ addr: A(602), slots: 256, who: w }, 'net3');
+    eq(a[0], 200, 'a first piece');
+    p3.report({ lease: a[1].lease, keys: chk(a[1]), rate: 1e6 }, 'net3', '');
+    box.tip = 900000 + 210;
+    clock += 1;
+    const t0 = process.hrtime.bigint();
+    a = await p3.lease({ addr: A(602), slots: 256, who: w, pieces: 16 }, 'net3');
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    eq(a[0], 200, 'a run at a pending boundary: 200');
+    eq(a[1].leases.length, 1, 'the run ends after its first piece (the one that waited)');
+    ok(ms < 1000, 'one wait only (' + Math.round(ms) + ' ms, the wait 300)');
+  }
+
+  // ---- the live speed: a card's run waiting its turn counts as one tab, not one for every two leases
+  {
+    const { pool: p4, db: db4 } = makePool(Object.assign({}, base, { POOL_CHUNK_BITS: '14' }));
+    const chk = (L) => { const l = db4.prepare('SELECT * FROM leases WHERE id = ?').get(L.lease), { from } = p4.piece(l); return JSON.parse(db4.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
+    const w = who();
+    clock += 1;
+    let a = await p4.lease({ addr: A(603), slots: 256, who: w }, 'net4');
+    p4.report({ lease: a[1].lease, keys: chk(a[1]), rate: 1e6 }, 'net4', '');
+    clock += 1;
+    a = await p4.lease({ addr: A(603), slots: 256, who: w, pieces: 16 }, 'net4');
+    eq(a[1].leases.length, 16, 'a run of 16');
+    clock += 1;
+    const st = p4.stats();
+    eq(st.active, 1, 'one card searching, not 8');
+    ok(st.speed <= 1e6 + 1, 'its speed: its proven one, not 8 times it (' + st.speed + ')');
+    // pinged, the one being searched counts; the rest still one tab at most
+    p4.ping({ lease: a[1].leases[0].lease, rate: 1e6 });
+    clock += 3;
+    eq(p4.stats().active, 1, 'still one card with its piece pinged');
+  }
+
   pool.stop && pool.stop();
   done();
 })().catch((e) => { console.error(e); process.exit(1); });

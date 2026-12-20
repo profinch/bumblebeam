@@ -11,8 +11,9 @@ Farms are no longer held back by the pool's limit on requests from one IP:
   given back alone; only the requests are fewer. A rig of fast cards behind one IP used to stop near 170 G keys/s
   (20 leases a second, then `HTTP 429 (not the pool's answer)` and a 30 s wait per card); now a card makes about one
   lease request every 20 s.
-- Reports of all cards finishing within ~3 s go in one request (up to 16), and the pieces held ahead are given back
-  in one request at a stop.
+- Reports of all cards finishing within ~3 s go in one request (up to 16). A stop (Ctrl-C) searches the pieces a card
+  holds to the end too (about 20 s), so none is given back: each one given back unsearched counts against the payout
+  address's limit. When the puzzle is solved, the pieces held of it are given back at once.
 - Needs the pool's runs (puzzle.bumblebeam.org has them).
 - The search itself is the same as 0.3.3 (same kernels, same speed).
 
