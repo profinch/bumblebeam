@@ -13,7 +13,7 @@ Farms are no longer held back by the pool's limit on requests from one IP:
   lease request every 20 s.
 - Reports of all cards finishing within ~3 s go in one request (up to 16), and the pieces held ahead are given back
   in one request at a stop.
-- Against a pool from before runs it works as 0.3.3 (one piece, one report a request).
+- Needs the pool's runs (puzzle.bumblebeam.org has them).
 - The search itself is the same as 0.3.3 (same kernels, same speed).
 
 ## 0.3.3 (2026-12-18)

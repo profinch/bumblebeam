@@ -172,7 +172,7 @@ static LeaseResult lease_once(const Options &o, const std::string &who, int piec
     if (pieces > 1) body["pieces"] = std::min(pieces, RUN_MAX);
     Answer a = api_post(o, "/api/pool/lease", body);
     if (a.ok()) {
-        // a run ({ leases: [...] }) or a single piece (a pool from before runs answers so)
+        // a run ({ leases: [...] }), or a single piece when one was asked for
         std::vector<json> got;
         if (a.body.contains("leases")) {
             const json &ls = a.body["leases"];
@@ -294,7 +294,7 @@ private:
             // (the pool answers each on its own)
             std::vector<Job> run_;
             run_.push_back(std::move(j));
-            if (run_[0].kind == Job::REPORT && batch)
+            if (run_[0].kind == Job::REPORT)
                 for (auto i = q.begin(); i != q.end() && run_.size() < (size_t)RUN_MAX;) {
                     if (i->kind == Job::REPORT && (i->next_at <= t || !i->tries)) { run_.push_back(std::move(*i)); i = q.erase(i); }
                     else ++i;
@@ -307,8 +307,7 @@ private:
             for (size_t i = 0; i < run_.size(); i++) if (again[i]) q.push_back(std::move(run_[i]));
         }
     }
-    // a run of reports in one request; a pool from before runs (no `results` in its answer) gets them one by one from
-    // now on. true: send that one again later
+    // a run of reports in one request, each answered on its own. true: send that one again later
     std::vector<bool> run_reports(std::vector<Job> &js) {
         json body = {{"reports", json::array()}};
         for (auto &j : js) body["reports"].push_back(j.body);
@@ -329,14 +328,7 @@ private:
             }
             return again;
         }
-        // the pool's own refusal of the run itself (one from before runs reads it as a report of no lease): never again
-        if (a.refused()) {
-            batch = false;
-            say("The pool takes reports one by one: sent so from now on.");
-            for (size_t i = 0; i < js.size(); i++) again[i] = run(js[i]);
-            return again;
-        }
-        // no answer, a 429, a 5xx: each one as if sent alone
+        // no answer, a 429, a 5xx, a refusal of the run: each one as if sent alone
         for (size_t i = 0; i < js.size(); i++) again[i] = settle(js[i], a);
         return again;
     }
@@ -364,11 +356,6 @@ private:
         }
         if (j.kind == Job::RELEASE) {
             Answer a = api_post(o, "/api/pool/release", j.body, 15);
-            // a run of releases a pool from before runs refuses (400 or 404): each one alone
-            if (j.body.contains("leases") && a.refused()) {
-                for (auto &id : j.body["leases"]) api_post(o, "/api/pool/release", json{{"lease", id}}, 15);
-                return false;
-            }
             if (!a.api && ++j.tries < 3) { j.next_at = now_s() + 5; return true; }
             return false;
         }
@@ -405,7 +392,6 @@ private:
     std::vector<std::thread> ths;
     int busy = 0;
     bool quit = false;
-    std::atomic<bool> batch{true};  // reports in runs (false once the pool refused a run)
 };
 
 // ---------------------------------------------------------------- a find
