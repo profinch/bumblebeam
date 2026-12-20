@@ -535,7 +535,7 @@ function createPool(o) {
     CREATE TABLE IF NOT EXISTS addr_1h (addr TEXT, t INTEGER, keys REAL, PRIMARY KEY (addr, t)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS addr_devices (addr TEXT, dev TEXT, h INTEGER, pieces INTEGER DEFAULT 0, slices INTEGER DEFAULT 0,
       keys REAL DEFAULT 0, last INTEGER, gpu TEXT, worker TEXT, app TEXT, PRIMARY KEY (addr, dev, h)) WITHOUT ROWID;`);
-  // (app: what searched - bbsearch 0.3.2, 3BMiner 1.3.3, Chrome - from the client's User-Agent at its last credit)
+  // (app: what searched - bbsearch 0.3.2, bbsearch-cpu 0.3.4, 3BMiner 1.3.3, Chrome - from the client's User-Agent at its last credit)
   // kept a little over the day the pages read (the 24h chart, the devices of the last 24 hours)
   const ADDR_FINE_S = 26 * 3600, DEV_HOURS = 26, DEV_MAX = 256;
   const histSql = (t) => db.prepare(`INSERT INTO ${t} (addr, t, keys) VALUES (?, ?, ?) ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`);
@@ -556,15 +556,16 @@ function createPool(o) {
   function appOf(ua) {
     const u = String(ua || '').slice(0, 300);
     let m = /^bbsearch\/(\d+(?:\.\d+){1,3})\b/.exec(u);
-    if (m) return 'bbsearch ' + m[1];
+    if (m) return (/^\S+ \(cpu\)/.test(u) ? 'bbsearch-cpu ' : 'bbsearch ') + m[1];   // the processor build: bbsearch/<v> (cpu)
     m = /^3BMiner\/v?(\d+(?:\.\d+){1,3})\b/.exec(u);
     if (m) return '3BMiner ' + m[1];
     const b = browserOf(u);
     return b === 'other' ? null : b;
   }
   // a device's model for its row: the card's name (gpuname.js), a board's own (its report's "3BMiner <board>"), or
-  // CPU for a browser's slices (the CPU engine); null when none is known
+  // CPU for bbsearch's processor build and a browser's slices (the CPU engine); null when none is known
   function modelOf(body, gpu, app, slice) {
+    if (/^bbsearch-cpu /.test(app || '')) return 'CPU';
     if (gpu) return gpu;
     const g = String(body.gpu || '');
     if (/^3BMiner /.test(app || '')) { const b = g.replace(/^3BMiner\s+/, '').replace(/[^A-Za-z0-9 ._()-]/g, '').trim().slice(0, 40); return b || null; }

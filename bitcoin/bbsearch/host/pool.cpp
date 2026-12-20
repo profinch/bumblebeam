@@ -658,7 +658,7 @@ static void found_key(const Options &o, Worker &w, const Lease &L, const U256 &k
                {"check", {{"path", "/api/pool/found/check"}, {"sealed", json::parse(f.check)}}}};
     f.text = bb.dump(2) + "\n";
     char name[128];
-    snprintf(name, sizeof name, "bbsearch-FOUND-puzzle%d-%lld-gpu%d.bbfind", L.puzzle, (long long)unix_now(), w.gi.index);
+    snprintf(name, sizeof name, "bbsearch-FOUND-puzzle%d-%lld-" FIND_TAG "%d.bbfind", L.puzzle, (long long)unix_now(), w.gi.index);
     f.name = name;
     std::string whys;
     if (save_find(o, f, whys)) {
@@ -778,7 +778,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         const double t = now_s();
         faults.push_back(t);
         faults.erase(std::remove_if(faults.begin(), faults.end(), [&](double x) { return t - x > 1800; }), faults.end());
-        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this " DEV " stops (a driver update or undoing an overclock may help)."); return false; }
+        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this " DEV " stops (" FAULT_HINT ")."); return false; }
         if (!card_test(w)) { say(w.tag() + ": stops."); return false; }
         return true;
     };

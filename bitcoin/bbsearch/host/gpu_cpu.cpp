@@ -520,6 +520,9 @@ std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vect
                 continue;
             }
             found.push_back(f);
+            // the puzzle's key: the search ends here (the pool stops every device on it), so the threads stop now
+            // rather than burn the rest of the piece while the find is sealed and sent
+            if (onFound && x.target == 0) stop = true;
             if (onFound) onFound(f);
         }
         if (!bad.empty()) stop = true;

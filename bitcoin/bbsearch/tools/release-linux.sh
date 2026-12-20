@@ -1,7 +1,8 @@
 #!/bin/sh
 # The Linux release: built on Ubuntu 20.04 (glibc 2.31, as HiveOS) so it runs on every distribution since, with
 # libcrypto and libstdc++ linked in. The fatbins must be built already (tools/fatbin.sh). Needs docker.
-# Out: ./bbsearch (checked: no glibc symbol newer than 2.31, no libcrypto/libcurl/libstdc++ needed).
+# Out: ./bbsearch and the processor build ./bbsearch-cpu (both checked: no glibc symbol newer than 2.31, no
+# libcrypto/libcurl/libstdc++ needed).
 set -eu
 cd "$(dirname "$0")/.."
 test -s kernel/build/kernel.fatbin || { echo "no (or an empty) kernel/build/kernel.fatbin: tools/fatbin.sh first" >&2; exit 1; }
@@ -9,6 +10,7 @@ test -s kernel/build/kernel-blackwell.fatbin || { echo "no (or an empty) kernel/
 docker run --rm -v "$PWD":/src -w /src -u 0 ubuntu:20.04 sh -c '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >/dev/null && apt-get install -y -qq g++ make libssl-dev >/dev/null
-  rm -f bbsearch && make linux
-  chown '"$(id -u):$(id -g)"' bbsearch'
+  rm -rf bbsearch bbsearch-cpu build/cpu-linux && make linux cpu-linux
+  chown -R '"$(id -u):$(id -g)"' bbsearch bbsearch-cpu build'
 tools/check-linux.sh bbsearch
+tools/check-linux.sh bbsearch-cpu

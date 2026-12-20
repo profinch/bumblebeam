@@ -28,6 +28,9 @@ A processor build, `bbsearch-cpu` (`make cpu-linux` / `cpu-windows` / `cpu-mac` 
 - ~104 M keys/s on a Ryzen 9 5900X (12 cores, 24 threads; ~8.5 M with one thread alone), ~53 M on an Apple M5 Pro (15
   threads; ~7 M with one thread alone), against a lease's 65,536 targets. `BBSEARCH_FIELD=52` forces the portable field,
   `BBSEARCH_HASH=...` a given hash build. New tests: `make cpu-test`, `make cpu-test-adx`, `tests/cpu-slices-e2e.js`.
+- When it finds the puzzle's key, every thread stops at once while the find is sealed and sent.
+- Released for Windows, Linux x86-64 and ARM64 (built on Ubuntu 20.04: glibc 2.25+) and macOS on Apple silicon:
+  `bbsearch-cpu-<version>-*`. The pool shows it as `bbsearch-cpu <version>`, model CPU.
 
 ## 0.3.3 (2026-12-18)
 

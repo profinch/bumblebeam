@@ -23,6 +23,8 @@
 #define DEVS "processor"
 #define FINDER "this computer"
 #define UA_TAG " (cpu)"
+#define FAULT_HINT "undoing an overclock or an undervolt may help"
+#define FIND_TAG "cpu"                               // a find file's last part: bbsearch-FOUND-...-cpu0.bbfind
 constexpr bool SLICES = true, CARD_NAME = false;
 constexpr int BENCH_PIECE_BITS = 26, BENCH_MIN_PIECES = 2, BENCH_TARGETS = 65536;   // a lease's slots
 constexpr double BENCH_MIN_S = 20;                    // a processor's speed settles after the first seconds (clocks, heat)
@@ -37,6 +39,8 @@ constexpr double BENCH_MIN_S = 20;                    // a processor's speed set
 #define DEVS "card(s)"
 #define FINDER "one of your cards"
 #define UA_TAG ""
+#define FAULT_HINT "a driver update or undoing an overclock may help"
+#define FIND_TAG "gpu"
 constexpr bool SLICES = false, CARD_NAME = true;
 constexpr int BENCH_PIECE_BITS = 33, BENCH_MIN_PIECES = 4, BENCH_TARGETS = 256;   // as the pool runs it: pieces of 2^33 keys
 constexpr double BENCH_MIN_S = 0;

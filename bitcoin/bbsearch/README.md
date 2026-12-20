@@ -27,6 +27,8 @@ The [latest `bbsearch-v*` release](https://github.com/profinch/bumblebeam/releas
 `bbsearch-<version>.tar.gz`, `bbsearch-<version>-macos-arm64.tar.gz`, with `SHA256SUMS`. Only the NVIDIA driver is
 needed (450.80 or newer; GTX 10xx and later, compute 6.1+), and libcurl on Linux (any desktop and HiveOS have it). A Mac
 needs nothing: macOS 12 or newer on Apple silicon (M1 or later).
+The processor build is beside them: `bbsearch-cpu-<version>-windows-x86_64.zip`, `-linux-x86_64.tar.gz`,
+`-linux-arm64.tar.gz` and `-macos-arm64.tar.gz` (`bbsearch-cpu`, run the same way; no driver needed).
 
 - **Windows**: unpack and double-click `bbsearch.exe`. The first start asks your Bitcoin address (where the finder's
   share is paid) and the power, and keeps them in `bbsearch.conf` next to it; later starts go straight on. Not signed
@@ -141,7 +143,7 @@ browser keeps its own.
 | Step | |
 |---|---|
 | `tools/fatbin.sh` | the kernels: CUDA 11.8 in docker, SASS for sm_61..sm_90 and PTX compute_75 for newer cards; they load on any driver from 450.80 (CUDA 12's kernels would need 525, and rigs often run 470 or 510). Then Blackwell's own module with CUDA 12.8 (`kernel-blackwell.fatbin`, PTX compute_100, plain adds in the hashes): a compute 10.0+ card with a 12.8+ driver loads it first and falls back to the other if it fails; `make fatbin-none` builds without it |
-| `tools/release-linux.sh` | the Linux binary, built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.31 (now 2.25) and no other library is needed |
+| `tools/release-linux.sh` | the Linux binaries (`bbsearch` and `bbsearch-cpu`), built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.31 (now 2.25) and no other library is needed |
 | `make windows` | the Windows binary, cross-built with mingw-w64 (posix threads), static: WinHTTP, CNG and the system's DLLs only |
 | `make mac` | the macOS binary (`bbsearch-mac`, arm64, macOS 12+), on a Mac with Xcode's command line tools: Metal, CryptoKit and the system's libcurl, nothing else; no CUDA, no Metal toolchain |
 | `make cpu-linux` / `cpu-windows` / `cpu-mac` / `cpu-linux-arm64` | the processor build `bbsearch-cpu` (`BB_CPU`, no CUDA/Metal): on x86 the AVX2 and SHA-extension hash objects are each compiled with their own flags and linked in, the field chosen at run time; the Linux release links libcrypto and libstdc++ in as the GPU one does |
