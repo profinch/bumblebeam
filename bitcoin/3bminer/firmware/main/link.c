@@ -22,8 +22,8 @@
 #endif
 static const char *TAG = "link";
 #define LK_LINE_MAX (20 * 1024 + 64)   // the head's longest answer line (its 20 KB cap + "R n status "); a lease with 256 targets is ~12 KB
-#define UP_US (30LL * 1000000)
-static volatile int64_t s_hello_us;   // the last hello
+#define UP_S 30
+static volatile int32_t s_hello_s;   // the last hello (now_s below), 0 = never
 static char s_head[32];
 static SemaphoreHandle_t s_req, s_got;
 // the answer handed from rx_task to link_post: published under s_mux with the request number it answers, so a late
@@ -33,16 +33,16 @@ static int s_want_n = -1, s_got_n = -1, s_status; static char *s_body; static vo
 static int s_n; static unsigned s_posts, s_fails;
 // the radio (pzlink 2): off once the head has been up 30 s and answers; on again when the head goes (no hello for 30 s),
 // for the minutes the head asks ("@3B W <s>", the Head card's Wi-Fi button: the board's page and its updates are over
-// Wi-Fi), or when its requests have failed for 60 s on end (pzlink 1 too): then 10 min on the board's own Wi-Fi, the
+// Wi-Fi), or when its requests have failed for 60 s on end (the last one within 25 s) (pzlink 1 too): then 10 min on the board's own Wi-Fi, the
 // head tried again after that (no flapping on a head whose pool is away). Times in whole seconds since boot: 32 bits,
 // read whole on the other core
 #define RADIO_UP_S 30
 #define RADIO_DEAD_S 60
 #define RADIO_BACKOFF_S 600
-static volatile int32_t s_up_since, s_ok_s, s_fail_since, s_hold_until, s_backoff_until;
-static int32_t now_s(void) { return (int32_t)(esp_timer_get_time() / 1000000); }
+static volatile int32_t s_up_since, s_ok_s, s_fail_since, s_fail_last, s_hold_until, s_backoff_until;
+static int32_t now_s(void) { return (int32_t)(esp_timer_get_time() / 1000000) + 1; }   // from 1: 0 stays "never"
 
-bool link_up(void) { return s_hello_us && esp_timer_get_time() - s_hello_us < UP_US; }
+bool link_up(void) { return s_hello_s && now_s() - s_hello_s < UP_S; }
 // in the backoff the board's own Wi-Fi carries the requests once it is on its network
 bool link_use(void) { return link_up() && (g_cfg.pzlink >= 1 || !wifi_connected()) && !(now_s() < s_backoff_until && wifi_connected()); }
 
@@ -69,8 +69,8 @@ static void hello(const char *a) {
     // the clock from the head when it was never set, and kept to it while the radio is off (no NTP then)
     const time_t me = time(NULL);
     if (t > 1700000000 && (me < 1700000000 || (wifi_paused() && llabs(t - (long long)me) > 5))) { struct timeval tv = { .tv_sec = t }; settimeofday(&tv, NULL); ESP_LOGI(TAG, "clock set by the head"); }
-    if (!link_up()) { ESP_LOGI(TAG, "head %s on the console port", name[0] ? name : "?"); s_up_since = now_s(); }
-    jsafe(s_head, sizeof s_head, name); s_hello_us = esp_timer_get_time();
+    if (!link_up()) { ESP_LOGI(TAG, "head %s on the console port", name[0] ? name : "?"); s_up_since = now_s(); s_fail_since = 0; }   // failures from before the head went count no more
+    jsafe(s_head, sizeof s_head, name); s_hello_s = now_s();
     char nm[48]; jsafe(nm, sizeof nm, g_cfg.name[0] ? g_cfg.name : g_cfg.worker);
     const int32_t hold = (s_hold_until > s_backoff_until ? s_hold_until : s_backoff_until) - now_s();
     char b[240]; int n = snprintf(b, sizeof b, "@3B I {\"board\":\"%s\",\"name\":\"%s\",\"ver\":\"%s\",\"wifi\":%s,\"ip\":\"%s\",\"off\":%s,\"hold\":%lld}\n", CONFIG_BOARD_ID,
@@ -148,7 +148,7 @@ int link_post(const char *path, const char *json, char **body, int cap) {
         if (!got && mine) xSemaphoreTake(s_got, 0);   // landed after the wait: its give cleared
         free(stale); *body = mine; if (!mine) st = 0;
     }
-    if (!st) { s_fails++; if (!s_fail_since) s_fail_since = now_s(); } else { s_ok_s = now_s(); s_fail_since = 0; }
+    if (!st) { s_fails++; s_fail_last = now_s(); if (!s_fail_since) s_fail_since = s_fail_last; } else { s_ok_s = now_s(); s_fail_since = 0; }
     xSemaphoreGive(s_req);
     return st;
 }
@@ -168,7 +168,7 @@ static void radio_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         const int32_t now = now_s(); const int32_t fs = s_fail_since;
-        if (link_up() && g_cfg.pzlink >= 1 && fs && now - fs >= RADIO_DEAD_S && now >= s_backoff_until) {
+        if (link_up() && g_cfg.pzlink >= 1 && fs && now - fs >= RADIO_DEAD_S && now - s_fail_last < 25 && now >= s_backoff_until) {   // still failing now, not one old failure
             ESP_LOGW(TAG, "requests through the head failing for %d s: own Wi-Fi for %d min", RADIO_DEAD_S, RADIO_BACKOFF_S / 60);
             s_backoff_until = now + RADIO_BACKOFF_S; s_fail_since = 0;
         }

@@ -272,8 +272,6 @@ static void close_gone(void) {
         xSemaphoreGive(s_lock);
     }
 }
-// the root port's power off for 1 s, then on: the hub and every board behind it go away mid-transfer and come back, as
-// when the hub loses power (a restart of the hub from the page; the test for the gone-hub paths). In usb_task's loop
 bool head_board_wifi(int hub_port, int seconds) {
     for (int i = 0; i < PORTS; i++) {
         port_t *p = &P[i];
@@ -284,6 +282,8 @@ bool head_board_wifi(int hub_port, int seconds) {
     }
     return false;
 }
+// the root port's power off for 1 s, then on: the hub and every board behind it go away mid-transfer and come back, as
+// when the hub loses power (a restart of the hub from the page; the test for the gone-hub paths). In usb_task's loop
 static volatile bool s_cycle;
 void head_hub_cycle(void) { s_cycle = true; }
 static void hub_cycle(void) {

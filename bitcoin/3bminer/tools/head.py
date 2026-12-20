@@ -68,13 +68,19 @@ def serve(port):
 
 for p in ports: threading.Thread(target=serve, args=(p,), daemon=True).start()
 say('head', 'serving %s for %s' % (', '.join(ports), URL))
-for cmd in sys.stdin:
-    w = cmd.split()
-    if not w: continue
-    if w[0] != 'wifi': say('head', "commands: wifi [seconds] [port]"); continue
-    try: secs = max(0, min(3600, int(w[1]))) if len(w) > 1 else 600
-    except ValueError: say('head', 'wifi: seconds as a number'); continue
-    to = [p for p in senders if len(w) < 3 or p == w[2]]
-    if not to: say('head', 'wifi: no such port'); continue
-    for p in to: senders[p]('@3B W %d' % secs); say(p, 'Wi-Fi asked for %d s' % secs)
+# commands from the keyboard only: run in the background (nohup, &) the head just serves
+try:
+    if sys.stdin and sys.stdin.isatty():
+        for cmd in sys.stdin:
+            w = cmd.split()
+            if not w: continue
+            if w[0] != 'wifi': say('head', "commands: wifi [seconds] [port]"); continue
+            try: secs = max(0, min(3600, int(w[1]))) if len(w) > 1 else 600
+            except ValueError: say('head', 'wifi: seconds as a number'); continue
+            to = [p for p in list(senders) if len(w) < 3 or p == w[2]]
+            if not to: say('head', 'wifi: no such port'); continue
+            for p in to:
+                try: senders[p]('@3B W %d' % secs); say(p, 'Wi-Fi asked for %d s' % secs)
+                except Exception as e: say(p, 'wifi: not sent (%s)' % e)
+except (OSError, ValueError): pass
 while True: time.sleep(3600)
