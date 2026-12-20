@@ -1,6 +1,7 @@
 // bbsearch-cpu against the puzzle site's local stack: it takes slices (and, when it proves it is fast, whole pieces),
-// searches them to the end, and the pool credits its payout address. No GPU: the processor build only. Pieces of 2^20
-// keys (slices of 2^11), puzzle #30 (so pieces are sliceable), POOL_SLICES on. Needs the CPU test build:
+// searches them to the end, and the pool credits its payout address; then it finds puzzle #30's key (its whole range
+// is seconds of work), every thread stops, the find is sealed, sent and taken, and the program ends by itself. No GPU:
+// the processor build only. Pieces of 2^20 keys (slices of 2^11), puzzle #30 (so pieces are sliceable), POOL_SLICES on. Needs the CPU test build:
 // make test-cpu-linux, on a Mac make test-cpu-mac (or BIN=path). Run: node tests/cpu-slices-e2e.js
 'use strict';
 const path = require('path');
@@ -32,16 +33,24 @@ const get = async (base, p) => (await fetch(base + p)).json();
   const env = { POOL_CHUNK_BITS: '20', POOL_TEST_PUZZLE: '30', POOL_SLICES: '1', POOL_SLICES_PER_MINUTE: '100000', POOL_SLICES_PER_MINUTE_CAP: '100000', POOL_LEASES_PER_MINUTE: '100000' };
   const st = await stack(env);
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-cpu-'));
-  console.log('running bbsearch-cpu for a few seconds against the local pool...');
-  // stop once the pool has credited some keys, or after 40 s
-  let done = 0;
-  const r = await run(st.base, out, (l) => { done++; return /credited|piece|slice/i.test(l) && done > 3; }, 40000);
-  console.log(r.log.split('\n').filter((l) => /self-test|hashes|field|Searching|Pool:|credited|slice|piece/i.test(l)).slice(0, 12).join('\n'));
+  console.log('running bbsearch-cpu against the local pool until it finds the key (at most 120 s)...');
+  const t0 = Date.now();
+  const r = await run(st.base, out, null, 120000);
+  console.log(r.log.split('\n').filter((l) => /self-test|hashes|field|Searching|Pool:|credited|slice|piece|FOUND|find/i.test(l)).slice(0, 16).join('\n'));
   ok(/self-test passed/i.test(r.log), 'the CPU self-test passed (planted keys found exactly)');
   ok(/field, hashes with/i.test(r.log), 'it reported its field and hash code');
 
-  // give the background reports a moment, then read the pool
-  await new Promise((r) => setTimeout(r, 1500));
+  ok(/FOUND THE KEY OF PUZZLE #30/.test(r.log) && /The pool has the find/.test(r.log), 'it found puzzle #30\'s key and the pool took the find');
+  ok(r.code === 0, 'then it ended by itself (exit 0, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)', { code: r.code });
+  const files = fs.readdirSync(out).filter((n) => n.endsWith('.bbfind'));
+  ok(files.length === 1 && /-cpu0\.bbfind$/.test(files[0]), 'one sealed .bbfind, named for the processor', files);
+  if (files.length) {
+    const f = JSON.parse(fs.readFileSync(path.join(out, files[0]), 'utf8'));
+    ok(f.v === 2 && f.puzzle === 30 && f.payout === FINDER && !/[0-9a-f]{64}/.test(JSON.stringify(f.sealed).replace(/"epk":"[^"]*"/, '')), 'the .bbfind: v2, puzzle #30, the payout address', { v: f.v, puzzle: f.puzzle });
+    const ck = await (await fetch(st.base + '/api/pool/found/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(f.check.sealed) })).json();
+    ok(ck.recorded === true && ck.commitment === f.commitment, 'found/check with its sealed check: recorded', ck);
+  }
+
   const pool = await get(st.base, '/api/pool');
   ok(pool.keys_done > 0, 'the pool credited keys', { keys_done: pool.keys_done, slices_done: pool.slices_done });
   ok(pool.slices_done > 0, 'at least one slice was credited', { slices_done: pool.slices_done });

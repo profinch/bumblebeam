@@ -297,7 +297,9 @@ private:
                 else soonest = std::min(soonest, i->next_at);
             }
             if (it == q.end()) {
-                if (soonest < 1e18) cv.wait_for(l, std::chrono::milliseconds((int)std::max(50.0, (soonest - t) * 1000)));
+                // wait_until on the system clock, not wait_for: built with gcc 10+, wait_for's steady clock needs
+                // pthread_cond_clockwait (glibc 2.30), and the release runs on glibc 2.25 (a clock step only moves a poll)
+                if (soonest < 1e18) cv.wait_until(l, std::chrono::system_clock::now() + std::chrono::milliseconds((int)std::max(50.0, (soonest - t) * 1000)));
                 else cv.wait(l);
                 continue;
             }

@@ -89,7 +89,7 @@ jobs:
         run: |
           for b in bbsearch bbsearch-cpu; do
             tools/check-linux.sh $b
-            ./$b --version | grep -qx "bbsearch $VER"
+            ./$b --version | grep -qxE "bbsearch(-cpu)? $VER"
             # an address with a wrong checksum is refused before any card or network (exit 2)
             set +e; ./$b --addr 1BUMbLEBeamWgxq2m2PhgCKjHwyHrcSdGZ; r=$?; set -e
             [ "$r" = 2 ] || { echo "$b: expected exit 2, got $r"; exit 1; }
@@ -129,20 +129,21 @@ jobs:
         working-directory: /
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq && apt-get install -y -qq g++ make libssl-dev binutils >/dev/null
+          apt-get update -qq && apt-get install -y -qq g++ make libssl-dev binutils software-properties-common >/dev/null
+          add-apt-repository -y ppa:ubuntu-toolchain-r/test >/dev/null && apt-get install -y -qq g++-12 >/dev/null
       - uses: actions/checkout@v4
       - name: Build
-        run: make -j4 cpu-linux-arm64 ARM_CC=g++ VERSION=$VER
+        run: make -j4 cpu-linux-arm64 ARM_CC=g++-12 VERSION=$VER
       - name: Checks
         run: |
           tools/check-linux.sh bbsearch-cpu-arm64
           objdump -f bbsearch-cpu-arm64 | grep -q aarch64
-          ./bbsearch-cpu-arm64 --version | grep -qx "bbsearch $VER"
+          ./bbsearch-cpu-arm64 --version | grep -qxE "bbsearch(-cpu)? $VER"
           set +e; ./bbsearch-cpu-arm64 --addr 1BUMbLEBeamWgxq2m2PhgCKjHwyHrcSdGZ; r=$?; set -e
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch-cpu-arm64 --list
           ./bbsearch-cpu-arm64 --selftest
-          make cpu-test
+          make cpu-test CPU_CXX=g++-12
       - name: Package
         run: |
           mkdir -p dist
@@ -172,28 +173,78 @@ jobs:
           name: kernel-blackwell.fatbin
           path: bitcoin/bbsearch/kernel/build
       - name: Build
-        run: make -j4 windows cpu-windows VERSION=$VER
+        run: make -j4 windows VERSION=$VER
       - name: Checks
         run: |
-          for e in bbsearch.exe bbsearch-cpu.exe; do
-            file $e | grep -q 'PE32+ executable'
-            # the system's DLLs only (KERNEL32, WINHTTP, bcrypt, ADVAPI32, msvcrt and the like), nothing to ship beside it
-            x86_64-w64-mingw32-objdump -p $e | grep 'DLL Name' | tee dlls.txt
-            ! grep -viE 'kernel32|user32|winhttp|bcrypt|advapi32|msvcrt|ws2_32|shell32|ole32|api-ms-win' dlls.txt
-          done
+          file bbsearch.exe | grep -q 'PE32+ executable'
+          # the system's DLLs only (KERNEL32, WINHTTP, bcrypt, ADVAPI32, msvcrt and the like), nothing to ship beside it
+          x86_64-w64-mingw32-objdump -p bbsearch.exe | grep 'DLL Name' | tee dlls.txt
+          ! grep -viE 'kernel32|user32|winhttp|bcrypt|advapi32|msvcrt|ws2_32|shell32|ole32|api-ms-win' dlls.txt
       - name: Package
         run: |
-          mkdir -p dist dist-cpu
+          mkdir -p dist
           cp bbsearch.exe README.md CHANGELOG.md ../../LICENSE dist/
           (cd dist && zip -q -r "../bbsearch-$VER-windows-x86_64.zip" .)
-          cp bbsearch-cpu.exe README.md CHANGELOG.md ../../LICENSE dist-cpu/
-          (cd dist-cpu && zip -q -r "../bbsearch-cpu-$VER-windows-x86_64.zip" .)
       - uses: actions/upload-artifact@v4
         with:
           name: bbsearch-windows
-          path: |
-            bitcoin/bbsearch/bbsearch-${{ env.VER }}-windows-x86_64.zip
-            bitcoin/bbsearch/bbsearch-cpu-${{ env.VER }}-windows-x86_64.zip
+          path: bitcoin/bbsearch/bbsearch-${{ env.VER }}-windows-x86_64.zip
+
+  # the processor build for Windows: mingw gcc 14 (Debian 13), as Ubuntu 22.04's gcc 10 makes its search ~7% slower
+  cpu-windows:
+    needs: [version]
+    runs-on: ubuntu-22.04
+    container: debian:trixie
+    env:
+      VER: ${{ needs.version.outputs.ver }}
+    steps:
+      - name: Tools
+        working-directory: /
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq && apt-get install -y -qq g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 make file zip git >/dev/null
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make -j4 cpu-windows VERSION=$VER
+      - name: Checks
+        run: |
+          file bbsearch-cpu.exe | grep -q 'PE32+ executable'
+          x86_64-w64-mingw32-objdump -p bbsearch-cpu.exe | grep 'DLL Name' | tee dlls.txt
+          ! grep -viE 'kernel32|user32|winhttp|bcrypt|advapi32|msvcrt|ws2_32|shell32|ole32|api-ms-win' dlls.txt
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp bbsearch-cpu.exe README.md CHANGELOG.md ../../LICENSE dist/
+          (cd dist && zip -q -r "../bbsearch-cpu-$VER-windows-x86_64.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbsearch-cpu-windows
+          path: bitcoin/bbsearch/bbsearch-cpu-${{ env.VER }}-windows-x86_64.zip
+
+  # the shipped bbsearch-cpu.exe itself on Windows: its self-test with every field and hash build the runner has
+  cpu-windows-test:
+    needs: [version, cpu-windows]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    env:
+      VER: ${{ needs.version.outputs.ver }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bbsearch-cpu-windows
+      - name: Self-tests
+        run: |
+          unzip -q "bbsearch-cpu-$VER-windows-x86_64.zip" -d t && cd t
+          ./bbsearch-cpu.exe --version | tr -d '\r' | grep -qx "bbsearch-cpu $VER"
+          ./bbsearch-cpu.exe --list
+          ./bbsearch-cpu.exe --selftest
+          BBSEARCH_FIELD=52 ./bbsearch-cpu.exe --selftest
+          for h in plain avx2 shani shani-avx2; do
+            if BBSEARCH_HASH=$h ./bbsearch-cpu.exe --list >/dev/null 2>&1; then BBSEARCH_HASH=$h ./bbsearch-cpu.exe --selftest; else echo "$h: not on this runner"; fi
+          done
 
   mac:
     needs: [version]
@@ -208,7 +259,7 @@ jobs:
         run: |
           for b in bbsearch-mac bbsearch-cpu-mac; do
             file $b | grep -q 'Mach-O 64-bit executable arm64'
-            ./$b --version | grep -qx "bbsearch $VER"
+            ./$b --version | grep -qxE "bbsearch(-cpu)? $VER"
             set +e; ./$b --addr 1BUMbLEBeamWgxq2m2PhgCKjHwyHrcSdGZ; r=$?; set -e
             [ "$r" = 2 ] || { echo "$b: expected exit 2, got $r"; exit 1; }
             # the system's libraries and frameworks only
@@ -217,6 +268,7 @@ jobs:
           done
           ./bbsearch-cpu-mac --list
           ./bbsearch-cpu-mac --selftest
+          make cpu-test CPU_CXX=clang++
       - name: Package
         run: |
           mkdir -p dist dist-cpu
@@ -235,7 +287,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/bbsearch-v')
-    needs: [version, linux, windows, mac, cpu-arm64]
+    needs: [version, linux, windows, mac, cpu-arm64, cpu-windows, cpu-windows-test]
     runs-on: ubuntu-22.04
     env:
       VER: ${{ needs.version.outputs.ver }}

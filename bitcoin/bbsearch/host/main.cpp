@@ -268,7 +268,7 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
         else if (a == "--list") o.list = true;
         else if (a == "--selftest") o.selftest_only = true;
         else if (a == "--bench") o.bench = true;
-        else if (a == "--version") { printf("bbsearch %s\n", BBSEARCH_VERSION); return 0; }
+        else if (a == "--version") { printf(PROG " %s\n", BBSEARCH_VERSION); return 0; }
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else throw ArgError("unknown option " + a + " (see --help)");
     }
@@ -281,8 +281,10 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
 static const char CONF_NAME[] = "bbsearch.conf";
 #ifdef BB_CPU
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "threads", "out", "server", "stats"};
+static const char *CONF_OTHER[] = {"gpus", "grid"};          // the card build's: skipped (one bbsearch.conf for both)
 #else
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "power", "gpus", "grid", "out", "server", "stats"};
+static const char *CONF_OTHER[] = {"threads"};               // the processor build's: skipped
 #endif
 
 
@@ -300,8 +302,10 @@ static std::vector<std::string> conf_args(const std::string &path, const std::st
         if (l.size() >= 3 && (unsigned char)l[0] == 0xef && (unsigned char)l[1] == 0xbb && (unsigned char)l[2] == 0xbf) l = trim(l.substr(3));   // a BOM (Notepad)
         const size_t eq = l.find('=');
         const std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "" : trim(l.substr(eq + 1));
-        bool known = false;
+        bool known = false, other = false;
         for (const char *c : CONF_KEYS) known = known || k == c;
+        for (const char *c : CONF_OTHER) other = other || k == c;
+        if (other && eq != std::string::npos) continue;
         if (!known || eq == std::string::npos) {
             std::string list;
             for (const char *c : CONF_KEYS) list += (list.empty() ? "" : ", ") + std::string(c);
