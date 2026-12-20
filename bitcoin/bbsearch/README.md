@@ -10,7 +10,7 @@ back ends. It takes the small slices the pool cuts for slow devices (whole piece
 best field and hash code the processor has — a BMI2/ADX 4x64 secp256k1 field and SHA-256 with the x86 SHA extensions on
 a recent x86, a portable 52-bit field and SSE2/NEON hashes elsewhere, all chosen at run time — and credits the same
 payout address. No CUDA or Metal; it runs on a laptop with no usable card, a server, or an ARM board. On a Ryzen 9 5900X
-it does ~104 M keys/s across 24 threads.
+it does ~104 M keys/s across 24 threads, on a Mac with an M5 Pro ~53 M across 15 (~7 M with one thread alone).
 
 It speaks the protocol of the site's search page ([`../puzzle/web/pool.js`](../puzzle/web/pool.js)): lease a piece,
 search it against its 256 targets (the puzzle's hash160, the pool's hidden check keys, decoys), report the check keys,
