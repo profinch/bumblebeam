@@ -59,9 +59,10 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
 | `--stats FILE` | the cards' speeds and pieces as JSON every 2 s, for a rig's monitor |
 | `--list`, `--selftest`, `--bench` | the cards; their self-test; self-test and speed in pool pieces of 2^33 keys |
+| `--threads N` | `bbsearch-cpu` only, in place of `--gpus`/`--grid`: how many threads search (default one a logical processor) |
 
 `bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, worker, power, gpus, grid,
-out, server, stats).
+out, server, stats; `threads` for `bbsearch-cpu`). Both programs can share one: each skips the other's keys.
 
 **Power.** Below 100 the cards work in a 60 s cycle: that share of it at full speed, then a rest. The driver keeps the
 clocks up for ~15 s after the last kernel, so short pauses save almost nothing; with the cycle an RTX 3090 at a 260 W
@@ -143,7 +144,7 @@ browser keeps its own.
 | Step | |
 |---|---|
 | `tools/fatbin.sh` | the kernels: CUDA 11.8 in docker, SASS for sm_61..sm_90 and PTX compute_75 for newer cards; they load on any driver from 450.80 (CUDA 12's kernels would need 525, and rigs often run 470 or 510). Then Blackwell's own module with CUDA 12.8 (`kernel-blackwell.fatbin`, PTX compute_100, plain adds in the hashes): a compute 10.0+ card with a 12.8+ driver loads it first and falls back to the other if it fails; `make fatbin-none` builds without it |
-| `tools/release-linux.sh` | the Linux binaries (`bbsearch` and `bbsearch-cpu`), built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.31 (now 2.25) and no other library is needed |
+| `tools/release-linux.sh` | the Linux binaries (`bbsearch` and `bbsearch-cpu`), built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.25 (RHEL 8, Debian 10) and no other library is needed |
 | `make windows` | the Windows binary, cross-built with mingw-w64 (posix threads), static: WinHTTP, CNG and the system's DLLs only |
 | `make mac` | the macOS binary (`bbsearch-mac`, arm64, macOS 12+), on a Mac with Xcode's command line tools: Metal, CryptoKit and the system's libcurl, nothing else; no CUDA, no Metal toolchain |
 | `make cpu-linux` / `cpu-windows` / `cpu-mac` / `cpu-linux-arm64` | the processor build `bbsearch-cpu` (`BB_CPU`, no CUDA/Metal): on x86 the AVX2 and SHA-extension hash objects are each compiled with their own flags and linked in, the field chosen at run time; the Linux release links libcrypto and libstdc++ in as the GPU one does |

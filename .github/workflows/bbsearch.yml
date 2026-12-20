@@ -237,8 +237,10 @@ jobs:
           name: bbsearch-cpu-windows
       - name: Self-tests
         run: |
-          unzip -q "bbsearch-cpu-$VER-windows-x86_64.zip" -d t && cd t
+          7z x -bd -ot "bbsearch-cpu-$VER-windows-x86_64.zip" >/dev/null && cd t
           ./bbsearch-cpu.exe --version | tr -d '\r' | grep -qx "bbsearch-cpu $VER"
+          set +e; ./bbsearch-cpu.exe --addr 1BUMbLEBeamWgxq2m2PhgCKjHwyHrcSdGZ </dev/null; r=$?; set -e
+          [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch-cpu.exe --list
           ./bbsearch-cpu.exe --selftest
           BBSEARCH_FIELD=52 ./bbsearch-cpu.exe --selftest

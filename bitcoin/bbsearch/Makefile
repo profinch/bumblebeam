@@ -7,7 +7,7 @@
 #   make mac             ./bbsearch-mac    (macOS on Apple silicon: Metal, CryptoKit, the system's libcurl; needs only
 #                        Xcode's command line tools: the kernels are compiled at run time, no Metal toolchain)
 #   make test-linux / test-windows   bbsearch-test(.exe): --transport-pub for a local test stack (never released)
-#   tools/release-linux.sh           the Linux release, built on Ubuntu 20.04 (glibc 2.31) in a container
+#   tools/release-linux.sh           the Linux release, built on Ubuntu 20.04 in a container (glibc 2.25 symbols at most)
 # The program loads the NVIDIA driver at run time: users need only the driver, never the CUDA toolkit. The Mac build
 # needs no CUDA: its kernels are kernel/search.metal, compiled by the system's Metal framework at the first start.
 # The host builds link the fatbins in and are redone when one is newer; they never run nvcc themselves: `make fatbin

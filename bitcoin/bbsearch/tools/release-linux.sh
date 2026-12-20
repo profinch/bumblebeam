@@ -1,7 +1,7 @@
 #!/bin/sh
-# The Linux release: built on Ubuntu 20.04 (glibc 2.31, as HiveOS) so it runs on every distribution since, with
+# The Linux release: built on Ubuntu 20.04 and kept to glibc 2.25 symbols so it runs on RHEL 8, Debian 10 and later, with
 # libcrypto and libstdc++ linked in. The fatbins must be built already (tools/fatbin.sh). Needs docker.
-# Out: ./bbsearch and the processor build ./bbsearch-cpu (both checked: no glibc symbol newer than 2.31, no
+# Out: ./bbsearch and the processor build ./bbsearch-cpu (both checked: no glibc symbol newer than 2.25, no
 # libcrypto/libcurl/libstdc++ needed).
 set -eu
 cd "$(dirname "$0")/.."
