@@ -29,10 +29,12 @@ within 30 s of being unplugged. Behind a head a board is faster (its TLS handsha
 from an older firmware get 2 too (the field is new in their saved settings).
 
 **Wi-Fi off behind a head (`pzlink` 2).** The radio goes off once the head has been up for 30 s and a request has come
-back through it within the last 25 s. It comes on again when the head goes (no hello for 30 s), when nothing has come
-back through the head for 60 s (then it stays on for 10 minutes, so a head whose pool is away does not flap it), when
-the head asks for it (`@3B W`), or when the setting changes. Not turned off: a new image not yet kept (it must reach
-Wi-Fi first), and a board with no network saved (it keeps its set-up network). A board always starts with Wi-Fi on.
+back through it within the last 25 s. It comes on again when the head goes (no hello for 30 s), when the head asks for
+it (`@3B W`), or when the setting changes. When requests through the head have failed for 60 s on end (`pzlink` 1 too),
+the board carries them over its own Wi-Fi for 10 minutes and then tries the head again, so a head whose pool is away
+neither stalls the search nor flaps the radio. Not turned off: a new image not yet kept (it must reach Wi-Fi first), a
+board with no network saved (it keeps its set-up network), a board in the middle of an upload, and the P4 head itself.
+A board always starts with Wi-Fi on. While the radio is off the head's hello keeps the board's clock (no NTP then).
 While it is off the board's page is not reachable: the head's Head card shows each board's Wi-Fi (off, or its address
 as a link) with a *Wi-Fi 10 min* button (`POST /api/head/wifi?port=N[&s=600]` on the head), which is also the way to
 update it. Tested 2026-12-19 with four boards: all off ~40 s after start, 0 failed requests, back on for exactly the
@@ -100,7 +102,9 @@ copy restarted the P4). 5.5 points:
 ## The head on a computer
 
 `python tools/head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]` (pyserial). The ports are opened
-with DTR and RTS low, so a devkit is not reset. The board's log is printed along with each request it makes.
+with DTR and RTS low, so a devkit is not reset. The board's log is printed along with each request it makes. A board on
+`pzlink` 2 turns its Wi-Fi off behind it too: type `wifi [seconds] [port]` and Enter (600 s and all ports by default,
+`wifi 0` ends it) to have it on for the board's page and its updates.
 
 ## Test
 

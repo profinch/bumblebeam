@@ -2,6 +2,8 @@
 # with or without Wi-Fi of their own. Each port: a hello every 10 s, the board's POSTs to /api/pool/... carried to the
 # pool and answered, its log printed (or only the head's lines with --quiet).
 #   python head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]
+# A board on "Pool through: head, radio off" (pzlink 2) turns its Wi-Fi off behind the head. Type 'wifi [seconds] [port]'
+# (default 600 s, all ports) and Enter: its Wi-Fi comes on for that long, for its page and its updates; 'wifi 0' ends it.
 # Needs pyserial. A port is opened with DTR and RTS low, so a devkit is not reset by it.
 import sys, time, threading, json, re, urllib.request, urllib.error, serial
 
@@ -18,6 +20,7 @@ if not ports: sys.exit(USAGE)
 PATH_OK = re.compile(r'/api/pool/[a-z/]{1,37}$')   # as the P4 head: the pool's API only, no '..', '?' or '%'
 NAME = 'pc-head'
 out = threading.Lock()
+senders = {}   # port -> its send()
 
 def say(port, text):
     with out: print('%s %-6s %s' % (time.strftime('%H:%M:%S'), port, text), flush=True)
@@ -36,6 +39,7 @@ def serve(port):
         with wlock: s.write((line.replace('\n', ' ').replace('\r', ' ') + '\n').encode())
     def hellos():
         while True: send('@3B H %d %s' % (int(time.time()), NAME)); time.sleep(10)
+    senders[port] = send
     threading.Thread(target=hellos, daemon=True).start()
     buf = b''
     while True:
@@ -64,4 +68,13 @@ def serve(port):
 
 for p in ports: threading.Thread(target=serve, args=(p,), daemon=True).start()
 say('head', 'serving %s for %s' % (', '.join(ports), URL))
+for cmd in sys.stdin:
+    w = cmd.split()
+    if not w: continue
+    if w[0] != 'wifi': say('head', "commands: wifi [seconds] [port]"); continue
+    try: secs = max(0, min(3600, int(w[1]))) if len(w) > 1 else 600
+    except ValueError: say('head', 'wifi: seconds as a number'); continue
+    to = [p for p in senders if len(w) < 3 or p == w[2]]
+    if not to: say('head', 'wifi: no such port'); continue
+    for p in to: senders[p]('@3B W %d' % secs); say(p, 'Wi-Fi asked for %d s' % secs)
 while True: time.sleep(3600)

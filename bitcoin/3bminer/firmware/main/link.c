@@ -3,6 +3,7 @@
 #include "config.h"
 #include "wifi.h"
 #include "version.h"
+#include "swarm.h"   // g_ota_busy
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
@@ -31,15 +32,19 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static int s_want_n = -1, s_got_n = -1, s_status; static char *s_body; static volatile int s_cap;
 static int s_n; static unsigned s_posts, s_fails;
 // the radio (pzlink 2): off once the head has been up 30 s and answers; on again when the head goes (no hello for 30 s),
-// when nothing came back through it for 60 s (then on for 10 min: no flapping on a head whose pool is away), or for the
-// minutes the head asks ("@3B W <s>", the Head card's Wi-Fi button: the board's page and its updates are over Wi-Fi)
-#define RADIO_UP_US (30LL * 1000000)
-#define RADIO_DEAD_US (60LL * 1000000)
+// for the minutes the head asks ("@3B W <s>", the Head card's Wi-Fi button: the board's page and its updates are over
+// Wi-Fi), or when its requests have failed for 60 s on end (pzlink 1 too): then 10 min on the board's own Wi-Fi, the
+// head tried again after that (no flapping on a head whose pool is away). Times in whole seconds since boot: 32 bits,
+// read whole on the other core
+#define RADIO_UP_S 30
+#define RADIO_DEAD_S 60
 #define RADIO_BACKOFF_S 600
-static volatile int64_t s_up_since, s_ok_us, s_hold_until;
+static volatile int32_t s_up_since, s_ok_s, s_fail_since, s_hold_until, s_backoff_until;
+static int32_t now_s(void) { return (int32_t)(esp_timer_get_time() / 1000000); }
 
 bool link_up(void) { return s_hello_us && esp_timer_get_time() - s_hello_us < UP_US; }
-bool link_use(void) { return link_up() && (g_cfg.pzlink >= 1 || !wifi_connected()); }
+// in the backoff the board's own Wi-Fi carries the requests once it is on its network
+bool link_use(void) { return link_up() && (g_cfg.pzlink >= 1 || !wifi_connected()) && !(now_s() < s_backoff_until && wifi_connected()); }
 
 // one line out, whole: one fwrite holds stdout's lock for all of it, and the log prints through the same stream, so no
 // log line lands inside it
@@ -61,11 +66,13 @@ static int rx(uint8_t *b, int n) {
 static void hello(const char *a) {
     long long t = 0; char name[32] = "";
     if (sscanf(a, "%lld %31s", &t, name) < 1) return;
-    if (time(NULL) < 1700000000 && t > 1700000000) { struct timeval tv = { .tv_sec = t }; settimeofday(&tv, NULL); ESP_LOGI(TAG, "clock set by the head"); }
-    if (!link_up()) { ESP_LOGI(TAG, "head %s on the console port", name[0] ? name : "?"); s_up_since = esp_timer_get_time(); }
+    // the clock from the head when it was never set, and kept to it while the radio is off (no NTP then)
+    const time_t me = time(NULL);
+    if (t > 1700000000 && (me < 1700000000 || (wifi_paused() && llabs(t - (long long)me) > 5))) { struct timeval tv = { .tv_sec = t }; settimeofday(&tv, NULL); ESP_LOGI(TAG, "clock set by the head"); }
+    if (!link_up()) { ESP_LOGI(TAG, "head %s on the console port", name[0] ? name : "?"); s_up_since = now_s(); }
     jsafe(s_head, sizeof s_head, name); s_hello_us = esp_timer_get_time();
     char nm[48]; jsafe(nm, sizeof nm, g_cfg.name[0] ? g_cfg.name : g_cfg.worker);
-    const int64_t hold = (s_hold_until - esp_timer_get_time()) / 1000000;
+    const int32_t hold = (s_hold_until > s_backoff_until ? s_hold_until : s_backoff_until) - now_s();
     char b[240]; int n = snprintf(b, sizeof b, "@3B I {\"board\":\"%s\",\"name\":\"%s\",\"ver\":\"%s\",\"wifi\":%s,\"ip\":\"%s\",\"off\":%s,\"hold\":%lld}\n", CONFIG_BOARD_ID,
                                   nm, FW_VERSION, wifi_connected() ? "true" : "false", wifi_connected() ? wifi_ip() : "", wifi_paused() ? "true" : "false", hold > 0 ? (long long)hold : 0LL);
     send_line(b, n);
@@ -73,7 +80,7 @@ static void hello(const char *a) {
 // "@3B W <s>": Wi-Fi on for s seconds (at most an hour; 0 ends it)
 static void hold(const char *a) {
     long s = strtol(a, NULL, 10); if (s < 0) s = 0; if (s > 3600) s = 3600;
-    s_hold_until = esp_timer_get_time() + s * 1000000LL;
+    s_hold_until = now_s() + (int32_t)s;
     ESP_LOGI(TAG, "the head asks for Wi-Fi for %ld s", s);
 }
 static void answer(char *a) {
@@ -141,36 +148,43 @@ int link_post(const char *path, const char *json, char **body, int cap) {
         if (!got && mine) xSemaphoreTake(s_got, 0);   // landed after the wait: its give cleared
         free(stale); *body = mine; if (!mine) st = 0;
     }
-    if (!st) s_fails++; else s_ok_us = esp_timer_get_time();
+    if (!st) { s_fails++; if (!s_fail_since) s_fail_since = now_s(); } else { s_ok_s = now_s(); s_fail_since = 0; }
     xSemaphoreGive(s_req);
     return st;
 }
 
-// a new image keeps its radio until it is marked valid (main.c does that on Wi-Fi only: the next update comes that way)
+#if !CONFIG_PZ_HEAD   // a head keeps its radio: its boards' pool is through it
+// a new image keeps its radio until it is marked valid (main.c does that on Wi-Fi only: the next update comes that way);
+// once kept it stays so until the next restart, so otadata is no longer read
 static bool image_kept(void) {
+    static bool kept;
+    if (kept) return true;
     const esp_partition_t *r = esp_ota_get_running_partition(); esp_ota_img_states_t st;
-    return !(r && esp_ota_get_state_partition(r, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY);
+    kept = !(r && esp_ota_get_state_partition(r, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY);
+    return kept;
 }
 static void radio_task(void *arg) {
     (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
-        const int64_t now = esp_timer_get_time(); const bool held = now < s_hold_until;
+        const int32_t now = now_s(); const int32_t fs = s_fail_since;
+        if (link_up() && g_cfg.pzlink >= 1 && fs && now - fs >= RADIO_DEAD_S && now >= s_backoff_until) {
+            ESP_LOGW(TAG, "requests through the head failing for %d s: own Wi-Fi for %d min", RADIO_DEAD_S, RADIO_BACKOFF_S / 60);
+            s_backoff_until = now + RADIO_BACKOFF_S; s_fail_since = 0;
+        }
+        const bool held = now < s_hold_until || now < s_backoff_until;
         if (wifi_paused()) {
-            if (!link_up() || held || g_cfg.pzlink != 2) { ESP_LOGI(TAG, "Wi-Fi back on: %s", !link_up() ? "the head is gone" : held ? "the head asked" : "setting"); wifi_pause(false); }
-            else if (now - s_ok_us > RADIO_DEAD_US) {
-                ESP_LOGW(TAG, "nothing back through the head for 60 s: Wi-Fi on for %d min", RADIO_BACKOFF_S / 60);
-                s_hold_until = now + RADIO_BACKOFF_S * 1000000LL; wifi_pause(false);
-            }
-        } else if (g_cfg.pzlink == 2 && g_cfg.ssid[0] && !held && link_up() && now - s_up_since > RADIO_UP_US
-                   && s_ok_us > s_up_since && now - s_ok_us < 25LL * 1000000 && image_kept()) {
-            wifi_pause(true);   // a board with no network saved keeps its set-up network
+            if (!link_up() || held || g_cfg.pzlink != 2) { ESP_LOGI(TAG, "Wi-Fi back on: %s", !link_up() ? "the head is gone" : now < s_backoff_until ? "the head fails" : held ? "the head asked" : "setting"); wifi_pause(false); }
+        } else if (g_cfg.pzlink == 2 && g_cfg.ssid[0] && !held && !g_ota_busy && link_up() && now - s_up_since > RADIO_UP_S
+                   && s_ok_s > s_up_since && now - s_ok_s < 25 && image_kept()) {
+            wifi_pause(true);   // a board with no network saved keeps its set-up network; never in an upload
         }
     }
 }
+#endif
 
 size_t link_json(char *b, size_t n) {
-    const int64_t hold = (s_hold_until - esp_timer_get_time()) / 1000000;
+    const int32_t now = now_s(), hold = (s_hold_until > s_backoff_until ? s_hold_until : s_backoff_until) - now;
     return snprintf(b, n, "{\"up\":%s,\"use\":%s,\"head\":\"%s\",\"posts\":%u,\"failed\":%u,\"setting\":%u,\"radioOff\":%s,\"hold\":%lld}", link_up() ? "true" : "false",
                     link_use() ? "true" : "false", s_head, s_posts, s_fails, g_cfg.pzlink, wifi_paused() ? "true" : "false", hold > 0 ? (long long)hold : 0LL);
 }
@@ -182,5 +196,7 @@ void link_start(void) {
 #endif
     s_req = xSemaphoreCreateMutex(); s_got = xSemaphoreCreateBinary();
     xTaskCreatePinnedToCore(rx_task, "link", 3072, NULL, 4, NULL, APP_CORE);
+#if !CONFIG_PZ_HEAD
     xTaskCreatePinnedToCore(radio_task, "linkradio", 3072, NULL, 2, NULL, APP_CORE);
+#endif
 }
