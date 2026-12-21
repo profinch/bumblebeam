@@ -980,6 +980,10 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .tile.key-info.s-merged-info { margin-top: 24px; } /* room for the "i" on its top edge */
 #s-merged-in-t p { margin: 0; }
 #s-merged-in-t p + p { margin-top: 4px; } /* one paragraph a merged address */
+html[data-pool="own"] #s-merged-in { display: none; } /* own page: the list sits in the merge panel instead */
+.mg-done { margin-top: 14px; font-size: var(--fs-base); line-height: 1.6; color: var(--text-dim); }
+.mg-done[hidden] { display: none; }
+.mg-done p { margin: 0; }
 html[data-pool="other"] #merge-panel { display: none; }
 /* an address merged into another (pool.js mergeNotes): its page is its title, its address and the note only */
 html[data-merged] main > :not(.page-head):not(.s-addr-row):not(#s-merged) { display: none !important; } /* someone else's page: no merging there, as no searching */
