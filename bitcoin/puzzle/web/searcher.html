@@ -65,10 +65,10 @@
   <div class="badges me-badges" id="me-badges"><span class="badge early dimmed">🐦 early bird</span><span class="badge dimmed">a billion keys</span><span class="badge dimmed">10 billion</span><span class="badge dimmed">100 billion</span><span class="badge dimmed">a trillion keys</span><span class="badge dimmed">first piece</span><span class="badge dimmed">10 pieces</span><span class="badge dimmed">100 pieces</span><span class="badge dimmed">1,000 pieces</span><span class="badge dimmed">first invite</span><span class="badge dimmed">10 invited</span><span class="badge dimmed">100 invited</span></div>
 
   <!-- which parts show is set before the page is drawn (head.js, html[data-pool]: own, other), so nothing jumps -->
+  <div class="note s-other">This is the page of another searcher: their numbers only. <a href="/pool">Search under your own address</a>, or if this address is yours, <a href="#" id="s-mine">search under it here</a>.</div>
   <!-- an address merged into another (pool.js mergeNotes): its work is counted there now -->
   <div class="note warn s-merged" id="s-merged" hidden></div>
   <div class="note ok s-merged" id="s-merged-in" hidden></div>
-  <div class="note s-other">This is the page of another searcher: their numbers only. <a href="/pool">Search under your own address</a>, or if this address is yours, <a href="#" id="s-mine">search under it here</a>.</div>
 
   <section class="panel" id="run-panel">
     <div class="panel-head"><h2 class="panel-title">Search</h2><div class="panel-meta" id="j-ref"></div></div>
@@ -132,7 +132,7 @@
   </section>
 
   <!-- two addresses of one owner (pool.js mergeWire): the work of another address moves to this one, signed by both -->
-  <section class="panel" id="merge-panel">
+  <section class="panel" id="merge-panel" hidden>
     <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="If you searched under two addresses, the work of one can be moved to the other, so it counts as one searcher: in the rank, the top 50 and a prize's shares. You prove both are yours by signing one message with each in your wallet.">Merge an address</span></h2></div>
     <details class="fold" id="mg">
       <summary>Move the work of another address of yours to this one</summary>

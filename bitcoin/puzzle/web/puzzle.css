@@ -976,7 +976,7 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 
 /* searcher page: merging another address into this one (pool.js mergeWire, mergeNotes) */
 .note.s-merged { margin-bottom: 16px; }
-.note.s-merged[hidden] { display: none; }
+.note.s-merged[hidden], #merge-panel[hidden] { display: none; }
 #mg .mg-help { margin: 10px 0 4px; }
 #mg .field { margin-top: 12px; }
 #mg .mg-msg { margin-top: 12px; align-items: center; } /* the button centred on the text, as the invite link's */
