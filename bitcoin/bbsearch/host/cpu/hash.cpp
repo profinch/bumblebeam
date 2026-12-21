@@ -4,6 +4,12 @@
 #if defined(__x86_64__) || defined(_M_X64)
 #include <cpuid.h>
 #endif
+#if defined(__aarch64__) && defined(__linux__)
+#include <sys/auxv.h>
+#ifndef HWCAP_SHA2
+#define HWCAP_SHA2 (1 << 6)
+#endif
+#endif
 
 namespace cpuh {
 
@@ -31,6 +37,19 @@ Features features() {
 }
 #endif
 
+#if defined(__aarch64__)
+// the kernel's word on the SHA-2 instructions (Linux); every Apple silicon has them
+bool sha2() {
+#if defined(__APPLE__)
+    return true;
+#elif defined(__linux__)
+    return (getauxval(AT_HWCAP) & HWCAP_SHA2) != 0;
+#else
+    return false;
+#endif
+}
+#endif
+
 Hash8 by_name(const char *name) {
     if (!strcmp(name, "plain")) return hash8_plain;
 #if defined(__x86_64__) || defined(_M_X64)
@@ -39,6 +58,9 @@ Hash8 by_name(const char *name) {
     if (!strcmp(name, "avx2")) return avx2 ? hash8_avx2 : nullptr;
     if (!strcmp(name, "shani")) return sha ? hash8_shani : nullptr;
     if (!strcmp(name, "shani-avx2")) return sha && avx2 ? hash8_shani_avx2 : nullptr;
+#endif
+#if defined(__aarch64__)
+    if (!strcmp(name, "sha2")) return sha2() ? hash8_sha2 : nullptr;
 #endif
     return nullptr;
 }
@@ -52,6 +74,7 @@ Hash8 best(const char **name) {
     if (sha) { if (name) *name = "SHA-NI + SSE2"; return hash8_shani; }
     if (name) *name = "SSE2";
 #elif defined(__aarch64__)
+    if (sha2()) { if (name) *name = "SHA-2 + NEON"; return hash8_sha2; }
     if (name) *name = "NEON";
 #else
     if (name) *name = "plain";

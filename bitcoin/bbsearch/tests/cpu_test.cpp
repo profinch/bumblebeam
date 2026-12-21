@@ -1,11 +1,14 @@
-// The processor build's own checks (make cpu-test): the 52-bit field (host/cpu/field52.hpp) against a slow bitwise
-// reference (tests/cpu_ref.hpp) and the host's points, its hashes (host/cpu/hash*.cpp, every build this processor
-// runs) against the host's hash160, then a speed line for each hash build and for the field. The BMI2/ADX field has
-// its own: make cpu-test-adx.
+// The processor build's own checks (make cpu-test): the 52-bit field (host/cpu/field52.hpp), on ARM64 the NEON one
+// (host/cpu/field_neon.hpp) too, against a slow bitwise reference (tests/cpu_ref.hpp) and the host's points, its hashes
+// (host/cpu/hash*.cpp, every build this processor runs) against the host's hash160, then a speed line for each hash
+// build and for the fields. The BMI2/ADX field has its own: make cpu-test-adx.
 #include <stdio.h>
 #include <string.h>
 #include "cpu_ref.hpp"
 #include "cpu/field52.hpp"
+#if defined(__aarch64__)
+#include "cpu/field_neon.hpp"
+#endif
 #include "cpu/hash.hpp"
 #include "secp.hpp"
 #include "util.hpp"
@@ -88,6 +91,118 @@ static void field52_tests() {
     }
 }
 
+#if defined(__aarch64__)
+// the NEON field, four values in its lanes: each lane a sum of 1..8 values (edges first, then random ones), against the
+// reference lane by lane; then limbs at the most magnitude 8 allows (2 * 8 * (2^26 - 1)), and p, p + 1 as raw limbs
+static bool eqn(fneon::Fe a, int j, const uint64_t b[4]) {
+    fneon::normalize(a);
+    uint64_t d[4];
+    fneon::to64(d, a, j);
+    return !memcmp(d, b, 32);
+}
+// raw limbs' value mod p
+static void limbs_modp(uint64_t r[4], const uint32_t n[10]) {
+    uint64_t acc[4] = {0, 0, 0, 0};
+    for (int i = 9; i >= 0; i--) {
+        for (int s = 0; s < 26; s++) ref_add(acc, acc, acc);
+        const uint64_t t[4] = {n[i], 0, 0, 0};
+        ref_add(acc, acc, t);
+    }
+    memcpy(r, acc, 32);
+}
+static void fneon_tests() {
+    using fneon::Fe;
+    for (int n = 0; n < 20000; n++) {
+        int ka[4], kb[4], ma = 0;
+        uint64_t ra[4][4] = {}, rb[4][4] = {}, r[4];
+        Fe a, b;
+        for (int i = 0; i < 10; i++) a.n[i] = b.n[i] = vdupq_n_u32(0);
+        for (int j = 0; j < 4; j++) { ka[j] = 1 + (n + j) % 8; kb[j] = 1 + (n / 8 + 3 * j) % 8; ma = ka[j] > ma ? ka[j] : ma; }
+        for (int s = 0; s < 8; s++) {
+            uint64_t za[4][4] = {}, zb[4][4] = {};
+            for (int j = 0; j < 4; j++) {
+                if (s < ka[j]) { const ::Fe v = n < 512 ? edge(n + s + j) : rnd_fe(); ref_add(ra[j], ra[j], v.d); memcpy(za[j], v.d, 32); }
+                if (s < kb[j]) { const ::Fe v = n < 512 ? edge(n / 3 + s + 2 * j) : rnd_fe(); ref_add(rb[j], rb[j], v.d); memcpy(zb[j], v.d, 32); }
+            }
+            const Fe wa = fneon::from64(za[0], za[1], za[2], za[3]), wb = fneon::from64(zb[0], zb[1], zb[2], zb[3]);
+            fneon::add(a, a, wa);
+            fneon::add(b, b, wb);
+        }
+        Fe x;
+        for (int j = 0; j < 4; j++) CHECK(eqn(a, j, ra[j]), "neon sum #%d lane %d", n, j);
+        fneon::mul(x, a, b);
+        for (int j = 0; j < 4; j++) { ref_mul(r, ra[j], rb[j]); CHECK(eqn(x, j, r), "neon mul #%d lane %d (m %d, %d)", n, j, ka[j], kb[j]); }
+        fneon::sqr(x, a);
+        for (int j = 0; j < 4; j++) { ref_mul(r, ra[j], ra[j]); CHECK(eqn(x, j, r), "neon sqr #%d lane %d (m %d)", n, j, ka[j]); }
+        if (ma <= 7) {
+            fneon::neg(x, a, ma);
+            Fe y;
+            fneon::mul(y, x, b);
+            for (int j = 0; j < 4; j++) {
+                const uint64_t z[4] = {0, 0, 0, 0};
+                uint64_t na[4], r2[4];
+                ref_sub(na, z, ra[j]);
+                CHECK(eqn(x, j, na), "neon neg #%d lane %d", n, j);
+                ref_mul(r2, na, rb[j]);
+                CHECK(eqn(y, j, r2), "neon mul by neg #%d lane %d", n, j);
+            }
+        }
+        Fe w = a;
+        fneon::normalize_weak(w);
+        for (int j = 0; j < 4; j++) CHECK(eqn(w, j, ra[j]), "neon weak #%d lane %d", n, j);
+        bool nz = true;
+        for (int j = 0; j < 4; j++) nz = nz && (ra[j][0] | ra[j][1] | ra[j][2] | ra[j][3]);
+        if (n % 16 == 0 && nz) {
+            Fe i, one;
+            fneon::inv(i, a);
+            fneon::mul(one, i, a);
+            const uint64_t o[4] = {1, 0, 0, 0};
+            for (int j = 0; j < 4; j++) CHECK(eqn(one, j, o), "neon inv #%d lane %d", n, j);
+        }
+    }
+    const uint32_t top[10] = {0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFF};
+    for (int n = 0; n < 4000; n++) {
+        uint32_t A[4][10], B[4][10];
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 10; i++) {
+                const uint32_t mx = 16 * top[i];
+                uint32_t r1, r2;
+                os_random(&r1, 4);
+                os_random(&r2, 4);
+                A[j][i] = n < 4 || n % 4 == 0 ? mx : r1 % (mx + 1);
+                B[j][i] = n < 4 || n % 4 == 1 ? mx : r2 % (mx + 1);
+            }
+        Fe a, b, x;
+        for (int i = 0; i < 10; i++) {
+            uint32_t ta[4], tb[4];
+            for (int j = 0; j < 4; j++) { ta[j] = A[j][i]; tb[j] = B[j][i]; }
+            a.n[i] = vld1q_u32(ta);
+            b.n[i] = vld1q_u32(tb);
+        }
+        fneon::mul(x, a, b);
+        for (int j = 0; j < 4; j++) {
+            uint64_t va[4], vb[4], r[4];
+            limbs_modp(va, A[j]);
+            limbs_modp(vb, B[j]);
+            CHECK(eqn(a, j, va), "neon normalize, magnitude 8 #%d lane %d", n, j);
+            ref_mul(r, va, vb);
+            CHECK(eqn(x, j, r), "neon mul, magnitude 8 #%d lane %d", n, j);
+        }
+        fneon::sqr(x, a);
+        for (int j = 0; j < 4; j++) { uint64_t va[4], r[4]; limbs_modp(va, A[j]); ref_mul(r, va, va); CHECK(eqn(x, j, r), "neon sqr, magnitude 8 #%d lane %d", n, j); }
+    }
+    {
+        const uint32_t p[10] = {0x3FFFC2F, 0x3FFFFBF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFFF, 0x3FFFFF};
+        Fe a;
+        for (int i = 0; i < 10; i++) a.n[i] = vdupq_n_u32(p[i]);
+        const uint64_t z[4] = {0, 0, 0, 0}, one[4] = {1, 0, 0, 0};
+        CHECK(eqn(a, 0, z), "neon normalize p");
+        a.n[0] = vaddq_u32(a.n[0], vdupq_n_u32(1));
+        CHECK(eqn(a, 3, one), "neon normalize p + 1");
+    }
+}
+#endif
+
 // a key's hash160 by the host
 static H160 host_h160(const uint32_t x[8], bool odd) {
     uint8_t be[32];
@@ -118,7 +233,14 @@ static void hash_tests(const char *name, cpuh::Hash8 f) {
 int main() {
     field52_tests();
     printf("field52: %s\n", fails ? "FAILED" : "ok");
-    const char *names[] = {"plain", "avx2", "shani", "shani-avx2"};
+#if defined(__aarch64__)
+    {
+        const int before = fails;
+        fneon_tests();
+        printf("field_neon: %s\n", fails == before ? "ok" : "FAILED");
+    }
+#endif
+    const char *names[] = {"plain", "avx2", "shani", "shani-avx2", "sha2"};
     for (const char *n : names) {
         cpuh::Hash8 f = cpuh::by_name(n);
         if (!f) { printf("hash %-10s not on this processor\n", n); continue; }
@@ -148,6 +270,21 @@ int main() {
         while ((now_s() - t) < 0.5) { for (int i = 0; i < 100000; i++) f52::sqr(x, x); n += 100000; }
         printf("field52 sqr: %.1f ns (%llx)\n", (now_s() - t) / n * 1e9, (unsigned long long)x.n[0]);
     }
+#if defined(__aarch64__)
+    {
+        // four Fe of four lanes: a value's share of a product, as the search runs them (independent ones in flight)
+        fneon::Fe x[4], y;
+        for (int k = 0; k < 4; k++) { const Fe a = rnd_fe(), b = rnd_fe(), c = rnd_fe(), d = rnd_fe(); x[k] = fneon::from64(a.d, b.d, c.d, d.d); }
+        { const Fe a = rnd_fe(); y = fneon::splat64(a.d); }
+        double t = now_s();
+        uint64_t n = 0;
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 10000; i++) for (int k = 0; k < 4; k++) fneon::mul(x[k], x[k], y); n += 160000; }
+        printf("field_neon mul: %.1f ns a value\n", (now_s() - t) / n * 1e9);
+        t = now_s(); n = 0;
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 10000; i++) for (int k = 0; k < 4; k++) fneon::sqr(x[k], x[k]); n += 160000; }
+        printf("field_neon sqr: %.1f ns a value (%x)\n", (now_s() - t) / n * 1e9, vgetq_lane_u32(x[0].n[0], 0));
+    }
+#endif
     printf(fails ? "FAILED: %d\n" : "all ok\n", fails);
     return fails ? 1 : 0;
 }

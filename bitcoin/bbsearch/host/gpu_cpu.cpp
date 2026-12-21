@@ -2,8 +2,9 @@
 // searched by every logical processor (or --threads). The same search as the kernels: a range cut into groups of 2B+1
 // keys around a centre C, each key C ± iG from one table of iG, the B+1 denominators of a group inverted at once
 // (Montgomery's trick), the centre stepped by (2B+1)G with the last of them. Hashes eight keys at a time (cpu/hash.hpp:
-// SHA-NI, AVX2, SSE2 or NEON, the best this processor has). Every hit is re-derived by the host's own reference
-// (secp.cpp) before it counts, as the GPU's are.
+// SHA-NI, AVX2, SSE2, the ARMv8 SHA-2 instructions or NEON, the best this processor has). On ARM64 the field may run
+// four values at once in NEON (cpu/field_neon.hpp, when faster here). Every hit is re-derived by the host's own
+// reference (secp.cpp) before it counts, as the GPU's are.
 #include "gpu.hpp"
 #include <stdint.h>
 #include <stdio.h>
@@ -21,6 +22,10 @@
 #include <cpuid.h>                                // the processor's brand string
 #define BB_HAS_ADX 1
 #endif
+#if defined(__aarch64__)
+#include "cpu/field_neon.hpp"
+#define BB_HAS_NEON 1
+#endif
 #include "cpu/hash.hpp"
 #include "util.hpp"
 #ifdef __APPLE__
@@ -33,6 +38,7 @@ constexpr uint32_t HALF = 512;                       // B: a group is 2B+1 keys 
 constexpr uint32_t GROUP = 2 * HALF + 1;
 constexpr uint32_t UNIT_GROUPS = 256;                // a thread's unit of work: 256 groups (262,400 keys, ~0.1 s)
 constexpr uint64_t UNIT_KEYS = (uint64_t)UNIT_GROUPS * GROUP;
+constexpr uint32_t QUARTER = HALF / 4;               // the NEON field's four lanes: lane L takes iG for i = q + 128L + 1
 
 // the processor's name: its brand string (x86), the system's (macOS), or /proc/cpuinfo's (Linux on ARM)
 std::string cpu_name() {
@@ -85,14 +91,14 @@ bool use_adx() {
 #endif
 }
 
-// the hash code: BBSEARCH_HASH's (plain, avx2, shani, shani-avx2) or the best this processor has; null if the named one
+// the hash code: BBSEARCH_HASH's (plain, avx2, shani, shani-avx2, sha2) or the best this processor has; null if the named one
 // does not run here
 cpuh::Hash8 hash_wanted(const char **name, std::string &why) {
     const char *forced = getenv("BBSEARCH_HASH");
     if (!forced || !*forced) return cpuh::best(name);
     *name = forced;
     cpuh::Hash8 h = cpuh::by_name(forced);
-    if (!h) why = std::string("BBSEARCH_HASH=") + forced + ": not on this processor (plain, avx2, shani, shani-avx2)";
+    if (!h) why = std::string("BBSEARCH_HASH=") + forced + ": not on this processor (plain, avx2, shani, shani-avx2, sha2)";
     return h;
 }
 
@@ -102,12 +108,65 @@ struct Cpu {
     // iG for i = 1..B (affine) and (2B+1)G, the step from one centre to the next, in the field this processor uses
     std::vector<f52::Fe> gx5, gy5;                   // the 52-bit field
     f52::Fe sx5, sy5;
-    bool useAdx = false;
+    bool useAdx = false, useNeon = false;
+#ifdef BB_HAS_NEON
+    std::vector<fneon::Fe> gxN, gyN;                 // the NEON field, QUARTER entries of four lanes
+    fneon::Fe sxN, syN, oneN;                        // (2B+1)G and 1 in every lane
+#endif
 #ifdef BB_HAS_ADX
     std::vector<fadx::Fe> gxA, gyA;                  // the BMI2/ADX 4x64 field
     fadx::Fe sxA, syA;
 #endif
 };
+
+// the tables of the fields this search may use: iG for i = 1..B (the host's reference arithmetic) and (2B+1)G; adx and
+// neon: those fields' too
+void fill_tables(Cpu *c, bool adx, bool neon) {
+    std::vector<Affine> ig(HALF);
+    ig[0] = secp::G();
+    for (uint32_t i = 1; i < HALF; i++) ig[i] = secp::add(ig[i - 1], ig[0]);
+    const Affine s = secp::mul_g(U256::from_u64(GROUP));
+    c->gx5.resize(HALF);
+    c->gy5.resize(HALF);
+    for (uint32_t i = 0; i < HALF; i++) { c->gx5[i] = f52::from64(ig[i].x.v); c->gy5[i] = f52::from64(ig[i].y.v); }
+    c->sx5 = f52::from64(s.x.v);
+    c->sy5 = f52::from64(s.y.v);
+#ifdef BB_HAS_ADX
+    if (adx) {
+        c->gxA.resize(HALF);
+        c->gyA.resize(HALF);
+        for (uint32_t i = 0; i < HALF; i++) { c->gxA[i] = fadx::from64(ig[i].x.v); c->gyA[i] = fadx::from64(ig[i].y.v); }
+        c->sxA = fadx::from64(s.x.v);
+        c->syA = fadx::from64(s.y.v);
+    }
+#else
+    (void)adx;
+#endif
+#ifdef BB_HAS_NEON
+    if (neon) {
+        c->gxN.resize(QUARTER);
+        c->gyN.resize(QUARTER);
+        for (uint32_t q = 0; q < QUARTER; q++) {
+            const Affine &a0 = ig[q], &a1 = ig[q + QUARTER], &a2 = ig[q + 2 * QUARTER], &a3 = ig[q + 3 * QUARTER];
+            c->gxN[q] = fneon::from64(a0.x.v, a1.x.v, a2.x.v, a3.x.v);
+            c->gyN[q] = fneon::from64(a0.y.v, a1.y.v, a2.y.v, a3.y.v);
+        }
+        c->sxN = fneon::splat64(s.x.v);
+        c->syN = fneon::splat64(s.y.v);
+        const uint64_t one[4] = {1, 0, 0, 0};
+        c->oneN = fneon::splat64(one);
+    }
+#else
+    (void)neon;
+#endif
+}
+
+#ifdef BB_HAS_NEON
+// ARM64: the NEON field when it is the faster here (BBSEARCH_FIELD=52 or neon forces one). A Cortex-A76 (Raspberry
+// Pi 5) multiplies 64 x 64 bits once in 3-4 cycles but 32 x 32 twice a cycle in NEON: its four lanes search ~1.6
+// times faster there; a core with fast 64-bit multipliers (Apple's) may not gain. Timed once, on a few groups each
+bool neon_field();
+#endif
 
 class CpuDevice : public Gpu {
 public:
@@ -133,7 +192,12 @@ std::vector<GpuInfo> cpu_list(int threads, std::string &why) {
     g.name = cpu_name();
     g.sms = threads > 0 ? std::min(threads, 4096) : cpu_threads();
     g.cpu = true;
-    g.detail = std::string(use_adx() ? "4x64 (BMI2+ADX)" : "52-bit") + " field, hashes with " + hashName;
+#ifdef BB_HAS_NEON
+    const char *field = neon_field() ? "26-bit NEON (4 lanes)" : "52-bit";
+#else
+    const char *field = use_adx() ? "4x64 (BMI2+ADX)" : "52-bit";
+#endif
+    g.detail = std::string(field) + " field, hashes with " + hashName;
     return {g};
 }
 
@@ -145,27 +209,11 @@ bool CpuDevice::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     const char *hashName = "";
     c->hash = hash_wanted(&hashName, why);
     if (!c->hash) return false;
-    // iG for i = 1..B by additions (the host's reference arithmetic), and (2B+1)G
-    std::vector<Affine> ig(HALF);
-    ig[0] = secp::G();
-    for (uint32_t i = 1; i < HALF; i++) ig[i] = secp::add(ig[i - 1], ig[0]);
-    const Affine s = secp::mul_g(U256::from_u64(GROUP));
     c->useAdx = use_adx();
-    if (c->useAdx) {
-#ifdef BB_HAS_ADX
-        c->gxA.resize(HALF);
-        c->gyA.resize(HALF);
-        for (uint32_t i = 0; i < HALF; i++) { c->gxA[i] = fadx::from64(ig[i].x.v); c->gyA[i] = fadx::from64(ig[i].y.v); }
-        c->sxA = fadx::from64(s.x.v);
-        c->syA = fadx::from64(s.y.v);
+#ifdef BB_HAS_NEON
+    c->useNeon = neon_field();
 #endif
-    } else {
-        c->gx5.resize(HALF);
-        c->gy5.resize(HALF);
-        for (uint32_t i = 0; i < HALF; i++) { c->gx5[i] = f52::from64(ig[i].x.v); c->gy5[i] = f52::from64(ig[i].y.v); }
-        c->sx5 = f52::from64(s.x.v);
-        c->sy5 = f52::from64(s.y.v);
-    }
+    fill_tables(c, c->useAdx, c->useNeon);
     // the GPU's names for the layout, so the shared self-test plants keys at the edges of groups, units and threads:
     // a "thread" is a group, a "block" a thread's unit of groups
     B = HALF;
@@ -209,13 +257,13 @@ struct Targets {
 
 struct Hit { uint64_t index; uint32_t target; };
 
-// Montgomery's trick: every dx[i] (i = 0..HALF) replaced by its inverse, one field inversion for all; acc is scratch
-template <class Fe> static inline void batch_inv(Fe *dx, Fe *acc) {
+// Montgomery's trick: every dx[i] (i = 0..last) replaced by its inverse, one field inversion for all; acc is scratch
+template <class Fe> static inline void batch_inv(Fe *dx, Fe *acc, uint32_t last = HALF) {
     acc[0] = dx[0];
-    for (uint32_t i = 1; i <= HALF; i++) mul(acc[i], acc[i - 1], dx[i]);
+    for (uint32_t i = 1; i <= last; i++) mul(acc[i], acc[i - 1], dx[i]);
     Fe iv;
-    inv(iv, acc[HALF]);
-    for (uint32_t i = HALF; i > 0; i--) {
+    inv(iv, acc[last]);
+    for (uint32_t i = last; i > 0; i--) {
         Fe t;
         mul(t, iv, acc[i - 1]);
         mul(iv, iv, dx[i]);
@@ -350,6 +398,113 @@ struct Walker {
         flush();
     }
 
+#ifdef BB_HAS_NEON
+    // four keys from the NEON field's lanes: x (normalized) and y's parity (normalized); lane L's index base + d * L
+    inline void emit4(const fneon::Fe &px, const fneon::Fe &py, uint64_t base, int64_t d) {
+        uint32x4_t w[8];
+        fneon::words_le(w, px);
+        uint32_t t[8][4], par[4];
+        for (int i = 0; i < 8; i++) vst1q_u32(t[i], w[i]);
+        vst1q_u32(par, vandq_u32(py.n[0], vdupq_n_u32(1)));
+        for (int L = 0; L < 4; L++) {
+            for (int j = 0; j < 8; j++) x[n][j] = t[7 - j][L];
+            odd[n] = (uint8_t)par[L];
+            idx[n] = base + (uint64_t)(d * L);
+            if (++n == cpuh::LANES) flush();
+        }
+    }
+
+    std::vector<fneon::Fe> dxN, accN;
+    // run() in the NEON field: the group's B pairs of keys C +- iG as QUARTER entries of four lanes (lane L: i = q +
+    // 128L + 1), one batch inversion of QUARTER + 1 entries (the last: the step's dx in lane 0, 1 in the others), the
+    // centre the same in every lane. The same formulas and magnitudes as run5
+    void run_neon(const U256 &from, uint64_t g0, uint32_t ng) {
+        using namespace fneon;
+        dxN.resize(QUARTER + 1);
+        accN.resize(QUARTER + 1);
+        const uint32x4_t lane0 = vsetq_lane_u32(~0u, vdupq_n_u32(0), 0);
+        const Affine a = secp::mul_g(from.add(g0 * GROUP + HALF));
+        fneon::Fe cx = splat64(a.x.v), cy = splat64(a.y.v);
+        for (uint32_t g = 0; g < ng; g++) {
+            const uint64_t centre = (g0 + g) * GROUP + HALF;
+            if (centre - HALF >= count) break;
+            if (low(from, centre)) {
+                const Affine b = group_ref(from, centre);
+                cx = splat64(b.x.v);
+                cy = splat64(b.y.v);
+                continue;
+            }
+            fneon::Fe ncx, ncy;
+            neg(ncx, cx, 1);
+            neg(ncy, cy, 1);
+            for (uint32_t q = 0; q < QUARTER; q++) add(dxN[q], c->gxN[q], ncx);
+            {
+                fneon::Fe st;
+                add(st, c->sxN, ncx);
+                for (int i = 0; i < 10; i++) dxN[QUARTER].n[i] = vbslq_u32(lane0, st.n[i], c->oneN.n[i]);
+            }
+            batch_inv(dxN.data(), accN.data(), QUARTER);
+            {
+                uint64_t d[4], e[4];
+                to64(d, cx, 0);
+                to64(e, cy, 0);
+                fcommon::words_be64(x[n], d);
+                odd[n] = (uint8_t)(e[0] & 1);
+                idx[n] = centre;
+                if (++n == cpuh::LANES) flush();
+            }
+            for (uint32_t q = 0; q < QUARTER; q++) {
+                const fneon::Fe &gxq = c->gxN[q], &gyq = c->gyN[q], &dq = dxN[q];
+                fneon::Fe s, ns, num, l, l2, px, py, t, nx;
+                add(s, cx, gxq);
+                neg(ns, s, 2);
+                // C + iG
+                add(num, gyq, ncy);
+                mul(l, num, dq);
+                sqr(l2, l);
+                add(px, l2, ns);
+                normalize(px);
+                neg(nx, px, 1);
+                add(t, cx, nx);
+                mul(py, l, t);
+                add(py, py, ncy);
+                normalize(py);
+                emit4(px, py, centre + q + 1, (int64_t)QUARTER);
+                // C - iG: lambda' = (gy + cy) / dx = -lambda; y = lambda' (x - cx) - cy
+                add(num, gyq, cy);
+                mul(l, num, dq);
+                sqr(l2, l);
+                add(px, l2, ns);
+                normalize(px);
+                add(t, px, ncx);
+                mul(py, l, t);
+                add(py, py, ncy);
+                normalize(py);
+                emit4(px, py, centre - q - 1, -(int64_t)QUARTER);
+            }
+            // the next centre: C + (2B+1)G, in lane 0, then in every lane
+            {
+                fneon::Fe num, l, l2, s, ns, nx, nnx, ny, t;
+                add(num, c->syN, ncy);
+                mul(l, num, dxN[QUARTER]);
+                sqr(l2, l);
+                add(s, cx, c->sxN);
+                neg(ns, s, 2);
+                add(nx, l2, ns);
+                normalize(nx);
+                neg(nnx, nx, 1);
+                add(t, cx, nnx);
+                mul(ny, l, t);
+                add(ny, ny, ncy);
+                normalize(ny);
+                cx = dup0(nx);
+                cy = dup0(ny);
+            }
+        }
+        flush();
+    }
+#endif
+
 #ifdef BB_HAS_ADX
     inline void emitA(const fadx::Fe &px, fadx::Fe py, uint64_t index) {
         fadx::normalize(py);
@@ -421,6 +576,36 @@ struct Walker {
 #endif
 };
 
+#ifdef BB_HAS_NEON
+bool neon_field() {
+    static const bool r = [] {
+        if (const char *f = getenv("BBSEARCH_FIELD"); f && *f) return !strcmp(f, "neon");
+        Cpu cpu;
+        cpu.hash = cpuh::best(nullptr);
+        fill_tables(&cpu, false, true);
+        Targets T;
+        T.set({});
+        Walker w;
+        w.c = &cpu;
+        w.T = &T;
+        w.count = UINT64_MAX;
+        U256 from;
+        from.v[1] = 1;                               // far from key 0 (no group made one key at a time)
+        double t52 = 1e9, tn = 1e9;
+        for (int k = 0; k < 3; k++) {
+            double t0 = now_s();
+            w.run5(from, 0, 4);
+            t52 = std::min(t52, now_s() - t0);
+            t0 = now_s();
+            w.run_neon(from, 0, 4);
+            tn = std::min(tn, now_s() - t0);
+        }
+        return tn < t52;
+    }();
+    return r;
+}
+#endif
+
 }  // namespace
 
 std::vector<Found> CpuDevice::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
@@ -453,6 +638,10 @@ std::vector<Found> CpuDevice::search(const U256 &from, uint64_t count, const std
                 const double t0 = now_s();
 #ifdef BB_HAS_ADX
                 if (c->useAdx) w.run_adx(from, u * UNIT_GROUPS, UNIT_GROUPS);
+                else
+#endif
+#ifdef BB_HAS_NEON
+                if (c->useNeon) w.run_neon(from, u * UNIT_GROUPS, UNIT_GROUPS);
                 else
 #endif
                     w.run5(from, u * UNIT_GROUPS, UNIT_GROUPS);

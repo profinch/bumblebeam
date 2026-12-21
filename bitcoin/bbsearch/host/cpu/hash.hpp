@@ -1,7 +1,8 @@
 // The CPU search's hashes: hash160 (RIPEMD-160 of SHA-256) of compressed public keys, eight at a time. One generic
 // code (hash_impl.hpp) on GCC/clang vector types: built plain (SSE2 on x86-64, NEON on arm64), with AVX2
 // (hash_avx2.cpp) and the SHA-256 with the SHA extensions (hash_shani.cpp); the best one the processor has is chosen
-// at the first use. The host's own sha256/ripemd160 (secp.cpp) check them in the self-test and in tests/cpu_test.cpp.
+// at the first use (on ARM64 the SHA-2 instructions with NEON: hash_arm.cpp). The host's own sha256/ripemd160
+// (secp.cpp) check them in the self-test and in tests/cpu_test.cpp.
 #pragma once
 #include <stdint.h>
 
@@ -25,9 +26,16 @@ struct Features { bool avx2 = false, sha = false, bmi2 = false, adx = false; };
 Features features();
 #endif
 
+#if defined(__aarch64__)
+// the SHA-256 with the ARMv8 SHA-2 instructions, the RIPEMD-160 in NEON (hash_arm.cpp); sha2(): this processor has them
+void hash8_sha2(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]);
+bool sha2();
+#endif
+
 // the best for this processor, and its name ("AVX2", "SHA-NI + AVX2", "SSE2", "NEON", ...)
 Hash8 best(const char **name);
-// force one by name (tests, --hash): "plain", "avx2", "shani", "shani-avx2"; nullptr when it cannot run here
+// force one by name (tests, BBSEARCH_HASH): "plain", "avx2", "shani", "shani-avx2", "sha2"; nullptr when it cannot run
+// here
 Hash8 by_name(const char *name);
 
 }  // namespace cpuh

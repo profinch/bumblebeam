@@ -28,7 +28,7 @@ VERSION  ?= 0.3.5
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
 # COMMON: every build; HSRC: with the CUDA back end. The processor's back end (gpu_cpu.cpp, cpu/) is in every one
-COMMON = host/main.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp
+COMMON = host/main.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp
 HSRC = $(COMMON) host/gpu.cpp host/cudrv.cpp host/fatbin.cpp
 HDRS = $(wildcard host/*.hpp host/cpu/*.hpp)
 FATBIN = kernel/build/kernel.fatbin
@@ -147,7 +147,7 @@ bbsearch-mac-test: $(MAC_SRC) host/gpu_metal.mm $(HDRS) $(METALSRC) kernel/build
 
 # the processor's own tests: field and hashes against the host's reference, every hash build this processor runs
 # the x86 hash builds only on an x86-64 machine (an ARM box or a Mac runs the plain one)
-CPU_TEST = tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
+CPU_TEST = tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
 cpu-test: $(CPU_TEST) $(HDRS) tests/cpu_ref.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -Ihost -o build/cpu_test $(CPU_TEST) -lpthread
