@@ -12,8 +12,7 @@ needs no driver, so it runs on a laptop with no usable card, a server or an ARM 
 ~104 M keys/s across 24 threads, on a Mac with an M5 Pro ~89 M across 15 (~7 M with one thread alone): a small part of
 what a card does. With `--cpu --gpu` both search in one program, each as a device of its own in the pool; one logical
 processor a card is left free for the threads that feed the cards. On an RTX 3090
-with a 5900X both keep nearly their own speed; on an M5 Pro the GPU was 10-15% slower with the processor beside it, the
-sum 7-15% more than the GPU alone.
+with a 5900X both keep nearly their own speed.
 
 It speaks the protocol of the site's search page ([`../puzzle/web/pool.js`](../puzzle/web/pool.js)): lease a piece,
 search it against its 256 targets (the puzzle's hash160, the pool's hidden check keys, decoys), report the check keys,
