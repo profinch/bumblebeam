@@ -910,7 +910,8 @@ function createPool(o) {
     // an address merged into another gets no new pieces or slices: a find under it would pay the finder's bonus to
     // it, not to the address kept (what it still holds is credited there, credit())
     const into = mergedTo(addr);
-    if (into) return [409, { error: 'this address was merged into ' + into + ': search under that address', merged_into: into }];
+    // (400: every bbsearch and 3BMiner release stops on it and shows the words; a 409 they would ask again forever)
+    if (into) return [400, { error: 'this address was merged into ' + into + ': search under that address', merged_into: into }];
     let ref = normAddr(body.ref) || null;
     // an invite link of an address merged since invites for the address kept
     if (ref) ref = mergedTo(ref) || ref;
@@ -1084,7 +1085,7 @@ function createPool(o) {
   // credited pieces and slices (leases, slice folds), its charts and devices, its invites both ways, and the rating
   // over all puzzles and of each one (recount(to)). Open leases stay under `from` (a find on one is committed to that
   // address and must keep it); when they are reported they are credited to `to` (credit()). From then on `from` gets
-  // no new pieces or slices (leaseOne: 409). A find already made keeps the shares it froze. The same rule for
+  // no new pieces or slices (leaseOne: 400). A find already made keeps the shares it froze. The same rule for
   // everyone: two valid signatures, nothing else.
   // The signatures are kept and listed (GET /api/pool/merges), so anyone can check every merge.
   db.exec(`CREATE TABLE IF NOT EXISTS merges (src TEXT PRIMARY KEY, dst TEXT NOT NULL, at INTEGER NOT NULL, sig_src TEXT NOT NULL,
