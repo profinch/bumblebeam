@@ -1088,7 +1088,7 @@ function createPool(o) {
   const MSG = require('./msgsig.js');
   MSG.init(TX);
   // the exact text both addresses sign (one line, as wallets' message boxes keep it)
-  const mergeMessage = (from, to) => `BumbleBeam puzzle pool: I own both addresses. Move all work of ${from} to ${to}.`;
+  const mergeMessage = (from, to) => `BumbleBeam puzzle pool: I own both addresses. Move all work of ${from} to ${to}`;
   // where an address's credit goes now: the address it was merged into, or null
   const mergedTo = (addr) => (addr ? (db.prepare('SELECT dst FROM merges WHERE src = ?').get(addr) || {}).dst || null : null);
   // merge tries a network may make (each one costs two signature checks: a few ms of BigInt work)
