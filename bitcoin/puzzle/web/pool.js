@@ -181,7 +181,8 @@
         if (mine !== seq) return;
         mgFor = a; mgMsg = r.message;
         $('mg-msg').textContent = r.message; $('mg-msg').className = ''; $('mg-copy').disabled = false;
-        $('mg-what').textContent = 'Moves ' + P.sci(r.keys) + ' keys to this address: ' + mgN(r.chunks, 'piece', 'pieces') + ', ' + mgN(r.slices, 'slice', 'slices') + '. Sign the text above, exactly as it is, with both addresses.';
+        var hi = function (t) { return '<span class="accent-text">' + esc(t) + '</span>'; };
+        $('mg-what').innerHTML = 'Moves ' + hi(P.sci(r.keys) + ' keys') + ' to this address: ' + hi(mgN(r.chunks, 'piece', 'pieces')) + ', ' + hi(mgN(r.slices, 'slice', 'slices')) + '. Sign the text above, exactly as it is, with both addresses.';
         ready();
       }, function (e) { if (mine === seq) blank(e && e.message ? e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.' : 'The pool did not answer: try again.'); });
     }
