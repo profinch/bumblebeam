@@ -109,5 +109,10 @@ void app_main(void) {
         // updated over the link only: its image is kept once a head has said hello to it
         if (trial && web_miss == 0 && (CONFIG_BOARD_NO_RADIO_ON ? PZ_LINK_UP() : wifi_connected() || !g_cfg.ssid[0]) && web_alive()) { trial = false; esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid"); }
         chip_temp_update(); float tc = chip_temp(); char ts[16] = ""; if (!isnan(tc)) snprintf(ts, sizeof ts, ", %.1f C", tc);
+#if CONFIG_PUZZLE
+        // puzzle mode: the search in the periodic line (a head shows a board's last line in its Head card)
+        if (pz) ESP_LOGI(TAG, "puzzle #%d %s: %.1f K keys/s, slices %u (%u not credited), heap %u%s", g_pz.puzzle, puzzle_state_name(g_pz.state), g_pz.rate / 1e3,
+                         (unsigned)g_pz.slices, (unsigned)g_pz.slices_failed, (unsigned)esp_get_free_heap_size(), ts); else
+#endif
         ESP_LOGI(TAG, "hashrate %.1f KH/s (engine) + %.1f KH/s (sw core1), shares %u/%u, best %.4g, jobs %u, kernel %u cyc/nonce, heap %u, rssi %d%s", g_miner.hashrate / 1e3, g_miner.sw_hashrate / 1e3, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, g_stratum.best_session, (unsigned)g_stratum.jobs, (unsigned)g_miner.kernel_cycles, (unsigned)esp_get_free_heap_size(), wifi_rssi(), ts); }
 }
