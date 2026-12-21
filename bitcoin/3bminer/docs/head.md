@@ -13,7 +13,7 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | Direction | Line | What |
 |---|---|---|
 | head -> board | `@3B H <unix time> <head name>` | hello, every 10 s: the link counts as up for 30 s; a board without a clock takes the time |
-| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..}` | who answered the hello; its Wi-Fi: connected, its address, the radio off for the head, seconds left of an asked-for Wi-Fi |
+| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..[,"radio":false]}` | who answered the hello; its Wi-Fi: connected, its address, the radio off for the head, seconds left of an asked-for Wi-Fi; `"radio":false` only from a board with no radio at all (`wt0132-p4`) |
 | board -> head | `@3B P <n> <path> <JSON body>` | POST `<path>` on the pool (the head carries `/api/pool/...` only) |
 | head -> board | `@3B R <n> <HTTP status> <body>` | the answer on one line (newlines become spaces), status 0 = none |
 | head -> board | `@3B W <seconds>` | Wi-Fi on for that long (at most an hour, 0 ends it): the Head card's *Wi-Fi 10 min* |

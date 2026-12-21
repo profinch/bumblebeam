@@ -18,7 +18,7 @@ void config_load(void) {
     cfg_defaults(&g_cfg, CONFIG_BOARD_DEFAULT_WORKER, MINE_DEF);
     config_load_nvs();
 #if CONFIG_BOARD_NO_RADIO
-    g_cfg.work = 1;   // no radio: the puzzle search through a head is all it can do
+    g_cfg.work = 1; g_cfg.mining = true;   // no radio: the puzzle search through a head is all it can do, and it has no page to start it from
 #endif
 }
 static void config_load_nvs(void) {

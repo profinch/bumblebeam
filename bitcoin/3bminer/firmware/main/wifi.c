@@ -1,8 +1,9 @@
 #include "wifi.h"
 #include "config.h"
 #if CONFIG_BOARD_NO_RADIO
-// a board with no radio (Kconfig BOARD_NO_RADIO): the puzzle's pool only through a head on USB (link.c); the network
-// stack is still brought up for the web server's loopback check. Its radio counts as off for good
+// a board with no radio (Kconfig BOARD_NO_RADIO): the puzzle's pool only through a head on USB (link.c); lwIP is still
+// brought up (a request in the moment the head goes fails at once instead of on a missing stack). Its radio counts as
+// off for good
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "esp_mac.h"

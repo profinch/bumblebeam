@@ -36,6 +36,7 @@ config BOARD_WT0132_P4
 endchoice
 config BOARD_NO_RADIO   # no Wi-Fi at all: the puzzle's pool only through a head on USB (link.h), settings and updates over USB
     bool
+    select PUZZLE
 config BOARD_HAS_DISPLAY   # a screen (display.c); its backlight is the find-me light, shares do not blink it
     bool
 config BOARD_HAS_CAMERA

@@ -1,4 +1,5 @@
 CONFIG_IDF_TARGET="esp32p4"
+# 3bminer: puzzle only (no radio: no mining, no -nopuzzle image; tools/build.sh refuses one)
 CONFIG_BOARD_WT0132_P4=y
 # Wireless-Tag WT0132P4-A1-N16R32: ESP32-P4 v3.x (the chip revision 5.5 builds for by default), 400 MHz
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y

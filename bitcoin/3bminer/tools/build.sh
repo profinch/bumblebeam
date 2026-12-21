@@ -9,6 +9,7 @@ D=$B; X=; S=; [ "$1" = --no-puzzle ] && { shift; D=$B-nopuzzle; X=-nopuzzle; S="
 # PZ_BENCH=1: the bench build (pz_bench.c: no pool) in its own build dir, its image named -bench: never a release one
 [ "$PZ_BENCH" = 1 ] && { D=$D-bench; X=$X-bench; }
 [ -f firmware/boards/$B/sdkconfig.defaults ] || { echo "unknown board $B"; exit 1; }
+[ -n "$S" ] && grep -q '^# 3bminer: puzzle only' firmware/boards/$B/sdkconfig.defaults && { echo "$B is puzzle only: no -nopuzzle image"; exit 1; }
 # the chip comes from the board's defaults (CONFIG_IDF_TARGET, esp32 when it says none): idf.py does not take it from there itself
 T=$(sed -n 's/^CONFIG_IDF_TARGET="\(.*\)"/\1/p' firmware/boards/$B/sdkconfig.defaults); T=${T:-esp32}
 # A board with an `idf` file (the P4 Mini: 5.5, for its USB host's hubs) builds with that ESP-IDF (~/esp/esp-idf-v<it>) from a copy of
