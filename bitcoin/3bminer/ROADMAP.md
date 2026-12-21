@@ -164,3 +164,15 @@ T-Display-S3 (ESP32-S3, 1.9" 170x320 ST7789) and the three above. Next:
   the swarm table. The classic ESP32 (devkit, ESP32-CAM, CYD) has no supported sensor: optionally try the old
   undocumented reading on one test build (known to return 128 or noise on recent chips) and show it only if it looks
   sane; otherwise an external DS18B20 on a free pin.
+
+## Head mode next (after 1.3.4, 2026-12-21)
+- **Puzzle speed (1.3.5)**: RIPEMD-160 four keys at a time in the P4's SIMD instructions (PIE, 128-bit registers;
+  ~1,900 -> ~600 cycles a key), the field product in RISC-V assembly (683 -> ~450-500 cycles); measured first on a
+  WT0132P4-A1 with the bench build. Expected +20-35% on the P4 (heads and wt0132-p4), the assembly product on C3/C6 too.
+- **Mining through a head**: a board in mining mode also listens for a head and sends its stratum lines over USB
+  (`@3B` line types for a stratum session: open host:port, a line each way, closed); the head opens one TCP (or TLS)
+  connection to the mining pool per board and relays the lines. Then a no-radio board (wt0132-p4) can mine too and
+  Wi-Fi boards mine with the radio off. Today a board's link to the head runs in puzzle mode only, and the head carries
+  only /api/pool/ requests to puzzle.bumblebeam.org (in any mode of its own: a mining head still serves its puzzle boards).
+- **Flashing through a head**: the head puts a board on its hub in download mode and writes it (esp-serial-flasher over
+  USB CDC), the image uploaded to the head's page: updates of no-radio boards without a computer, and first flashes.
