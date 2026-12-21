@@ -11,11 +11,14 @@
 struct Options {
     std::string server = "https://puzzle.bumblebeam.org";
     std::string addr, ref;            // payout address, the inviter's address (optional)
-    std::vector<int> gpus;            // empty: all
+    bool cpu = false, gpu = false;    // --cpu, --gpu: the processor, the cards; neither: the cards (a build without them: the processor)
+    std::vector<int> gpus;            // which cards; empty: all
+    int threads = 0;                  // the processor's threads; 0: every logical processor (one kept free a card that searches too)
+    std::string conf;                 // the settings file these came from, if any
     int grid = 0;                     // blocks per SM (0: default)
     int power = 100;                  // percent: 10, 25, 50, 75 or 100 (keys 1..5 change it while running)
     std::string outdir = ".";
-    std::string stats;                // a file the cards' state is written to every 2 s (JSON), for a rig's monitor
+    std::string stats;                // a file the devices' state is written to every 2 s (JSON), for a rig's monitor
     std::string worker;               // this machine's name on the searcher's page (its cards grouped under it); empty: none
     std::string transport_pub;        // test builds only (BB_TEST): another server key than the pool's
     bool selftest_only = false, bench = false, list = false;
@@ -27,4 +30,4 @@ extern std::atomic<int> g_sending;    // finds being sent
 extern std::atomic<int> g_unsaved;    // finds in memory only (not sealed or not saved yet): a quit loses them
 int run_pool(const Options &o);
 int run_selftest(const Options &o, bool bench);
-int run_list();
+int run_list(const Options &o);

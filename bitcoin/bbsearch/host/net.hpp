@@ -14,4 +14,6 @@ static const size_t HTTP_MAX_BODY = 4 << 20;   // a longer answer is cut off as 
 
 // false with the reason if HTTPS cannot work here (Linux: no libcurl)
 bool http_init(const std::string &user_agent, std::string &why);
-HttpResp http_request(const std::string &method, const std::string &url, const std::string &json_body, int timeout_s = 30);
+// ua_tag: after the User-Agent of http_init (the processor's requests: " (cpu)")
+HttpResp http_request(const std::string &method, const std::string &url, const std::string &json_body, int timeout_s = 30,
+                      const std::string &ua_tag = "");

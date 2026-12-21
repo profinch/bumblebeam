@@ -1,4 +1,4 @@
-// The Metal back end (macOS, Apple GPUs): the same Gpu as gpu.cpp drives through CUDA, the kernels in
+// The Metal back end (macOS, Apple GPUs): the same search as gpu.cpp drives through CUDA, the kernels in
 // kernel/search.metal. Their source is linked into the program as text and compiled by the system's Metal framework
 // when the GPU is opened (~2 s), so neither the build nor the user needs Apple's offline Metal compiler.
 #import <Foundation/Foundation.h>
@@ -32,7 +32,9 @@ static const int G2K = 48;
 // a launch is paced to this many seconds: the GPU also draws the screen, which stays smooth at this length
 static const double LAUNCH_S = 0.05;
 
-struct Gpu::Mtl {
+namespace {
+
+struct Mtl {
     id<MTLDevice> dev = nil;
     id<MTLCommandQueue> q = nil;
     id<MTLComputePipelineState> init = nil, walk = nil, verify = nil;
@@ -41,6 +43,22 @@ struct Gpu::Mtl {
     id<MTLCommandBuffer> cb[2] = {nil, nil};
     size_t tcap = 0;
 };
+
+class MetalGpu : public Gpu {
+public:
+    ~MetalGpu() override;
+    bool open(const GpuInfo &g, int blocksPerSm, std::string &why) override;
+    std::vector<Found> search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
+                              const std::function<bool(const Progress &)> &onProgress, bool *stopped,
+                              const std::function<void(const Found &)> &onFound) override;
+private:
+    Mtl *m = nullptr;                   // the Metal objects
+};
+
+}  // namespace
+
+std::unique_ptr<Gpu> new_card() { return std::unique_ptr<Gpu>(new MetalGpu()); }
+bool has_cards() { return true; }
 
 static NSArray<id<MTLDevice>> *all_devices() {
     NSArray<id<MTLDevice>> *a = MTLCopyAllDevices();
@@ -101,7 +119,7 @@ std::vector<GpuInfo> gpu_list(std::string &why) {
 
 static std::string ns_err(NSError *e) { return e ? std::string(e.localizedDescription.UTF8String) : std::string("unknown error"); }
 
-bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
+bool MetalGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     gi = g;
     if (g.major < 7) {
         why = g.major ? "this GPU (Apple family " + std::to_string(g.major) + ") is too old: bbsearch needs an Apple silicon Mac (M1 or later)"
@@ -170,7 +188,7 @@ bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     return true;
 }
 
-Gpu::~Gpu() {
+MetalGpu::~MetalGpu() {
     if (!m) return;
     @autoreleasepool {
         for (int b = 0; b < 2; b++) if (m->cb[b]) [m->cb[b] waitUntilCompleted];
@@ -178,9 +196,9 @@ Gpu::~Gpu() {
     }
 }
 
-std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
-                               const std::function<bool(const Progress &)> &onProgress, bool *stopped,
-                               const std::function<void(const Found &)> &onFound) {
+std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
+                                    const std::function<bool(const Progress &)> &onProgress, bool *stopped,
+                                    const std::function<void(const Found &)> &onFound) {
     if (stopped) *stopped = false;
     std::vector<Found> found;
     if (!count) return found;

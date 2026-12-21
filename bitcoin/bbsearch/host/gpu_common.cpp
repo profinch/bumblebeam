@@ -1,4 +1,4 @@
-// What the CUDA (gpu.cpp) and Metal (gpu_metal.mm) back ends share: the power setting and the self-test, which only
+// What the back ends (gpu.cpp, gpu_metal.mm, gpu_cpu.cpp) share: the power setting and the self-test, which only
 // uses Gpu::search.
 #include "gpu.hpp"
 #include <string.h>

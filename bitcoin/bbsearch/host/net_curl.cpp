@@ -73,7 +73,8 @@ static size_t header(char *p, size_t s, size_t n, void *u) {
     return len;
 }
 
-HttpResp http_request(const std::string &method, const std::string &url, const std::string &body, int timeout_s) {
+HttpResp http_request(const std::string &method, const std::string &url, const std::string &body, int timeout_s,
+                      const std::string &ua_tag) {
     HttpResp r;
     if (!C.easy_init) { r.error = "no libcurl"; return r; }
     CURL *c = C.easy_init();
@@ -83,7 +84,7 @@ HttpResp http_request(const std::string &method, const std::string &url, const s
     h = C.slist_append(h, "Accept: application/json");
     Sink k{&r.body};
     C.easy_setopt(c, OPT_URL, url.c_str());
-    C.easy_setopt(c, OPT_USERAGENT, UA.c_str());
+    C.easy_setopt(c, OPT_USERAGENT, (UA + ua_tag).c_str());
     C.easy_setopt(c, OPT_HTTPHEADER, h);
     C.easy_setopt(c, OPT_TIMEOUT, (long)timeout_s);
     C.easy_setopt(c, OPT_CONNECTTIMEOUT, 15L);
