@@ -70,8 +70,12 @@ function proxy(port) {
     ok(credited >= 8, 'pieces credited', credited);
     ok(!/report refused|no piece/i.test(r.log), 'no report refused, no lease refused', r.log.split('\n').filter((l) => /refused|no piece/i.test(l)).slice(0, 3));
     ok(px.n.runs > 0 && px.n.reportRuns > 0, 'it asked for runs of pieces and sent runs of reports', px.n);
-    ok(px.n.lease * 4 <= credited, 'at most a quarter as many lease requests as pieces', { lease: px.n.lease, credited });
-    ok(px.n.report * 2 <= credited, 'at most half as many report requests as pieces', { report: px.n.report, credited });
+    // fewer requests than pieces on a fast card (a run of up to 16, reports gathered 3 s); a slow one (a piece every
+    // few seconds) makes about one lease request a half run (~10 s) and one report a gather (3 s) whatever its pieces
+    const secs = 45 + 5;
+    const leaseMax = Math.max(credited / 4, 2 + secs / 10), reportMax = Math.max(credited / 2, 2 + secs / 3);
+    ok(px.n.lease <= leaseMax, 'lease requests at most ' + leaseMax.toFixed(1) + ' (a quarter of the pieces, or one a ~10 s)', { lease: px.n.lease, credited });
+    ok(px.n.report <= reportMax, 'report requests at most ' + reportMax.toFixed(1) + ' (half the pieces, or one a 3 s gather)', { report: px.n.report, credited });
     // none held open past the stop: the piece in progress reported, the run's rest given back
     const left = await (await fetch(st.base + '/api/pool')).json();
     ok(left.chunks_done === credited, 'nothing credited after the stop', left.chunks_done);
