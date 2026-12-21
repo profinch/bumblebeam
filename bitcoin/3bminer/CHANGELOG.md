@@ -27,9 +27,9 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   has `update <port> <file>`. The board writes the image to its spare slot as it comes, refuses one built for another
   board, a lost line (each piece carries its offset) and one that fails ESP-IDF's image check, then restarts into it,
   with the usual rollback; a push the head abandons is dropped (at once, or after 30 s quiet), never left hanging. A
-  `wt0132-p4` keeps a new image only once a head has said hello to it (it goes back otherwise).
+  `wt0132-p4` keeps a new image only once a head has said hello to it (it goes back otherwise). Boards on 1.3.5 or
+  older need this one update the old way (USB or Wi-Fi) first.
 - A Wi-Fi upload and one through the head cannot both take the spare slot.
-  Boards on 1.3.5 or older need this one update the old way (USB or Wi-Fi) first.
 
 ## 1.3.5 (2026-12-21)
 - Puzzle search ~14% faster on the ESP32-P4 revision v3.x (the Wireless-Tag WT0132P4-A1, `wt0132-p4`): the rotate-heavy
