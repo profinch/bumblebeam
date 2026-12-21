@@ -38,6 +38,11 @@ static inline uint64x2_t m977(uint64x2_t x) {
 }
 static inline Acc mul977(const Acc &x) { return Acc{m977(x.lo), m977(x.hi)}; }
 static inline void addshl6(Acc &s, const Acc &x) { s.lo = vaddq_u64(s.lo, vshlq_n_u64(x.lo, 6)); s.hi = vaddq_u64(s.hi, vshlq_n_u64(x.hi, 6)); }
+// s += a * R1 (2^10) by a widening shift: the multiplier is the busy pipeline
+static inline void addshl10(Acc &s, uint32x4_t a) {
+    s.lo = vaddq_u64(s.lo, vshll_n_u32(vget_low_u32(a), 10));
+    s.hi = vaddq_u64(s.hi, vshll_high_n_u32(a, 10));
+}
 static inline void addw(Acc &s, uint32x4_t a) { s.lo = vaddw_u32(s.lo, vget_low_u32(a)); s.hi = vaddw_high_u32(s.hi, a); }
 static inline void shr26(Acc &s) { s.lo = vshrq_n_u64(s.lo, 26); s.hi = vshrq_n_u64(s.hi, 26); }
 static inline void shr22(Acc &s) { s.lo = vshrq_n_u64(s.lo, 22); s.hi = vshrq_n_u64(s.hi, 22); }
@@ -98,6 +103,9 @@ static inline void normalize_weak(Fe &r) {
 // left (the top's bit 22) or the value is p or more; the two never meet
 static inline void normalize(Fe &r) {
     normalize_weak(r);
+    // below 2^256 - 2^234 in every lane (the top below 0x3FFFFF): already the one value below p. Otherwise (about once
+    // in 4 million) the exact test and fold below
+    if (vmaxvq_u32(vcgeq_u32(r.n[9], vdupq_n_u32(M >> 4))) == 0) return;
     const uint32x4_t m = vdupq_n_u32(M), one = vdupq_n_u32(1);
     // p or more (below 2^256): the top 22 bits and limbs 2..8 all ones, and adding 2^256 - p = 0x3D1 + 0x40 * 2^26 to
     // limbs 0, 1 carries out of limb 1 (p's limb 1 is 0x3FFFFBF: bit 32 is 0)
@@ -161,7 +169,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     madd(pd0, a.n[9], b.n[1]);
     acc(d, pd0);
     const uint32x4_t u0 = low26(d); shr26(d); maddk(c, u0, R0);
-    const uint32x4_t t0 = low26(c); shr26(c); maddk(c, u0, R1);
+    const uint32x4_t t0 = low26(c); shr26(c); addshl10(c, u0);
     Acc pc1 = mull(a.n[0], b.n[1]);
     madd(pc1, a.n[1], b.n[0]);
     Acc pd1 = mull(a.n[2], b.n[9]);
@@ -175,7 +183,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(c, pc1);
     acc(d, pd1);
     const uint32x4_t u1 = low26(d); shr26(d); maddk(c, u1, R0);
-    const uint32x4_t t1 = low26(c); shr26(c); maddk(c, u1, R1);
+    const uint32x4_t t1 = low26(c); shr26(c); addshl10(c, u1);
     Acc pc2 = mull(a.n[0], b.n[2]);
     madd(pc2, a.n[1], b.n[1]);
     madd(pc2, a.n[2], b.n[0]);
@@ -189,7 +197,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(c, pc2);
     acc(d, pd2);
     const uint32x4_t u2 = low26(d); shr26(d); maddk(c, u2, R0);
-    const uint32x4_t t2 = low26(c); shr26(c); maddk(c, u2, R1);
+    const uint32x4_t t2 = low26(c); shr26(c); addshl10(c, u2);
     Acc pc3 = mull(a.n[0], b.n[3]);
     madd(pc3, a.n[1], b.n[2]);
     madd(pc3, a.n[2], b.n[1]);
@@ -203,7 +211,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(c, pc3);
     acc(d, pd3);
     const uint32x4_t u3 = low26(d); shr26(d); maddk(c, u3, R0);
-    const uint32x4_t t3 = low26(c); shr26(c); maddk(c, u3, R1);
+    const uint32x4_t t3 = low26(c); shr26(c); addshl10(c, u3);
     Acc pc4 = mull(a.n[0], b.n[4]);
     madd(pc4, a.n[1], b.n[3]);
     madd(pc4, a.n[2], b.n[2]);
@@ -217,7 +225,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(c, pc4);
     acc(d, pd4);
     const uint32x4_t u4 = low26(d); shr26(d); maddk(c, u4, R0);
-    const uint32x4_t t4 = low26(c); shr26(c); maddk(c, u4, R1);
+    const uint32x4_t t4 = low26(c); shr26(c); addshl10(c, u4);
     Acc pc5 = mull(a.n[0], b.n[5]);
     madd(pc5, a.n[1], b.n[4]);
     madd(pc5, a.n[2], b.n[3]);
@@ -231,7 +239,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(c, pc5);
     acc(d, pd5);
     const uint32x4_t u5 = low26(d); shr26(d); maddk(c, u5, R0);
-    const uint32x4_t t5 = low26(c); shr26(c); maddk(c, u5, R1);
+    const uint32x4_t t5 = low26(c); shr26(c); addshl10(c, u5);
     Acc pc6 = mull(a.n[0], b.n[6]);
     madd(pc6, a.n[1], b.n[5]);
     madd(pc6, a.n[2], b.n[4]);
@@ -245,7 +253,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(c, pc6);
     acc(d, pd6);
     const uint32x4_t u6 = low26(d); shr26(d); maddk(c, u6, R0);
-    const uint32x4_t t6 = low26(c); shr26(c); maddk(c, u6, R1);
+    const uint32x4_t t6 = low26(c); shr26(c); addshl10(c, u6);
     Acc pc7 = mull(a.n[0], b.n[7]);
     madd(pc7, a.n[1], b.n[6]);
     madd(pc7, a.n[2], b.n[5]);
@@ -259,7 +267,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(c, pc7);
     acc(d, pd7);
     const uint32x4_t u7 = low26(d); shr26(d); maddk(c, u7, R0);
-    const uint32x4_t t7 = low26(c); shr26(c); maddk(c, u7, R1);
+    const uint32x4_t t7 = low26(c); shr26(c); addshl10(c, u7);
     Acc pc8 = mull(a.n[0], b.n[8]);
     madd(pc8, a.n[1], b.n[7]);
     madd(pc8, a.n[2], b.n[6]);
@@ -274,7 +282,7 @@ static inline void mul(Fe &r, const Fe &a, const Fe &b) {
     acc(d, pd8);
     const uint32x4_t u8 = low26(d); shr26(d); maddk(c, u8, R0);
     r.n[3] = t3; r.n[4] = t4; r.n[5] = t5; r.n[6] = t6; r.n[7] = t7;
-    r.n[8] = low26(c); shr26(c); maddk(c, u8, R1);
+    r.n[8] = low26(c); shr26(c); addshl10(c, u8);
     maddw(c, d, R0); addw(c, t9);
     r.n[9] = vandq_u32(pack(c), vdupq_n_u32(M >> 4)); shr22(c); maddw(c, d, R1 << 4);
     d = mul977(c); addw(d, t0);
@@ -300,7 +308,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     madd(pd0, a.n[5], a.n[5]);
     acc(d, pd0);
     const uint32x4_t u0 = low26(d); shr26(d); maddk(c, u0, R0);
-    const uint32x4_t t0 = low26(c); shr26(c); maddk(c, u0, R1);
+    const uint32x4_t t0 = low26(c); shr26(c); addshl10(c, u0);
     Acc pc1 = mull(a2[0], a.n[1]);
     Acc pd1 = mull(a2[2], a.n[9]);
     madd(pd1, a2[3], a.n[8]);
@@ -309,7 +317,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(c, pc1);
     acc(d, pd1);
     const uint32x4_t u1 = low26(d); shr26(d); maddk(c, u1, R0);
-    const uint32x4_t t1 = low26(c); shr26(c); maddk(c, u1, R1);
+    const uint32x4_t t1 = low26(c); shr26(c); addshl10(c, u1);
     Acc pc2 = mull(a2[0], a.n[2]);
     madd(pc2, a.n[1], a.n[1]);
     Acc pd2 = mull(a2[3], a.n[9]);
@@ -319,7 +327,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(c, pc2);
     acc(d, pd2);
     const uint32x4_t u2 = low26(d); shr26(d); maddk(c, u2, R0);
-    const uint32x4_t t2 = low26(c); shr26(c); maddk(c, u2, R1);
+    const uint32x4_t t2 = low26(c); shr26(c); addshl10(c, u2);
     Acc pc3 = mull(a2[0], a.n[3]);
     madd(pc3, a2[1], a.n[2]);
     Acc pd3 = mull(a2[4], a.n[9]);
@@ -328,7 +336,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(c, pc3);
     acc(d, pd3);
     const uint32x4_t u3 = low26(d); shr26(d); maddk(c, u3, R0);
-    const uint32x4_t t3 = low26(c); shr26(c); maddk(c, u3, R1);
+    const uint32x4_t t3 = low26(c); shr26(c); addshl10(c, u3);
     Acc pc4 = mull(a2[0], a.n[4]);
     madd(pc4, a2[1], a.n[3]);
     madd(pc4, a.n[2], a.n[2]);
@@ -338,7 +346,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(c, pc4);
     acc(d, pd4);
     const uint32x4_t u4 = low26(d); shr26(d); maddk(c, u4, R0);
-    const uint32x4_t t4 = low26(c); shr26(c); maddk(c, u4, R1);
+    const uint32x4_t t4 = low26(c); shr26(c); addshl10(c, u4);
     Acc pc5 = mull(a2[0], a.n[5]);
     madd(pc5, a2[1], a.n[4]);
     madd(pc5, a2[2], a.n[3]);
@@ -347,7 +355,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(c, pc5);
     acc(d, pd5);
     const uint32x4_t u5 = low26(d); shr26(d); maddk(c, u5, R0);
-    const uint32x4_t t5 = low26(c); shr26(c); maddk(c, u5, R1);
+    const uint32x4_t t5 = low26(c); shr26(c); addshl10(c, u5);
     Acc pc6 = mull(a2[0], a.n[6]);
     madd(pc6, a2[1], a.n[5]);
     madd(pc6, a2[2], a.n[4]);
@@ -357,7 +365,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(c, pc6);
     acc(d, pd6);
     const uint32x4_t u6 = low26(d); shr26(d); maddk(c, u6, R0);
-    const uint32x4_t t6 = low26(c); shr26(c); maddk(c, u6, R1);
+    const uint32x4_t t6 = low26(c); shr26(c); addshl10(c, u6);
     Acc pc7 = mull(a2[0], a.n[7]);
     madd(pc7, a2[1], a.n[6]);
     madd(pc7, a2[2], a.n[5]);
@@ -366,7 +374,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(c, pc7);
     acc(d, pd7);
     const uint32x4_t u7 = low26(d); shr26(d); maddk(c, u7, R0);
-    const uint32x4_t t7 = low26(c); shr26(c); maddk(c, u7, R1);
+    const uint32x4_t t7 = low26(c); shr26(c); addshl10(c, u7);
     Acc pc8 = mull(a2[0], a.n[8]);
     madd(pc8, a2[1], a.n[7]);
     madd(pc8, a2[2], a.n[6]);
@@ -377,7 +385,7 @@ static inline void sqr(Fe &r, const Fe &a) {
     acc(d, pd8);
     const uint32x4_t u8 = low26(d); shr26(d); maddk(c, u8, R0);
     r.n[3] = t3; r.n[4] = t4; r.n[5] = t5; r.n[6] = t6; r.n[7] = t7;
-    r.n[8] = low26(c); shr26(c); maddk(c, u8, R1);
+    r.n[8] = low26(c); shr26(c); addshl10(c, u8);
     maddw(c, d, R0); addw(c, t9);
     r.n[9] = vandq_u32(pack(c), vdupq_n_u32(M >> 4)); shr22(c); maddw(c, d, R1 << 4);
     d = mul977(c); addw(d, t0);

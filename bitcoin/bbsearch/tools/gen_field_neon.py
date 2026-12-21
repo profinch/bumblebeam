@@ -40,9 +40,9 @@ def body(sq):
         if cp: L.append(f"    acc(c, pc{k});")
         L.append(f"    acc(d, pd{k});")
         L.append(f"    const uint32x4_t u{k} = low26(d); shr26(d); maddk(c, u{k}, R0);")
-        if k < 8: L.append(f"    const uint32x4_t t{k} = low26(c); shr26(c); maddk(c, u{k}, R1);")
+        if k < 8: L.append(f"    const uint32x4_t t{k} = low26(c); shr26(c); addshl10(c, u{k});")
     L += ["    r.n[3] = t3; r.n[4] = t4; r.n[5] = t5; r.n[6] = t6; r.n[7] = t7;",
-          "    r.n[8] = low26(c); shr26(c); maddk(c, u8, R1);",
+          "    r.n[8] = low26(c); shr26(c); addshl10(c, u8);",
           "    maddw(c, d, R0); addw(c, t9);",
           "    r.n[9] = vandq_u32(pack(c), vdupq_n_u32(M >> 4)); shr22(c); maddw(c, d, R1 << 4);",
           "    d = mul977(c); addw(d, t0);",
@@ -92,6 +92,11 @@ static inline uint64x2_t m977(uint64x2_t x) {
 }
 static inline Acc mul977(const Acc &x) { return Acc{m977(x.lo), m977(x.hi)}; }
 static inline void addshl6(Acc &s, const Acc &x) { s.lo = vaddq_u64(s.lo, vshlq_n_u64(x.lo, 6)); s.hi = vaddq_u64(s.hi, vshlq_n_u64(x.hi, 6)); }
+// s += a * R1 (2^10) by a widening shift: the multiplier is the busy pipeline
+static inline void addshl10(Acc &s, uint32x4_t a) {
+    s.lo = vaddq_u64(s.lo, vshll_n_u32(vget_low_u32(a), 10));
+    s.hi = vaddq_u64(s.hi, vshll_high_n_u32(a, 10));
+}
 static inline void addw(Acc &s, uint32x4_t a) { s.lo = vaddw_u32(s.lo, vget_low_u32(a)); s.hi = vaddw_high_u32(s.hi, a); }
 static inline void shr26(Acc &s) { s.lo = vshrq_n_u64(s.lo, 26); s.hi = vshrq_n_u64(s.hi, 26); }
 static inline void shr22(Acc &s) { s.lo = vshrq_n_u64(s.lo, 22); s.hi = vshrq_n_u64(s.hi, 22); }
@@ -152,6 +157,9 @@ static inline void normalize_weak(Fe &r) {
 // left (the top's bit 22) or the value is p or more; the two never meet
 static inline void normalize(Fe &r) {
     normalize_weak(r);
+    // below 2^256 - 2^234 in every lane (the top below 0x3FFFFF): already the one value below p. Otherwise (about once
+    // in 4 million) the exact test and fold below
+    if (vmaxvq_u32(vcgeq_u32(r.n[9], vdupq_n_u32(M >> 4))) == 0) return;
     const uint32x4_t m = vdupq_n_u32(M), one = vdupq_n_u32(1);
     // p or more (below 2^256): the top 22 bits and limbs 2..8 all ones, and adding 2^256 - p = 0x3D1 + 0x40 * 2^26 to
     // limbs 0, 1 carries out of limb 1 (p's limb 1 is 0x3FFFFBF: bit 32 is 0)
