@@ -1,26 +1,12 @@
-// What the back ends (gpu.cpp, gpu_metal.mm, gpu_cpu.cpp) share: the power setting and the self-test, which only
+// What the CUDA (gpu.cpp) and Metal (gpu_metal.mm) back ends share: the power setting and the self-test, which only
 // uses Gpu::search.
 #include "gpu.hpp"
-#include <stdlib.h>
 #include <string.h>
 #include <set>
 #include <stdexcept>
 #include "util.hpp"
 
 std::atomic<int> g_power{100};
-
-#ifdef BB_TEST
-static bool test_card(const char *v) { const char *e = getenv("BB_TEST_CARD"); return e && !strcmp(e, v); }
-#else
-static bool test_card(const char *) { return false; }
-#endif
-
-std::vector<GpuInfo> cards(std::string &why) {
-    if (test_card("none")) { why = "none here (a test)"; return {}; }
-    return gpu_list(why);
-}
-
-bool card_fails() { return test_card("fails"); }
 
 bool Gpu::selftest(std::string &report) {
     try {

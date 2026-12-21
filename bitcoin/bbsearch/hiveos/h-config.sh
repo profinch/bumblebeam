@@ -4,8 +4,7 @@
 #                             rig's own name) is the worker name the pool groups this rig's cards under, shown on
 #                             the address's page of the pool, which is public (--worker in the extra config sets another)
 #   Pool URL (CUSTOM_URL):    empty, or another pool server (https://...)
-#   Extra config (CUSTOM_USER_CONFIG): more options, e.g. --power 50 --gpus 0,1 --ref <inviter's address>;
-#                             --cpu --gpu: the processor too
+#   Extra config (CUSTOM_USER_CONFIG): more options, e.g. --power 50 --gpus 0,1 --ref <inviter's address>
 . /hive/miners/custom/bbsearch/h-manifest.conf
 
 bb_addr=${CUSTOM_TEMPLATE%%.*}

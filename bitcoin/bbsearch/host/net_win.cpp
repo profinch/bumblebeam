@@ -27,8 +27,7 @@ bool http_init(const std::string &ua, std::string &why) {
 
 static std::string why(const char *what) { return std::string(what) + " failed (Windows error " + std::to_string(GetLastError()) + ")"; }
 
-HttpResp http_request(const std::string &method, const std::string &url, const std::string &body, int timeout_s,
-                      const std::string &ua_tag) {
+HttpResp http_request(const std::string &method, const std::string &url, const std::string &body, int timeout_s) {
     HttpResp r;
     if (!SESSION) { r.error = "WinHttpOpen failed"; return r; }
     std::wstring wurl = widen(url);
@@ -47,8 +46,6 @@ HttpResp http_request(const std::string &method, const std::string &url, const s
     if (!req) { r.error = why("WinHttpOpenRequest"); WinHttpCloseHandle(con); return r; }
     const int ms = timeout_s * 1000;
     WinHttpSetTimeouts(req, 15000, 15000, ms, ms);
-    if (!ua_tag.empty())
-        WinHttpAddRequestHeaders(req, (L"User-Agent: " + UA + widen(ua_tag)).c_str(), (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
     const wchar_t *hdr = L"Content-Type: application/json\r\nAccept: application/json\r\n";
     BOOL ok = WinHttpSendRequest(req, hdr, (DWORD)-1L, body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
                                  (DWORD)body.size(), (DWORD)body.size(), 0);

@@ -1,6 +1,4 @@
-// The CUDA back end (Windows, Linux): an NVIDIA card through the driver's API, loaded at run time (cudrv.cpp).
 #include "gpu.hpp"
-#include "cudrv.hpp"
 #include <stdint.h>
 #include <string.h>
 #include <algorithm>
@@ -10,34 +8,7 @@
 // the kernels' fatbins, linked in by fatbin.cpp: every card's, and Blackwell's (empty if the build had no CUDA 12.8)
 extern "C" const unsigned char bb_fatbin[], bb_fatbin_bw[], bb_fatbin_bw_end[];
 
-namespace {
-
 struct Hit { uint32_t iter, tid; int32_t delta; uint32_t target; };
-
-class CudaGpu : public Gpu {
-public:
-    ~CudaGpu() override;
-    bool open(const GpuInfo &g, int blocksPerSm, std::string &why) override;
-    std::vector<Found> search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
-                              const std::function<bool(const Progress &)> &onProgress, bool *stopped,
-                              const std::function<void(const Found &)> &onFound) override;
-private:
-    void ck(CUresult r, const char *what);
-    void set_global(const char *name, const void *data, size_t bytes);
-    CUcontext ctx = nullptr;
-    CUmodule mod = nullptr;
-    CUfunction fInit = nullptr, fWalk = nullptr;
-    CUstream st = nullptr;
-    CUevent ev[2] = {nullptr, nullptr};
-    CUdeviceptr dCentres = 0, dBitmap = 0, dW0 = 0, dRest = 0, dIndex = 0, dHits[2] = {0, 0}, dN[2] = {0, 0};
-    uint32_t *hHits[2] = {nullptr, nullptr}, *hN[2] = {nullptr, nullptr};
-    size_t tcap = 0;
-};
-
-}  // namespace
-
-std::unique_ptr<Gpu> new_card() { return std::unique_ptr<Gpu>(new CudaGpu()); }
-bool has_cards() { return true; }
 
 std::vector<GpuInfo> gpu_list(std::string &why) {
     std::vector<GpuInfo> out;
@@ -48,7 +19,7 @@ std::vector<GpuInfo> gpu_list(std::string &why) {
     for (int i = 0; i < n; i++) {
         CUdevice d;
         if (cu.DeviceGet(&d, i)) continue;
-        GpuInfo g{};
+        GpuInfo g;
         char name[256] = {0};
         cu.DeviceGetName(name, sizeof name - 1, d);
         g.index = i;
@@ -57,6 +28,7 @@ std::vector<GpuInfo> gpu_list(std::string &why) {
         cu.DeviceGetAttribute(&g.major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d);
         cu.DeviceGetAttribute(&g.minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, d);
         cu.DeviceTotalMem(&g.mem, d);
+        g.pci_domain = g.pci_bus = g.pci_device = 0;
         int wd = 1;
         cu.DeviceGetAttribute(&wd, CU_DEVICE_ATTRIBUTE_KERNEL_EXEC_TIMEOUT, d);
         g.watchdog = wd != 0;
@@ -69,11 +41,11 @@ std::vector<GpuInfo> gpu_list(std::string &why) {
     return out;
 }
 
-void CudaGpu::ck(CUresult r, const char *what) {
+void Gpu::ck(CUresult r, const char *what) {
     if (r) throw std::runtime_error(std::string(what) + ": " + cu_err(r));
 }
 
-void CudaGpu::set_global(const char *name, const void *data, size_t bytes) {
+void Gpu::set_global(const char *name, const void *data, size_t bytes) {
     CUdeviceptr p;
     size_t sz = 0;
     ck(cu.ModuleGetGlobal(&p, &sz, mod, name), name);
@@ -83,7 +55,7 @@ void CudaGpu::set_global(const char *name, const void *data, size_t bytes) {
 
 static void words(const U256 &v, uint32_t *w) { v.words32(w); }
 
-bool CudaGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
+bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     gi = g;
     if (g.major * 10 + g.minor < 61) {
         why = "compute " + std::to_string(g.major) + "." + std::to_string(g.minor) + " is too old: bbsearch needs 6.1 or newer (GTX 10xx and later)";
@@ -166,7 +138,7 @@ bool CudaGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     return true;
 }
 
-CudaGpu::~CudaGpu() {
+Gpu::~Gpu() {
     if (!ctx) return;
     cu.CtxSetCurrent(ctx);
     for (int b = 0; b < 2; b++) {
@@ -176,9 +148,9 @@ CudaGpu::~CudaGpu() {
     cu.CtxDestroy(ctx);
 }
 
-std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
-                                   const std::function<bool(const Progress &)> &onProgress, bool *stopped,
-                                   const std::function<void(const Found &)> &onFound) {
+std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
+                               const std::function<bool(const Progress &)> &onProgress, bool *stopped,
+                               const std::function<void(const Found &)> &onFound) {
     ck(cu.CtxSetCurrent(ctx), "cuCtxSetCurrent");
     if (stopped) *stopped = false;
     std::vector<Found> found;

@@ -1,4 +1,5 @@
-// The processor's back end of Gpu (--cpu), beside the cards' (gpu.cpp's CUDA, gpu_metal.mm's Metal): it is one device, searched by every logical processor (or --threads). The same search as the kernels: a range cut into groups
+// The processor build's back end of Gpu (in place of gpu.cpp's CUDA and gpu_metal.mm's Metal): the processor is one
+// device, searched by every logical processor (or --threads). The same search as the kernels: a range cut into groups
 // of 2B+1 keys around a centre C, each key C ± iG from one table of iG, the B+1 denominators of a group inverted at
 // once (Montgomery's trick), the centre stepped by (2B+1)G with the last of them. Hashes eight keys at a time
 // (cpu/hash.hpp: SHA-NI, AVX2, SSE2 or NEON, the best this processor has). Every hit is re-derived by the host's own
@@ -25,6 +26,8 @@
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
+
+int g_cpu_threads = 0;
 
 namespace {
 
@@ -95,7 +98,14 @@ cpuh::Hash8 hash_wanted(const char **name, std::string &why) {
     return h;
 }
 
-struct Cpu {
+int threads_wanted() {
+    const int hw = (int)std::max(1u, std::thread::hardware_concurrency());
+    return g_cpu_threads > 0 ? std::min(g_cpu_threads, 4096) : hw;
+}
+
+}  // namespace
+
+struct Gpu::Cpu {
     int nthreads = 1;
     cpuh::Hash8 hash = nullptr;
     // iG for i = 1..B (affine) and (2B+1)G, the step from one centre to the next, in the field this processor uses
@@ -108,35 +118,17 @@ struct Cpu {
 #endif
 };
 
-class CpuDevice : public Gpu {
-public:
-    ~CpuDevice() override { delete c; }
-    bool open(const GpuInfo &g, int blocksPerSm, std::string &why) override;
-    std::vector<Found> search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
-                              const std::function<bool(const Progress &)> &onProgress, bool *stopped,
-                              const std::function<void(const Found &)> &onFound) override;
-private:
-    Cpu *c = nullptr;
-};
-
-}  // namespace
-
-std::unique_ptr<Gpu> new_processor() { return std::unique_ptr<Gpu>(new CpuDevice()); }
-
-int cpu_threads() { return (int)std::max(1u, std::thread::hardware_concurrency()); }
-
-std::vector<GpuInfo> cpu_list(int threads, std::string &why) {
+std::vector<GpuInfo> gpu_list(std::string &why) {
     const char *hashName = "";
     if (!hash_wanted(&hashName, why)) return {};
     GpuInfo g{};                                     // index 0, no memory, PCI place or watchdog
     g.name = cpu_name();
-    g.sms = threads > 0 ? std::min(threads, 4096) : cpu_threads();
-    g.cpu = true;
+    g.sms = threads_wanted();
     g.detail = std::string(use_adx() ? "4x64 (BMI2+ADX)" : "52-bit") + " field, hashes with " + hashName;
     return {g};
 }
 
-bool CpuDevice::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
+bool Gpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     (void)blocksPerSm;
     gi = g;
     c = new Cpu();
@@ -173,6 +165,9 @@ bool CpuDevice::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     threads = blocks * tpb;
     return true;
 }
+
+Gpu::~Gpu() { delete c; }
+
 
 namespace {
 
@@ -225,7 +220,7 @@ template <class Fe> static inline void batch_inv(Fe *dx, Fe *acc) {
 
 // one thread's search of a unit: groups from key `first` (an index into the range), the keys below `count` only
 struct Walker {
-    const Cpu *c;
+    const Gpu::Cpu *c;
     const Targets *T;
     uint64_t count;
     // eight keys waiting for the hash
@@ -422,9 +417,9 @@ struct Walker {
 
 }  // namespace
 
-std::vector<Found> CpuDevice::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
-                                     const std::function<bool(const Progress &)> &onProgress, bool *stopped,
-                                     const std::function<void(const Found &)> &onFound) {
+std::vector<Found> Gpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
+                               const std::function<bool(const Progress &)> &onProgress, bool *stopped,
+                               const std::function<void(const Found &)> &onFound) {
     if (stopped) *stopped = false;
     std::vector<Found> found;
     if (!count) return found;

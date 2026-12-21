@@ -1,18 +1,16 @@
 # bbsearch
 
-The native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)): one program
-that searches the pool's pieces of the Bitcoin puzzle on every NVIDIA card of the machine (Windows, Linux, HiveOS rigs),
-on an Apple silicon Mac's own GPU (Metal), and on the processor (`--cpu`), alone or beside the cards; changes in
+The native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA
+cards and Apple silicon Macs: one program for Windows and Linux (and HiveOS rigs) that searches the pool's pieces of the
+Bitcoin puzzle on every card of the machine, and the same program for macOS on the Mac's own GPU (Metal); changes in
 [CHANGELOG.md](CHANGELOG.md).
 
-**The processor.** With `--cpu` it takes the small slices the pool cuts for slow devices (whole pieces once it proves it
-is fast) and uses the best field and hash code the processor has: a BMI2/ADX 4x64 secp256k1 field and SHA-256 with the
-x86 SHA extensions on a recent x86, a portable 52-bit field and SSE2/NEON hashes elsewhere, all chosen at run time. It
-needs no driver, so it runs on a laptop with no usable card, a server or an ARM board. On a Ryzen 9 5900X it does
-~104 M keys/s across 24 threads, on a Mac with an M5 Pro ~89 M across 15 (~7 M with one thread alone): a small part of
-what a card does. With `--cpu --gpu` both search in one program, each as a device of its own in the pool; one logical
-processor a card is left free for the threads that feed the cards. On an RTX 3090
-with a 5900X both keep nearly their own speed.
+**`bbsearch-cpu`** is a sibling for the processor, the same program built with `host/gpu_cpu.cpp` in place of the GPU
+back ends. It takes the small slices the pool cuts for slow devices (whole pieces once it proves it is fast), uses the
+best field and hash code the processor has — a BMI2/ADX 4x64 secp256k1 field and SHA-256 with the x86 SHA extensions on
+a recent x86, a portable 52-bit field and SSE2/NEON hashes elsewhere, all chosen at run time — and credits the same
+payout address. No CUDA or Metal; it runs on a laptop with no usable card, a server, or an ARM board. On a Ryzen 9 5900X
+it does ~104 M keys/s across 24 threads, on a Mac with an M5 Pro ~89 M across 15 (~7 M with one thread alone).
 
 It speaks the protocol of the site's search page ([`../puzzle/web/pool.js`](../puzzle/web/pool.js)): lease a piece,
 search it against its 256 targets (the puzzle's hash160, the pool's hidden check keys, decoys), report the check keys,
@@ -29,12 +27,11 @@ The [latest `bbsearch-v*` release](https://github.com/profinch/bumblebeam/releas
 `bbsearch-<version>.tar.gz`, `bbsearch-<version>-macos-arm64.tar.gz`, with `SHA256SUMS`. Only the NVIDIA driver is
 needed (450.80 or newer; GTX 10xx and later, compute 6.1+), and libcurl on Linux (any desktop and HiveOS have it). A Mac
 needs nothing: macOS 12 or newer on Apple silicon (M1 or later).
-Linux on ARM64 (a Raspberry Pi 4/5, a server) has `bbsearch-<version>-linux-arm64.tar.gz`, which searches on the
-processor only and does so without `--cpu`.
+The processor build is beside them: `bbsearch-cpu-<version>-windows-x86_64.zip`, `-linux-x86_64.tar.gz`,
+`-linux-arm64.tar.gz` and `-macos-arm64.tar.gz` (`bbsearch-cpu`, run the same way; no driver needed).
 
 - **Windows**: unpack and double-click `bbsearch.exe`. The first start asks your Bitcoin address (where the finder's
-  share is paid) and the power (and, where no card is usable, whether to search on the processor), and keeps them in
-  `bbsearch.conf` next to it; later starts go straight on. Not signed
+  share is paid) and the power, and keeps them in `bbsearch.conf` next to it; later starts go straight on. Not signed
   yet: SmartScreen may warn, choose More info › Run anyway.
 - **Linux**: `./bbsearch --addr <your Bitcoin address>`, or `./bbsearch` alone to be asked as on Windows. Any x86-64
   distribution with glibc 2.25 or newer (Ubuntu 18.04+, Debian 10+, RHEL 8+).
@@ -57,19 +54,15 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--ref ADDR` | the address of whoever invited you (optional) |
 | `--worker NAME` | this machine's name on your page of the pool, its cards grouped under it (letters, digits, `. _ -` and spaces, at most 32; default none). Shown on the address's page, which is public. On HiveOS the rig's name by default (no spaces there: the extra config is split on them); `--worker` in the extra config gives another |
 | `--power P` | 10, 25, 50, 75 or 100 (default); keys 1..5 change it while it runs |
-| `--cpu`, `--gpu` | what searches: the processor, the cards, or with both options both (default the cards) |
-| `--gpus 0,2` | these cards only (default all; `--list` shows them); with `--cpu` the processor too |
-| `--threads N` | the processor's threads (default one a logical processor, less one a card that searches too) |
+| `--gpus 0,2` | which cards (default all; `--list` shows them) |
 | `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |
 | `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
-| `--stats FILE` | each device's speed and pieces as JSON every 2 s, for a rig's monitor (`kind`: `gpu` or `cpu`) |
-| `--list`, `--selftest`, `--bench` | the cards and the processor; the self-test of what searches; self-test and speed (cards in pool pieces of 2^33 keys, the processor in runs of 2^26) |
+| `--stats FILE` | the cards' speeds and pieces as JSON every 2 s, for a rig's monitor |
+| `--list`, `--selftest`, `--bench` | the cards; their self-test; self-test and speed in pool pieces of 2^33 keys |
+| `--threads N` | `bbsearch-cpu` only, in place of `--gpus`/`--grid`: how many threads search (default one a logical processor) |
 
-`bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, worker, cpu, gpu, gpus,
-threads, grid, power, out, server, stats); `cpu` and `gpu` take `yes` or `no`. Started from it with neither set, the
-processor searches where no card can (`cpu = no` turns that off); a `threads` line without a `cpu` one has both search,
-as a file shared with 0.3.4's `bbsearch-cpu` did. The first line a run prints is its
-version (and the settings file, if one was read).
+`bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, worker, power, gpus, grid,
+out, server, stats; `threads` for `bbsearch-cpu`). Both programs can share one: each skips the other's keys.
 
 **Power.** Below 100 the cards work in a 60 s cycle: that share of it at full speed, then a rest. The driver keeps the
 clocks up for ~15 s after the last kernel, so short pauses save almost nothing; with the cycle an RTX 3090 at a 260 W
@@ -96,7 +89,7 @@ pool has it, delete that file.
 The pool may refuse versions below a minimum (`/api/pool` `bbsearch_min`): such a version gets no piece and stops with
 exit code 3 and the version to update to. A find is taken from any version.
 
-Exit codes: 0 stopped or found, 1 nothing usable to search with, 2 bad setup (an option, `--out`, sealing), 3 the pool refused this
+Exit codes: 0 stopped or found, 1 no usable card, 2 bad setup (an option, `--out`, sealing), 3 the pool refused this
 client (an old version, a bad address), 4 the pool refused a find.
 
 ## How it works
@@ -108,9 +101,8 @@ client (an old version, a bad address), 4 the pool refused a find.
 | `kernel/hash.cuh` | generated by `tools/gen_hash.py`: fully unrolled, one call site in the kernel |
 | `host/` | the CLI, the pool client, its own secp256k1 / SHA-256 / RIPEMD-160 (every GPU hit is re-derived before it counts), the CUDA driver API loaded at run time (no toolkit needed), HTTPS (libcurl / WinHTTP; the system's libcurl on a Mac) and the seal (OpenSSL / CNG / CryptoKit on a Mac, `seal_ck.swift`) |
 | `kernel/search.metal` | the Mac's kernels, the same search in Metal Shading Language: `kernel/field.metal.h` (generated by `tools/gen_field_metal.py`: straight-line code over named limbs) and `kernel/hash.metal.h` (`tools/gen_hash.py --metal`, SHA-256 unrolled over named words) |
-| `host/gpu_metal.mm` | the Metal back end (in place of `gpu.cpp` and the CUDA driver): the kernels' source linked in as text and compiled by the system at each start, so no Metal toolchain is needed to build or run it |
-| `host/gpu.hpp` | `Gpu`, the interface of a device that searches, its back ends below, and `Traits`: what differs between a card and the processor for the pool client (slices or whole pieces, the User-Agent, names) |
-| `host/gpu_cpu.cpp` | the processor back end, in every build: one device, every logical processor a thread, the same windows of 2B+1 = 1025 keys around a centre with one batch inversion, hashing eight keys at a time |
+| `host/gpu_metal.mm` | the Metal back end of `Gpu` (in place of `gpu.cpp` and the CUDA driver): the kernels' source linked in as text and compiled by the system at each start, so no Metal toolchain is needed to build or run it |
+| `host/gpu_cpu.cpp` | the processor back end of `Gpu` (`bbsearch-cpu`, `BB_CPU`): one device, every logical processor a thread, the same windows of 2B+1 = 1025 keys around a centre with one batch inversion, hashing eight keys at a time |
 | `host/cpu/` | the processor's own field and hashes: `field_adx.hpp` (4x64, MULX + two ADCX/ADOX carry chains, x86 with BMI2+ADX), `field52.hpp` (5x52 lazy field, the portable fallback), `hash*.cpp` (one eight-lane hash160 built three ways — plain SSE2/NEON, AVX2, and SHA-256 four-at-a-time with the SHA extensions; the best is picked at run time) |
 | `hiveos/` | the HiveOS custom miner scripts (`h-config.sh` from the flight sheet, `h-run.sh`, `h-stats.sh` from `--stats`) |
 
@@ -152,11 +144,10 @@ browser keeps its own.
 | Step | |
 |---|---|
 | `tools/fatbin.sh` | the kernels: CUDA 11.8 in docker, SASS for sm_61..sm_90 and PTX compute_75 for newer cards; they load on any driver from 450.80 (CUDA 12's kernels would need 525, and rigs often run 470 or 510). Then Blackwell's own module with CUDA 12.8 (`kernel-blackwell.fatbin`, PTX compute_100, plain adds in the hashes): a compute 10.0+ card with a 12.8+ driver loads it first and falls back to the other if it fails; `make fatbin-none` builds without it |
-| `tools/release-linux.sh` | the Linux binary, built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.25 (RHEL 8, Debian 10) and no other library is needed |
-| (every build) | the processor's back end is always in; on x86 its AVX2 and SHA-extension hash objects are compiled with their own flags and linked in, the best chosen at run time |
+| `tools/release-linux.sh` | the Linux binaries (`bbsearch` and `bbsearch-cpu`), built on Ubuntu 20.04 in docker: libcrypto and libstdc++ linked in, libcurl opened at run time; `tools/check-linux.sh` then checks no glibc symbol is newer than 2.25 (RHEL 8, Debian 10) and no other library is needed |
 | `make windows` | the Windows binary, cross-built with mingw-w64 (posix threads), static: WinHTTP, CNG and the system's DLLs only |
 | `make mac` | the macOS binary (`bbsearch-mac`, arm64, macOS 12+), on a Mac with Xcode's command line tools: Metal, CryptoKit and the system's libcurl, nothing else; no CUDA, no Metal toolchain |
-| `make linux-nogpu` / `linux-arm64` | `bbsearch-nogpu` / `bbsearch-arm64`: Linux without the CUDA back end (`gpu_none.cpp`), the processor only; no fatbins needed. The ARM64 one is released |
+| `make cpu-linux` / `cpu-windows` / `cpu-mac` / `cpu-linux-arm64` | the processor build `bbsearch-cpu` (`BB_CPU`, no CUDA/Metal): on x86 the AVX2 and SHA-extension hash objects are each compiled with their own flags and linked in, the field chosen at run time; the Linux release links libcrypto and libstdc++ in as the GPU one does |
 | `tools/hiveos.sh` | the HiveOS package from the Linux binary and `hiveos/` |
 
 CI ([`bbsearch.yml`](../../.github/workflows/bbsearch.yml)) does the same on every change; a tag `bbsearch-vX.Y.Z`
@@ -185,11 +176,7 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   the server gone.
 - `make cpu-test` (the processor field against a bitwise reference and the host's points, every hash build it runs
   against the host's SHA-256/RIPEMD-160, with speed lines) and `make cpu-test-adx` (the BMI2/ADX field alone, weak
-  values included). `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
-  `bbsearch --cpu` against the local stack takes slices, searches them to the end, and the pool credits its payout
-  address by the hidden check keys; then it finds the key, and the find is taken.
-- `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
-  does not open, a good one), and `--list`'s exit code.
-- `tests/both-e2e.js` (on a card or a Mac): `--cpu --gpus 0` in one program, both credited and listed by the pool as two
-  devices, no request carrying both kinds' reports.
+  values included). `tests/cpu-slices-e2e.js` (`node tests/cpu-slices-e2e.js` after `make test-cpu-linux`, on a Mac `make test-cpu-mac`): `bbsearch-cpu`
+  against the local stack takes slices, searches them to the end, and the pool credits its payout address by the hidden
+  check keys.
 - The HiveOS scripts in Ubuntu 20.04 with a stand-in gpu-stats. Not yet run on a real HiveOS rig: reports welcome.

@@ -11,7 +11,10 @@ field_test_mac
 bbsearch-state.json
 bbsearch.conf
 bbsearch-FOUND-*
-bbsearch-nogpu
-bbsearch-nogpu-test
-bbsearch-arm64
+bbsearch-cpu
+bbsearch-cpu.exe
+bbsearch-cpu-test
+bbsearch-cpu-arm64
+bbsearch-cpu-mac
+bbsearch-cpu-mac-test
 build/
