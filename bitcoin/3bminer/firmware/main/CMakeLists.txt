@@ -32,6 +32,14 @@ idf_component_register(SRCS ${srcs}
                        LDFRAGMENTS "linker.lf"
                        INCLUDE_DIRS "."
                        REQUIRES ${reqs})
+
+# The ESP32-P4's RISC-V cores have the Zbb bit-manipulation extension (rotates, andn, byte swap): rotate-heavy RIPEMD-160
+# and SHA-256, and the field, compile smaller and faster with it. The toolchain's default -march for the P4 leaves it
+# out (and carries the PIE custom extensions, which these files do not use), so it is added per hot file. Measured on a
+# P4 v3.2: RIPEMD-160 2,059 -> 1,364 cycles. Gated so a P4 without Zbb can turn it off.
+if(CONFIG_PUZZLE AND CONFIG_PZ_RISCV_ZBB)
+    set_source_files_properties(pz_engine.c pz_field.c sha256.c PROPERTIES COMPILE_OPTIONS "-march=rv32imafc_zicsr_zifencei_zba_zbb")
+endif()
 if(CONFIG_PUZZLE AND "$ENV{PZ_BENCH}" STREQUAL "1")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PZ_BENCH=1)
 endif()

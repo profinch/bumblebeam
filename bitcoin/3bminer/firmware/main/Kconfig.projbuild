@@ -132,6 +132,16 @@ config PUZZLE
     help
         The puzzle search (puzzle.c, pz_*.c, ~44 KB of the image) and its settings. Off: a miner only, no Puzzle settings on the page.
 
+config PZ_RISCV_ZBB
+    bool "Puzzle: use the RISC-V Zbb extension (ESP32-P4 v3.x)"
+    depends on PUZZLE && IDF_TARGET_ESP32P4
+    default y if BOARD_WT0132_P4
+    default n
+    help
+        Compile the rotate-heavy hashes and the field with the Zbb bit-manipulation extension (rotates, andn, byte
+        swap): the puzzle search ~14% faster on the P4. Only ESP32-P4 revision v3.x has it; v1.3 (the P4 Mini here)
+        takes an illegal-instruction trap on it and the image rolls back, so it is off there. A v3.x P4 Mini can turn
+        it on. Measured 2026-12-21: on a v3.2, enabling it, 131,800 -> 150,100 keys/s (RIPEMD-160 2,059 -> 1,364).
 config PZ_HEAD
     bool "Puzzle: head mode, the boards on the USB hub reach the pool through this one (ESP32-P4)"
     depends on PUZZLE && IDF_TARGET_ESP32P4 && !BOARD_NO_RADIO
