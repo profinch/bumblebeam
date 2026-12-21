@@ -245,6 +245,17 @@ size_t puzzle_searcher_json(char *b, size_t n) {
 
 // ---------------------------------------------------------------- the seal (bbsearch/host/seal.cpp, web/engine/seal.js)
 
+// The seal's ephemeral key, its IV and a find's salt need true random numbers. ESP-IDF guarantees them only while an RF
+// subsystem runs or the SAR ADC noise source is on (docs: api-reference/system/random). The ESP32-P4 has no radio of its
+// own (a P4 Mini's Wi-Fi is on its C6), so there the noise source is turned on around each draw; nothing else on a P4
+// build uses the SAR ADC. Chips with a radio are left as they were (their source is on with Wi-Fi, and the ADC may be in use).
+#include "soc/soc_caps.h"
+#if !SOC_WIFI_SUPPORTED
+#include "bootloader_random.h"
+static void true_random(void *b, size_t n) { bootloader_random_enable(); esp_fill_random(b, n); bootloader_random_disable(); }
+#else
+static void true_random(void *b, size_t n) { esp_fill_random(b, n); }
+#endif
 #if MBEDTLS_VERSION_MAJOR >= 4
 static psa_key_id_t sym_key(psa_key_type_t t, psa_algorithm_t alg, psa_key_usage_t u, const uint8_t *k, size_t kn) {
     psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT; psa_key_id_t id = 0;
@@ -276,7 +287,7 @@ static bool gcm(bool enc, const uint8_t key[32], const uint8_t iv[12], const cha
     psa_destroy_key(id); return ok;
 }
 #else
-static int rng(void *p, unsigned char *b, size_t n) { (void)p; esp_fill_random(b, n); return 0; }
+static int rng(void *p, unsigned char *b, size_t n) { (void)p; true_random(b, n); return 0; }
 static bool hmac(const uint8_t *k, size_t kn, const uint8_t *m, size_t mn, uint8_t out[32]) { return !mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), k, kn, m, mn, out); }
 static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
     size_t ol; mbedtls_ecp_group g; mbedtls_mpi d, z; mbedtls_ecp_point Q, P;
@@ -314,7 +325,7 @@ static bool seal(const char *path, const char *plain, sealed_t *s) {
     bool keys = key_for(shared, "request", path, kreq) && key_for(shared, "answer", path, s->answer_key);
     memset(shared, 0, sizeof shared);
     if (!keys) { memset(kreq, 0, sizeof kreq); return false; }
-    esp_fill_random(iv, 12);
+    true_random(iv, 12);
     const size_t n = strlen(plain);
     uint8_t *ct = malloc(n + 16); if (!ct) return false;
     bool ok = gcm(true, kreq, iv, path, (const uint8_t *)plain, n, ct);
@@ -399,7 +410,7 @@ static bool find_pack(char *plain) {
 }
 static void make_find(const char *lease, int puzzle, const uint32_t key[8]) {
     uint8_t salt[32], kb[32], c[32]; char ks[70], ss[65], cs[65];
-    esp_fill_random(salt, 32);
+    true_random(salt, 32);
     for (int i = 0; i < 32; i++) kb[31 - i] = key[i / 4] >> (8 * (i % 4));
     const size_t pl = strlen(s_addr);
     uint8_t *pre; while (!(pre = malloc(64 + pl))) vTaskDelay(pdMS_TO_TICKS(100));   // the key waits in RAM rather than be dropped
