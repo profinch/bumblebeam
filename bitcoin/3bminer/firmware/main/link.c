@@ -73,8 +73,9 @@ static void hello(const char *a) {
     jsafe(s_head, sizeof s_head, name); s_hello_s = now_s();
     char nm[48]; jsafe(nm, sizeof nm, g_cfg.name[0] ? g_cfg.name : g_cfg.worker);
     const int32_t hold = (s_hold_until > s_backoff_until ? s_hold_until : s_backoff_until) - now_s();
-    char b[240]; int n = snprintf(b, sizeof b, "@3B I {\"board\":\"%s\",\"name\":\"%s\",\"ver\":\"%s\",\"wifi\":%s,\"ip\":\"%s\",\"off\":%s,\"hold\":%lld}\n", CONFIG_BOARD_ID,
-                                  nm, FW_VERSION, wifi_connected() ? "true" : "false", wifi_connected() ? wifi_ip() : "", wifi_paused() ? "true" : "false", hold > 0 ? (long long)hold : 0LL);
+    char b[240]; int n = snprintf(b, sizeof b, "@3B I {\"board\":\"%s\",\"name\":\"%s\",\"ver\":\"%s\",\"wifi\":%s,\"ip\":\"%s\",\"off\":%s,\"hold\":%lld%s}\n", CONFIG_BOARD_ID,
+                                  nm, FW_VERSION, wifi_connected() ? "true" : "false", wifi_connected() ? wifi_ip() : "", wifi_paused() ? "true" : "false", hold > 0 ? (long long)hold : 0LL,
+                                  CONFIG_BOARD_NO_RADIO_ON ? ",\"radio\":false" : "");   // no Wi-Fi at all: the head's card offers no button
     send_line(b, n);
 }
 // "@3B W <s>": Wi-Fi on for s seconds (at most an hour; 0 ends it)
