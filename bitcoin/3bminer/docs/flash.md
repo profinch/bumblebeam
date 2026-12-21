@@ -70,6 +70,11 @@ Finding the port:
 A board with a CH340 or CP2102 USB chip (most ESP32 DevKits, the ESP32-CAM-MB) may need its driver on Windows and
 macOS. Search for "CH340 driver" or "CP210x driver".
 
+**No-radio boards (`wt0132-p4`).** It has no Wi-Fi and no page, so its payout address and name go in with the flash:
+`python flash.py wt0132-p4 COM7 --wallet <your address> --worker <name>` (also `pip install esp-idf-nvs-partition-gen`).
+Then plug its **FUSB** port into a head's USB hub (`docs/head.md`). To update it later, the same over USB without
+`--wallet`: only the image is written and its settings stay.
+
 ## 5. First start
 
 1. The board opens its own Wi-Fi network, **3BMiner-xxxxxx**. It is open and only exists during set-up.

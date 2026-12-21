@@ -22,6 +22,7 @@ interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software ha
 | Seeed Studio XIAO ESP32-C6 (ESP32-C6, 4 MB flash) | [`firmware/boards/xiao-c6`](firmware/boards/xiao-c6) | miner | the C3's loop, ~961 cycles/nonce (the C6's SHA registers sit behind a 40 MHz bus): **~165 KH/s** live |
 | ESP32-WROVER-E devkit (ESP32-D0WD-V3, 16 MB flash, 8 MB PSRAM left off) | [`firmware/boards/wrover`](firmware/boards/wrover) | miner | ~968 KH/s engine + ~44 software (`sha_s3.S` from flash) = **~1012 KH/s** |
 | ESP32-P4 Mini (ESP32-P4 v1.3, 32 MB flash, 32 MB PSRAM; Wi-Fi from its ESP32-C6 over SDIO, ESP-Hosted) | [`firmware/boards/p4-mini`](firmware/boards/p4-mini) | miner | ~366 KH/s engine (`hwsha.c` on core 0, ~984 cycles/nonce: the SHA registers sit behind the 90 MHz APB) + ~51 software (`sha256.c` on core 1) = **~418 KH/s** live |
+| Wireless-Tag WT0132P4-A1 (ESP32-P4 v3.2 at 400 MHz, 16 MB flash, 32 MB PSRAM; **no radio**: behind a head only) | [`firmware/boards/wt0132-p4`](firmware/boards/wt0132-p4) | puzzle through a head | **~132K keys/s** (four on one P4 hub ~528K) |
 
 Every board 3BMiner runs on or is being brought up on (ids, chips, memory, screens, images, measured hashrates):
 [docs/boards.md](docs/boards.md).

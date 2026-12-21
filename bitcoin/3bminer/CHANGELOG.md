@@ -2,6 +2,29 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.4 (2026-12-21)
+- **Head mode on the ESP32-P4 Mini** (`docs/head.md`): boards in puzzle mode plugged into the P4's USB hub (the EXT
+  board's CH334) reach puzzle.bumblebeam.org through it, over their USB serial port: `@3B` lines among the log carry
+  their requests and the answers (`link.c`, the board's side; `head.c`, the P4's). The P4 keeps one HTTPS connection to
+  the pool for all its boards and searches itself meanwhile (~114K keys/s). USB Serial/JTAG boards (C3, C6, S3, P4),
+  CH343 (WROVER) and CP210x (devkits) open; boards behind a CH340 (the ESP32-CAM on its MB) do not. The head's page
+  has a Head card (each board: name, keys/s, requests, last answer, its log line, its Wi-Fi). `tools/head.py`: the
+  same head on a computer.
+- **Wi-Fi off behind a head** (setting *Pool through*, `pzlink` 2, the new default; 1: through the head, Wi-Fi kept;
+  0: Wi-Fi first): a board turns its radio off once its head has answered for 30 s, and on again when the head goes
+  (no hello for 30 s), when the head asks (the Head card's *Wi-Fi 10 min* button, for the board's page and its
+  updates; `wifi` in head.py), or when its requests through the head fail for 60 s (then 10 minutes on its own Wi-Fi,
+  the head tried again after). A board always starts with Wi-Fi on, a new image keeps it until it is kept, and an
+  upload is never cut. Boards updated from 1.3.3 get pzlink 2.
+- The P4 survives a board or the whole hub losing power mid-transfer (it restarted before): ESP-IDF 5.5.7 with
+  esp-usb's USB Host library (`fsls_only`, the gone-hub fix) and a patched `usb_host_cdc_acm` (`vendor/README.md`).
+- **New board `wt0132-p4`**: Wireless-Tag WT0132P4-A1 (ESP32-P4 v3.2 at 400 MHz, 16 MB flash, 32 MB PSRAM) has no
+  radio: it works only behind a head, ~132K keys/s each (four on one P4 hub: ~528K, ~642K with the head). Kconfig
+  `BOARD_NO_RADIO`: no Wi-Fi, web server or Swarm, always puzzle mode; the Head card shows *no radio*. Its payout
+  address and name go in with the first flash: `python flash.py wt0132-p4 <port> --wallet <address> --worker <name>`
+  (needs `pip install esp-idf-nvs-partition-gen`); updates over USB the same way without `--wallet`.
+- Puzzle texts for the new payout split (the finder's bonus, the top 50's work share) in the settings.
+
 ## 1.3.3 (2026-12-14)
 - Puzzle mode: each slice asked for carries the board's name (`worker`): the device name from the settings, else the
   mining worker name (the board profile's, e.g. `devkit`, unless changed). The searcher's page of puzzle.bumblebeam.org
