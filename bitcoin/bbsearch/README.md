@@ -66,7 +66,9 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--list`, `--selftest`, `--bench` | the cards and the processor; the self-test of what searches; self-test and speed (cards in pool pieces of 2^33 keys, the processor in runs of 2^26) |
 
 `bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, worker, cpu, gpu, gpus,
-threads, grid, power, out, server, stats); `cpu` and `gpu` take `yes` or `no`. The first line a run prints is its
+threads, grid, power, out, server, stats); `cpu` and `gpu` take `yes` or `no`. Started from it with neither set, the
+processor searches where no card can (`cpu = no` turns that off); a `threads` line without a `cpu` one has both search,
+as a file shared with 0.3.4's `bbsearch-cpu` did. The first line a run prints is its
 version (and the settings file, if one was read).
 
 **Power.** Below 100 the cards work in a 60 s cycle: that share of it at full speed, then a rest. The driver keeps the
@@ -186,6 +188,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   values included). `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
   `bbsearch --cpu` against the local stack takes slices, searches them to the end, and the pool credits its payout
   address by the hidden check keys; then it finds the key, and the find is taken.
+- `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
+  does not open, a good one), and `--list`'s exit code.
 - `tests/both-e2e.js` (on a card or a Mac): `--cpu --gpus 0` in one program, both credited and listed by the pool as two
   devices, no request carrying both kinds' reports.
 - The HiveOS scripts in Ubuntu 20.04 with a stand-in gpu-stats. Not yet run on a real HiveOS rig: reports welcome.

@@ -252,7 +252,7 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
 static const char CONF_NAME[] = "bbsearch.conf";
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "cpu", "gpu", "gpus", "threads", "grid", "power", "out", "server", "stats"};
 
-static std::vector<std::string> conf_args(const std::string &path, const std::string &text) {
+static std::vector<std::string> conf_args(const std::string &path, const std::string &text, Options &o) {
     std::vector<std::string> args;
     size_t p = 0;
     int line = 0;
@@ -277,6 +277,7 @@ static std::vector<std::string> conf_args(const std::string &path, const std::st
         if (k == "cpu" || k == "gpu") {
             if (v == "yes" || v == "on" || v == "true" || v == "1") args.push_back("--" + k);
             else if (v != "no" && v != "off" && v != "false" && v != "0") throw ArgError(path + " line " + std::to_string(line) + ": " + k + " = yes or no");
+            else if (k == "cpu") o.no_cpu = true;
             continue;
         }
         args.push_back("--" + k);
@@ -290,6 +291,18 @@ static bool read_line(std::string &out) {
     if (!fgets(b, sizeof b, stdin)) return false;
     out = trim(b);
     return true;
+}
+
+// a card opens (its kernels load on it with this driver): one the system lists may be too old
+static bool card_usable(std::string &why) {
+    for (auto &g : cards(why)) {
+        std::string w;
+        auto c = new_card();
+        if (card_fails()) w = "cannot use it: a test";
+        else if (c && c->open(g, 0, w)) return true;
+        why = g.name + ": " + w;
+    }
+    return false;
 }
 
 // first start without options: the address and the power asked (and the processor offered where no card is usable), kept
@@ -316,14 +329,15 @@ static bool first_setup(const std::string &path) {
         if (a.empty()) break;
         if (a.size() == 1 && a[0] >= '1' && a[0] <= '5') { power = POWER_STEPS[a[0] - '1']; break; }
     }
-    bool cpu = false;
+    bool cpu = false, noCpu = false;
     std::string whyNot;
-    if (has_cards() && gpu_list(whyNot).empty()) {
+    if (has_cards() && !card_usable(whyNot)) {
         printf("\nNo usable " GPU_KIND " GPU here (%s).\nSearch on the processor instead? It is far slower than a card. (Enter: yes, n: no)\n> ", whyNot.c_str());
         fflush(stdout);
         std::string a;
         if (!read_line(a)) return false;
         cpu = a.empty() || (a[0] != 'n' && a[0] != 'N');
+        noCpu = !cpu;
     }
     const std::string text =
         "# bbsearch settings, written at the first start. Edit them here (one \"key = value\" a line), or delete this\n"
@@ -332,7 +346,7 @@ static bool first_setup(const std::string &path) {
         "power = " + std::to_string(power) + "\n"
         "# ref = the address of whoever invited you\n"
         "# worker = this machine's name on your page of the pool\n"
-        + (cpu ? "cpu = yes\n" : "# cpu = yes            (search on the processor; with gpu = yes too, on both)\n") +
+        + (cpu ? "cpu = yes\n" : noCpu ? "cpu = no\n" : "# cpu = yes            (search on the processor; with gpu = yes too, on both)\n") +
         "# threads = 8          (how many threads of the processor search; default all)\n"
         "# gpus = 0,1           (which cards: see bbsearch --list; default all)\n"
         "# grid = 4             (a card's blocks per multiprocessor: lower keeps the desktop smoother)\n"
@@ -384,12 +398,17 @@ static int run(int argc, char **argv) {
             if (!read_file(path, text)) return 2;
         }
         o.outdir = exe_dir();
-        args = conf_args(path, text);
+        args = conf_args(path, text, o);
         o.conf = path;
     }
     const int r = parse_args(args, o);
     if (r >= 0) return r;
-    // in bbsearch.conf a threads line may stay there while the processor is off
+    // a threads line in bbsearch.conf without a cpu line: bbsearch-cpu's (0.3.4), which shared the file with the cards'
+    // program. Both go on searching
+    if (o.threads && !o.cpu && !o.no_cpu && has_cards() && !o.conf.empty()) {
+        o.note = "bbsearch.conf sets threads, so the processor searches too (cpu = yes says so, cpu = no turns it off).";
+        o.cpu = o.gpu = true;
+    }
     if (o.threads && !o.cpu && has_cards() && !o.list && o.conf.empty()) throw ArgError("--threads is the processor's: give --cpu too (and --gpu for the cards as well)");
     while (!o.server.empty() && o.server.back() == '/') o.server.pop_back();
 #ifdef _WIN32

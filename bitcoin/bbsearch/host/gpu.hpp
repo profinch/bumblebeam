@@ -39,6 +39,8 @@ constexpr int BENCH_TARGETS = 256;                    // as the pool runs it
 struct GpuInfo { int index; std::string name; int sms, major, minor; size_t mem; int pci_domain, pci_bus, pci_device; bool watchdog; std::string detail; bool cpu;
     const Traits &traits() const { return cpu ? PROCESSOR : CARD; } };
 std::vector<GpuInfo> gpu_list(std::string &why);                  // the cards; empty with the reason
+std::vector<GpuInfo> cards(std::string &why);                     // gpu_list; a test build may hide them (BB_TEST_CARD=none)
+bool card_fails();                                                // a test build's BB_TEST_CARD=fails: no card opens
 std::vector<GpuInfo> cpu_list(int threads, std::string &why);     // the processor, with `threads` of them (0: all)
 int cpu_threads();                                                // the logical processors
 

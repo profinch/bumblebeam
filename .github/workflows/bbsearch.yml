@@ -93,7 +93,7 @@ jobs:
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
       - name: The processor's tests
         run: |
-          ./bbsearch --list
+          ./bbsearch --cpu --list
           ./bbsearch --cpu --selftest
           BBSEARCH_FIELD=52 BBSEARCH_HASH=plain ./bbsearch --cpu --selftest
           make cpu-test CXX=g++-12
@@ -209,7 +209,7 @@ jobs:
           ./bbsearch.exe --version | tr -d '\r' | grep -qx "bbsearch $VER"
           set +e; ./bbsearch.exe --addr 1BUMbLEBeamWgxq2m2PhgCKjHwyHrcSdGZ </dev/null; r=$?; set -e
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
-          ./bbsearch.exe --list
+          ./bbsearch.exe --cpu --list
           ./bbsearch.exe --cpu --selftest
           BBSEARCH_FIELD=52 ./bbsearch.exe --cpu --selftest
           for h in plain avx2 shani shani-avx2; do
@@ -234,7 +234,7 @@ jobs:
           # the system's libraries and frameworks only
           otool -L bbsearch-mac | tail -n +2 | tee libs.txt
           ! grep -vE '^\s*(/usr/lib/|/System/Library/Frameworks/)' libs.txt
-          ./bbsearch-mac --list
+          ./bbsearch-mac --cpu --list
           ./bbsearch-mac --cpu --selftest
           make cpu-test CXX=clang++
       - name: Package

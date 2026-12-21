@@ -12,9 +12,11 @@ struct Options {
     std::string server = "https://puzzle.bumblebeam.org";
     std::string addr, ref;            // payout address, the inviter's address (optional)
     bool cpu = false, gpu = false;    // --cpu, --gpu: the processor, the cards; neither: the cards (a build without them: the processor)
+    bool no_cpu = false;              // cpu = no in bbsearch.conf: never the processor, not even where no card is usable
     std::vector<int> gpus;            // which cards; empty: all
     int threads = 0;                  // the processor's threads; 0: every logical processor (one kept free a card that searches too)
     std::string conf;                 // the settings file these came from, if any
+    std::string note;                 // said after the version: what an old settings file was taken to mean
     int grid = 0;                     // blocks per SM (0: default)
     int power = 100;                  // percent: 10, 25, 50, 75 or 100 (keys 1..5 change it while running)
     std::string outdir = ".";

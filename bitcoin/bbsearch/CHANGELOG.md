@@ -3,6 +3,26 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows), Apple silicon Macs and processors, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## 0.3.5 (2026-12-21)
+
+One program for the cards and the processor, in place of `bbsearch` and `bbsearch-cpu`:
+- `--cpu` searches on the processor, `--cpu --gpu` on it and the cards together, `--cpu --gpus 0,2` on it and these
+  cards; without either the cards search, as before. `--threads` sets the processor's threads (default every logical
+  processor, less one a card that searches too). In `bbsearch.conf`: `cpu = yes`, `gpu = yes`, `threads = 8`.
+- `bbsearch-cpu` is no longer released: use `bbsearch --cpu`. Its `bbsearch.conf` goes on working: where no card can
+  search the processor does (`cpu = no` turns that off), and a `threads` line without a `cpu` one has both search. The
+  processor keeps its name in the pool, which still lists it as `bbsearch-cpu <version>`, model CPU, a device of its own
+  beside the cards.
+- Where no card is usable (none, too old, or its driver is) the first start offers the processor, and a start with
+  options ends as before, saying how to use it.
+- Linux on ARM64 is now `bbsearch-<version>-linux-arm64.tar.gz` (the program `bbsearch`): the processor only, no option
+  needed.
+- The first line printed is the version, and the settings file if one was read. `--list` shows the processor too; its
+  exit code still says whether there is a card (with `--cpu`: a usable processor).
+- `--stats` has each device's `kind` (`gpu` or `cpu`; the processor's `bus` is null). On HiveOS the processor's speed is
+  in the rig's total, the rows are the cards'.
+- The search itself is the same as 0.3.4 (same kernels, same processor code).
+
 ## 0.3.4 (2026-12-21)
 
 Farms are no longer held back by the pool's limit on requests from one IP:
@@ -18,27 +38,22 @@ Farms are no longer held back by the pool's limit on requests from one IP:
 - Needs the pool's runs (puzzle.bumblebeam.org has them).
 - The search itself is the same as 0.3.3 (same kernels, same speed).
 
-The processor searches too, in the same program:
-- `--cpu` searches on the processor, `--cpu --gpu` on it and the cards together, `--cpu --gpus 0,2` on it and these
-  cards; without either the cards search, as before. `--threads` sets its threads (default every logical processor, less
-  one a card that searches too). In `bbsearch.conf`: `cpu = yes`, `gpu = yes`, `threads = 8`. No driver needed: for a
-  laptop with no usable GPU, a server, or an ARM board. Where no card is usable, the first start offers it.
-- It takes the pool's slices (whole pieces once it proves it is fast) and credits the same payout address, a device of
-  its own beside the cards. The pool lists it as `bbsearch-cpu <version>`, model CPU: its requests' User-Agent says
-  `bbsearch/<version> (cpu)`, and its reports carry no card name.
-- The same search as the kernels (windows of 2B+1 keys around a centre, one batch inversion a window). The best field
-  and hash code the processor has, chosen at run time: a BMI2/ADX 4x64 secp256k1 field and SHA-256 with the x86 SHA
-  extensions (four messages interleaved) on recent x86, a portable 52-bit field and SSE2/NEON hashes elsewhere.
-  RIPEMD-160 runs eight lanes at a time (AVX2 or SSE2/NEON).
+A processor build, `bbsearch-cpu` (`make cpu-linux` / `cpu-windows` / `cpu-mac` / `cpu-linux-arm64`):
+- Searches on the CPU, no card needed — for a laptop with no usable GPU, a server, or an ARM board. It takes the pool's
+  slices (whole pieces once it proves it is fast) and credits the same payout address. Its User-Agent says
+  `bbsearch/<version> (cpu)` and its reports carry no card name.
+- The same search as the kernels (windows of 2B+1 keys around a centre, one batch inversion a window), every logical
+  processor a thread (`--threads`). The best field and hash code the processor has, chosen at run time: a BMI2/ADX 4x64
+  secp256k1 field and SHA-256 with the x86 SHA extensions (four messages interleaved) on recent x86, a portable 52-bit
+  field and SSE2/NEON hashes elsewhere. RIPEMD-160 runs eight lanes at a time (AVX2 or SSE2/NEON).
 - ~104 M keys/s on a Ryzen 9 5900X (12 cores, 24 threads; ~8.5 M with one thread alone), ~89 M on an Apple M5 Pro (15
-  threads; ~7 M with one thread alone). `BBSEARCH_FIELD=52` forces the portable field, `BBSEARCH_HASH=...` a given hash
-  build.
-- Linux on ARM64 has a build of its own, `bbsearch-<version>-linux-arm64.tar.gz`: the processor only, no option needed.
-- The first builds of 0.3.4 had the processor in a separate program, `bbsearch-cpu`, now gone: use `bbsearch --cpu`, and
-  add `cpu = yes` to its `bbsearch.conf`.
-
-The first line printed is the version, and the settings file if one was read. `--list` shows the processor too, `--stats`
-each device's `kind` (`gpu` or `cpu`; the processor's `bus` is null).
+  threads; ~7 M with one thread alone). `--bench` searches against 256 targets, as a lease. `BBSEARCH_FIELD=52` forces
+  the portable field, `BBSEARCH_HASH=...` a given hash build. New tests: `make cpu-test`, `make cpu-test-adx`, `tests/cpu-slices-e2e.js`.
+- When it finds the puzzle's key, every thread stops at once while the find is sealed and sent.
+- Released for Windows, Linux x86-64 and ARM64 (built on Ubuntu 20.04: glibc 2.25+) and macOS on Apple silicon:
+  `bbsearch-cpu-<version>-*`. The pool shows it as `bbsearch-cpu <version>`, model CPU; `--version` says
+  `bbsearch-cpu <version>`. Both programs can share one `bbsearch.conf`: each skips the other's keys (`gpus`, `grid` /
+  `threads`).
 
 ## 0.3.3 (2026-12-18)
 
