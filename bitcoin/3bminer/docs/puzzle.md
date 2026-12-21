@@ -73,6 +73,13 @@ What made the difference in 1.3.2, and what did not:
 - tried and dropped: K = 1024 on the P4 (within the noise, ~1%); the hot code in the P4's TCM (8 KB: instructions run
   from there take ~3.3 cycles each, against ~1.2 from L2MEM); Xtensa add/sub (no carry flag: the branchless
   carry is ~11 instructions a limb, a few percent at best on the devkit, not done)
+- tried and dropped (2026-12-21, on a P4 v3.2): RIPEMD-160 four keys at a time in the P4's SIMD instructions (PIE). The
+  code ran at ~1,125 cycles a key against ~2,060 for the C, but PIE has no 32-bit addition modulo 2^32: `esp.vadd.u32`
+  saturates (an overflowing lane becomes 0xFFFFFFFF, whatever CFG holds; `esp.vsadds` exists only for 8/16 bits) and so
+  does `esp.vsl.32` (a rotation can mask first: ~6 instructions). A wrapping add made of saturating ones (add, subtract,
+  compare, select) costs ~8 instructions, four of them a step: slower than the scalar core. Measured there too: one PIE
+  instruction a cycle (back to back as well), a 128-bit load ~2 cycles, `esp.vsr.u32` a plain logical shift,
+  `esp.vsld`/`esp.vsrd` per-lane shifts by a signed amount (saturating left, arithmetic right).
 
 ## Speed (1.3.1)
 
