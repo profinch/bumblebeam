@@ -264,8 +264,9 @@ public:
         for (int i = 0; i < 4; i++) ths.emplace_back([this] { loop(); });
     }
     void push(Job j) {
-        // a report waits a moment, so the reports of all cards finishing about now go in one request
-        if (j.kind == Job::REPORT && !j.tries) j.next_at = std::max(j.next_at, now_s() + REPORT_GATHER_S);
+        // a report waits a moment, so the reports of all cards finishing about now go in one request (not in a hurry:
+        // a closed window has ~5 s)
+        if (j.kind == Job::REPORT && !j.tries && !g_hurry) j.next_at = std::max(j.next_at, now_s() + REPORT_GATHER_S);
         { std::lock_guard<std::mutex> l(m); q.push_back(std::move(j)); }
         cv.notify_one();
     }
@@ -293,13 +294,13 @@ private:
             auto it = q.end();
             double soonest = 1e18, t = now_s();
             for (auto i = q.begin(); i != q.end(); ++i) {
-                if (i->next_at <= t) { if (it == q.end() || (it->kind == Job::PING && i->kind != Job::PING)) it = i; }
+                if (i->next_at <= t || (g_hurry && i->kind == Job::REPORT && !i->tries)) { if (it == q.end() || (it->kind == Job::PING && i->kind != Job::PING)) it = i; }
                 else soonest = std::min(soonest, i->next_at);
             }
             if (it == q.end()) {
                 // wait_until on the system clock, not wait_for: built with gcc 10+, wait_for's steady clock needs
                 // pthread_cond_clockwait (glibc 2.30), and the release runs on glibc 2.25 (a clock step only moves a poll)
-                if (soonest < 1e18) cv.wait_until(l, std::chrono::system_clock::now() + std::chrono::milliseconds((int)std::max(50.0, (soonest - t) * 1000)));
+                if (soonest < 1e18) cv.wait_until(l, std::chrono::system_clock::now() + std::chrono::milliseconds((int)std::max(50.0, std::min(250.0, (soonest - t) * 1000))));  // 250 ms: sees g_hurry
                 else cv.wait(l);
                 continue;
             }
@@ -791,7 +792,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     auto draining = [&] {
         // a run asked for before the stop came: held as the others
         if (g_stop && !g_found && haveNext && ahead.empty()) { LeaseResult n = next.get(); haveNext = false; if (n.ok) { ahead.push_back(n.L); take(n); } }
-        if (!g_stop || g_found || g_hurry || ahead.empty() || (double)ahead.size() * pieceSecs > 90) return false;
+        if (!g_stop || g_found || g_hurry || ahead.empty() || pieceSecs <= 0 || (double)ahead.size() * pieceSecs > 90) return false;   // no piece done yet: its time unknown, given back
         if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(ahead.size()) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * pieceSecs) + ")."); }
         return true;
     };
@@ -924,7 +925,7 @@ static std::string who_of(const Options &o, const GpuInfo &g) {
     if (!st.is_object()) st = json::object();
     if (!st.contains("who") || !st["who"].is_object()) st["who"] = json::object();
     char id[320];
-    snprintf(id, sizeof id, "%s@%04x:%02x:%02x", g.name.c_str(), g.pci_domain, g.pci_bus, g.pci_device);
+    snprintf(id, sizeof id, WHO_TAG "%s@%04x:%02x:%02x", g.name.c_str(), g.pci_domain, g.pci_bus, g.pci_device);
     auto &w = st["who"];
     if (w.contains(id) && w[id].is_string() && w[id].get<std::string>().size() == 32) return w[id].get<std::string>();
     uint8_t r[16];

@@ -3,7 +3,7 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
-## 0.3.4 (unreleased)
+## 0.3.4 (2026-12-21)
 
 Farms are no longer held back by the pool's limit on requests from one IP:
 - A card asks for its pieces in runs: as many as it searches in ~20 s (at most 16; one while its speed is not known
@@ -13,7 +13,8 @@ Farms are no longer held back by the pool's limit on requests from one IP:
   lease request every 20 s.
 - Reports of all cards finishing within ~3 s go in one request (up to 16). A stop (Ctrl-C) searches the pieces a card
   holds to the end too (about 20 s), so none is given back: each one given back unsearched counts against the payout
-  address's limit. When the puzzle is solved, the pieces held of it are given back at once.
+  address's limit. They are given back only if they would take more than 90 s, and at once on a closed window or
+  SIGTERM. When the puzzle is solved, the pieces held of it are given back at once.
 - Needs the pool's runs (puzzle.bumblebeam.org has them).
 - The search itself is the same as 0.3.3 (same kernels, same speed).
 
@@ -26,8 +27,8 @@ A processor build, `bbsearch-cpu` (`make cpu-linux` / `cpu-windows` / `cpu-mac` 
   secp256k1 field and SHA-256 with the x86 SHA extensions (four messages interleaved) on recent x86, a portable 52-bit
   field and SSE2/NEON hashes elsewhere. RIPEMD-160 runs eight lanes at a time (AVX2 or SSE2/NEON).
 - ~104 M keys/s on a Ryzen 9 5900X (12 cores, 24 threads; ~8.5 M with one thread alone), ~89 M on an Apple M5 Pro (15
-  threads; ~7 M with one thread alone), against a lease's 65,536 targets. `BBSEARCH_FIELD=52` forces the portable field,
-  `BBSEARCH_HASH=...` a given hash build. New tests: `make cpu-test`, `make cpu-test-adx`, `tests/cpu-slices-e2e.js`.
+  threads; ~7 M with one thread alone). `--bench` searches against 256 targets, as a lease. `BBSEARCH_FIELD=52` forces
+  the portable field, `BBSEARCH_HASH=...` a given hash build. New tests: `make cpu-test`, `make cpu-test-adx`, `tests/cpu-slices-e2e.js`.
 - When it finds the puzzle's key, every thread stops at once while the find is sealed and sent.
 - Released for Windows, Linux x86-64 and ARM64 (built on Ubuntu 20.04: glibc 2.25+) and macOS on Apple silicon:
   `bbsearch-cpu-<version>-*`. The pool shows it as `bbsearch-cpu <version>`, model CPU; `--version` says

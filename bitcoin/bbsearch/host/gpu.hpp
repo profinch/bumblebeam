@@ -25,8 +25,9 @@
 #define UA_TAG " (cpu)"
 #define FAULT_HINT "undoing an overclock or an undervolt may help"
 #define FIND_TAG "cpu"                               // a find file's last part: bbsearch-FOUND-...-cpu0.bbfind
+#define WHO_TAG "cpu:"                               // its id in bbsearch-state.json: a Mac's CPU and GPU share a name
 constexpr bool SLICES = true, CARD_NAME = false;
-constexpr int BENCH_PIECE_BITS = 26, BENCH_MIN_PIECES = 2, BENCH_TARGETS = 65536;   // a lease's slots
+constexpr int BENCH_PIECE_BITS = 26, BENCH_MIN_PIECES = 2, BENCH_TARGETS = 256;   // as the pool runs it
 constexpr double BENCH_MIN_S = 20;                    // a processor's speed settles after the first seconds (clocks, heat)
 #else
 #if defined(__APPLE__)
@@ -41,6 +42,7 @@ constexpr double BENCH_MIN_S = 20;                    // a processor's speed set
 #define UA_TAG ""
 #define FAULT_HINT "a driver update or undoing an overclock may help"
 #define FIND_TAG "gpu"
+#define WHO_TAG ""
 constexpr bool SLICES = false, CARD_NAME = true;
 constexpr int BENCH_PIECE_BITS = 33, BENCH_MIN_PIECES = 4, BENCH_TARGETS = 256;   // as the pool runs it: pieces of 2^33 keys
 constexpr double BENCH_MIN_S = 0;

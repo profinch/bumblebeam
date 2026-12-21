@@ -173,7 +173,7 @@ namespace {
 
 struct Targets {
     // word 0's low bits: 4096 bits a target, 2^15 at least (4 KB, in L1 for a few targets), 2^22 at most (512 KB, a
-    // Zen 3 core's L2: a lease's 65,536 targets pass 1.6% of keys to the sorted list; measured best of 2^20..2^24)
+    // Zen 3 core's L2: 65,536 targets pass 1.6% of keys to the sorted list; measured best of 2^20..2^24)
     std::vector<uint32_t> bitmap;
     uint32_t mask = 0;
     struct E { uint32_t w[5]; uint32_t idx; };
