@@ -22,7 +22,7 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   radio: it works only behind a head, ~132K keys/s each (four on one P4 hub: ~528K, ~642K with the head). Kconfig
   `BOARD_NO_RADIO`: no Wi-Fi, web server or Swarm, always puzzle mode; the Head card shows *no radio*. Its payout
   address and name go in with the first flash: `python flash.py wt0132-p4 <port> --wallet <address> --worker <name>`
-  (needs `pip install esp-idf-nvs-partition-gen`); updates over USB the same way without `--wallet`.
+  (needs `pip install esp-idf-nvs-partition-gen`); updates over USB with `python flash.py wt0132-p4 <port> --update` (its settings stay).
 - Puzzle texts for the new payout split (the finder's bonus, the top 50's work share) in the settings.
 
 ## 1.3.3 (2026-12-14)

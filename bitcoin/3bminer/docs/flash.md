@@ -72,8 +72,8 @@ macOS. Search for "CH340 driver" or "CP210x driver".
 
 **No-radio boards (`wt0132-p4`).** It has no Wi-Fi and no page, so its payout address and name go in with the flash:
 `python flash.py wt0132-p4 COM7 --wallet <your address> --worker <name>` (also `pip install esp-idf-nvs-partition-gen`).
-Then plug its **FUSB** port into a head's USB hub (`docs/head.md`). To update it later, the same over USB without
-`--wallet`: only the image is written and its settings stay.
+Then plug its **FUSB** port into a head's USB hub (`docs/head.md`). To update it later, over USB:
+`python flash.py wt0132-p4 COM7 --update` (everything written again but its settings, which stay).
 
 ## 5. First start
 
