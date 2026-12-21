@@ -42,6 +42,7 @@ const char *main_restart_why(void) { return s_last_why; }
 static void restart_because(const char *why) { ESP_LOGE(TAG, "restarting: %s", why); puzzle_keep_find(); strncpy(s_why, why, sizeof s_why - 1); s_why[sizeof s_why - 1] = 0; s_why_magic = 0x3B3B3B3B; vTaskDelay(pdMS_TO_TICKS(200)); esp_restart(); }
 // the web server answers its own /alive over loopback within 3 s (an OTA or an engine check holds it longer, hence 5 misses in a row)
 static bool web_alive(void) {
+    if (CONFIG_BOARD_NO_RADIO_ON) return true;   // no web server there (below): nothing to check
     int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return false;
     struct timeval tv = { .tv_sec = 3 }; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(80), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
@@ -59,7 +60,10 @@ void app_main(void) {
     config_load();
     setenv("TZ", g_cfg.tz[0] ? g_cfg.tz : "UTC0", 1); tzset();   // the board's clock (NTP) in the chosen time zone
     ESP_LOGI(TAG, "3BMiner %s on %s: pool %s:%u wallet %s", FW_VERSION, CONFIG_BOARD_ID, g_cfg.pool, g_cfg.port, g_cfg.wallet);
-    led_start(); wifi_start(); web_start();
+    led_start(); wifi_start();
+#if !CONFIG_BOARD_NO_RADIO
+    web_start();   // a board with no radio has nobody to serve: no page, no server (the linker drops them)
+#endif
 #ifdef CONFIG_BOARD_HAS_CAMERA
     camera_start();   // core 1 (main task affinity): its grab task and ISR stay off the mining core
 #endif
@@ -71,7 +75,9 @@ void app_main(void) {
     const bool pz = false;
 #endif
     if (!pz) { if (g_cfg.mining) { stratum_start(); miner_start(); history_start(); } else ESP_LOGW(TAG, "mining is off (settings: mining=true to start)"); }
-    swarm_start();
+#if !CONFIG_BOARD_NO_RADIO
+    swarm_start();   // the boards on the network finding each other: none to find without one
+#endif
     head_start();   // the P4: boards on its USB hub reach their pool through it (head.h), whatever this board's own work
 #ifdef CONFIG_BOARD_HAS_DISPLAY
     display_start();   // core 1, once a second; the mempool data for its pages too
