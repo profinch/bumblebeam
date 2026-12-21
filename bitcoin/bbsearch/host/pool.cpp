@@ -937,13 +937,13 @@ static std::string who_of(const Options &o, const GpuInfo &g) {
     return w[id].get<std::string>();
 }
 
-// a processor has a name in the pool here: it searched before (bbsearch-cpu 0.3.4, or --cpu)
-static bool cpu_known(const Options &o) {
+Known known_devices(const std::string &outdir) {
+    Known k;
     std::string t;
-    json st = read_file(o.outdir + "/bbsearch-state.json", t) ? json::parse(t, nullptr, false) : json();
-    if (!st.is_object() || !st.contains("who") || !st["who"].is_object()) return false;
-    for (auto &x : st["who"].items()) if (x.key().compare(0, strlen(PROCESSOR.who), PROCESSOR.who) == 0) return true;
-    return false;
+    json st = read_file(outdir + "/bbsearch-state.json", t) ? json::parse(t, nullptr, false) : json();
+    if (!st.is_object() || !st.contains("who") || !st["who"].is_object()) return k;
+    for (auto &x : st["who"].items()) (x.key().compare(0, strlen(PROCESSOR.who), PROCESSOR.who) == 0 ? k.cpu : k.cards) = true;
+    return k;
 }
 
 // ---------------------------------------------------------------- entry points
@@ -952,23 +952,20 @@ static bool cpu_known(const Options &o) {
 static const char *TRY_CPU = "To search on the processor: --cpu (or cpu = yes in bbsearch.conf).";
 
 static bool wants_cpu(const Options &o) { return o.cpu || (!has_cards() && !o.gpu && o.gpus.empty()); }
+static bool wants_cards(const Options &o) { return !o.no_gpu && (o.gpu || !o.gpus.empty() || !wants_cpu(o)); }
 
-// Started from bbsearch.conf with nothing said of what searches, the processor takes over where no card can: a
-// bbsearch-cpu's file (0.3.4) has no cpu line. With options it does not: a rig's service that starts before the driver
-// is up must end, to be started again
-static bool falls_back(const Options &o) { return !o.conf.empty() && has_cards() && !o.cpu && !o.no_cpu && !o.gpu && o.gpus.empty(); }
-
-// the cards to search with (--gpus: some of them); none when only the processor was asked for
-static std::vector<GpuInfo> pick_cards(const Options &o) {
+// the cards to search with (--gpus: some of them); missing: asked for and not there. Where none is usable the program
+// ends unless the processor was asked for: a start before the driver is up must end, to be started again
+static std::vector<GpuInfo> pick_cards(const Options &o, bool *missing = nullptr) {
     std::vector<GpuInfo> out;
-    if (!o.gpu && o.gpus.empty() && wants_cpu(o)) return out;
+    if (!wants_cards(o)) return out;
     std::string why;
     auto all = cards(why);
-    if (all.empty()) { say("No usable " GPU_KIND " GPU: " + why + "."); return out; }
+    if (all.empty()) { say("No usable " GPU_KIND " GPU: " + why + "."); if (missing) *missing = true; return out; }
     if (o.gpus.empty()) return all;
     for (int i : o.gpus) {
         auto it = std::find_if(all.begin(), all.end(), [&](const GpuInfo &g) { return g.index == i; });
-        if (it == all.end()) say("There is no GPU " + std::to_string(i) + ": skipped.");
+        if (it == all.end()) { say("There is no GPU " + std::to_string(i) + ": skipped."); if (missing) *missing = true; }
         else out.push_back(*it);
     }
     return out;
@@ -1077,12 +1074,13 @@ int run_selftest(const Options &o, bool bench) {
         say(w.tag() + ": " + fmt_rate(pieces * piece / dt) + " (" + std::to_string(pieces) + pieceName + fmt_dur(dt / pieces) +
             " each" + (g_power < 100 ? ", power " + std::to_string(g_power.load()) + "%" : std::string("")) + ")");
     };
-    const auto gl = pick_cards(o);
+    bool missing = false;
+    const auto gl = pick_cards(o, &missing);
     for (auto &g : gl) test(g);
     const auto cl = wants_cpu(o) ? pick_cpu(o, ncards) : std::vector<GpuInfo>();
     for (auto &g : cl) test(g);
     if (!ncards && !wants_cpu(o)) say(TRY_CPU);
-    return bad || (gl.empty() && cl.empty()) ? 1 : 0;
+    return bad || missing || (gl.empty() && cl.empty()) ? 1 : 0;
 }
 
 // "2 cards and the processor"
@@ -1124,11 +1122,16 @@ int run_pool(const Options &o) {
         ws.push_back(std::move(w));
     };
     for (auto &g : pick_cards(o)) add(g);
-    const bool instead = ws.empty() && falls_back(o);
-    if (instead) say("No card can search here: the processor searches instead, far slower than a card (cpu = no in bbsearch.conf turns that off).");
-    if (instead || wants_cpu(o)) for (auto &g : pick_cpu(o, (int)ws.size())) add(g);
-    else if (!ws.empty() && !o.conf.empty() && !o.no_cpu && cpu_known(o)) say("The processor searched here before; now only the cards do. For both: cpu = yes and gpu = yes in bbsearch.conf (cpu = no: not said again).");
-    if (ws.empty()) { say(std::string("Nothing to search with.") + (wants_cpu(o) || instead ? "" : std::string(" ") + TRY_CPU)); if (resend.joinable()) resend.join(); return 1; }
+    if (wants_cpu(o)) for (auto &g : pick_cpu(o, (int)ws.size())) add(g);
+    // from bbsearch.conf: what could search here too and does not, said once a start (a yes or no line ends it)
+    if (!o.conf.empty() && !ws.empty()) {
+        std::string w2;
+        if (!wants_cpu(o) && !o.no_cpu && known_devices(o.outdir).cpu)
+            say("The processor searched here before; now only the cards do. For both: cpu = yes and gpu = yes in bbsearch.conf (cpu = no: not said again).");
+        else if (!wants_cards(o) && !o.no_gpu && has_cards() && !cards(w2).empty())
+            say("There is a card here too that does not search: gpu = yes in bbsearch.conf for both (gpu = no: not said again).");
+    }
+    if (ws.empty()) { say(std::string("Nothing to search with.") + (wants_cpu(o) ? "" : std::string(" ") + TRY_CPU)); if (resend.joinable()) resend.join(); return 1; }
     // the pool's state, once, so the searcher sees what it joins
     {
         HttpResp r = http_request("GET", o.server + "/api/pool", "", 20);

@@ -1,6 +1,6 @@
 // What searches, by the options, bbsearch.conf and the cards of the machine (none, one that does not open, a good one):
-// a bbsearch.conf of 0.3.4's bbsearch-cpu goes on working, a start with options ends where no card is usable and says how
-// to use the processor, --list's exit code. No pool: the server is a closed port, so nothing is leased. The cards are
+// a bbsearch.conf of 0.3.4's bbsearch-cpu goes on working, a start for the cards ends where none is usable and says how
+// to use the processor, a build without cards (BIN of linux-nogpu's test build), --list's exit code. No pool: the server is a closed port, so nothing is leased. The cards are
 // hidden or failed by the test build (BB_TEST_CARD=none, fails); the cases with a good card are skipped without one.
 // Needs a test build: make test-linux, on a Mac make test-mac (or BIN=path). Run: node tests/conf-e2e.js
 'use strict';
@@ -28,27 +28,51 @@ function run(card, args, conf, state) {
 (async () => {
   if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-linux (on a Mac test-mac) first'); process.exit(2); }
   const conf = 'addr = ' + ADDR + '\npower = 100\n', opts = ['--addr', ADDR, '--server', SERVER];
-  const good = (await run('', ['--list'])).code === 0;
+  const list = await run('', ['--list']), NOGPU = /^CPU: .*(?<!\(with --cpu\))$/m.test(list.log), good = !NOGPU && list.code === 0;
+  const CPU = { who: { 'cpu:X@0000:00:00': 'a'.repeat(32) } }, CARD = { who: { 'X@0000:00:00': 'b'.repeat(32) } }, BOTH = { who: Object.assign({}, CPU.who, CARD.who) };
   const hint = /To search on the processor: --cpu/;
   const T = [
-    ['no card, a bbsearch-cpu conf without threads: the processor', 'none', [], conf, (r) => r.searching && r.cpu && !r.gpu && /the processor searches instead/.test(r.log)],
-    ['no card, a bbsearch-cpu conf with threads: the processor, that many', 'none', [], conf + 'threads = 2\n', (r) => r.searching && r.cpu && /CPU: .*, 2 threads,/.test(r.log) && /sets threads/.test(r.log)],
-    ['a card that does not open, conf: the processor', 'fails', [], conf, (r) => r.searching && r.cpu && !r.gpu],
-    ['no card, cpu = no: ends, exit 1', 'none', [], conf + 'cpu = no\n', (r) => r.code === 1 && !r.cpu],
+    ['no card, only the processor searched here before: the processor', 'none', [], conf, (r) => r.searching && r.cpu && !r.gpu && /goes on alone/.test(r.log), CPU],
+    ['the same with threads and gpus lines', 'none', [], conf + 'threads = 2\ngpus = 0\n', (r) => r.searching && r.cpu && /CPU: .*, 2 threads,/.test(r.log), CPU],
+    ['no card, a conf with threads: the processor, that many', 'none', [], conf + 'threads = 2\n', (r) => r.searching && r.cpu && /CPU: .*, 2 threads,/.test(r.log) && /sets threads/.test(r.log)],
+    ['no card, the cards searched here before: ends, exit 1, says cpu = yes', 'none', [], conf, (r) => r.code === 1 && !r.cpu && /cpu = yes in bbsearch.conf/.test(r.log), CARD],
+    ['a card that does not open, the cards searched here before: ends, exit 1', 'fails', [], conf, (r) => r.code === 1 && !r.cpu, CARD],
+    ['no card, cpu = no: ends, exit 1', 'none', [], conf + 'cpu = no\n', (r) => r.code === 1 && !r.cpu, CPU],
     ['no card, gpus set in conf: ends, exit 1', 'none', [], conf + 'gpus = 0\n', (r) => r.code === 1 && !r.cpu && hint.test(r.log)],
+    ['gpu = no: the processor only', '', [], conf + 'gpu = no\n', (r) => r.searching && r.cpu && !r.gpu],
+    ['gpu = no and threads: the processor only', '', [], conf + 'gpu = no\nthreads = 2\n', (r) => r.searching && r.cpu && !r.gpu && /, 2 threads,/.test(r.log)],
+    ['gpu = no and cpu = no: refused, exit 2', '', [], conf + 'gpu = no\ncpu = no\n', (r) => r.code === 2 && /nothing to search with/.test(r.log)],
+    ['remarks after the values (0.3.4\'s lines uncommented)', 'none', [], conf + 'cpu = yes            (search on the processor)\nthreads = 2         (how many threads)\n', (r) => r.searching && r.cpu && /, 2 threads,/.test(r.log)],
+    ['a # remark after a value', 'none', [], conf + 'cpu = yes # mine\n', (r) => r.searching && r.cpu],
+    ['a file with a BOM, its first line a comment', 'none', [], '\ufeff# settings\r\n' + conf + 'cpu = yes\r\n', (r) => r.searching && r.cpu],
+    ['cpu = maybe: refused, exit 2', '', [], conf + 'cpu = maybe\n', (r) => r.code === 2 && /cpu = yes or no/.test(r.log)],
     ['no card, options: ends, exit 1, says --cpu', 'none', opts, null, (r) => r.code === 1 && !r.cpu && hint.test(r.log)],
     ['a card that does not open, options: ends, exit 1, says --cpu', 'fails', opts, null, (r) => r.code === 1 && !r.cpu && hint.test(r.log)],
     ['no card, --cpu --gpu: the processor goes on', 'none', ['--cpu', '--gpu'].concat(opts), null, (r) => r.searching && r.cpu],
     ['--list without a card: exit 1, the processor shown', 'none', ['--list'], null, (r) => r.code === 1 && /^CPU: /m.test(r.log)],
     ['--cpu --list without a card: exit 0', 'none', ['--cpu', '--list'], null, (r) => r.code === 0],
     ['--selftest without a card: exit 1, says --cpu', 'none', ['--selftest'], null, (r) => r.code === 1 && hint.test(r.log)],
+    ['--cpu --gpu --selftest without a card: exit 1', 'none', ['--cpu', '--gpu', '--selftest'], null, (r) => r.code === 1 && r.cpu],
+    ['--cpu --selftest without a card: exit 0', 'none', ['--cpu', '--selftest'], null, (r) => r.code === 0 && r.cpu],
     ['the first line is the version, with the settings file', 'none', [], conf + 'threads = 2\n', (r) => /^\S+ +bbsearch \d+\.\d+\.\d+, settings from /.test(r.log)],
   ];
-  if (good) T.push(
+  // a build without cards: what an ARM64 machine runs
+  if (NOGPU) T.splice(0, T.length,
+    ['no cards in the build, conf: the processor', '', [], conf, (r) => r.searching && r.cpu],
+    ['no cards in the build, a gpus line: the processor', '', [], conf + 'gpus = 0\n', (r) => r.searching && r.cpu],
+    ['no cards in the build, gpus and threads lines', '', [], conf + 'gpus = 0\nthreads = 2\n', (r) => r.searching && r.cpu && /, 2 threads,/.test(r.log)],
+    ['no cards in the build, cpu = no: refused, exit 2', '', [], conf + 'cpu = no\n', (r) => r.code === 2 && /processor only/.test(r.log)],
+    ['no cards in the build, options: the processor', '', opts, null, (r) => r.searching && r.cpu],
+    ['no cards in the build, --list: exit 0', '', ['--list'], null, (r) => r.code === 0]);
+  else if (good) T.push(
     ['a card, conf: the card only', '', [], conf, (r) => r.searching && r.gpu && !r.cpu && !/searched here before/.test(r.log)],
     ['a card, a conf shared with bbsearch-cpu (threads): both', '', [], conf + 'threads = 2\n', (r) => r.searching && r.gpu && r.cpu],
     ['a card, threads and cpu = no: the card only', '', [], conf + 'threads = 2\ncpu = no\n', (r) => r.searching && r.gpu && !r.cpu],
-    ['a card, the processor searched here before: said', '', [], conf, (r) => r.gpu && !r.cpu && /searched here before/.test(r.log), { who: { 'cpu:X@0000:00:00': 'a'.repeat(32) } }],
+    ['a card, both searched here before: the card only, said', '', [], conf, (r) => r.gpu && !r.cpu && /searched here before/.test(r.log), BOTH],
+    ['a card, only the processor searched here before: the processor only', '', [], conf, (r) => r.searching && r.cpu && !r.gpu && /goes on alone/.test(r.log), CPU],
+    ['a card, cpu = yes: the processor only, the card named', '', [], conf + 'cpu = yes\n', (r) => r.searching && r.cpu && !r.gpu && /a card here too/.test(r.log)],
+    ['a card, cpu = yes and gpu = no: not named', '', [], conf + 'cpu = yes\ngpu = no\n', (r) => r.searching && r.cpu && !r.gpu && !/a card here too/.test(r.log)],
+    ['a card, cpu = yes and gpu = yes: both', '', [], conf + 'cpu = yes\ngpu = yes\n', (r) => r.searching && r.cpu && r.gpu],
     ['a card, options: the card only', '', opts, null, (r) => r.searching && r.gpu && !r.cpu]);
   else console.log('  (no usable card here: its cases skipped)');
   // four at a time

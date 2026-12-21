@@ -12,7 +12,7 @@ struct Options {
     std::string server = "https://puzzle.bumblebeam.org";
     std::string addr, ref;            // payout address, the inviter's address (optional)
     bool cpu = false, gpu = false;    // --cpu, --gpu: the processor, the cards; neither: the cards (a build without them: the processor)
-    bool no_cpu = false;              // cpu = no in bbsearch.conf: never the processor, not even where no card is usable
+    bool no_cpu = false, no_gpu = false;   // cpu = no, gpu = no in bbsearch.conf
     std::vector<int> gpus;            // which cards; empty: all
     int threads = 0;                  // the processor's threads; 0: every logical processor (one kept free a card that searches too)
     std::string conf;                 // the settings file these came from, if any
@@ -33,3 +33,6 @@ extern std::atomic<int> g_unsaved;    // finds in memory only (not sealed or not
 int run_pool(const Options &o);
 int run_selftest(const Options &o, bool bench);
 int run_list(const Options &o);
+// what has a name in the pool in this directory (bbsearch-state.json), so searched here before
+struct Known { bool cpu = false, cards = false; };
+Known known_devices(const std::string &outdir);

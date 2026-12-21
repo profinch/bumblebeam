@@ -3,22 +3,24 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
 Linux and Windows), Apple silicon Macs and processors, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
-## 0.3.5 (2026-12-21)
+## 0.3.5 (not released yet)
 
 One program for the cards and the processor, in place of `bbsearch` and `bbsearch-cpu`:
 - `--cpu` searches on the processor, `--cpu --gpu` on it and the cards together, `--cpu --gpus 0,2` on it and these
   cards; without either the cards search, as before. `--threads` sets the processor's threads (default every logical
   processor, less one a card that searches too). In `bbsearch.conf`: `cpu = yes`, `gpu = yes`, `threads = 8`.
-- `bbsearch-cpu` is no longer released: use `bbsearch --cpu`. Its `bbsearch.conf` goes on working: where no card can
-  search the processor does (`cpu = no` turns that off), and a `threads` line without a `cpu` one has both search. The
-  processor keeps its name in the pool, which still lists it as `bbsearch-cpu <version>`, model CPU, a device of its own
-  beside the cards.
-- Where no card is usable (none, too old, or its driver is) the first start offers the processor, and a start with
-  options ends as before, saying how to use it.
+- `bbsearch-cpu` is no longer released: use `bbsearch --cpu`. Its `bbsearch.conf` goes on working in the same folder:
+  where only the processor searched, it alone does, with a card in the machine too (`gpu = yes` adds the cards); a
+  `threads` line of a file both programs shared has both search. The processor keeps its name in the pool, which still
+  lists it as `bbsearch-cpu <version>`, model CPU, a device of its own beside the cards.
+- Where no card is usable (none, too old, or its driver is) the first start offers the processor; any other start for
+  the cards ends as before, now saying how to use the processor.
+- `bbsearch.conf`: `cpu = no` and `gpu = no` keep one of them off; a remark after a value (`threads = 8  (...)`) is no
+  longer taken as part of it, and a file saved with a byte order mark (Notepad) is read.
 - Linux on ARM64 is now `bbsearch-<version>-linux-arm64.tar.gz` (the program `bbsearch`): the processor only, no option
   needed.
-- The first line printed is the version, and the settings file if one was read. `--list` shows the processor too; its
-  exit code still says whether there is a card (with `--cpu`: a usable processor).
+- The first line printed is the version, and the settings file if one was read. `--list` shows the processor too, on a
+  line after the cards'; its exit code still says whether there is a card (with `--cpu`: a usable processor).
 - `--stats` has each device's `kind` (`gpu` or `cpu`; the processor's `bus` is null). On HiveOS the processor's speed is
   in the rig's total, the rows are the cards'.
 - The search itself is the same as 0.3.4 (same kernels, same processor code).

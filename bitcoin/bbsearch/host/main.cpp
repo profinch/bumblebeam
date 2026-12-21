@@ -252,7 +252,8 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
 static const char CONF_NAME[] = "bbsearch.conf";
 static const char *CONF_KEYS[] = {"addr", "ref", "worker", "cpu", "gpu", "gpus", "threads", "grid", "power", "out", "server", "stats"};
 
-static std::vector<std::string> conf_args(const std::string &path, const std::string &text, Options &o) {
+static std::vector<std::string> conf_args(const std::string &path, std::string text, Options &o) {
+    if (text.compare(0, 3, "\xef\xbb\xbf") == 0) text.erase(0, 3);   // a BOM (Notepad)
     std::vector<std::string> args;
     size_t p = 0;
     int line = 0;
@@ -263,9 +264,14 @@ static std::vector<std::string> conf_args(const std::string &path, const std::st
         p = q + 1;
         line++;
         if (l.empty() || l[0] == '#') continue;
-        if (l.size() >= 3 && (unsigned char)l[0] == 0xef && (unsigned char)l[1] == 0xbb && (unsigned char)l[2] == 0xbf) l = trim(l.substr(3));   // a BOM (Notepad)
         const size_t eq = l.find('=');
-        const std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "" : trim(l.substr(eq + 1));
+        const std::string k = trim(l.substr(0, eq));
+        std::string v = eq == std::string::npos ? "" : trim(l.substr(eq + 1));
+        // a remark after the value, as the files written up to 0.3.4 have on their commented lines: " (..." or " #..."
+        // (a path may hold either)
+        if (k != "out" && k != "stats")
+            for (size_t i = 0; i < v.size(); i++)
+                if ((v[i] == '(' || v[i] == '#') && (i == 0 || v[i - 1] == ' ' || v[i - 1] == '\t')) { v = trim(v.substr(0, i)); break; }
         bool known = false;
         for (const char *c : CONF_KEYS) known = known || k == c;
         if (!known || eq == std::string::npos) {
@@ -275,9 +281,10 @@ static std::vector<std::string> conf_args(const std::string &path, const std::st
         }
         if (v.empty()) continue;
         if (k == "cpu" || k == "gpu") {
-            if (v == "yes" || v == "on" || v == "true" || v == "1") args.push_back("--" + k);
-            else if (v != "no" && v != "off" && v != "false" && v != "0") throw ArgError(path + " line " + std::to_string(line) + ": " + k + " = yes or no");
-            else if (k == "cpu") o.no_cpu = true;
+            const bool yes = v == "yes" || v == "on" || v == "true" || v == "1";
+            if (!yes && v != "no" && v != "off" && v != "false" && v != "0") throw ArgError(path + " line " + std::to_string(line) + ": " + k + " = yes or no");
+            (k == "cpu" ? o.cpu : o.gpu) = yes;
+            (k == "cpu" ? o.no_cpu : o.no_gpu) = !yes;
             continue;
         }
         args.push_back("--" + k);
@@ -331,6 +338,7 @@ static bool first_setup(const std::string &path) {
     }
     bool cpu = false, noCpu = false;
     std::string whyNot;
+    if (has_cards()) { printf("\nLooking for a card...\n"); fflush(stdout); }
     if (has_cards() && !card_usable(whyNot)) {
         printf("\nNo usable " GPU_KIND " GPU here (%s).\nSearch on the processor instead? It is far slower than a card. (Enter: yes, n: no)\n> ", whyNot.c_str());
         fflush(stdout);
@@ -344,13 +352,21 @@ static bool first_setup(const std::string &path) {
         "# file to be asked again. The options are those of bbsearch --help without their \"--\".\n"
         "addr = " + addr + "\n"
         "power = " + std::to_string(power) + "\n"
-        "# ref = the address of whoever invited you\n"
-        "# worker = this machine's name on your page of the pool\n"
-        + (cpu ? "cpu = yes\n" : noCpu ? "cpu = no\n" : "# cpu = yes            (search on the processor; with gpu = yes too, on both)\n") +
-        "# threads = 8          (how many threads of the processor search; default all)\n"
-        "# gpus = 0,1           (which cards: see bbsearch --list; default all)\n"
-        "# grid = 4             (a card's blocks per multiprocessor: lower keeps the desktop smoother)\n"
-        "# out = C:\\finds      (where a found key is saved; default next to the program)\n";
+        "# the address of whoever invited you:\n"
+        "# ref = \n"
+        "# this machine's name on your page of the pool:\n"
+        "# worker = \n"
+        "# what searches: cpu the processor, gpu the cards, both with both (without either line the cards):\n"
+        + (cpu ? "cpu = yes\n" : noCpu ? "cpu = no\n" : "# cpu = yes\n") +
+        "# gpu = yes\n"
+        "# how many threads of the processor search (default all):\n"
+        "# threads = 8\n"
+        "# which cards, see bbsearch --list (default all):\n"
+        "# gpus = 0,1\n"
+        "# a card's blocks per multiprocessor, lower keeps the desktop smoother:\n"
+        "# grid = 4\n"
+        "# where a found key is saved (default next to the program):\n"
+        "# out = C:\\finds\n";
     if (!write_replace(path, text)) { printf("Cannot write %s: run it from a folder you can write to.\n", path.c_str()); return false; }
     printf("\nSaved. Starting.\n\n");
     return true;
@@ -375,6 +391,25 @@ static void win_setup() {
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
 }
 #endif
+
+// What searches, from bbsearch.conf: its cpu and gpu lines, and for a file from before them (0.3.4 had two programs,
+// bbsearch for the cards and bbsearch-cpu, and one file for both) what searched in this directory
+static void conf_devices(Options &o) {
+    if (o.no_cpu && (o.no_gpu || !has_cards()))
+        throw ArgError(o.conf + (has_cards() ? ": cpu = no and gpu = no: nothing to search with" : ": cpu = no, but this build searches on the processor only"));
+    if (!has_cards()) { o.gpus.clear(); return; }                  // a gpus line of a file shared with another computer
+    if (o.no_gpu) { o.cpu = true; o.gpus.clear(); return; }
+    if (o.cpu || o.gpu || o.no_cpu) return;
+    const Known k = known_devices(o.outdir);
+    if (k.cpu && !k.cards) {
+        o.note = "Only the processor searched here before, so it goes on alone (cpu = yes in bbsearch.conf says so, gpu = yes adds the cards).";
+        o.cpu = o.no_gpu = true;
+        o.gpus.clear();
+    } else if (o.threads) {
+        o.note = "bbsearch.conf sets threads, so the processor searches too (cpu = yes says so, cpu = no turns it off).";
+        o.cpu = o.gpu = true;
+    }
+}
 
 static int run(int argc, char **argv) {
     Options o;
@@ -403,12 +438,7 @@ static int run(int argc, char **argv) {
     }
     const int r = parse_args(args, o);
     if (r >= 0) return r;
-    // a threads line in bbsearch.conf without a cpu line: bbsearch-cpu's (0.3.4), which shared the file with the cards'
-    // program. Both go on searching
-    if (o.threads && !o.cpu && !o.no_cpu && has_cards() && !o.conf.empty()) {
-        o.note = "bbsearch.conf sets threads, so the processor searches too (cpu = yes says so, cpu = no turns it off).";
-        o.cpu = o.gpu = true;
-    }
+    if (!o.conf.empty()) conf_devices(o);
     if (o.threads && !o.cpu && has_cards() && !o.list && o.conf.empty()) throw ArgError("--threads is the processor's: give --cpu too (and --gpu for the cards as well)");
     while (!o.server.empty() && o.server.back() == '/') o.server.pop_back();
 #ifdef _WIN32

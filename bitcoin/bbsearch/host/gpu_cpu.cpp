@@ -1,8 +1,9 @@
-// The processor's back end of Gpu (--cpu), beside the cards' (gpu.cpp's CUDA, gpu_metal.mm's Metal): it is one device, searched by every logical processor (or --threads). The same search as the kernels: a range cut into groups
-// of 2B+1 keys around a centre C, each key C ± iG from one table of iG, the B+1 denominators of a group inverted at
-// once (Montgomery's trick), the centre stepped by (2B+1)G with the last of them. Hashes eight keys at a time
-// (cpu/hash.hpp: SHA-NI, AVX2, SSE2 or NEON, the best this processor has). Every hit is re-derived by the host's own
-// reference (secp.cpp) before it counts, as the GPU's are.
+// The processor's back end of Gpu (--cpu), beside the cards' (gpu.cpp's CUDA, gpu_metal.mm's Metal): it is one device,
+// searched by every logical processor (or --threads). The same search as the kernels: a range cut into groups of 2B+1
+// keys around a centre C, each key C ± iG from one table of iG, the B+1 denominators of a group inverted at once
+// (Montgomery's trick), the centre stepped by (2B+1)G with the last of them. Hashes eight keys at a time (cpu/hash.hpp:
+// SHA-NI, AVX2, SSE2 or NEON, the best this processor has). Every hit is re-derived by the host's own reference
+// (secp.cpp) before it counts, as the GPU's are.
 #include "gpu.hpp"
 #include <stdint.h>
 #include <stdio.h>
