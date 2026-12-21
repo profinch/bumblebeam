@@ -792,8 +792,11 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     auto draining = [&] {
         // a run asked for before the stop came: held as the others
         if (g_stop && !g_found && haveNext && ahead.empty()) { LeaseResult n = next.get(); haveNext = false; if (n.ok) { ahead.push_back(n.L); take(n); } }
-        if (!g_stop || g_found || g_hurry || ahead.empty() || pieceSecs <= 0 || (double)ahead.size() * pieceSecs > 90) return false;   // no piece done yet: its time unknown, given back
-        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(ahead.size()) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * pieceSecs) + ")."); }
+        if (!g_stop || g_found || g_hurry || ahead.empty()) return false;
+        // a piece's time: the last one's, else (none done yet) the speed so far; neither known: given back
+        const double r = w.rate, each = pieceSecs > 0 ? pieceSecs : r > 0 ? (double)ahead.front().count / r : 0;
+        if (each <= 0 || (double)ahead.size() * each > 90) return false;
+        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(ahead.size()) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * each) + ")."); }
         return true;
     };
 
