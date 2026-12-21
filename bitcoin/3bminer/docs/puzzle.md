@@ -80,6 +80,10 @@ What made the difference in 1.3.2, and what did not:
   compare, select) costs ~8 instructions, four of them a step: slower than the scalar core. Measured there too: one PIE
   instruction a cycle (back to back as well), a 128-bit load ~2 cycles, `esp.vsr.u32` a plain logical shift,
   `esp.vsld`/`esp.vsrd` per-lane shifts by a signed amount (saturating left, arithmetic right).
+- tried and dropped (2026-12-21): the field product and square in hand-scheduled RISC-V assembly (Comba, tools kept in
+  the attempt folder, checked against Python). On the P4 v3.2 it was slower than the C: mul 680 -> 840, sqr 546 -> 861,
+  the walk 150,100 -> 128,300 keys/s. The Comba accumulator reads each MUL's result at once, and the P4's multiply has a
+  few cycles of latency, so the chain stalls; GCC hides it by interleaving independent multiplies. The C stays.
 
 ## Speed (1.3.1)
 
