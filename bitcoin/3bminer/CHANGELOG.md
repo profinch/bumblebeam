@@ -5,7 +5,7 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
 ## 1.3.5 (2026-12-21)
 - Puzzle search ~14% faster on the ESP32-P4 revision v3.x (the Wireless-Tag WT0132P4-A1, `wt0132-p4`): the rotate-heavy
   RIPEMD-160 and SHA-256 and the field compile with the RISC-V **Zbb** bit-manipulation extension (one-instruction
-  rotates, `andn`, byte swap). On a v3.2: **131,800 -> 150,100 keys/s**, RIPEMD-160 2,059 -> 1,364 cycles. Kconfig
+  rotates, `andn`, byte swap; with Zba address generation). On a v3.2: **131,800 -> 150,100 keys/s**, RIPEMD-160 2,059 -> 1,364 cycles. Kconfig
   `PZ_RISCV_ZBB`. Only v3.x has Zbb: the P4 Mini (`p4-mini`, v1.3) takes an illegal-instruction trap on it and the
   image rolls back, so it is off there and that board is unchanged (confirmed on hardware).
 - Tried and dropped, both measured on the hardware (notes in `docs/puzzle.md`): RIPEMD-160 four-at-a-time in the P4's
