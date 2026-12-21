@@ -100,6 +100,13 @@ at a given USB address, so a second CH340 board would be left out. Such boards s
   `firmware/vendor` with its close and open made non-fatal (`firmware/vendor/README.md`; upstream's `ESP_ERROR_CHECK`
   aborted the P4, esp-usb PR #533 rewrites that path). Tested 2026-12-19 with four boards: one board unplugged 5x,
   the hub's power cut 3x and 5x (`POST /api/head/cycle`): no restart, the four boards back within ~1 s each time.
+- **Power: a supply dip does restart the head.** Plugging a board with Wi-Fi (a WROVER, 1.3.4) into the hub of a P4
+  fed from a computer's USB port restarted the P4 (2026-12-21): the plug-in dropped the whole hub, the board's Wi-Fi
+  start ~1.5 s later dipped the supply again, the P4's SDIO link to its C6 timed out (`sdmmc_io ... 0x107`,
+  `H_SDIO_DRV: Unrecoverable host sdio state`) and ESP-Hosted restarted the P4 (`SW_CPU_RESET`, no restart reason
+  of ours). Back in ~5 s, the boards with it. Not a firmware fault: without the restart the head's Wi-Fi would stay
+  dead. Feed the P4 and its hub from a 5 V supply of 2-3 A, not a computer's port (0.5-0.9 A), or give boards with
+  Wi-Fi their own power; the no-radio `wt0132-p4` boards on the same hub did not do it.
 - `POST /api/head/cycle`: the hub's power off for 1 s and on (a restart of the hub, and the test for the paths above).
 - `POST /api/head/wifi?port=N[&s=600]`: the board on hub port N turns its Wi-Fi on for s seconds (10 min by default).
 
