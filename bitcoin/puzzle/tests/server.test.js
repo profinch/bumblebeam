@@ -159,7 +159,11 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     // `extra[n]` may be { id, value, height }: that tx instead (a recent one, in place of another: a reorganisation).
     // `pageFail`: an address whose newest page (/txs) answers 500; `spend`: an address with a spend in the mempool;
     // `empty`: an address the node answers with no tx at all (a node's bad answer): #73 at this first start
-    const N = { fail: 71, slow: 0, slowFrom: 0, extra: {}, swap: false, pageFail: 0, spend: 0, empty: 73 };
+    // `knock`: an address with coins coming in through the mempool (nothing spent); `noMempool`: the node has no
+    // /txs/mempool route (404, its backend in electrum mode: mempool_stats sums one net number); `spendOnPage`: its /txs
+    // page lists the spend (unconfirmed, first), else the list comes from MEMPOOL_API (/mpdown answers 503, then /mp,
+    // holding the knock and the spend; `mpNoSpend`: not the spend, as if the public mempools had not got it)
+    const N = { fail: 71, slow: 0, slowFrom: 0, extra: {}, swap: false, pageFail: 0, spend: 0, empty: 73, knock: 0, noMempool: false, spendOnPage: false, mpNoSpend: false };
     const addrs = []; for (let n = 1; n <= 160; n++) addrs.push(PZ.address(n));
     const js = (res, code, v) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
     const first = http.createServer(async (req, res) => {
@@ -171,8 +175,17 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
       if (p === '/node/blocks/tip/height') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('900000'); }
       if (p.startsWith('/node/block-height/')) { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('00'.repeat(32)); }
       if (p === '/node/v1/prices') return js(res, 200, { USD: 90000 });
+      if (/^\/mpdown\//.test(p)) return js(res, 503, { error: 'down' });
+      const mp = /^\/mp\/address\/([^/]+)\/txs\/mempool$/.exec(p);
+      if (mp) {
+        const k = addrs.indexOf(mp[1]) + 1, list = [];
+        if (k === N.knock) list.push({ txid: 'ac'.repeat(32), vin: [{ prevout: { scriptpubkey_address: '1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH' } }], vout: [{ scriptpubkey_address: mp[1], value: 666 }] });
+        if (k === N.spend && !N.mpNoSpend) list.push({ txid: 'ef'.repeat(32), vin: [{ prevout: { scriptpubkey_address: mp[1] } }], vout: [] });
+        return js(res, 200, list);
+      }
       const m = /^\/node\/address\/([^/]+)(\/txs(\/mempool)?)?$/.exec(p);
       if (!m) { res.writeHead(404); return res.end(); }
+      if (m[3] && N.noMempool) { res.writeHead(404); return res.end('Cannot GET'); }
       const n = addrs.indexOf(m[1]) + 1, open = n >= 71;
       if (N.slow && n >= N.slowFrom) await sleep(N.slow);
       if (n === N.fail) return js(res, 500, { error: 'history too long' });
@@ -184,12 +197,15 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
       // every address funded by the puzzle transaction; #1-#70 spent by their solvers since
       const fund = { txid: 'aa'.repeat(31) + n.toString(16).padStart(2, '0'), status: { confirmed: true, block_time: 1421100000, block_height: 339085 }, vin: [], vout: [{ scriptpubkey_address: m[1], value: n * 1e7 }] };
       const solve = open ? [] : [{ txid: 'ab'.repeat(31) + n.toString(16).padStart(2, '0'), status: { confirmed: true, block_time: 1600000000, block_height: 650000 }, vin: [{ prevout: { scriptpubkey_address: m[1], value: n * 1e7 } }], vout: [] }];
-      if (m[2]) return js(res, 200, more.concat(solve, [fund]));
-      return js(res, 200, { chain_stats: { tx_count: 1 + solve.length + more.length }, mempool_stats: { tx_count: n === N.spend ? 1 : 0 } });
+      const pend = N.noMempool && N.spendOnPage && n === N.spend ? [{ txid: 'ed'.repeat(32), status: { confirmed: false }, vin: [{ prevout: { scriptpubkey_address: m[1] } }], vout: [] }] : [];
+      if (m[2]) return js(res, 200, pend.concat(more, solve, [fund]));
+      // net, as in electrum mode: a 334-sat spend under the 666-sat knock shows as 332 coming in
+      const mstats = n === N.spend && n === N.knock ? { tx_count: 2, funded_txo_sum: 332, spent_txo_sum: 0 } : n === N.spend ? { tx_count: 1, funded_txo_sum: 0, spent_txo_sum: 334 } : n === N.knock ? { tx_count: 1, funded_txo_sum: 666, spent_txo_sum: 0 } : { tx_count: 0 };
+      return js(res, 200, { chain_stats: { tx_count: 1 + solve.length + more.length }, mempool_stats: mstats });
     });
     await new Promise((r) => first.listen(0, '127.0.0.1', r));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-server-'));
-    const env = { NODE_API: 'http://127.0.0.1:' + first.address().port + '/node', POOL_TEST_PUZZLE: '', POOL_ALLOW_TEST_KEYS: '1', POLL_SECONDS: '2' };
+    const env = { NODE_API: 'http://127.0.0.1:' + first.address().port + '/node', MEMPOOL_API: 'http://127.0.0.1:' + first.address().port + '/mpdown,http://127.0.0.1:' + first.address().port + '/mp', POOL_TEST_PUZZLE: '', POOL_ALLOW_TEST_KEYS: '1', POLL_SECONDS: '2' };
     const lease = async (s) => { const r = await fetch(s.base + '/api/pool/lease', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ addr: 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3', slots: 256, who: '0'.repeat(32) }) }); return [r.status, await r.json()]; };
     const k71 = '0x' + ((1n << 70n) + 1n).toString(16), k30 = '0x' + ((1n << 29n) + 1n).toString(16);
     let s = await start(dir, env);
@@ -230,6 +246,24 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     N.pageFail = 72; N.spend = 72;
     ok(await until(async () => !!(await s.get('/api/puzzles/72'))[1].claiming, 8000), 'the newest page of #72 failing (500): its spend in the mempool is still seen (the reorganisation check left for the next round)');
     N.pageFail = 0; N.spend = 0;
+    ok(await until(async () => !(await s.get('/api/puzzles/72'))[1].claiming, 8000), '... and gone from the mempool');
+    // a node without /txs/mempool (404): a knock not on its /txs page (sorted last) is listed by MEMPOOL_API, no spend;
+    // a spend on the page is taken from there; one not on it from MEMPOOL_API
+    const healthy = async (what) => { const p0 = (await s.get('/api/health'))[1].last_poll; return until(async () => { const h = (await s.get('/api/health'))[1]; return h.last_poll > p0 + 2 && h.error === false; }, 8000); };
+    N.noMempool = true; N.knock = 72;
+    ok(await healthy() && !(await s.get('/api/puzzles/72'))[1].claiming, 'the node without /txs/mempool, coins coming in to #72 through the mempool, not on its /txs page: a round with no error, no claim', (await s.get('/api/health'))[1]);
+    N.spend = 72;
+    ok(await until(async () => ((await s.get('/api/puzzles/72'))[1].claiming || {}).txid === 'ef'.repeat(32), 8000), '... a spend smaller than the knock (the net sum shows coins coming in), not on the page: seen through MEMPOOL_API');
+    N.knock = 0; N.spend = 0;
+    ok(await until(async () => !(await s.get('/api/puzzles/72'))[1].claiming, 8000), '... and gone');
+    N.spend = 72; N.mpNoSpend = true;
+    const e0 = (await s.get('/api/health'))[1].last_poll;
+    ok(await until(async () => { const h = (await s.get('/api/health'))[1]; return h.last_poll > e0 + 2 && h.error === true; }, 8000) && !(await s.get('/api/puzzles/72'))[1].claiming, '... coins leaving #72 (net spent) and no list shows the spend: an error of the round (the address alert), not "no spend"');
+    N.mpNoSpend = false; N.spendOnPage = true;
+    ok(await until(async () => ((await s.get('/api/puzzles/72'))[1].claiming || {}).txid === 'ed'.repeat(32), 8000), '... a spend from it on the node\'s /txs page (unconfirmed, first): seen there, not asked elsewhere');
+    N.spendOnPage = false;
+    ok(await until(async () => ((await s.get('/api/puzzles/72'))[1].claiming || {}).txid === 'ef'.repeat(32), 8000), '... a spend not on that page (it spends an unconfirmed coin too: last in the node\'s list): seen through MEMPOOL_API (the first one down, the second answering)');
+    N.spend = 0; N.noMempool = false;
     ok(await until(async () => !(await s.get('/api/puzzles/72'))[1].claiming, 8000), '... and gone from the mempool');
     delete N.extra[72];
     ok(await until(async () => (await s.get('/api/puzzles/72'))[1].txs === 1, 8000), '... and gone (tx_count lower)');

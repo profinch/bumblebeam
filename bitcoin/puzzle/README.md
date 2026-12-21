@@ -139,6 +139,7 @@ taken only where it means something: `POOL_MAX_BACK_ADDR`/`_NET` (no piece given
 | `DASH_PORT`, `DASH_TOKEN` | off | the dash stats' listener and its bearer token, both needed (one alone: off, said in the log); a token under 32 characters or with a space refuses the start, naming `DASH_TOKEN`. compose: 8095 and `PUZZLE_DASH_TOKEN` (empty: off), published as host port 8098 on `PUZZLE_DASH_BIND`; a port already taken only turns the dash stats off, said in the log, the site goes on |
 | `POLL_SECONDS` | 60 | how often open puzzles are read (solved ones every 30 min) |
 | `NODE_TIMEOUT_SECONDS` | 30 | a node read, its body included, ends after this (an address's history pages after twice this) |
+| `MEMPOOL_API` | `https://mempool.space/api,https://blockstream.info/api` | Esplora-style APIs (comma-separated, asked in turn) for a puzzle address's mempool txs when coins leave it and the node's own lists do not show the spend (the node's mempool backend in electrum mode has no `/txs/mempool`) |
 | `PUBLIC_URL` | `https://puzzle.bumblebeam.org` | the link in the radar's Telegram posts |
 | `EXPLORER_URL` | `https://mempool.bumblebeam.org` | where `/api/go/` redirects |
 | `PUZZLE_WEB_URL` | `http://puzzle-web:8080` | where `api/pages.js` reads the pages' HTML (`/_tpl/`) |

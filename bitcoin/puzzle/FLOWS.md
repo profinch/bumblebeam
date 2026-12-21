@@ -876,6 +876,7 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 |---|---|---|---|
 | Poll | 60 s; solved every 30 min | `POLL_SECONDS` | server.js:17,20 |
 | Node timeout | 30 s (history pages 2×) | `NODE_TIMEOUT_SECONDS` | server.js:19 |
+| Mempool list fallback | mempool.space, blockstream.info | `MEMPOOL_API` | server.js mempoolTxs |
 | Reorg depth | 100 blocks | – | server.js:494 |
 | Health | good round < 5 polls old | – | server.js:931 |
 | Node / address alert | 15 / 60 min | `NODE_ALERT_MINUTES`, `ADDRESS_ALERT_MINUTES` | server.js:465 |

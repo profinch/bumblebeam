@@ -100,6 +100,8 @@ services:
     restart: unless-stopped
     environment:
       NODE_API: ${PUZZLE_NODE_API:?set PUZZLE_NODE_API in .env}
+      # empty: mempool.space, then blockstream.info (README: MEMPOOL_API)
+      MEMPOOL_API: ${PUZZLE_MEMPOOL_API:-}
       DATA_DIR: /data
       PUBLIC_URL: https://puzzle.bumblebeam.org
       EXPLORER_URL: ${PUZZLE_EXPLORER_URL:-https://mempool.bumblebeam.org}   # the site's tx/address links: mempool.bumblebeam.org's explorer

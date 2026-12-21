@@ -17,6 +17,9 @@ const DATA_DIR = process.env.DATA_DIR || '/data';
 const POLL_MS = Number(process.env.POLL_SECONDS || 60) * 1000;
 // a node read, headers and body, ends after this (an address's history pages get twice as long)
 const NODE_TIMEOUT_MS = Number(process.env.NODE_TIMEOUT_SECONDS || 30) * 1000;
+// an address's mempool txs when the node's own lists do not show its spend (see mempoolTxs): public Esplora-style
+// APIs, asked in turn (comma-separated)
+const MEMPOOL_APIS = (process.env.MEMPOOL_API || 'https://mempool.space/api,https://blockstream.info/api').split(',').map((u) => u.trim().replace(/\/$/, '')).filter(Boolean);
 const SOLVED_POLL_MS = 30 * 60 * 1000;
 const TG_TOKEN = process.env.TG_BOT_TOKEN || '';
 const TG_CHAT = process.env.TG_CHAT_ID || '';
@@ -567,13 +570,49 @@ async function refreshAddress(n) {
   // "read, empty", which would make the puzzle solved (balance 0) for the target, the pieces and /solo. The address
   // stays unread and is read again next round
   if (!a.checked && !a.txs.length) throw new Error(`puzzle #${n}: the node knows no tx of its address at its first read (it holds at least its funding tx): not taken, read again next round`);
-  if (s.mempool_stats && s.mempool_stats.tx_count > 0) {
-    const mtx = await node(`/address/${a.address}/txs/mempool`);
-    const spend = mtx.find((x) => (x.vin || []).some((v) => v.prevout && v.prevout.scriptpubkey_address === a.address));
+  // any sign of the address in the mempool. In electrum mode funded/spent_txo_sum are one net number (a spend smaller
+  // than coins coming in shows as funded) and tx_count counts only entries with a fee: none of them alone rules a spend out
+  const ms = s.mempool_stats;
+  if (ms && (ms.tx_count > 0 || ms.spent_txo_sum > 0 || ms.funded_txo_sum > 0)) {
+    const mtx = await mempoolTxs(a.address, ms);
+    const spend = mtx.find(spendsFrom(a.address));
     const was = live.mempool[a.address];
     live.mempool[a.address] = spend ? { spending: true, txid: spend.txid, seen: was && was.txid === spend.txid ? was.seen : Math.floor(Date.now() / 1000) } : null;
   } else live.mempool[a.address] = null;
   a.checked = Date.now();
+}
+
+const spendsFrom = (addr) => (x) => (x.vin || []).some((v) => v.prevout && v.prevout.scriptpubkey_address === addr);
+
+// an address's mempool txs. The node's backend (mempool in electrum mode) has no /txs/mempool route (404); its
+// /txs page lists mempool txs first, except one spending an unconfirmed coin too (height -1 from the indexer:
+// sorted last, past the first page). So: /txs/mempool; else the unconfirmed txs of /txs when they hold a spend, or
+// when they are all of them (tx_count) and no coins leave; else MEMPOOL_APIS in turn: the first list when no coins
+// leave, else the first holding a spend. Coins leaving (net spent_txo_sum) with no list showing the spend is an error of the round, not "no
+// spend": the address alert then tells the owner
+async function mempoolTxs(addr, ms) {
+  try { return await node(`/address/${addr}/txs/mempool`); } catch (e) {
+    if (!/ answered 404$/.test(e.message)) throw e;
+  }
+  const page = await node(`/address/${addr}/txs`, 2 * NODE_TIMEOUT_MS);
+  const own = (Array.isArray(page) ? page : []).filter((x) => x.status && !x.status.confirmed);
+  if (own.some(spendsFrom(addr))) return own;
+  const leaving = ms.spent_txo_sum > 0;
+  if (!leaving && own.length >= (ms.tx_count || 0)) return own;
+  const fails = [];
+  for (const base of MEMPOOL_APIS) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), NODE_TIMEOUT_MS);
+    try {
+      const r = await fetch(`${base}/address/${addr}/txs/mempool`, { signal: ctl.signal, headers: { 'User-Agent': UA } });
+      if (!r.ok) { fails.push(`${base} ${r.status}`); if (r.body) r.body.cancel().catch(() => {}); continue; }
+      const v = await r.json();
+      if (!Array.isArray(v)) { fails.push(`${base} not a list`); continue; }
+      if (!leaving || v.some(spendsFrom(addr))) return v;
+      fails.push(`${base} no spend`);
+    } catch (e) { fails.push(`${base} ${e.name === 'AbortError' ? 'timeout' : e.message}`); } finally { clearTimeout(t); }
+  }
+  throw new Error(`/address/${addr}/txs/mempool: node 404${leaving ? ', coins leaving and no list shows the spend' : ''}; ${fails.join(', ') || 'no MEMPOOL_API'}`);
 }
 
 async function pool(items, k, fn) {
