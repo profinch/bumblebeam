@@ -157,8 +157,8 @@
     var M = m.merged || [];
     inn.innerHTML = M.length ? 'Merged into this address: ' + M.map(function (x) { return '<a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> (' + esc(day(x.at)) + ')'; }).join(', ') + '. <a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a>' : '';
     inn.hidden = !M.length;
-    // only on a searcher's page: an address with credited work that is not merged away
-    $('merge-panel').hidden = !!m.merged_into || !((m.chunks || 0) + (m.slices || 0));
+    // on the searcher's own page only (puzzle.css hides it on another's), never on an address merged away
+    $('merge-panel').hidden = !!m.merged_into;
   }
   // the form: the address to merge -> the exact message (the server's, GET /api/pool/merge) -> both signatures
   var mgFor = null, mgMsg = null;
