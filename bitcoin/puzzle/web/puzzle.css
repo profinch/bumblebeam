@@ -984,8 +984,9 @@ html[data-pool="own"] #s-merged-in { display: none; } /* own page: the list sits
 .mg-done[hidden] { display: none; }
 .mg-done p { margin: 0; }
 html[data-pool="other"] #merge-panel { display: none; }
-/* an address merged into another (pool.js mergeNotes): its page is its title, its address and the note only */
-html[data-merged] main > :not(.page-head):not(.s-addr-row):not(#s-merged) { display: none !important; } /* someone else's page: no merging there, as no searching */
+/* an address merged into another (pool.js mergeNotes): its page is its title, its address and the note only, no
+   searching under it; a find's card stays (a find made under it before is still paid to it) */
+html[data-merged] main > :not(.page-head):not(.s-addr-row):not(#s-merged):not(#claim) { display: none !important; }
 #mg .mg-help { margin: 10px 0 4px; }
 #mg .field { margin-top: 12px; }
 #mg .mg-msg { margin-top: 12px; align-items: center; } /* the button centred on the text, as the invite link's */

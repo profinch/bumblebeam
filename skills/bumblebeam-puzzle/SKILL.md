@@ -23,7 +23,7 @@ The Bitcoin puzzle read live from BumbleBeam's own Bitcoin node, and an open-sou
 | One searcher by payout address: keys checked, pieces, rank, its place and share on the puzzle searched now, who invited them and whom they invited | `/api/pool/me?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
 | One searcher's speed over time, from the pieces credited to the address on every device (as /api/pool/history for the pool) | `/api/pool/me/history?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4&range=24h` |
 | One searcher's devices (browsers, cards of the native client, boards) of the last 24 hours: each one's card, worker name and live speed. Public, as every number of an address | `/api/pool/me/devices?addr=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4` |
-| Every merge of two addresses of one owner (the work of one moved to the other for good), newest first, each with the message both addresses signed and their signatures (65-byte "sign message" or BIP-322), so anyone can check them | `/api/pool/merges` |
+| Every merge of two addresses of one owner (the work of one moved to the other for good), newest first, each with the message both addresses signed and their signatures (65-byte "sign message" or BIP-322), so anyone can check them. 500 a page | `/api/pool/merges` |
 | Every find of the pool once its claim is in a block: the commitment made at the moment of the find, and the key, salt and claim once 6 blocks deep | `/api/pool/finds` |
 | Benchmark results by device: keys per second, timed by the server | `/api/bench` |
 | The price of one bitcoin in US dollars, from the node's price feed | `/api/price` |

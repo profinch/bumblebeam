@@ -107,7 +107,7 @@ const outTo = (hex, addr) => T.parse(hex).outs.filter((x) => S.toHex(x.script) =
   eq(r[0], 422, 'a payout address other than the lease\'s: 422'); ok(/not the one this piece was searched for/.test(r[1].error), 'another payout: says so', r[1]);
   // a piece searched under an address merged since into the lease's (its credit moved there): the find committed to
   // the address it was searched under passes the payout check (here it then fails on its commitment, on purpose)
-  db.prepare('INSERT INTO merges (src, dst, at, sig_src, sig_dst) VALUES (?, ?, 0, ?, ?)').run(p2wpkh(3), FINDER, 'x', 'x');
+  db.prepare('INSERT INTO merges (src, dst, signed_to, at, sig_src, sig_dst) VALUES (?, ?, ?, 0, ?, ?)').run(p2wpkh(3), FINDER, FINDER, 'x', 'x');
   r = await F.found(Object.assign(honest(mine, { payout: p2wpkh(3) }), { commitment: 'ab'.repeat(32) }));
   ok(r[0] === 422 && /commitment does not match/.test(r[1].error), 'a payout merged into the lease\'s address: past the payout check', r[1]);
   db.prepare('DELETE FROM merges').run();

@@ -143,11 +143,15 @@ function verify322(address, msg, sig) {
   const outpoint = Buffer.concat([spendTxid, Buffer.alloc(4)]);
   const opReturn = Buffer.from([0x6a]), seq = Buffer.alloc(4), lock = Buffer.alloc(4), ver = Buffer.alloc(4);
   const outputs = Buffer.concat([Buffer.alloc(8), varint(1), opReturn]);
-  if (spk.length === 22 && spk[0] === 0 && spk[1] === 20) {
+  const wpkh = spk.length === 22 && spk[0] === 0 && spk[1] === 20;
+  // P2SH-P2WPKH (an address starting with 3, as Xverse's payment address): the same witness, its key's P2WPKH script
+  // the one the address hashes (to_sign's scriptSig pushes it; BIP-143 does not sign the scriptSig)
+  const shwpkh = spk.length === 23 && spk[0] === 0xa9 && spk[1] === 20 && spk[22] === 0x87;
+  if (wpkh || shwpkh) {
     // P2WPKH: [DER sig + hashtype, 33-byte key]
     if (w.length !== 2 || w[1].length !== 33) return false;
-    const pk = w[1];
-    if (!hash160(pk).equals(spk.subarray(2))) return false;
+    const pk = w[1], h = hash160(pk);
+    if (wpkh ? !h.equals(spk.subarray(2)) : !hash160(Buffer.concat([Buffer.from([0, 20]), h])).equals(spk.subarray(2, 22))) return false;
     const Q = lift(big(pk.subarray(1)), pk[0] === 3 ? 1 : 0);
     if (!Q || (pk[0] !== 2 && pk[0] !== 3)) return false;
     const s = w[0], ht = s[s.length - 1];
@@ -155,7 +159,7 @@ function verify322(address, msg, sig) {
     const rs = der(s.subarray(0, -1));
     if (!rs) return false;
     // BIP-143 sighash, SIGHASH_ALL
-    const scriptCode = Buffer.concat([Buffer.from([0x19, 0x76, 0xa9, 0x14]), spk.subarray(2), Buffer.from([0x88, 0xac])]);
+    const scriptCode = Buffer.concat([Buffer.from([0x19, 0x76, 0xa9, 0x14]), h, Buffer.from([0x88, 0xac])]);
     const pre = Buffer.concat([Buffer.from([0, 0, 0, 0]), sha256(sha256(outpoint)), sha256(sha256(seq)), outpoint, scriptCode, Buffer.alloc(8), seq,
       sha256(sha256(outputs)), lock, Buffer.from([1, 0, 0, 0])]);
     return ecdsa(Q, big(sha256(sha256(pre))), rs[0], rs[1]);

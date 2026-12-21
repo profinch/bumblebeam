@@ -201,7 +201,7 @@
     });
     go.addEventListener('click', function () {
       if (go.disabled || !mgMsg) return;
-      if (!window.confirm('Move all the work of ' + short(mgFor) + ' to ' + short(pageAddr) + ' for good?')) return;
+      if (!window.confirm('Move all the work of ' + short(mgFor) + ' to ' + short(pageAddr) + ' for good?\n\nThe two addresses and both signatures are listed in public from then on: anyone can see that they are one searcher\'s.')) return;
       go.disabled = true; say('Checking the signatures…');
       P.post('/api/pool/merge', { from: mgFor, to: pageAddr, sig_from: sf.value.trim(), sig_to: st.value.trim() }).then(function (r) {
         say('Merged: ' + mgN(r.chunks, 'piece', 'pieces') + ' and ' + mgN(r.slices, 'slice', 'slices') + ' of ' + short(r.from) + ' count for this address now.', 'ok');

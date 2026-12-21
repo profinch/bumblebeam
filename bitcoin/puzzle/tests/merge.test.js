@@ -44,6 +44,24 @@ console.log('signed messages: BIP-322 test vectors');
   ok(!MSG.verify(TR, 'Hello', 'AUHd69PrJQEv+oKTfZ8l+WROBHuy9HKrbFCJu7U1iK2iiEy1vMU5EfMtjc+VSHM7aU0SDbak5IUZRVno2P5mjSafAQ=='), 'P2TR, the message changed: refused');
 }
 
+console.log('signed messages: BIP-322 made by another library (bip322-js), one key for both');
+{
+  // P2SH-P2WPKH (an address starting with 3, Xverse's payment address) and P2TR with a 64-byte signature
+  // (SIGHASH_DEFAULT, as Unisat and Xverse sign); the merge message of the two
+  const SH = '3BSQu6fj2zNMDjiQEMnq4Y5PVFgjAQgm25', TR = 'bc1p3zsz42qdnzrqnjrlsjqp6nkt9skqv9rwc3fu37mys2alxj6sw84sayugeu';
+  const m = `BumbleBeam puzzle pool: I own both addresses. Move all work of ${SH} to ${TR}`;
+  const SIG_SH = 'AkcwRAIgK7KPwcZ8cSpE+6SFeE+lIIuM5ETHrz/YsNkfBrbdo1sCICEGA3Cflng4QtsnhZbOnnnUI4HFt8V/Le+1eRnbBaoeASEDXpV6/4z/3hwa6e/P8RWPUSt56ISHG3gqrQj3sati8sc=';
+  const SIG_TR65 = 'AUG7pIMC3mFKYUUBoWwy+ur4fiUgB/2xXjj5EmNFaBA3vkefzX2ICYpcP3TuGzQFQxRiRripDx94M8nBnGWO6JVTAQ==';
+  const SIG_TR64 = 'AUCBP2olaGAOFqZxJihr6diceD1OBzMxa/n/I+AE85LHFAqie+ljpEUOLcFrAjkUVOSKrjsLCXAk3hFbav6qk1tZ';
+  ok(MSG.verify(SH, m, SIG_SH), 'P2SH-P2WPKH (3...), BIP-322');
+  ok(!MSG.verify(SH, m + ' ', SIG_SH), 'P2SH-P2WPKH, the message changed: refused');
+  ok(!MSG.verify(p2wpkh(5), m, SIG_SH), 'its signature for another address: refused');
+  ok(MSG.verify(TR, m, SIG_TR65), 'P2TR, 65 bytes (SIGHASH_ALL)');
+  ok(MSG.verify(TR, m, SIG_TR64), 'P2TR, 64 bytes (SIGHASH_DEFAULT)');
+  ok(!MSG.verify(TR, m + ' ', SIG_TR64), 'P2TR 64, the message changed: refused');
+  ok(!MSG.verify(SH, m, SIG_TR64) && !MSG.verify(TR, m, SIG_SH), 'each one for the other address: refused');
+}
+
 console.log('signed messages: the 65-byte form');
 {
   ok(MSG.verify('1F3sAm6ZtwLAUnj7d38pGFxtP3RVEvtsbV', 'This is an example of a signed message.', 'H9L5yLFjti0QTHhPyFrZCT1V/MMnBtXKmoiKDZ78NDBjERki6ZTQZdSMCtkgoNmp17By9ItJr8o7ChX0XxY91nk='), 'a known P2PKH signature (uncompressed key)');
@@ -62,7 +80,7 @@ console.log('signed messages: the 65-byte form');
 (async () => {
   console.log('merging in the pool');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-merge-'));
-  Object.assign(process.env, { POOL_CHUNK_BITS: '16', POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '33'.repeat(32), FOUND_CHECK_SECONDS: '3600', POOL_MERGE_PER_MIN: '1000' });
+  Object.assign(process.env, { POOL_CHUNK_BITS: '16', POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '33'.repeat(32), FOUND_CHECK_SECONDS: '3600', POOL_MERGE_PER_MIN: '1000', POOL_MERGE_MOVE_BATCH: '2' });
   let clock = 1_800_000_000;
   Date.now = () => clock * 1000;
   const notes = [];
@@ -91,6 +109,9 @@ console.log('signed messages: the 65-byte form');
   const size = 2 ** 16;
   eq(player(A).chunks, 3, 'A: 3 pieces'); eq(player(B).chunks, 2, 'B: 2 pieces'); eq(player(C).ref, A, 'C was invited by A');
 
+  const backD = (a) => db.prepare("SELECT COALESCE(SUM(d), 0) AS n FROM back_counts WHERE col = 'addr' AND k = ?").get(a).n;
+  const backA0 = backD(A), backB0 = backD(B);
+  ok(backA0 === 3 && backB0 === 2, 'the counts of the last days: A 3, B 2');
   const msg = pool.mergeMessage(A, B);
   ok(msg.includes(A) && msg.includes(B) && !/\n/.test(msg), 'the message names both addresses, on one line');
   const q = pool.mergeCheck({ from: A, to: B });
@@ -115,7 +136,11 @@ console.log('signed messages: the 65-byte form');
   ok(!player(A) && !pp(A), 'A has no row any more');
   eq(player(B).chunks, 5, 'B: 5 pieces'); eq(player(B).keys, 5 * size, 'B: their keys');
   eq(pp(B).chunks, 5, "B's count on the puzzle: 5 pieces");
+  eq(db.prepare("SELECT COUNT(*) AS n FROM leases WHERE addr = ? AND status = 'done'").get(A).n, 3, "A's lease rows move after the answer (mergeMove), in batches");
+  await pool.mergeMove();
   eq(db.prepare("SELECT COUNT(*) AS n FROM leases WHERE addr = ? AND status = 'done'").get(A).n, 0, "A's credited leases now carry B");
+  eq(backD(B), backB0 + backA0, "the last days' counts moved with them (back_counts)"); eq(backD(A), 0, 'none left with A');
+  eq(player(B).chunks, 5, 'B: still 5 pieces once moved');
   eq(leaseOf(openA.lease).addr, A, "the open lease keeps A (a find on it is committed to A)");
   eq(player(C).ref, B, "C now counts as B's invite");
   eq(db.prepare('SELECT COALESCE(SUM(keys), 0) AS k FROM addr_1h WHERE addr = ?').get(A).k, 0, "A's chart rows moved");
@@ -165,6 +190,28 @@ console.log('signed messages: the 65-byte form');
   eq(pool.me(A)[1].merged_into, D, 'A now points at D, in one step');
   eq(player(D).chunks, bLeft, 'D holds all of it (' + bLeft + ' pieces)');
   eq(player(C).ref, D, "C's invite follows to D");
+  await pool.mergeMove();
+  const rowA = pool.merges().merges.find((m) => m.from === A);
+  ok(rowA.to === D && rowA.signed_to === B && rowA.message === pool.mergeMessage(A, B) && MSG.verify(A, rowA.message, rowA.sig_from) && MSG.verify(B, rowA.message, rowA.sig_to),
+    'the public list after a chain: A is now in D, its signatures (to B) still check', rowA);
+  ok(pool.merges(1).merges.length === 0 && pool.merges().more === false, 'the list in pages');
+
+  console.log('a redo before the lease rows moved');
+  const kH = 1008, kI = 1009, H = p2wpkh(kH), I = p2wpkh(kI), WHO2 = 'cd'.repeat(16);
+  for (let i = 0; i < 3; i++) await piece(H, { who: WHO2 });
+  await piece(I);
+  const badH = await lease(I, { who: WHO2 });
+  const m5 = pool.mergeMessage(H, I);
+  eq(pool.merge({ from: H, to: I, sig_from: signCompact(kH, m5, 39), sig_to: signCompact(kI, m5, 39) }, 'm1')[0], 200, 'H merged into I');
+  ok(player(I).chunks === 4 && db.prepare("SELECT COUNT(*) AS n FROM leases WHERE addr = ? AND status = 'done'").get(H).n === 3, 'I: 4 pieces at once, H\'s rows not moved yet');
+  clock += 5;
+  r = pool.report({ lease: badH.lease, keys: [], rate: 1e8 });
+  ok(r[0] === 422 && r[1].back === 3, "a failed report of H's browser takes back H's 3 pieces, still under H");
+  ok(!player(H) && !pp(H), 'H gets no row back (recounted as I)');
+  eq(player(I).chunks, 1, 'I: 1 piece'); eq(pp(I).chunks, 1, "and I's count on the puzzle");
+  ok(db.prepare('SELECT COUNT(*) AS n FROM addr_1h WHERE addr = ?').get(H).n === 0, 'no chart rows made for H by the redo');
+  await pool.mergeMove();
+  eq(player(I).chunks, 1, 'I: still 1 piece once moved');
 
   console.log('invites around a merge');
   const kE = 1005, kF = 1006, kG = 1007, E = p2wpkh(kE), F = p2wpkh(kF), G = p2wpkh(kG);
@@ -180,10 +227,15 @@ console.log('signed messages: the 65-byte form');
   eq(pre, 0, 'nobody is invited by itself');
 
   console.log('limits');
-  process.env.POOL_MERGE_PER_MIN = '';
   let lim = 0;
   for (let i = 0; i < 1100; i++) if (pool.merge({ from: C, to: D }, 'flood')[0] === 429) lim++;
   ok(lim > 0, 'a network trying too often: 429');
+  clock += 61;
+  for (let n = 0; n < 50; n++) for (let i = 0; i < 20; i++) pool.merge({ from: 'x' + i, to: 'y' }, 'junk' + n);
+  eq(pool.merge({ from: C, to: D, sig_from: 'x', sig_to: 'y' }, 'honest')[0], 403, 'garbage from many networks never uses up the others\' merges');
+  let all = 0;
+  for (let n = 0; n < 700; n++) if (pool.merge({ from: C, to: D, sig_from: 'x', sig_to: 'y' }, 'many' + n)[0] === 429) all++;
+  ok(all > 0, 'all networks together: at most POOL_MERGE_ALL_PER_MIN signature checks a minute');
 
   pool.stop();
   done();

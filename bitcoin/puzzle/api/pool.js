@@ -286,9 +286,11 @@ function createPool(o) {
       WHERE COALESCE(${r}.issued, 0) > ${backFromSql}
       ON CONFLICT (col, k, m) DO UPDATE SET ${BACK_COLS.map((c) => `${c} = ${c} + excluded.${c}`).join(', ')};`;
   const both = (r, sign) => add(r, sign, 'addr') + add(r, sign, 'client');
+  // (the update trigger on its own too: mergeMove() drops it for a batch and moves the counts itself)
+  const BACK_UPD = `CREATE TRIGGER leases_back_upd AFTER UPDATE OF status, over, pinged, issued, addr, client ON leases BEGIN ${both('old', '-')} ${both('new', '')} END;`;
   const BACK_DDL = `CREATE TABLE back_counts (col TEXT, k TEXT, m INTEGER, ${BACK_COLS.map((c) => c + ' INTEGER').join(', ')}, PRIMARY KEY (col, k, m)) WITHOUT ROWID;
       CREATE TRIGGER leases_back_ins AFTER INSERT ON leases BEGIN ${both('new', '')} END;
-      CREATE TRIGGER leases_back_upd AFTER UPDATE OF status, over, pinged, issued, addr, client ON leases BEGIN ${both('old', '-')} ${both('new', '')} END;
+      ${BACK_UPD}
       CREATE TRIGGER leases_back_del AFTER DELETE ON leases BEGIN ${both('old', '-')} END;`;
   // the counts' version: a hash of what makes them (the table, the triggers, BACK_SUMS). On a mismatch (BACK_OF
   // changed, a trigger or the table missing) they are rebuilt from the leases, so the triggers and back() never count
@@ -586,6 +588,8 @@ function createPool(o) {
   const spread = (table, st, addr, a, b, keys, sign) => spreadKeys(a, b, keys, st, (t, k) => histUp[table].run(addr, t, sign * k));
   // inside atomic: a lease credited (sign 1, done at `done`) or taken back by a redo (-1)
   function addrCount(l, done, gpu, sign, app) {
+    // a redo of a piece of an address merged since, not yet moved (mergeMove): taken back where its rows went
+    if (sign < 0 && l.addr) { const f = mergedTo(l.addr); if (f) l = Object.assign({}, l, { addr: f }); }
     const keys = Number(leaseSize(l)), a = l.issued || done;
     if (done > now() - POOL_FINE_S - 3600) spreadKeys(a, done, keys, 300, (t, k) => poolUp.pool_5m.run(t, sign * k));
     spreadKeys(a, done, keys, 3600, (t, k) => poolUp.pool_1h.run(t, sign * k));
@@ -1038,7 +1042,12 @@ function createPool(o) {
   // rebuild a searcher row from its still-credited pieces and slices (those folded included) after a redo (none left:
   // row and invite go); the history caches are dropped as they counted the pieces taken back
   function recount(addr) {
-    const rows = db.prepare(`SELECT puzzle, SUM(sub IS NULL) AS n, SUM(${SUBS}) AS ns, MIN(issued) AS first, MIN(done_at) AS joined, MAX(done_at) AS last FROM leases WHERE addr = ? AND status = 'done' GROUP BY puzzle`).all(addr)
+    // an address merged away has no row of its own: the address kept is counted, with the credited leases still
+    // under the addresses merged into it (mergeMove() has not moved them all yet)
+    addr = mergedTo(addr) || addr;
+    const all = [addr, ...db.prepare('SELECT src FROM merges WHERE dst = ?').all(addr).map((m) => m.src)];
+    const rows = db.prepare(`SELECT puzzle, SUM(sub IS NULL) AS n, SUM(${SUBS}) AS ns, MIN(issued) AS first, MIN(done_at) AS joined, MAX(done_at) AS last FROM leases
+      WHERE addr IN (${all.map(() => '?').join(', ')}) AND status = 'done' GROUP BY puzzle`).all(...all)
       .concat(db.prepare('SELECT puzzle, 0 AS n, n AS ns, first, joined, last FROM slice_folds WHERE addr = ?').all(addr));
     db.prepare('DELETE FROM puzzle_players WHERE addr = ?').run(addr);
     if (!rows.length) db.prepare('DELETE FROM players WHERE addr = ?').run(addr);
@@ -1052,9 +1061,11 @@ function createPool(o) {
         db.prepare('INSERT INTO puzzle_players (puzzle, addr, chunks, slices, keys) VALUES (?, ?, ?, ?, ?)').run(pz, addr, x.n, x.ns, x.n * Number(chunkSize(pz)) + x.ns * Number(SLICE_SIZE));
       }
       const sum = (f) => rows.reduce((a, r) => a + f(r), 0);
+      // (a fold may have no date: never a 0 for it)
+      const ext = (m, f) => { const v = rows.map(f).filter((x) => x != null); return v.length ? m(...v) : null; };
       db.prepare('UPDATE players SET chunks = ?, slices = ?, keys = ?, first = ?, last = ?, joined = ? WHERE addr = ?').run(sum((r) => r.n), sum((r) => r.ns),
         sum((r) => r.n * Number(chunkSize(r.puzzle)) + r.ns * Number(SLICE_SIZE)),
-        Math.min(...rows.map((r) => r.first)), Math.max(...rows.map((r) => r.last)), Math.min(...rows.map((r) => r.joined)), addr);
+        ext(Math.min, (r) => r.first), ext(Math.max, (r) => r.last), ext(Math.min, (r) => r.joined), addr);
     }
     histCache.clear(); playersCache = null; sharesCache = null;
   }
@@ -1091,7 +1102,7 @@ function createPool(o) {
   // moved, is taken with `from` as its payout (finds.js, mergedTo). The same rule for
   // everyone: two valid signatures, nothing else.
   // The signatures are kept and listed (GET /api/pool/merges), so anyone can check every merge.
-  db.exec(`CREATE TABLE IF NOT EXISTS merges (src TEXT PRIMARY KEY, dst TEXT NOT NULL, at INTEGER NOT NULL, sig_src TEXT NOT NULL,
+  db.exec(`CREATE TABLE IF NOT EXISTS merges (src TEXT PRIMARY KEY, dst TEXT NOT NULL, signed_to TEXT NOT NULL, at INTEGER NOT NULL, sig_src TEXT NOT NULL,
       sig_dst TEXT NOT NULL, keys REAL DEFAULT 0, chunks INTEGER DEFAULT 0, slices INTEGER DEFAULT 0);
     CREATE INDEX IF NOT EXISTS merges_dst ON merges (dst);`);
   const MSG = require('./msgsig.js');
@@ -1102,16 +1113,20 @@ function createPool(o) {
   const mergedTo = (addr) => (addr ? (db.prepare('SELECT dst FROM merges WHERE src = ?').get(addr) || {}).dst || null : null);
   // merge tries a network may make (each one costs two signature checks: a few ms of BigInt work)
   const MERGE_PER_MIN = envNum('POOL_MERGE_PER_MIN', 6, 1, 1000);
-  // and all networks together (many networks at once still cost the event loop at most this many checks a minute)
-  const MERGE_ALL_PER_MIN = envNum('POOL_MERGE_ALL_PER_MIN', 120, 1, 100000);
+  // and all networks together: the tries that come as far as the signatures (many networks at once still cost the
+  // event loop at most this many checks a minute, ~2 ms each; garbage tries never use it up for the others)
+  const MERGE_ALL_PER_MIN = envNum('POOL_MERGE_ALL_PER_MIN', 600, 1, 100000);
   const mergeTries = new Map();
   let mergeAll = [];
   function mergeLimited(client) {
     const t = now(), w = (mergeTries.get(client) || []).filter((x) => x > t - 60);
+    w.push(t); touch(mergeTries, client, w);
+    return w.length > MERGE_PER_MIN;
+  }
+  function mergeAllLimited() {
+    const t = now();
     mergeAll = mergeAll.filter((x) => x > t - 60);
     if (mergeAll.length >= MERGE_ALL_PER_MIN) return true;
-    w.push(t); touch(mergeTries, client, w);
-    if (w.length > MERGE_PER_MIN) return true;
     mergeAll.push(t);
     return false;
   }
@@ -1132,6 +1147,7 @@ function createPool(o) {
     if (mergeLimited(client)) return [429, { error: 'too many requests, please slow down' }];
     const c = mergeCheck(body);
     if (c[0] !== 200) return c;
+    if (mergeAllLimited()) return [429, { error: 'too many merges at once, please try again in a minute' }];
     const { from, to, message } = c[1];
     const sf = String(body.sig_from || '').trim(), st = String(body.sig_to || '').trim();
     if (!MSG.verify(from, message, sf)) return [403, { error: 'the signature of the address to merge does not match the message', message }];
@@ -1142,10 +1158,9 @@ function createPool(o) {
       const p = db.prepare('SELECT * FROM players WHERE addr = ?').get(from);
       if (!p) return null;
       const keep = db.prepare('SELECT * FROM players WHERE addr = ?').get(to);
-      // the credited pieces and slices only (all that recount() reads): a lease that ran out or went back for a redo
-      // may still bring a find committed to `from` (finds.js takes it, mergedTo), and given-back counts stay `from`'s.
-      // (leases.ref needs no move: credit() reads it through mergedTo)
-      db.prepare("UPDATE leases SET addr = ? WHERE addr = ? AND status = 'done'").run(to, from);
+      // the credited lease rows move after this, in batches (mergeMove: a farm's millions of rows would stop the API
+      // for long); the counts move here, so the kept address has all its work at once. (leases.ref needs no move:
+      // credit() reads it through mergedTo)
       db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) SELECT ?, puzzle, n, first, joined, last FROM slice_folds WHERE addr = ? AND true
         ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(last, excluded.last)`).run(to, from);
       db.prepare('DELETE FROM slice_folds WHERE addr = ?').run(from);
@@ -1160,29 +1175,76 @@ function createPool(o) {
       // the searcher row: the kept address's own invite, else the merged one's (never an invite to itself); those
       // invited by the merged address now count as the kept one's; the earliest "early bird"
       const cand = keep && keep.ref ? keep.ref : p.ref, ref = cand && cand !== from && cand !== to ? cand : null;
-      if (!keep) db.prepare('INSERT INTO players (addr, first, last) VALUES (?, ?, ?)').run(to, p.first, p.last);
+      if (!keep) db.prepare('INSERT INTO players (addr, first, last, joined) VALUES (?, ?, ?, ?)').run(to, p.first, p.last, p.joined);
+      else db.prepare(`UPDATE players SET first = MIN(COALESCE(first, ?1), COALESCE(?1, first)), last = MAX(COALESCE(last, ?2), COALESCE(?2, last)),
+        joined = MIN(COALESCE(joined, ?3), COALESCE(?3, joined)) WHERE addr = ?4`).run(p.first, p.last, p.joined, to);
+      db.prepare('UPDATE players SET chunks = chunks + ?, slices = slices + ?, keys = keys + ? WHERE addr = ?').run(p.chunks || 0, p.slices || 0, p.keys || 0, to);
+      db.prepare(`INSERT INTO puzzle_players (puzzle, addr, chunks, slices, keys) SELECT puzzle, ?, chunks, slices, keys FROM puzzle_players WHERE addr = ? AND true
+        ON CONFLICT (puzzle, addr) DO UPDATE SET chunks = chunks + excluded.chunks, slices = slices + excluded.slices, keys = keys + excluded.keys`).run(to, from);
       const early = [p.early, keep && keep.early].filter((x) => x != null);
       db.prepare('UPDATE players SET ref = ?, early = ? WHERE addr = ?').run(ref, early.length ? Math.min(...early) : null, to);
       db.prepare('UPDATE players SET ref = ? WHERE ref = ? AND addr <> ?').run(to, from, to);
       db.prepare('UPDATE players SET ref = NULL WHERE addr = ? AND ref = ?').run(to, to);
       db.prepare('DELETE FROM players WHERE addr = ?').run(from);
       db.prepare('DELETE FROM puzzle_players WHERE addr = ?').run(from);
-      recount(to);
-      // an address merged into `from` before now goes to `to` too (one step, never a chain)
+      // an address merged into `from` before now goes to `to` too (one step, never a chain; `signed_to` keeps the
+      // address its signatures name)
       db.prepare('UPDATE merges SET dst = ? WHERE dst = ?').run(to, from);
-      db.prepare('INSERT INTO merges (src, dst, at, sig_src, sig_dst, keys, chunks, slices) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(from, to, now(), sf, st, p.keys, p.chunks, p.slices || 0);
+      db.prepare('INSERT INTO merges (src, dst, signed_to, at, sig_src, sig_dst, keys, chunks, slices) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(from, to, to, now(), sf, st, p.keys, p.chunks, p.slices || 0);
       return { keys: p.keys, chunks: p.chunks, slices: p.slices || 0 };
     });
     if (!r) return [409, { error: 'this address was merged a moment ago' }];
-    meHist.clear(); meDev.clear();
+    histCache.clear(); playersCache = null; sharesCache = null; meHist.clear(); meDev.clear();
+    mergeMove();
     console.log(`pool: merged ${from} into ${to} (${r.chunks} pieces, ${r.slices} slices)`);
     if (o.notify) o.notify(`🔗 Merged ${short(from)} into ${short(to)}: ${r.chunks} pieces, ${r.slices} slices (both signatures checked)`);
     return [200, { ok: true, from, to, keys: r.keys, chunks: r.chunks, slices: r.slices }];
   }
-  // the merges done, newest first (public: each with both signatures and the message they sign)
-  function merges() {
-    return { merges: db.prepare('SELECT src, dst, at, sig_src, sig_dst, keys, chunks, slices FROM merges ORDER BY at DESC, src LIMIT 1000').all()
-      .map((m) => ({ from: m.src, to: m.dst, at: m.at, keys: m.keys, pieces: m.chunks, slices: m.slices, message: mergeMessage(m.src, m.dst), sig_from: m.sig_src, sig_to: m.sig_dst })) };
+  // the credited lease rows of merged addresses onto the addresses kept, MOVE_BATCH a turn of the event loop (the
+  // counts moved with the merge; recount() reads both meanwhile). Started by a merge and at the end of createPool (one
+  // cut short by a restart goes on). The update trigger of back_counts is dropped for a batch (its four upserts a row
+  // took minutes for a farm) and its counts moved here in one statement a side (~12 us a row, ~40 ms a batch)
+  const MOVE_BATCH = envNum('POOL_MERGE_MOVE_BATCH', 2000, 1, 1e6);
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS merge_move (id TEXT PRIMARY KEY)');
+  const moveBack = (sign) => `INSERT INTO back_counts (col, k, m, ${BACK_COLS.join(', ')}) SELECT 'addr', ?, CAST(COALESCE(l.issued, 0) AS INTEGER) / 60,
+      ${BACK_OF('l').map((x) => `${sign}SUM(COALESCE(${x}, 0))`).join(', ')} FROM merge_move v CROSS JOIN leases l ON l.id = v.id WHERE COALESCE(l.issued, 0) > ${backFromSql}
+      GROUP BY 3 ON CONFLICT (col, k, m) DO UPDATE SET ${BACK_COLS.map((c) => `${c} = ${c} + excluded.${c}`).join(', ')}`;
+  let moving = null;
+  function mergeMove() {
+    if (moving) return moving;
+    moving = new Promise((resolve) => {
+      const step = () => {
+        let more = false;
+        if (!stopped) try {
+          more = atomic(() => {
+            const m = db.prepare("SELECT src, dst FROM merges m WHERE EXISTS (SELECT 1 FROM leases WHERE addr = m.src AND status = 'done') LIMIT 1").get();
+            if (!m) return false;
+            db.exec('DELETE FROM merge_move');
+            db.prepare("INSERT INTO merge_move (id) SELECT id FROM leases WHERE addr = ? AND status = 'done' LIMIT ?").run(m.src, MOVE_BATCH);
+            db.prepare(moveBack('-')).run(m.src);
+            db.prepare(moveBack('')).run(m.dst);
+            db.exec('DROP TRIGGER leases_back_upd');
+            db.prepare('UPDATE leases SET addr = ? WHERE id IN (SELECT id FROM merge_move)').run(m.dst);
+            db.exec(BACK_UPD);
+            return true;
+          });
+        } catch (e) { console.error('pool: moving merged leases:', e.message); }
+        if (more) return setImmediate(step);
+        moving = null; histCache.clear(); meHist.clear();
+        resolve();
+      };
+      setImmediate(step);
+    });
+    return moving;
+  }
+  // the merges done, newest first (public: each with both signatures and the message they sign: `signed_to`, the
+  // address they name, and `to`, where the work is now, after a later merge of that one), a page of MERGES_PAGE
+  const MERGES_PAGE = 500;
+  function merges(page) {
+    const n = Math.max(0, Math.floor(Number(page) || 0));
+    const rows = db.prepare('SELECT src, dst, signed_to, at, sig_src, sig_dst, keys, chunks, slices FROM merges ORDER BY at DESC, src LIMIT ? OFFSET ?').all(MERGES_PAGE + 1, n * MERGES_PAGE);
+    return { merges: rows.slice(0, MERGES_PAGE).map((m) => ({ from: m.src, to: m.dst, signed_to: m.signed_to, at: m.at, keys: m.keys, pieces: m.chunks, slices: m.slices,
+      message: mergeMessage(m.src, m.signed_to), sig_from: m.sig_src, sig_to: m.sig_dst })), page: n, more: rows.length > MERGES_PAGE };
   }
 
   // ---------- the work part of a prize (claimkit workSplit) ----------
@@ -2112,7 +2174,7 @@ function createPool(o) {
       if (req.method === 'GET' && p === '/api/pool/recent') { send(res, 200, recent(), 10); return true; }
       if (req.method === 'GET' && p === '/api/pool/me') { const r = me(url.searchParams.get('addr') || ''); send(res, r[0], r[1]); return true; }
       if (req.method === 'GET' && p === '/api/pool/me/history') { const r = meHistory(url.searchParams.get('addr') || '', url.searchParams.get('range') || '24h'); send(res, r[0], r[1]); return true; }
-      if (req.method === 'GET' && p === '/api/pool/merges') { send(res, 200, merges(), 30); return true; }
+      if (req.method === 'GET' && p === '/api/pool/merges') { send(res, 200, merges(url.searchParams.get('page')), 30); return true; }
       if (req.method === 'GET' && p === '/api/pool/merge') { const r = mergeCheck({ from: url.searchParams.get('from'), to: url.searchParams.get('to') }); send(res, r[0], r[1]); return true; }
       if (req.method === 'POST' && p === '/api/pool/merge') {
         const body = await readJson(req, 8192);
@@ -2147,7 +2209,9 @@ function createPool(o) {
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
   function stop() { stopped = true; timers.forEach(clearInterval); }
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
+  // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
+  mergeMove();
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
     _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }
