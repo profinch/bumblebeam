@@ -138,11 +138,19 @@ console.log('signed messages: the 65-byte form');
   eq(r[0], 200, 'the open piece of A is reported');
   eq(leaseOf(openA.lease).addr, B, 'credited to B, its lease row too');
   eq(player(B).chunks, 6, 'B: 6 pieces'); ok(!player(A), 'A stays without a row');
-  await piece(A, { who: WHO });
-  eq(player(B).chunks, 7, 'a new piece searched under A goes to B as well');
+  clock += 61;
+  r = await pool.lease({ addr: A, slots: 256 }, 'n-late');
+  ok(r[0] === 409 && r[1].merged_into === B, 'a new piece under A: refused, search under B (409)', r);
+  r = await pool.lease({ addr: A, slots: 256, size: 'slice' }, 'n-late2');
+  ok(r[0] === 409, 'a slice under A: refused too');
+  r = await pool.lease({ addr: A, slots: 256, pieces: 4 }, 'n-late3');
+  ok(r[0] === 409, 'a run of pieces under A: refused too');
+  ok(pool.me(A)[1].merged_at > 0, "A's page has the merge's time");
+  await piece(B, { who: WHO });
+  eq(player(B).chunks, 7, 'the same browser searches on under B');
 
   // a failed report of the browser that searched A's pieces sends them back: taken from B, which is recounted
-  const bad = await lease(A, { who: WHO });
+  const bad = await lease(B, { who: WHO });
   clock += 5;
   r = pool.report({ lease: bad.lease, keys: [], rate: 1e8 });
   ok(r[0] === 422 && r[1].back > 0, 'a failed report of that browser: its pieces go back (' + r[1].back + ')');

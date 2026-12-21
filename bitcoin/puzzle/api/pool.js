@@ -907,6 +907,10 @@ function createPool(o) {
     if (!addr) return [400, { error: 'a payout address is required to search: if your browser finds the key, your share goes to it' }];
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
     if (isPuzzle(addr)) return [400, { error: 'that is a puzzle address, not yours' }];
+    // an address merged into another gets no new pieces or slices: a find under it would pay the finder's bonus to
+    // it, not to the address kept (what it still holds is credited there, credit())
+    const into = mergedTo(addr);
+    if (into) return [409, { error: 'this address was merged into ' + into + ': search under that address', merged_into: into }];
     let ref = normAddr(body.ref) || null;
     // an invite link of an address merged since invites for the address kept
     if (ref) ref = mergedTo(ref) || ref;
@@ -1079,8 +1083,9 @@ function createPool(o) {
   // BIP-137, or BIP-322 simple; msgsig.js). Every credit of `from` then belongs to `to`, at once and for good: its
   // credited pieces and slices (leases, slice folds), its charts and devices, its invites both ways, and the rating
   // over all puzzles and of each one (recount(to)). Open leases stay under `from` (a find on one is committed to that
-  // address and must keep it); they and any later piece searched under `from` are credited to `to` (credit()). A
-  // find already made keeps the shares it froze. The same rule for everyone: two valid signatures, nothing else.
+  // address and must keep it); when they are reported they are credited to `to` (credit()). From then on `from` gets
+  // no new pieces or slices (leaseOne: 409). A find already made keeps the shares it froze. The same rule for
+  // everyone: two valid signatures, nothing else.
   // The signatures are kept and listed (GET /api/pool/merges), so anyone can check every merge.
   db.exec(`CREATE TABLE IF NOT EXISTS merges (src TEXT PRIMARY KEY, dst TEXT NOT NULL, at INTEGER NOT NULL, sig_src TEXT NOT NULL,
       sig_dst TEXT NOT NULL, keys REAL DEFAULT 0, chunks INTEGER DEFAULT 0, slices INTEGER DEFAULT 0);
@@ -1737,7 +1742,7 @@ function createPool(o) {
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
     // an address merged into another has no numbers of its own any more: the page sends to the kept one
     const into = mergedTo(addr);
-    if (into) return [200, { addr, merged_into: into, chunks: 0, slices: 0, keys: 0, speed: 0, early: null, refs: 0, ref_keys: 0, rank: null, referrals: [], puzzle: target(), puzzle_keys: 0, puzzle_rank: null, share_sats: 0, merged: [] }];
+    if (into) return [200, { addr, merged_into: into, merged_at: (db.prepare('SELECT at FROM merges WHERE src = ?').get(addr) || {}).at || null, chunks: 0, slices: 0, keys: 0, speed: 0, early: null, refs: 0, ref_keys: 0, rank: null, referrals: [], puzzle: target(), puzzle_keys: 0, puzzle_rank: null, share_sats: 0, merged: [] }];
     // the addresses merged into this one
     const merged = db.prepare('SELECT src AS addr, at, keys FROM merges WHERE dst = ? ORDER BY at').all(addr);
     const p = db.prepare('SELECT * FROM players WHERE addr = ?').get(addr);

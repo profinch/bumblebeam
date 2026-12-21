@@ -150,10 +150,12 @@
   function mergeNotes(m) {
     var out = $('s-merged'), inn = $('s-merged-in');
     if (!out || !inn) return;
+    // an address merged away: its page is only this note (html[data-merged], puzzle.css), in any browser
     if (m.merged_into) {
-      out.innerHTML = 'This address was merged into <a class="mono" href="/pool/' + encodeURIComponent(m.merged_into) + '">' + esc(short(m.merged_into)) + '</a> by its owner (both addresses signed): its work counts there, and so does every piece still searched under it.';
+      out.innerHTML = 'Merged into <a class="mono" href="/pool/' + encodeURIComponent(m.merged_into) + '" title="' + esc(m.merged_into) + '">' + esc(short(m.merged_into)) + '</a>' + (m.merged_at ? ' (' + esc(day(m.merged_at)) + ')' : '') + '. Its work counts there, and it gets no new pieces: search under that address. <a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a>';
       out.hidden = false;
     } else out.hidden = true;
+    if (m.merged_into) document.documentElement.setAttribute('data-merged', ''); else document.documentElement.removeAttribute('data-merged');
     var M = m.merged || [];
     inn.innerHTML = M.length ? 'Merged into this address: ' + M.map(function (x) { return '<a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> (' + esc(day(x.at)) + ')'; }).join(', ') + '. <a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a>' : '';
     inn.hidden = !M.length;
@@ -1263,6 +1265,7 @@
   function autoBox() { document.querySelectorAll('input[data-auto]').forEach(function (cb) { cb.checked = auto(); }); }
   document.addEventListener('change', function (e) { if (e.target && e.target.matches && e.target.matches('input[data-auto]')) auto(e.target.checked); });
   function attach() {
+    document.documentElement.removeAttribute('data-merged'); // (the page before was a merged address's)
     if (!onPool()) { cta(); return; }
     var q = new URLSearchParams(location.search);
     whose();
