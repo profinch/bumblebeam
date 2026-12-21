@@ -2,6 +2,17 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.5 (2026-12-21)
+- Puzzle search ~14% faster on the ESP32-P4 revision v3.x (the Wireless-Tag WT0132P4-A1, `wt0132-p4`): the rotate-heavy
+  RIPEMD-160 and SHA-256 and the field compile with the RISC-V **Zbb** bit-manipulation extension (one-instruction
+  rotates, `andn`, byte swap). On a v3.2: **131,800 -> 150,100 keys/s**, RIPEMD-160 2,059 -> 1,364 cycles. Kconfig
+  `PZ_RISCV_ZBB`. Only v3.x has Zbb: the P4 Mini (`p4-mini`, v1.3) takes an illegal-instruction trap on it and the
+  image rolls back, so it is off there and that board is unchanged (confirmed on hardware).
+- Tried and dropped, both measured on the hardware (notes in `docs/puzzle.md`): RIPEMD-160 four-at-a-time in the P4's
+  PIE vector unit (no 32-bit modular add: `esp.vadd.u32` and `esp.vsl.32` saturate), and the field product/square in
+  hand-written RISC-V assembly (slower than the C: the Comba accumulator stalls on the multiply's latency, which GCC
+  hides by interleaving).
+
 ## 1.3.4 (2026-12-21)
 - **Head mode on the ESP32-P4 Mini** (`docs/head.md`): boards in puzzle mode plugged into the P4's USB hub (the EXT
   board's CH334) reach puzzle.bumblebeam.org through it, over their USB serial port: `@3B` lines among the log carry
