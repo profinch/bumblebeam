@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 test -s kernel/build/kernel.fatbin || { echo "no (or an empty) kernel/build/kernel.fatbin: tools/fatbin.sh first" >&2; exit 1; }
 test -s kernel/build/kernel-blackwell.fatbin || { echo "no (or an empty) kernel/build/kernel-blackwell.fatbin: tools/fatbin.sh first" >&2; exit 1; }
-docker run --rm -v "$PWD":/src -w /src -u 0 ubuntu:20.04 sh -c '
+docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src -u 0 ubuntu:20.04 sh -c '
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >/dev/null && apt-get install -y -qq g++ make libssl-dev software-properties-common >/dev/null
   # gcc 12 for the processor build (the toolchain PPA): gcc 9 makes its search ~10% slower; the glibc stays 20.04'"'"'s
