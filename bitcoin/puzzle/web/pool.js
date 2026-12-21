@@ -158,7 +158,7 @@
     if (m.merged_into) document.documentElement.setAttribute('data-merged', ''); else document.documentElement.removeAttribute('data-merged');
     var M = m.merged || [];
     // one paragraph a merged address, then the link to every merge
-    $('s-merged-in-t').innerHTML = M.length ? '<p>Merged into this address:</p>' + M.map(function (x) { return '<p><a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> (' + esc(day(x.at)) + ')</p>'; }).join('') + '<p><a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a></p>' : '';
+    $('s-merged-in-t').innerHTML = M.length ? '<p>Merged into this address:</p>' + M.map(function (x) { return '<p><a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> <span class="dim">(' + esc(day(x.at)) + ')</span></p>'; }).join('') + '<p><a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a></p>' : '';
     inn.hidden = !M.length;
     $('mg-done').innerHTML = M.length ? '<p>Merged into this address:</p>' + M.map(function (x) { return '<p><a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> <span class="dim">(' + esc(day(x.at)) + ')</span></p>'; }).join('') + '<p><a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a></p>' : '';
     $('mg-done').hidden = !M.length;
