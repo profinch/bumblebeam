@@ -42,19 +42,24 @@ const char *main_restart_why(void) { return s_last_why; }
 static void restart_because(const char *why) { ESP_LOGE(TAG, "restarting: %s", why); puzzle_keep_find(); strncpy(s_why, why, sizeof s_why - 1); s_why[sizeof s_why - 1] = 0; s_why_magic = 0x3B3B3B3B; vTaskDelay(pdMS_TO_TICKS(200)); esp_restart(); }
 // the web server answers its own /alive over loopback within 3 s (an OTA or an engine check holds it longer, hence 5 misses in a row)
 static bool web_alive(void) {
-    if (CONFIG_BOARD_NO_RADIO_ON) return true;   // no web server there (below): nothing to check
+#if CONFIG_BOARD_NO_RADIO
+    return true;   // no web server there (below): nothing to check, and no network stack linked in to check it with
+#else
     int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return false;
     struct timeval tv = { .tv_sec = 3 }; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(80), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     bool ok = false; char b[16];
     if (connect(s, (struct sockaddr *)&a, sizeof a) == 0) { const char q[] = "GET /probe HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"; ok = send(s, q, sizeof q - 1, 0) == sizeof q - 1 && recv(s, b, sizeof b, 0) > 0; }
     close(s); return ok;
+#endif
 }
 void app_main(void) {
     // under the task watchdog (60 s) from the first line: a new image that hangs while starting restarts, and the bootloader
     // takes the previous one back, instead of hanging unconfirmed until someone pulls the plug
     esp_task_wdt_add(NULL);
-    logbuf_start();   // from the first line: /api/logs shows the start too
+#if !CONFIG_BOARD_NO_RADIO
+    logbuf_start();   // from the first line: /api/logs shows the start too (no page to show it on without a radio)
+#endif
     if (s_why_magic == 0x3B3B3B3B) { memcpy(s_last_why, s_why, sizeof s_last_why); s_last_why[sizeof s_last_why - 1] = 0; ESP_LOGW(TAG, "restarted itself: %s", s_last_why); } s_why_magic = 0;
     esp_err_t e = nvs_flash_init(); if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
     config_load();
@@ -74,7 +79,9 @@ void app_main(void) {
 #else
     const bool pz = false;
 #endif
+#if !CONFIG_BOARD_NO_RADIO   // no radio: puzzle mode always (config.c), no stratum or miner to link in
     if (!pz) { if (g_cfg.mining) { stratum_start(); miner_start(); history_start(); } else ESP_LOGW(TAG, "mining is off (settings: mining=true to start)"); }
+#endif
 #if !CONFIG_BOARD_NO_RADIO
     swarm_start();   // the boards on the network finding each other: none to find without one
 #endif
@@ -87,10 +94,17 @@ void app_main(void) {
     // health, every 30 s: this loop itself under the task watchdog (2 min), Wi-Fi back within 5 min, the web server answering.
     // A board that loses one of them restarts and says why, instead of mining on unreachable until someone pulls the plug.
     int64_t wifi_ok = esp_timer_get_time(); int web_miss = 0;
+#if CONFIG_BOARD_NO_RADIO   // no web server, no stratum: nothing asks for a restart, no mining totals to save
+#define RESTART_ASKED false
+#define HISTORY_SAVE()
+#else
+#define RESTART_ASKED web_restart_asked
+#define HISTORY_SAVE() history_save()
+#endif
     for (int first = 1;; first = 0) {
-        for (int w = first || trial ? 5 : 30; w-- > 0 && !web_restart_asked;) vTaskDelay(pdMS_TO_TICKS(1000));
-        if (web_restart_asked) { esp_task_wdt_reset(); vTaskDelay(pdMS_TO_TICKS(600)); puzzle_before_restart(5000); restart_because("asked for (low memory)"); }
-        esp_task_wdt_reset(); history_save();   // the first look early, a new image every 5 s: kept within seconds
+        for (int w = first || trial ? 5 : 30; w-- > 0 && !RESTART_ASKED;) vTaskDelay(pdMS_TO_TICKS(1000));
+        if (RESTART_ASKED) { esp_task_wdt_reset(); vTaskDelay(pdMS_TO_TICKS(600)); puzzle_before_restart(5000); restart_because("asked for (low memory)"); }
+        esp_task_wdt_reset(); HISTORY_SAVE();   // the first look early, a new image every 5 s: kept within seconds
         int64_t now = esp_timer_get_time();
         // with the set-up network open the board waits for its own (and for whoever is setting it up), no restarts; a new
         // image does not: one that cannot reach the saved network in 5 min restarts, which takes the previous one back
@@ -100,8 +114,10 @@ void app_main(void) {
         // (a new image too, once a head has said hello: the link is what its next update comes over)
         if (wifi_connected() || (wifi_ap_active() && !trial) || (PZ_LINK_UP() && !trial) || (CONFIG_BOARD_NO_RADIO_ON && (!trial || PZ_LINK_UP()))) wifi_ok = now;
         else if (now - wifi_ok > 300LL * 1000000) restart_because(!trial ? "wifi down 5 min" : CONFIG_BOARD_NO_RADIO_ON ? "new image: no head 5 min" : "new image: no wifi 5 min");
+#if !CONFIG_BOARD_NO_RADIO
         if (!g_ota_busy && !g_web_long) { if (web_alive()) web_miss = 0; else if (++web_miss >= 5) restart_because("web server not answering"); }
         else web_miss = 0;   // a long request holds the server: no verdict
+#endif
         // a new image is kept once it is on the network and its page answers (the bootloader goes back to the previous one if
         // it never gets here): Wi-Fi and the web server are what the next update needs. The page alone answered over loopback
         // with no network at all. A board with no network saved is reached on its set-up network only. A head on USB does
@@ -114,5 +130,10 @@ void app_main(void) {
         if (pz) ESP_LOGI(TAG, "puzzle #%d %s: %.1f K keys/s, slices %u (%u not credited), heap %u%s", g_pz.puzzle, puzzle_state_name(g_pz.state), g_pz.rate / 1e3,
                          (unsigned)g_pz.slices, (unsigned)g_pz.slices_failed, (unsigned)esp_get_free_heap_size(), ts); else
 #endif
-        ESP_LOGI(TAG, "hashrate %.1f KH/s (engine) + %.1f KH/s (sw core1), shares %u/%u, best %.4g, jobs %u, kernel %u cyc/nonce, heap %u, rssi %d%s", g_miner.hashrate / 1e3, g_miner.sw_hashrate / 1e3, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, g_stratum.best_session, (unsigned)g_stratum.jobs, (unsigned)g_miner.kernel_cycles, (unsigned)esp_get_free_heap_size(), wifi_rssi(), ts); }
+#if CONFIG_BOARD_NO_RADIO
+        {}   // no radio: always puzzle mode, no miner linked in
+#else
+        ESP_LOGI(TAG, "hashrate %.1f KH/s (engine) + %.1f KH/s (sw core1), shares %u/%u, best %.4g, jobs %u, kernel %u cyc/nonce, heap %u, rssi %d%s", g_miner.hashrate / 1e3, g_miner.sw_hashrate / 1e3, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, g_stratum.best_session, (unsigned)g_stratum.jobs, (unsigned)g_miner.kernel_cycles, (unsigned)esp_get_free_heap_size(), wifi_rssi(), ts);
+#endif
+    }
 }

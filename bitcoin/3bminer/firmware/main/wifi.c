@@ -1,18 +1,15 @@
 #include "wifi.h"
 #include "config.h"
 #if CONFIG_BOARD_NO_RADIO
-// a board with no radio (Kconfig BOARD_NO_RADIO): the puzzle's pool only through a head on USB (link.c); lwIP is still
-// brought up (a request in the moment the head goes fails at once instead of on a missing stack). Its radio counts as
-// off for good
-#include "esp_netif.h"
-#include "esp_event.h"
+// a board with no radio (Kconfig BOARD_NO_RADIO): the puzzle's pool only through a head on USB (link.c). No network
+// stack at all: lwIP, esp_netif and the event loop are not started (and not linked: puzzle.c's requests go only over
+// the link there), so no tcpip or event task runs beside the search. Its radio counts as off for good
 #include "esp_mac.h"
 #include <stdio.h>
 volatile int64_t g_ntp_sync = 0;
 const char *volatile g_ntp_server = "";
 static char s_host[32];
 void wifi_start(void) {
-    esp_netif_init(); esp_event_loop_create_default();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BASE);
     if (cfg_name_ok(g_cfg.name)) snprintf(s_host, sizeof s_host, "%s", g_cfg.name);
     else snprintf(s_host, sizeof s_host, CONFIG_BOARD_HOST_PREFIX "-%02x%02x%02x", mac[3], mac[4], mac[5]);

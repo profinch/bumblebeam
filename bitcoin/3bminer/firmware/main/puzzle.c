@@ -166,6 +166,12 @@ static uint64_t walked_now(int core) {
 // ---------------------------------------------------------------- HTTP
 
 typedef struct { int status; char *body; int len; } resp_t;
+#if CONFIG_BOARD_NO_RADIO
+// no radio: every request through the head (USB); no HTTP client or TLS linked in. No head: no answer (status 0)
+static void post(const char *path, const char *body, resp_t *r, int cap) {
+    r->status = link_post(path, body, &r->body, cap); r->len = r->body ? strlen(r->body) : 0;
+}
+#else
 static esp_err_t on_event(esp_http_client_event_t *e) { (void)e; return ESP_OK; }
 // POST JSON; the answer's body in r->body (malloc'd, NUL-ended; the caller frees). status 0 = no answer
 static void post(const char *path, const char *body, resp_t *r, int cap) {
@@ -188,6 +194,7 @@ static void post(const char *path, const char *body, resp_t *r, int cap) {
     }
     esp_http_client_close(h); esp_http_client_cleanup(h);
 }
+#endif
 #ifdef CONFIG_BOARD_HAS_DISPLAY
 // the whole pool's speed and searchers for the screen's puzzle page: GET /api/pool, every 30 s while searching
 static void pool_poll(void) {
@@ -699,7 +706,9 @@ static void net_task(void *arg) {
     (void)arg;
     if (!selftest()) { say(PZ_STOPPED, "the engine failed its self-test: not searching"); halt(); }
     g_pz.selftest_ok = true;
+#if !CONFIG_BOARD_NO_RADIO   // the chart is the page's: no page, no sampling timer
     s_ph = heap_caps_calloc(PH_N, sizeof *s_ph, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!s_ph) s_ph = calloc(PH_N, sizeof *s_ph);
+#endif
     if (s_ph) { const esp_timer_create_args_t a = { .callback = ph_sample, .name = "pzhist" }; esp_timer_handle_t t; if (esp_timer_create(&a, &t) == ESP_OK) esp_timer_start_periodic(t, 60ULL * 1000000); }
     for (int c = 0; c < CORES; c++) {
         s_scratch[c] = heap_caps_malloc(PZ_SCRATCH_FE * sizeof(fe_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
