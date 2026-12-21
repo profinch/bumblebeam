@@ -31,8 +31,7 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   older need this one update the old way (USB or Wi-Fi) first.
 - A Wi-Fi upload and one through the head cannot both take the spare slot.
 - The no-radio `wt0132-p4` image is lean: no network stack, HTTP client, TLS, stratum, miner or log ring linked in (its
-  requests go over the head link only), mbedTLS cut to the find's seal: 448 KB against 780 KB, so a push through the
-  head is shorter. Search, the link, its updates and rollback are as before; other boards' images are unchanged.
+  requests go over the head link only): 471 KB against 780 KB, so a push through the head is shorter. Search, the link, its updates and rollback are as before; other boards' images are unchanged.
 
 ## 1.3.5 (2026-12-21)
 - Puzzle search ~14% faster on the ESP32-P4 revision v3.x (the Wireless-Tag WT0132P4-A1, `wt0132-p4`): the rotate-heavy

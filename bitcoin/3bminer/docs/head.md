@@ -58,7 +58,7 @@ writes it to its spare slot as it comes (the search goes on meanwhile), refuses 
 check (its SHA-256), then restarts into it; an image that does not start goes back to the previous one as with any
 update. A new image is kept as before: on Wi-Fi within 5 min (so a board whose own network is out of reach cannot keep
 one pushed through the head), and on a `wt0132-p4` once a head has said hello to it, else it goes back. Through the
-P4 head a `wt0132-p4` image of 780 KB took ~21 s (2026-12-21, USB Serial/JTAG; the lean 1.3.6 image is 448 KB, `docs/boards.md`); behind a CP210x or CH34x at 115200 the
+P4 head a `wt0132-p4` image of 780 KB took ~21 s (2026-12-21, USB Serial/JTAG; the lean 1.3.6 image is 471 KB, `docs/boards.md`); behind a CP210x or CH34x at 115200 the
 line is the limit, ~2 min a MB. Boards on 1.3.5 or older lack the receiver: they need one more update the old way (USB, or
 Wi-Fi) first.
 
