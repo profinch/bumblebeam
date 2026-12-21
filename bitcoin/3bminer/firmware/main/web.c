@@ -207,6 +207,9 @@ static esp_err_t h_history(httpd_req_t *r) {   // GET /api/history: {"step":60,"
 static esp_err_t h_wifiscan(httpd_req_t *r) {   // GET /api/wifi/scan: access points in reach, strongest first, for the settings' AP lock list
     if (!web_get_allowed(r)) return ESP_OK;
     httpd_resp_set_type(r, "application/json"); web_cors(r);
+#if CONFIG_BOARD_NO_RADIO
+    return httpd_resp_send(r, "{\"aps\":[],\"error\":\"no radio\"}", -1);
+#else
     wifi_scan_config_t sc = { .show_hidden = false };
     if (esp_wifi_scan_start(&sc, true) != ESP_OK) return httpd_resp_send(r, "{\"aps\":[],\"error\":\"scan failed\"}", -1);
     uint16_t n = 20; wifi_ap_record_t *ap = calloc(n, sizeof *ap); if (!ap) return httpd_resp_send_500(r);
@@ -219,6 +222,7 @@ static esp_err_t h_wifiscan(httpd_req_t *r) {   // GET /api/wifi/scan: access po
         httpd_resp_send_chunk(r, b, l);
     }
     free(ap); httpd_resp_send_chunk(r, "]}", -1); return httpd_resp_send_chunk(r, NULL, 0);
+#endif
 }
 // POST /api/swarm/find (NMMiner's "find" in its swarm list): the LED blinks for a minute; again stops it
 static esp_err_t h_find(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; led_find(led_find_left() ? 0 : 60); httpd_resp_set_type(r, "application/json"); web_cors(r);

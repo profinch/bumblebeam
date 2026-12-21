@@ -19,6 +19,8 @@ if [ -f firmware/boards/$B/idf ]; then
     F=build/$D-src/firmware; rm -rf build/$D-src; mkdir -p build/$D-src/tools && cp tools/gzip_www.py build/$D-src/tools/
     (cd firmware && find . -path ./managed_components -prune -o -name dependencies.lock -prune -o -type f -print | cpio -pdmu --quiet "$R/$F")
     [ -f firmware/boards/$B/dependencies.lock ] && cp firmware/boards/$B/dependencies.lock $F/dependencies.lock
+    # a board may name its own components (the WT0132P4: no radio, no USB host)
+    [ -f firmware/boards/$B/idf_component.yml ] && cp firmware/boards/$B/idf_component.yml $F/main/idf_component.yml
 else
     . ~/esp/esp-idf/export.sh >/dev/null 2>&1
 fi

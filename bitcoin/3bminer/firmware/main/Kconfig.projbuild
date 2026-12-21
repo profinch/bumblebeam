@@ -29,7 +29,13 @@ config BOARD_XIAO_C6
 config BOARD_P4_MINI
     bool "ESP32-P4 Mini (ESP32-P4 v1.3, 32 MB flash, 32 MB PSRAM, Wi-Fi from an ESP32-C6 over SDIO, WS2812 on GPIO10)"
     depends on IDF_TARGET_ESP32P4
+config BOARD_WT0132_P4
+    bool "Wireless-Tag WT0132P4-A1 core board (ESP32-P4 v3.x, 16 MB flash, 32 MB PSRAM, no radio: behind a head only, WS2812 on GPIO51)"
+    depends on IDF_TARGET_ESP32P4
+    select BOARD_NO_RADIO
 endchoice
+config BOARD_NO_RADIO   # no Wi-Fi at all: the puzzle's pool only through a head on USB (link.h), settings and updates over USB
+    bool
 config BOARD_HAS_DISPLAY   # a screen (display.c); its backlight is the find-me light, shares do not blink it
     bool
 config BOARD_HAS_CAMERA
@@ -43,6 +49,7 @@ config BOARD_ID
     default "c3-supermini" if BOARD_C3_SUPERMINI
     default "xiao-c6" if BOARD_XIAO_C6
     default "p4-mini" if BOARD_P4_MINI
+    default "wt0132-p4" if BOARD_WT0132_P4
 config BOARD_NAME
     string
     default "esp32-wroom-32" if BOARD_DEVKIT
@@ -52,6 +59,7 @@ config BOARD_NAME
     default "esp32-c3-supermini" if BOARD_C3_SUPERMINI
     default "seeed-xiao-esp32c6" if BOARD_XIAO_C6
     default "esp32-p4-mini" if BOARD_P4_MINI
+    default "wt0132p4-a1" if BOARD_WT0132_P4
 config BOARD_TITLE
     string
     default "ESP32-WROOM-32" if BOARD_DEVKIT
@@ -61,6 +69,7 @@ config BOARD_TITLE
     default "ESP32-C3 SuperMini" if BOARD_C3_SUPERMINI
     default "XIAO ESP32-C6" if BOARD_XIAO_C6
     default "ESP32-P4 Mini" if BOARD_P4_MINI
+    default "WT0132P4-A1" if BOARD_WT0132_P4
 config BOARD_HOST_PREFIX
     string
     default "3BMiner"
@@ -73,6 +82,7 @@ config BOARD_DEFAULT_WORKER
     default "c3" if BOARD_C3_SUPERMINI
     default "c6" if BOARD_XIAO_C6
     default "p4" if BOARD_P4_MINI
+    default "p4w" if BOARD_WT0132_P4
 config BOARD_LED_GPIO
     int
     default 2 if BOARD_DEVKIT
@@ -82,6 +92,7 @@ config BOARD_LED_GPIO
     default 8 if BOARD_C3_SUPERMINI
     default 15 if BOARD_XIAO_C6
     default 10 if BOARD_P4_MINI
+    default 51 if BOARD_WT0132_P4
 config BOARD_LED_ACTIVE_LOW
     bool
     default y if BOARD_ESP32CAM
@@ -91,6 +102,7 @@ config BOARD_LED_WS2812   # the status LED is one WS2812 pixel on BOARD_LED_GPIO
     bool
     default y if BOARD_WROVER
     default y if BOARD_P4_MINI
+    default y if BOARD_WT0132_P4
 config BOARD_MINING_DEFAULT
     bool "Mine by default (until changed in the settings)"
     default y if BOARD_DEVKIT
@@ -100,6 +112,7 @@ config BOARD_MINING_DEFAULT
     default y if BOARD_C3_SUPERMINI
     default y if BOARD_XIAO_C6
     default y if BOARD_P4_MINI
+    default y if BOARD_WT0132_P4
 config BOARD_WIFI_MAX_TX_QDBM   # the radio's transmit power cap in 0.25 dBm (esp_wifi_set_max_tx_power), 0 = the chip's default
     int
     default 34 if BOARD_C3_SUPERMINI
@@ -120,7 +133,7 @@ config PUZZLE
 
 config PZ_HEAD
     bool "Puzzle: head mode, the boards on the USB hub reach the pool through this one (ESP32-P4)"
-    depends on PUZZLE && IDF_TARGET_ESP32P4
+    depends on PUZZLE && IDF_TARGET_ESP32P4 && !BOARD_NO_RADIO
     default y
     help
         head.c: the P4's USB host (Full Speed, through the EXT board's hub) opens the boards on it as serial ports and

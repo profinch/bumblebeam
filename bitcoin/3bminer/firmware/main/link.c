@@ -153,7 +153,7 @@ int link_post(const char *path, const char *json, char **body, int cap) {
     return st;
 }
 
-#if !CONFIG_PZ_HEAD   // a head keeps its radio: its boards' pool is through it
+#if !CONFIG_PZ_HEAD && !CONFIG_BOARD_NO_RADIO   // a head keeps its radio (its boards' pool is through it); a board with none has nothing to turn
 // a new image keeps its radio until it is marked valid (main.c does that on Wi-Fi only: the next update comes that way);
 // once kept it stays so until the next restart, so otadata is no longer read
 static bool image_kept(void) {
@@ -196,7 +196,7 @@ void link_start(void) {
 #endif
     s_req = xSemaphoreCreateMutex(); s_got = xSemaphoreCreateBinary();
     xTaskCreatePinnedToCore(rx_task, "link", 3072, NULL, 4, NULL, APP_CORE);
-#if !CONFIG_PZ_HEAD
+#if !CONFIG_PZ_HEAD && !CONFIG_BOARD_NO_RADIO
     xTaskCreatePinnedToCore(radio_task, "linkradio", 3072, NULL, 2, NULL, APP_CORE);
 #endif
 }

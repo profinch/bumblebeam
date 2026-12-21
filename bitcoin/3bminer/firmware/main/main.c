@@ -90,14 +90,15 @@ void app_main(void) {
         // image does not: one that cannot reach the saved network in 5 min restarts, which takes the previous one back
         // a head on USB carries the puzzle's requests (link.h): no Wi-Fi needed then, except for a new image (it must reach
         // Wi-Fi, which updates come over, or go back)
-        if (wifi_connected() || (wifi_ap_active() && !trial) || (PZ_LINK_UP() && !trial)) wifi_ok = now; else if (now - wifi_ok > 300LL * 1000000) restart_because(trial ? "new image: no wifi 5 min" : "wifi down 5 min");
+        // a board with no radio has nothing to wait for: it searches whenever a head is there
+        if (wifi_connected() || (wifi_ap_active() && !trial) || (PZ_LINK_UP() && !trial) || CONFIG_BOARD_NO_RADIO_ON) wifi_ok = now; else if (now - wifi_ok > 300LL * 1000000) restart_because(trial ? "new image: no wifi 5 min" : "wifi down 5 min");
         if (!g_ota_busy && !g_web_long) { if (web_alive()) web_miss = 0; else if (++web_miss >= 5) restart_because("web server not answering"); }
         else web_miss = 0;   // a long request holds the server: no verdict
         // a new image is kept once it is on the network and its page answers (the bootloader goes back to the previous one if
         // it never gets here): Wi-Fi and the web server are what the next update needs. The page alone answered over loopback
         // with no network at all. A board with no network saved is reached on its set-up network only. A head on USB does
         // not count: updates come over Wi-Fi, so an image whose Wi-Fi is broken must not be kept
-        if (trial && web_miss == 0 && (wifi_connected() || !g_cfg.ssid[0]) && web_alive()) { trial = false; esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid"); }
+        if (trial && web_miss == 0 && (wifi_connected() || !g_cfg.ssid[0] || CONFIG_BOARD_NO_RADIO_ON) && web_alive()) { trial = false; esp_ota_mark_app_valid_cancel_rollback(); ESP_LOGI(TAG, "this image marked valid"); }
         chip_temp_update(); float tc = chip_temp(); char ts[16] = ""; if (!isnan(tc)) snprintf(ts, sizeof ts, ", %.1f C", tc);
         ESP_LOGI(TAG, "hashrate %.1f KH/s (engine) + %.1f KH/s (sw core1), shares %u/%u, best %.4g, jobs %u, kernel %u cyc/nonce, heap %u, rssi %d%s", g_miner.hashrate / 1e3, g_miner.sw_hashrate / 1e3, (unsigned)g_stratum.accepted, (unsigned)g_stratum.rejected, g_stratum.best_session, (unsigned)g_stratum.jobs, (unsigned)g_miner.kernel_cycles, (unsigned)esp_get_free_heap_size(), wifi_rssi(), ts); }
 }

@@ -13,6 +13,7 @@ USB is only needed the first time. After that, the board updates itself over Wi-
 | `c3-supermini` | ESP32-C3 SuperMini | |
 | `xiao-c6` | Seeed XIAO ESP32-C6 | |
 | `p4-mini` | ESP32-P4 Mini with an ESP32-C6 for Wi-Fi | the fastest at puzzle search; the C6 keeps its factory ESP-Hosted firmware |
+| `wt0132-p4` | Wireless-Tag WT0132P4-A1 (ESP32-P4 v3.x, no radio) | behind a head only: flashed over USB, its settings as an NVS image at 0x9000 |
 
 Any other board with a classic ESP32 (two cores, 240 MHz, Wi-Fi) runs the `devkit` image.
 

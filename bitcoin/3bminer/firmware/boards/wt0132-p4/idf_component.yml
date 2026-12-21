@@ -1,0 +1,4 @@
+# in place of main/idf_component.yml for this board (tools/build.sh): no ESP-Hosted / esp_wifi_remote (no radio beside the
+# P4) and no USB host (it is a board behind a head, not a head)
+dependencies:
+  espressif/esp32-camera: "^2.1.8"

@@ -12,9 +12,16 @@ miner_cfg_t g_cfg;
 #else
 #define MINE_DEF false
 #endif
+static void config_load_nvs(void);
 static void gets_(nvs_handle_t h, const char *k, char *dst, size_t n) { size_t l = n; nvs_get_str(h, k, dst, &l); }   // left as it was when missing or too long
 void config_load(void) {
     cfg_defaults(&g_cfg, CONFIG_BOARD_DEFAULT_WORKER, MINE_DEF);
+    config_load_nvs();
+#if CONFIG_BOARD_NO_RADIO
+    g_cfg.work = 1;   // no radio: the puzzle search through a head is all it can do
+#endif
+}
+static void config_load_nvs(void) {
     nvs_handle_t h; if (nvs_open("miner", NVS_READONLY, &h) != ESP_OK) return;
     size_t n = 0; uint8_t *b = NULL;
     if (nvs_get_blob(h, "cfg", NULL, &n) == ESP_OK && n && (b = malloc(n)) && nvs_get_blob(h, "cfg", b, &n) == ESP_OK && cfg_from_blob(b, n, &g_cfg)) { free(b); nvs_close(h); return; }

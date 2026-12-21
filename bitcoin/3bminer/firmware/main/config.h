@@ -5,6 +5,11 @@
 #if __has_include("sdkconfig.h")   // not in the host tests
 #include "sdkconfig.h"
 #endif
+#if CONFIG_BOARD_NO_RADIO
+#define CONFIG_BOARD_NO_RADIO_ON 1   // as a value (0/1) in C conditions
+#else
+#define CONFIG_BOARD_NO_RADIO_ON 0
+#endif
 // the core for the network, the page and the rest: core 1 on the two-core chips (core 0 hashes), the only one on the C3
 #if CONFIG_FREERTOS_UNICORE
 #define APP_CORE 0

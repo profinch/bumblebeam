@@ -1,5 +1,29 @@
 #include "wifi.h"
 #include "config.h"
+#if CONFIG_BOARD_NO_RADIO
+// a board with no radio (Kconfig BOARD_NO_RADIO): the puzzle's pool only through a head on USB (link.c); the network
+// stack is still brought up for the web server's loopback check. Its radio counts as off for good
+#include "esp_netif.h"
+#include "esp_event.h"
+#include "esp_mac.h"
+#include <stdio.h>
+volatile int64_t g_ntp_sync = 0;
+const char *volatile g_ntp_server = "";
+static char s_host[32];
+void wifi_start(void) {
+    esp_netif_init(); esp_event_loop_create_default();
+    uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BASE);
+    if (cfg_name_ok(g_cfg.name)) snprintf(s_host, sizeof s_host, "%s", g_cfg.name);
+    else snprintf(s_host, sizeof s_host, CONFIG_BOARD_HOST_PREFIX "-%02x%02x%02x", mac[3], mac[4], mac[5]);
+}
+bool wifi_connected(void) { return false; }
+bool wifi_ap_active(void) { return false; }
+void wifi_pause(bool off) { (void)off; }
+bool wifi_paused(void) { return true; }
+int wifi_rssi(void) { return 0; }
+const char *wifi_ip(void) { return ""; }
+const char *wifi_hostname(void) { return s_host; }
+#else
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -122,3 +146,4 @@ void wifi_pause(bool off) {
 int wifi_rssi(void) { wifi_ap_record_t r; return esp_wifi_sta_get_ap_info(&r) == ESP_OK ? r.rssi : 0; }
 const char *wifi_ip(void) { return s_ip; }
 const char *wifi_hostname(void) { return s_host; }
+#endif
