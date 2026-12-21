@@ -28,7 +28,7 @@ function run(card, args, conf, state) {
 (async () => {
   if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-linux (on a Mac test-mac) first'); process.exit(2); }
   const conf = 'addr = ' + ADDR + '\npower = 100\n', opts = ['--addr', ADDR, '--server', SERVER];
-  const list = await run('', ['--list']), NOGPU = /^CPU: .*(?<!\(with --cpu\))$/m.test(list.log), good = !NOGPU && list.code === 0;
+  const list = await run('', ['--list']), NOGPU = /^CPU: (?!.*\(with --cpu)/m.test(list.log), good = !NOGPU && list.code === 0;
   const CPU = { who: { 'cpu:X@0000:00:00': 'a'.repeat(32) } }, CARD = { who: { 'X@0000:00:00': 'b'.repeat(32) } }, BOTH = { who: Object.assign({}, CPU.who, CARD.who) };
   const hint = /To search on the processor: --cpu/;
   const T = [
@@ -38,6 +38,7 @@ function run(card, args, conf, state) {
     ['no card, the cards searched here before: ends, exit 1, says cpu = yes', 'none', [], conf, (r) => r.code === 1 && !r.cpu && /cpu = yes in bbsearch.conf/.test(r.log), CARD],
     ['a card that does not open, the cards searched here before: ends, exit 1', 'fails', [], conf, (r) => r.code === 1 && !r.cpu, CARD],
     ['no card, cpu = no: ends, exit 1', 'none', [], conf + 'cpu = no\n', (r) => r.code === 1 && !r.cpu, CPU],
+    ['no card, only the processor searched here before, gpus = all: the processor', 'none', [], conf + 'gpus = all\n', (r) => r.searching && r.cpu && /goes on alone/.test(r.log), CPU],
     ['no card, gpus set in conf: ends, exit 1', 'none', [], conf + 'gpus = 0\n', (r) => r.code === 1 && !r.cpu && hint.test(r.log)],
     ['gpu = no: the processor only', '', [], conf + 'gpu = no\n', (r) => r.searching && r.cpu && !r.gpu],
     ['gpu = no and threads: the processor only', '', [], conf + 'gpu = no\nthreads = 2\n', (r) => r.searching && r.cpu && !r.gpu && /, 2 threads,/.test(r.log)],
@@ -60,6 +61,9 @@ function run(card, args, conf, state) {
   if (NOGPU) T.splice(0, T.length,
     ['no cards in the build, conf: the processor', '', [], conf, (r) => r.searching && r.cpu],
     ['no cards in the build, a gpus line: the processor', '', [], conf + 'gpus = 0\n', (r) => r.searching && r.cpu],
+    ['no cards in the build, gpus = all: the processor', '', [], conf + 'gpus = all\n', (r) => r.searching && r.cpu],
+    ['no cards in the build, gpu = yes: the processor', '', [], conf + 'gpu = yes\n', (r) => r.searching && r.cpu],
+    ['no cards in the build, --gpu: ends, exit 1, no NVIDIA named', '', ['--gpu'].concat(opts), null, (r) => r.code === 1 && /no cards/.test(r.log) && !/NVIDIA/.test(r.log)],
     ['no cards in the build, gpus and threads lines', '', [], conf + 'gpus = 0\nthreads = 2\n', (r) => r.searching && r.cpu && /, 2 threads,/.test(r.log)],
     ['no cards in the build, cpu = no: refused, exit 2', '', [], conf + 'cpu = no\n', (r) => r.code === 2 && /processor only/.test(r.log)],
     ['no cards in the build, options: the processor', '', opts, null, (r) => r.searching && r.cpu],

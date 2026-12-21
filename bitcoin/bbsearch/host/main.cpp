@@ -280,6 +280,7 @@ static std::vector<std::string> conf_args(const std::string &path, std::string t
             throw ArgError(path + " line " + std::to_string(line) + ": \"" + l + "\" is not one of: " + list + " (as key = value)");
         }
         if (v.empty()) continue;
+        if (k == "gpus" && v == "all") continue;   // the default: not a choice of the cards over the processor
         if (k == "cpu" || k == "gpu") {
             const bool yes = v == "yes" || v == "on" || v == "true" || v == "1";
             if (!yes && v != "no" && v != "off" && v != "false" && v != "0") throw ArgError(path + " line " + std::to_string(line) + ": " + k + " = yes or no");
@@ -356,9 +357,10 @@ static bool first_setup(const std::string &path) {
         "# ref = \n"
         "# this machine's name on your page of the pool:\n"
         "# worker = \n"
-        "# what searches: cpu the processor, gpu the cards, both with both (without either line the cards):\n"
+        "# what searches: cpu the processor, gpu the cards, both lines for both. Without either line the cards; but the\n"
+        "# processor alone where only it searched here before, both with a threads line, the processor in a build without cards:\n"
         + (cpu ? "cpu = yes\n" : noCpu ? "cpu = no\n" : "# cpu = yes\n") +
-        "# gpu = yes\n"
+        (cpu ? "# the card did not open at the first start (" + whyNot + "); gpu = yes tries it again:\ngpu = no\n" : "# gpu = yes\n") +
         "# how many threads of the processor search (default all):\n"
         "# threads = 8\n"
         "# which cards, see bbsearch --list (default all):\n"
@@ -397,7 +399,7 @@ static void win_setup() {
 static void conf_devices(Options &o) {
     if (o.no_cpu && (o.no_gpu || !has_cards()))
         throw ArgError(o.conf + (has_cards() ? ": cpu = no and gpu = no: nothing to search with" : ": cpu = no, but this build searches on the processor only"));
-    if (!has_cards()) { o.gpus.clear(); return; }                  // a gpus line of a file shared with another computer
+    if (!has_cards()) { o.gpus.clear(); o.gpu = false; return; }   // gpu and gpus lines of a file shared with another computer
     if (o.no_gpu) { o.cpu = true; o.gpus.clear(); return; }
     if (o.cpu || o.gpu || o.no_cpu) return;
     const Known k = known_devices(o.outdir);

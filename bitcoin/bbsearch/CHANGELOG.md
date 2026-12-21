@@ -16,14 +16,18 @@ One program for the cards and the processor, in place of `bbsearch` and `bbsearc
 - Where no card is usable (none, too old, or its driver is) the first start offers the processor; any other start for
   the cards ends as before, now saying how to use the processor.
 - `bbsearch.conf`: `cpu = no` and `gpu = no` keep one of them off; a remark after a value (`threads = 8  (...)`) is no
-  longer taken as part of it, and a file saved with a byte order mark (Notepad) is read.
+  longer taken as part of it, and a file saved with a byte order mark (Notepad) is read. `gpus = all` is the default,
+  not a choice of the cards: a folder where only the processor searched keeps it. A build without cards (Linux ARM64)
+  skips the `gpu` and `gpus` lines of a file copied from a rig. Where the first start chose the processor because the
+  card did not open, it writes `gpu = no` too (`gpu = yes` tries the card again), so later starts do not advise it.
 - Linux on ARM64 is now `bbsearch-<version>-linux-arm64.tar.gz` (the program `bbsearch`): the processor only, no option
   needed.
 - The first line printed is the version, and the settings file if one was read. `--list` shows the processor too, on a
-  line after the cards'; its exit code still says whether there is a card (with `--cpu`: a usable processor).
+  line after the cards' (with the threads it keeps beside them); its exit code still says whether there is a card (with `--cpu`: a usable processor).
 - `--stats` has each device's `kind` (`gpu` or `cpu`; the processor's `bus` is null). On HiveOS the processor's speed is
   in the rig's total, the rows are the cards'.
-- The search itself is the same as 0.3.4 (same kernels, same processor code).
+- The search itself is the same as 0.3.4 (same kernels, same processor code). The host code is now built at -O3 (0.3.4:
+  -O2), the Windows program with mingw-w64 GCC 14 (0.3.4: GCC 10), as `bbsearch-cpu` was.
 
 ## 0.3.4 (2026-12-21)
 

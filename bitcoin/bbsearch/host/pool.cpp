@@ -961,7 +961,11 @@ static std::vector<GpuInfo> pick_cards(const Options &o, bool *missing = nullptr
     if (!wants_cards(o)) return out;
     std::string why;
     auto all = cards(why);
-    if (all.empty()) { say("No usable " GPU_KIND " GPU: " + why + "."); if (missing) *missing = true; return out; }
+    if (all.empty()) {
+        say(has_cards() ? "No usable " GPU_KIND " GPU: " + why + "." : std::string("This build has no cards: it searches on the processor only."));
+        if (missing) *missing = true;
+        return out;
+    }
     if (o.gpus.empty()) return all;
     for (int i : o.gpus) {
         auto it = std::find_if(all.begin(), all.end(), [&](const GpuInfo &g) { return g.index == i; });
@@ -1004,7 +1008,13 @@ int run_list(const Options &o) {
     const auto c = cpu_list(o.threads, whyCpu);
     if (c.empty()) printf("No usable processor: %s\n", whyCpu.c_str());
     for (auto &g : all) printf("%s\n", describe(g).c_str());
-    for (auto &g : c) printf("%s%s\n", describe(g).c_str(), has_cards() ? " (with --cpu)" : "");
+    // the threads it searches with beside the cards (--cpu --gpu): one left free a card, as pick_cpu
+    const int hw = cpu_threads(), beside = hw - std::min((int)all.size(), hw / 2);
+    for (auto &g : c) {
+        std::string with = has_cards() ? " (with --cpu" : "";
+        if (!o.threads && !all.empty() && beside < g.sms) with += "; " + std::to_string(beside) + " threads with --cpu --gpu";
+        printf("%s%s\n", describe(g).c_str(), (with + (has_cards() ? ")" : "")).c_str());
+    }
     return (wants_cpu(o) ? c.empty() : all.empty()) ? 1 : 0;
 }
 
