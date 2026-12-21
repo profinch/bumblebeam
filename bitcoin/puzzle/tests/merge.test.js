@@ -235,8 +235,49 @@ console.log('signed messages: the 65-byte form');
   eq(pool.merge({ from: C, to: D, sig_from: 'x', sig_to: 'y' }, 'honest')[0], 403, 'garbage from many networks never uses up the others\' merges');
   let all = 0;
   for (let n = 0; n < 700; n++) if (pool.merge({ from: C, to: D, sig_from: 'x', sig_to: 'y' }, 'many' + n)[0] === 429) all++;
+  eq(all, 0, 'signatures not of a signature\'s form: refused before the checks, never counted');
+  const wrong = signCompact(kA, 'another text', 39);
+  for (let n = 0; n < 700; n++) if (pool.merge({ from: C, to: D, sig_from: wrong, sig_to: wrong }, 'many' + n)[0] === 429) all++;
   ok(all > 0, 'all networks together: at most POOL_MERGE_ALL_PER_MIN signature checks a minute');
-
   pool.stop();
+
+  console.log('old slices folded before the lease rows moved');
+  {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-merge2-'));
+    process.env.POOL_SLICES = '1'; process.env.POOL_REDO_WINDOW = '5';
+    const p2 = require('../api/pool.js').createPool({
+      dataDir: dir2, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node in these tests'); }, notify: () => {},
+      target: () => 24, targets: () => [24], solved: () => false, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
+    });
+    const d2 = p2.db;
+    const ck = (L) => JSON.parse(d2.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(L.lease).checks).map((x) => '0x' + (BigInt(L.from) + BigInt('0x' + x)).toString(16));
+    const one = async (addr, extra) => { clock += 61; const r = await p2.lease(Object.assign({ addr, slots: 256 }, extra || {}), 'q' + (net++)); if (r[0] !== 200) throw new Error(JSON.stringify(r)); clock += 2; const q2 = p2.report({ lease: r[1].lease, keys: ck(r[1]), rate: 1e8 }); if (q2[0] !== 200) throw new Error(JSON.stringify(q2)); return r[1]; };
+    const kP = 1010, kQ = 1011, P = p2wpkh(kP), Q = p2wpkh(kQ), W = 'ef'.repeat(16);
+    const pl = (a) => d2.prepare('SELECT chunks, slices, keys FROM players WHERE addr = ?').get(a);
+    for (let i = 0; i < 6; i++) await one(P, { size: 'slice', who: W });
+    await one(Q);
+    clock += 31 * 86400; // the slices past the fold age
+    for (let i = 0; i < 2; i++) await one(P, { who: W });
+    const before = pl(P).slices;
+    ok(before > 0, 'P has ' + before + ' old slices');
+    const m6 = p2.mergeMessage(P, Q);
+    eq(p2.merge({ from: P, to: Q, sig_from: signCompact(kP, m6, 39), sig_to: signCompact(kQ, m6, 39) }, 'm1')[0], 200, 'P merged into Q');
+    const folded = p2.prune().folded;
+    ok(folded > 0, 'the daily prune folds the old slices before the rows moved (' + folded + ')');
+    eq(d2.prepare('SELECT COUNT(*) AS n FROM slice_folds WHERE addr = ?').get(P).n, 0, 'folded under Q, not under P');
+    await p2.mergeMove();
+    eq(pl(Q).slices, before, "Q holds P's slices");
+    clock += 61;
+    const L = await p2.lease({ addr: Q, slots: 256, who: W }, 'q-bad'); clock += 2;
+    const rb = p2.report({ lease: L[1].lease, keys: [], rate: 1e8 });
+    ok(rb[0] === 422 && rb[1].back === 2, "a failed report takes back P's two recent pieces");
+    eq(pl(Q).slices, before, 'and Q keeps the folded slices after the recount');
+    // a fold left under a merged address (by a build before this one) goes to the address kept at the next move
+    d2.prepare('INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) VALUES (?, 24, 3, 1, 1, 1)').run(P);
+    await p2.mergeMove();
+    ok(!d2.prepare('SELECT 1 FROM slice_folds WHERE addr = ?').get(P), 'an old fold under P is moved to Q');
+    p2.stop();
+  }
+
   done();
 })().catch((e) => { console.error(e); process.exitCode = 1; });

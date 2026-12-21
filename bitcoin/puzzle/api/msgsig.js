@@ -211,4 +211,12 @@ function verify(address, message, signature) {
   } catch (_) { return false; }
 }
 
-module.exports = { init: (tx) => { TX = tx; }, verify, magicHash, _test: { recover, mul, G, N, pubBytes, hash160, tagged, lift, add } };
+// of a signature's form at all: 65 bytes, or a BIP-322 witness stack (1 or 2 items) of a plausible size
+function plausible(signature) {
+  const b = b64(signature);
+  if (!b) return false;
+  if (b.length === 65) return true;
+  try { const w = readStack(b); return (w.length === 1 && (w[0].length === 64 || w[0].length === 65)) || (w.length === 2 && w[1].length === 33 && w[0].length >= 9 && w[0].length <= 73); } catch (_) { return false; }
+}
+
+module.exports = { init: (tx) => { TX = tx; }, verify, plausible, magicHash, _test: { recover, mul, G, N, pubBytes, hash160, tagged, lift, add } };
