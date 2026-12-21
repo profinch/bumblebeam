@@ -157,7 +157,8 @@
     } else out.hidden = true;
     if (m.merged_into) document.documentElement.setAttribute('data-merged', ''); else document.documentElement.removeAttribute('data-merged');
     var M = m.merged || [];
-    inn.innerHTML = M.length ? 'Merged into this address: ' + M.map(function (x) { return '<a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> (' + esc(day(x.at)) + ')'; }).join(', ') + '. <a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a>' : '';
+    // one paragraph a merged address, then the link to every merge
+    $('s-merged-in-t').innerHTML = M.length ? '<p>Merged into this address:</p>' + M.map(function (x) { return '<p><a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> (' + esc(day(x.at)) + ')</p>'; }).join('') + '<p><a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a></p>' : '';
     inn.hidden = !M.length;
     // on the searcher's own page only (puzzle.css hides it on another's), never on an address merged away
     $('merge-panel').hidden = !!m.merged_into;
