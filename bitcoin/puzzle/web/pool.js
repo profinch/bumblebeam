@@ -152,7 +152,7 @@
     if (!out || !inn) return;
     // an address merged away: its page is only this note (html[data-merged], puzzle.css), in any browser
     if (m.merged_into) {
-      out.innerHTML = 'Merged into <a class="mono" href="/pool/' + encodeURIComponent(m.merged_into) + '" title="' + esc(m.merged_into) + '">' + esc(short(m.merged_into)) + '</a>' + (m.merged_at ? ' (' + esc(day(m.merged_at)) + ')' : '') + '. Its work counts there, and it gets no new pieces: search under that address. <a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a>';
+      $('s-merged-t').innerHTML = 'Merged into <a class="mono" href="/pool/' + encodeURIComponent(m.merged_into) + '" title="' + esc(m.merged_into) + '">' + esc(short(m.merged_into)) + '</a>' + (m.merged_at ? ' (' + esc(day(m.merged_at)) + ')' : '') + '. Its work counts there, and it gets no new pieces: search under that address. <a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a>';
       out.hidden = false;
     } else out.hidden = true;
     if (m.merged_into) document.documentElement.setAttribute('data-merged', ''); else document.documentElement.removeAttribute('data-merged');
