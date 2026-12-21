@@ -138,8 +138,9 @@
       <summary>Move the work of another address of yours to this one</summary>
       <p class="dim mg-help">Sign the message below in your wallet (<i>Sign message</i>) twice: with the address to merge and with this one. Electrum, Sparrow, BlueWallet, Trezor, Ledger (through Sparrow or Electrum), Unisat, Xverse and Leather can do it. Bitcoin Core can too, but only for addresses starting with 1. An exchange's deposit address cannot sign, so it cannot be merged. The merge is for good: every piece and slice of the other address, its invites and its place count for this address from then on, and pieces still searched under it are credited here too.</p>
       <label class="field">Address to merge into this one<input id="mg-from" autocomplete="off" spellcheck="false" placeholder="bc1q…"></label>
-      <div class="mg-what dim" id="mg-what"></div>
-      <div class="code mg-msg" id="mg-msg-box" hidden><pre id="mg-msg"></pre><button class="btn small swap" type="button" id="mg-copy"><span>Copy</span><span>Copied</span></button></div>
+      <!-- in place from the start, so nothing jumps: the message once the address is in, and what moves -->
+      <div class="code mg-msg"><pre id="mg-msg" class="dim">The message to sign appears here once you paste the address to merge.</pre><button class="btn small swap" type="button" id="mg-copy" disabled><span>Copy</span><span>Copied</span></button></div>
+      <aside class="tile key-info mg-info"><span class="key-info-badge" aria-hidden="true">i</span><span id="mg-what">Paste the address to merge above: here you see what moves to this address.</span></aside>
       <label class="field">Signature by the address to merge<textarea id="mg-sig-from" rows="2" spellcheck="false" placeholder="base64, from Sign message"></textarea></label>
       <label class="field">Signature by this address<textarea id="mg-sig-to" rows="2" spellcheck="false" placeholder="base64, from Sign message"></textarea></label>
       <div class="actions-row"><button class="btn solid" type="button" id="mg-go" disabled>Merge for good</button></div>

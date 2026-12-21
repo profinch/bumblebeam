@@ -979,9 +979,9 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .note.s-merged[hidden] { display: none; }
 #mg .mg-help { margin: 10px 0 4px; }
 #mg .field { margin-top: 12px; }
-#mg .mg-what { margin-top: 6px; font-size: var(--fs-s); min-height: 1.2em; }
-#mg .mg-msg { margin-top: 12px; }
-#mg .mg-msg pre { white-space: pre-wrap; word-break: break-all; }
-#mg .mg-msg[hidden] { display: none; }
+#mg .mg-msg { margin-top: 12px; align-items: center; } /* the button centred on the text, as the invite link's */
+#mg .mg-msg pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; min-height: 2.9em; display: flex; align-items: center; } /* two lines kept: the message takes two */
+#mg .mg-msg pre.dim { color: var(--muted); }
+#mg .tile.key-info.mg-info { margin-top: 24px; } /* room for the "i" on its top edge, as the invite's */
 #mg .actions-row { margin-top: 14px; }
 #mg-out[hidden] { display: none; }

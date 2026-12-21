@@ -167,20 +167,23 @@
     var from = $('mg-from'), sf = $('mg-sig-from'), st = $('mg-sig-to'), go = $('mg-go'), outEl = $('mg-out');
     function say(text, kind) { outEl.className = 'note' + (kind ? ' ' + kind : ''); outEl.textContent = text; outEl.hidden = !text; }
     function ready() { go.disabled = !(mgMsg && sf.value.trim() && st.value.trim()); }
+    var MSG0 = $('mg-msg').textContent, WHAT0 = $('mg-what').textContent;
+    // the message box and the info line back to their first words (no address, or not a good one)
+    function blank(what) { var m = $('mg-msg'); m.textContent = MSG0; m.className = 'dim'; $('mg-copy').disabled = true; $('mg-what').textContent = what || WHAT0; }
     var seq = 0;
     function look() {
       var a = window.BBKeep.norm(from.value.trim()), mine = ++seq;
-      mgMsg = null; $('mg-msg-box').hidden = true; $('mg-what').textContent = ''; say(''); ready();
+      mgMsg = null; blank(); say(''); ready();
       if (!a) return;
-      if (!T.isAddress(a)) { $('mg-what').textContent = 'Not a Bitcoin address'; return; }
-      if (a === pageAddr) { $('mg-what').textContent = 'That is this address: give the other one'; return; }
+      if (!T.isAddress(a)) { blank('Not a Bitcoin address.'); return; }
+      if (a === pageAddr) { blank('That is this address: paste the other one.'); return; }
       P.get('/api/pool/merge?from=' + encodeURIComponent(a) + '&to=' + encodeURIComponent(pageAddr)).then(function (r) {
         if (mine !== seq) return;
         mgFor = a; mgMsg = r.message;
-        $('mg-msg').textContent = r.message; $('mg-msg-box').hidden = false;
-        $('mg-what').textContent = 'Moves ' + P.sci(r.keys) + ' keys: ' + mgN(r.chunks, 'piece', 'pieces') + ', ' + mgN(r.slices, 'slice', 'slices') + '. Sign this exact text with both addresses:';
+        $('mg-msg').textContent = r.message; $('mg-msg').className = ''; $('mg-copy').disabled = false;
+        $('mg-what').textContent = 'Moves ' + P.sci(r.keys) + ' keys to this address: ' + mgN(r.chunks, 'piece', 'pieces') + ', ' + mgN(r.slices, 'slice', 'slices') + '. Sign the text above, exactly as it is, with both addresses.';
         ready();
-      }, function (e) { if (mine === seq) $('mg-what').textContent = e && e.message ? e.message : 'the pool did not answer: try again'; });
+      }, function (e) { if (mine === seq) blank(e && e.message ? e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.' : 'The pool did not answer: try again.'); });
     }
     from.addEventListener('input', look);
     sf.addEventListener('input', ready); st.addEventListener('input', ready);
@@ -195,7 +198,7 @@
       go.disabled = true; say('Checking the signatures…');
       P.post('/api/pool/merge', { from: mgFor, to: pageAddr, sig_from: sf.value.trim(), sig_to: st.value.trim() }).then(function (r) {
         say('Merged: ' + mgN(r.chunks, 'piece', 'pieces') + ' and ' + mgN(r.slices, 'slice', 'slices') + ' of ' + short(r.from) + ' count for this address now.', 'ok');
-        sf.value = ''; st.value = ''; from.value = ''; mgMsg = null; $('mg-msg-box').hidden = true; $('mg-what').textContent = '';
+        sf.value = ''; st.value = ''; from.value = ''; mgMsg = null; blank();
         me();
       }, function (e) { say(e && e.message ? e.message : 'the pool did not answer: try again', 'bad'); ready(); });
     });
