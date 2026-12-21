@@ -47,7 +47,7 @@
 
 static void usage() {
     printf(
-        "bbsearch " BBSEARCH_VERSION ": search the Bitcoin puzzle with the BumbleBeam pool on " GPU_KIND " GPUs and the processor\n"
+        "bbsearch " BBSEARCH_VERSION ": search the Bitcoin puzzle with the BumbleBeam pool on %s\n"
         "\n"
         "  bbsearch --addr <your Bitcoin address> [options]\n"
         "  bbsearch          (no options: the settings in bbsearch.conf next to the program; asked at the first start)\n"
@@ -59,11 +59,9 @@ static void usage() {
         "\n"
         "  What searches (default: %s; see --list):\n"
         "  --cpu           the processor\n"
-        "  --gpu           the cards; --cpu --gpu: both\n"
-        "  --gpus 0,2      these cards only (with --cpu: and the processor)\n"
-        "  --threads N     the processor's threads (default: every logical processor, less one a card that searches too)\n"
-        "  --grid N        a card's thread blocks per multiprocessor, 1..64 (default: " GRID_HEADLESS_S " on a card without\n"
-        "                  a display, " GRID_DEFAULT " on one: lower keeps the desktop smoother)\n"
+        "%s"
+        "  --threads N     the processor's threads (default: every logical processor%s)\n"
+        "%s"
         "\n"
         "  --power P       10, 25, 50, 75 or 100 (default): the share of the time they work, so their draw and\n"
         "                  heat; keys 1..5 change it while running (1 = 10%%, 2 = 25%%, 3 = 50%%, 4 = 75%%, 5 = 100%%)\n"
@@ -78,7 +76,14 @@ static void usage() {
         "\n"
         NEEDS_LINE ".\n"
         "The processor is far slower than a card: the pool gives it small slices. Ctrl-C stops once the pieces in progress\n"
-        "are finished and reported; Ctrl-C again quits at once.\n", has_cards() ? "the cards" : "the processor");
+        "are finished and reported; Ctrl-C again quits at once.\n",
+        has_cards() ? GPU_KIND " GPUs and the processor" : "the processor (this build has no cards)",
+        has_cards() ? "the cards" : "the processor",
+        has_cards() ? "  --gpu           the cards; --cpu --gpu: both\n"
+                      "  --gpus 0,2      these cards only (with --cpu: and the processor)\n" : "",
+        has_cards() ? ", less one a card that searches too" : "",
+        has_cards() ? "  --grid N        a card's thread blocks per multiprocessor, 1..64 (default: " GRID_HEADLESS_S " on a card without\n"
+                      "                  a display, " GRID_DEFAULT " on one: lower keeps the desktop smoother)\n" : "");
 }
 
 static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished and reported first (Ctrl-C again quits at once)...\n";
@@ -341,6 +346,7 @@ static bool first_setup(const std::string &path) {
     std::string whyNot;
     if (has_cards()) { printf("\nLooking for a card...\n"); fflush(stdout); }
     if (has_cards() && !card_usable(whyNot)) {
+        for (char &ch : whyNot) if (ch == '\n' || ch == '\r') ch = ' ';   // one comment line in bbsearch.conf (a Metal log has many)
         printf("\nNo usable " GPU_KIND " GPU here (%s).\nSearch on the processor instead? It is far slower than a card. (Enter: yes, n: no)\n> ", whyNot.c_str());
         fflush(stdout);
         std::string a;
