@@ -28,7 +28,7 @@ for (const [file, name] of [['puzzle-web/default.conf', 'puzzle_log_uri'], ['ngi
   const map = mapOf(fs.readFileSync(path.join(ROOT, file), 'utf8'), name);
   ok(!!map, file + ': the map $' + name + ' read');
   if (!map) continue;
-  for (const uri of ['/pool/' + A, '/api/pool/me?addr=' + A, '/api/pool/me/history?addr=' + A + '&range=7d', '/api/pool/me/devices?addr=' + A, '/api/address/' + A, '/api/address/' + LEGACY, '/api/go/address/' + A, '/api/go/address/' + LEGACY, '/pool/' + A + '?ref=x']) {
+  for (const uri of ['/pool/' + A, '/api/pool/me?addr=' + A, '/api/pool/me/history?addr=' + A + '&range=7d', '/api/pool/me/devices?addr=' + A, '/api/address/' + A, '/api/address/' + LEGACY, '/api/go/address/' + A, '/api/go/address/' + LEGACY, '/pool/' + A + '?ref=x', '/api/pool/merge?from=' + A + '&to=' + LEGACY, '/api/pool/merge?to=' + A + '&from=' + LEGACY]) {
     const out = map(uri);
     ok(!out.includes(A) && !out.includes(LEGACY) && out.includes('<address>'), file + ': ' + uri.replace(A, '<bc1…>').replace(LEGACY, '<1…>') + ' is logged as ' + out);
   }

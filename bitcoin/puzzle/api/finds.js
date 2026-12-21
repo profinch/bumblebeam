@@ -559,7 +559,10 @@ function createFinds(o) {
       return [code, { error }];
     };
     if (!l.addr) return fail(422, 'this piece was searched without a payout address');
-    if (normAddr(body.payout) !== normAddr(l.addr)) return fail(422, 'the payout address is not the one this piece was searched for');
+    // (or the piece was searched under an address merged since into the one its credit moved to: the find is
+    // committed to the address it was searched under, and pays it)
+    const pay = normAddr(body.payout);
+    if (pay !== normAddr(l.addr) && !(o.mergedTo && o.mergedTo(pay) === normAddr(l.addr))) return fail(422, 'the payout address is not the one this piece was searched for');
     const salt = String(body.salt || '').toLowerCase();
     if (!hex64(salt)) return fail(400, 'salt: 64 hex digits');
     const form = committed(key, body.payout, salt, body.commitment);

@@ -915,7 +915,7 @@ function createPool(o) {
     let ref = normAddr(body.ref) || null;
     // an invite link of an address merged since invites for the address kept
     if (ref) ref = mergedTo(ref) || ref;
-    if (ref && (!TX.isAddress(ref) || ref === addr || mergedTo(addr) === ref || isPuzzle(ref))) ref = null;
+    if (ref && (!TX.isAddress(ref) || ref === addr || isPuzzle(ref))) ref = null;
     const slots = Math.min(TARGETS, Math.floor(Number(body.slots) || 0));
     if (slots < TARGETS) return [426, { error: 'this page is out of date: reload it to go on searching' }];
     const who = /^[0-9a-f]{32}$/.test(String(body.who || '')) ? hmac('who', body.who).toString('hex').slice(0, 16) : null;
@@ -961,6 +961,8 @@ function createPool(o) {
         open = openCount('client', client); openAddr = openCount('addr', addr);
         no = overLimit();
         if (no) return;
+        // and a merge of this address while it waited
+        if (mergedTo(addr)) { no = [400, { error: 'this address was merged into ' + mergedTo(addr) + ': search under that address', merged_into: mergedTo(addr) }]; return; }
       }
       nc = slice ? nextSlice(puzzle, want) : nextChunk(puzzle);
       if (!nc) return;
@@ -1085,7 +1087,8 @@ function createPool(o) {
   // credited pieces and slices (leases, slice folds), its charts and devices, its invites both ways, and the rating
   // over all puzzles and of each one (recount(to)). Open leases stay under `from` (a find on one is committed to that
   // address and must keep it); when they are reported they are credited to `to` (credit()). From then on `from` gets
-  // no new pieces or slices (leaseOne: 400). A find already made keeps the shares it froze. The same rule for
+  // no new pieces or slices (leaseOne: 400). A find already made keeps the shares it froze. Only credited leases move: a find on any lease of `from`, even one
+  // moved, is taken with `from` as its payout (finds.js, mergedTo). The same rule for
   // everyone: two valid signatures, nothing else.
   // The signatures are kept and listed (GET /api/pool/merges), so anyone can check every merge.
   db.exec(`CREATE TABLE IF NOT EXISTS merges (src TEXT PRIMARY KEY, dst TEXT NOT NULL, at INTEGER NOT NULL, sig_src TEXT NOT NULL,
@@ -1139,9 +1142,10 @@ function createPool(o) {
       const p = db.prepare('SELECT * FROM players WHERE addr = ?').get(from);
       if (!p) return null;
       const keep = db.prepare('SELECT * FROM players WHERE addr = ?').get(to);
-      // pieces and slices: every lease but the open ones (see above) and those of a find
-      db.prepare("UPDATE leases SET addr = ? WHERE addr = ? AND status NOT IN ('open', 'found')").run(to, from);
-      db.prepare('UPDATE leases SET ref = ? WHERE ref = ?').run(to, from);
+      // the credited pieces and slices only (all that recount() reads): a lease that ran out or went back for a redo
+      // may still bring a find committed to `from` (finds.js takes it, mergedTo), and given-back counts stay `from`'s.
+      // (leases.ref needs no move: credit() reads it through mergedTo)
+      db.prepare("UPDATE leases SET addr = ? WHERE addr = ? AND status = 'done'").run(to, from);
       db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) SELECT ?, puzzle, n, first, joined, last FROM slice_folds WHERE addr = ? AND true
         ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(last, excluded.last)`).run(to, from);
       db.prepare('DELETE FROM slice_folds WHERE addr = ?').run(from);
@@ -1419,7 +1423,7 @@ function createPool(o) {
   }
   const finds = require('./finds.js').createFinds({
     db, secp: S, tx: TX, kit: KIT, node: o.node, address: o.address, puzzleOf, payout: PAYOUT, piece, close: closePiece, now: o.now, receiptKey,
-    notify: o.notify, isAddress: TX.isAddress, transport, vault: require('./vault.js').createVault(path.join(o.dataDir, 'vault'), vaultKey, { keyId: process.env.POOL_VAULT_KEY_ID || '', onPrev: vaultPrev }),
+    notify: o.notify, isAddress: TX.isAddress, mergedTo: (a) => mergedTo(a), transport, vault: require('./vault.js').createVault(path.join(o.dataDir, 'vault'), vaultKey, { keyId: process.env.POOL_VAULT_KEY_ID || '', onPrev: vaultPrev }),
     leaseRow: (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id),
     workShares, // the work part of a find's prize, frozen into the find's row when it is made
     solved: o.solved, // /solo: the radar's solved puzzles are refused
