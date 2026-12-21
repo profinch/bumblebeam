@@ -65,6 +65,9 @@
   <div class="badges me-badges" id="me-badges"><span class="badge early dimmed">🐦 early bird</span><span class="badge dimmed">a billion keys</span><span class="badge dimmed">10 billion</span><span class="badge dimmed">100 billion</span><span class="badge dimmed">a trillion keys</span><span class="badge dimmed">first piece</span><span class="badge dimmed">10 pieces</span><span class="badge dimmed">100 pieces</span><span class="badge dimmed">1,000 pieces</span><span class="badge dimmed">first invite</span><span class="badge dimmed">10 invited</span><span class="badge dimmed">100 invited</span></div>
 
   <!-- which parts show is set before the page is drawn (head.js, html[data-pool]: own, other), so nothing jumps -->
+  <!-- an address merged into another (pool.js mergeNotes): its work is counted there now -->
+  <div class="note warn s-merged" id="s-merged" hidden></div>
+  <div class="note ok s-merged" id="s-merged-in" hidden></div>
   <div class="note s-other">This is the page of another searcher: their numbers only. <a href="/pool">Search under your own address</a>, or if this address is yours, <a href="#" id="s-mine">search under it here</a>.</div>
 
   <section class="panel" id="run-panel">
@@ -126,6 +129,22 @@
       <thead><tr><th>Address</th><th class="num">Keys</th><th class="num">Pieces</th><th class="num">Slices</th><th>Joined</th><th>Last seen</th></tr></thead>
       <tbody id="ref-rows"><tr><td colspan="6" class="dim">&nbsp;</td></tr></tbody>
     </table></div>
+  </section>
+
+  <!-- two addresses of one owner (pool.js mergeWire): the work of another address moves to this one, signed by both -->
+  <section class="panel" id="merge-panel">
+    <div class="panel-head"><h2 class="panel-title"><span class="tipped" title="If you searched under two addresses, the work of one can be moved to the other, so it counts as one searcher: in the rank, the top 50 and a prize's shares. You prove both are yours by signing one message with each in your wallet.">Merge an address</span></h2><div class="panel-meta">two addresses of yours, one searcher</div></div>
+    <details class="fold" id="mg">
+      <summary>Move the work of another address of yours to this one</summary>
+      <p class="dim mg-help">Sign the message below in your wallet (<i>Sign message</i>) twice: with the address to merge and with this one. Electrum, Sparrow, BlueWallet, Trezor, Ledger (through Sparrow or Electrum), Unisat, Xverse and Leather can do it; Bitcoin Core only for addresses starting with 1. An exchange's deposit address cannot sign, so it cannot be merged. The merge is for good: every piece and slice of the other address, its invites and its place count for this address from then on, and pieces still searched under it are credited here too.</p>
+      <label class="field">Address to merge into this one<input id="mg-from" autocomplete="off" spellcheck="false" placeholder="bc1q…"></label>
+      <div class="mg-what dim" id="mg-what"></div>
+      <div class="code mg-msg" id="mg-msg-box" hidden><pre id="mg-msg"></pre><button class="btn small swap" type="button" id="mg-copy"><span>Copy</span><span>Copied</span></button></div>
+      <label class="field">Signature by the address to merge<textarea id="mg-sig-from" rows="2" spellcheck="false" placeholder="base64, from Sign message"></textarea></label>
+      <label class="field">Signature by this address<textarea id="mg-sig-to" rows="2" spellcheck="false" placeholder="base64, from Sign message"></textarea></label>
+      <div class="actions-row"><button class="btn solid" type="button" id="mg-go" disabled>Merge for good</button></div>
+      <div class="note" id="mg-out" hidden></div>
+    </details>
   </section>
 
 </main>

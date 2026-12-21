@@ -1,0 +1,182 @@
+// Merging two addresses of one owner: api/msgsig.js (signed messages as wallets make them, BIP-322 vectors) and
+// POST /api/pool/merge in api/pool.js (both signatures, the credit moved, open leases, later pieces, invites, a redo).
+// Run: node bitcoin/puzzle/tests/merge.test.js
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { S, T, K, PZ, POOL, p2wpkh, ok, eq, done } = require('./engine.js');
+const MSG = require('../api/msgsig.js');
+MSG.init(T);
+
+// a "sign message" signature of key k (the 65-byte form) with the header base (27: P2PKH uncompressed, 31: Electrum's
+// compressed, 39: BIP-137 P2WPKH)
+function signCompact(k, msg, base) {
+  k = BigInt(k);
+  const z = BigInt('0x' + MSG.magicHash(msg).toString('hex'));
+  const sig = T.sign(k, z), Q = S.mulG(k);
+  for (let recid = 0; recid < 4; recid++) {
+    const R = MSG._test.recover(z, sig.r, sig.s, recid);
+    if (R && R[0] === Q[0] && R[1] === Q[1]) {
+      const b = Buffer.alloc(65);
+      b[0] = base + recid;
+      Buffer.from(sig.r.toString(16).padStart(64, '0'), 'hex').copy(b, 1);
+      Buffer.from(sig.s.toString(16).padStart(64, '0'), 'hex').copy(b, 33);
+      return b.toString('base64');
+    }
+  }
+  throw new Error('no recovery id');
+}
+
+console.log('signed messages: BIP-322 test vectors');
+{
+  const A = 'bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l';
+  const SIG_EMPTY = 'AkcwRAIgM2gBAQqvZX15ZiysmKmQpDrG83avLIT492QBzLnQIxYCIBaTpOaD20qRlEylyxFSeEA2ba9YOixpX8z46TSDtS40ASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI=';
+  const SIG_HW = 'AkcwRAIgZRfIY3p7/DoVTty6YZbWS71bc5Vct9p9Fia83eRmw2QCICK/ENGfwLtptFluMGs2KsqoNSk89pO7F29zJLUx9a/sASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI=';
+  ok(MSG.verify(A, '', SIG_EMPTY), 'P2WPKH, the empty message');
+  ok(MSG.verify(A, 'Hello World', SIG_HW), 'P2WPKH, "Hello World"');
+  ok(!MSG.verify(A, 'Hello World', SIG_EMPTY), 'a signature of another message: refused');
+  ok(!MSG.verify(A, 'Hello World!', SIG_HW), 'the message changed: refused');
+  ok(!MSG.verify(p2wpkh(5), 'Hello World', SIG_HW), 'another address: refused');
+  const TR = 'bc1ppv609nr0vr25u07u95waq5lucwfm6tde4nydujnu8npg4q75mr5sxq8lt3';
+  ok(MSG.verify(TR, 'Hello World', 'AUHd69PrJQEv+oKTfZ8l+WROBHuy9HKrbFCJu7U1iK2iiEy1vMU5EfMtjc+VSHM7aU0SDbak5IUZRVno2P5mjSafAQ=='), 'P2TR key path, "Hello World"');
+  ok(!MSG.verify(TR, 'Hello', 'AUHd69PrJQEv+oKTfZ8l+WROBHuy9HKrbFCJu7U1iK2iiEy1vMU5EfMtjc+VSHM7aU0SDbak5IUZRVno2P5mjSafAQ=='), 'P2TR, the message changed: refused');
+}
+
+console.log('signed messages: the 65-byte form');
+{
+  ok(MSG.verify('1F3sAm6ZtwLAUnj7d38pGFxtP3RVEvtsbV', 'This is an example of a signed message.', 'H9L5yLFjti0QTHhPyFrZCT1V/MMnBtXKmoiKDZ78NDBjERki6ZTQZdSMCtkgoNmp17By9ItJr8o7ChX0XxY91nk='), 'a known P2PKH signature (uncompressed key)');
+  ok(!MSG.verify('1F3sAm6ZtwLAUnj7d38pGFxtP3RVEvtsbV', 'This is an example of a signed message!', 'H9L5yLFjti0QTHhPyFrZCT1V/MMnBtXKmoiKDZ78NDBjERki6ZTQZdSMCtkgoNmp17By9ItJr8o7ChX0XxY91nk='), 'its message changed: refused');
+  const a = p2wpkh(77), m = 'merge test';
+  ok(MSG.verify(a, m, signCompact(77, m, 31)), 'bc1q signed Electrum style (header 31-34)');
+  ok(MSG.verify(a, m, signCompact(77, m, 39)), 'bc1q signed BIP-137 (header 39-42)');
+  ok(!MSG.verify(a, m, signCompact(77, m, 35)), 'a BIP-137 header of P2SH-P2WPKH for a bc1q address: refused');
+  ok(!MSG.verify(a, m, signCompact(77, m, 27)), 'an uncompressed-key header for a bc1q address: refused');
+  ok(!MSG.verify(a, m, signCompact(78, m, 39)), 'another key: refused');
+  ok(!MSG.verify(a, m + '.', signCompact(77, m, 39)), 'another message: refused');
+  for (const bad of ['', 'x', '!!!!', 'A'.repeat(3000), null, 42, Buffer.alloc(65).toString('base64'), Buffer.alloc(66, 1).toString('base64')]) ok(!MSG.verify(a, m, bad), 'garbage refused: ' + String(bad).slice(0, 12));
+  ok(!MSG.verify('not an address', m, signCompact(77, m, 39)), 'not an address: refused');
+}
+
+(async () => {
+  console.log('merging in the pool');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-merge-'));
+  Object.assign(process.env, { POOL_CHUNK_BITS: '16', POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '33'.repeat(32), FOUND_CHECK_SECONDS: '3600', POOL_MERGE_PER_MIN: '1000' });
+  let clock = 1_800_000_000;
+  Date.now = () => clock * 1000;
+  const notes = [];
+  const pool = require('../api/pool.js').createPool({
+    dataDir: dir, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node in these tests'); }, notify: (t) => notes.push(t),
+    target: () => 24, targets: () => [24], solved: () => false, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
+  });
+  const db = pool.db;
+  const leaseOf = (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id);
+  const checks = (L) => {
+    const l = leaseOf(L.lease), from = (1n << BigInt(l.puzzle - 1)) + BigInt(l.chunk) * (1n << 16n);
+    return JSON.parse(db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16));
+  };
+  let net = 0;
+  const lease = async (addr, extra) => { clock += 61; const r = await pool.lease(Object.assign({ addr, slots: 256 }, extra || {}), 'n' + (net++)); if (r[0] !== 200) throw new Error(JSON.stringify(r)); return r[1]; };
+  const piece = async (addr, extra) => { const L = await lease(addr, extra); clock += 5; const r = pool.report({ lease: L.lease, keys: checks(L), rate: 1e8 }); if (r[0] !== 200) throw new Error(JSON.stringify(r)); return L; };
+  const player = (a) => db.prepare('SELECT * FROM players WHERE addr = ?').get(a);
+  const pp = (a) => db.prepare('SELECT * FROM puzzle_players WHERE puzzle = 24 AND addr = ?').get(a);
+
+  const kA = 1001, kB = 1002, kC = 1003, kD = 1004, A = p2wpkh(kA), B = p2wpkh(kB), C = p2wpkh(kC), D = p2wpkh(kD);
+  const WHO = 'ab'.repeat(16);
+  for (let i = 0; i < 3; i++) await piece(A, { who: WHO });
+  for (let i = 0; i < 2; i++) await piece(B);
+  await piece(C, { ref: A }); // C came by A's invite
+  const openA = await lease(A, { who: WHO }); // a piece of A still searched at the merge
+  const size = 2 ** 16;
+  eq(player(A).chunks, 3, 'A: 3 pieces'); eq(player(B).chunks, 2, 'B: 2 pieces'); eq(player(C).ref, A, 'C was invited by A');
+
+  const msg = pool.mergeMessage(A, B);
+  ok(msg.includes(A) && msg.includes(B) && !/\n/.test(msg), 'the message names both addresses, on one line');
+  const q = pool.mergeCheck({ from: A, to: B });
+  ok(q[0] === 200 && q[1].message === msg && q[1].chunks === 3, 'GET /merge: the message to sign and what moves');
+  eq(pool.mergeCheck({ from: A, to: A })[0], 400, 'the same address twice: 400');
+  eq(pool.mergeCheck({ from: D, to: B })[0], 404, 'an address with no credited work: 404');
+  eq(pool.mergeCheck({ from: 'nope', to: B })[0], 400, 'not an address: 400');
+  eq(pool.mergeCheck({ from: A, to: PZ.address(24) })[0], 400, 'a puzzle address: 400');
+
+  let r = pool.merge({ from: A, to: B, sig_from: signCompact(kA, msg, 39) }, 'm1');
+  ok(r[0] === 403 && /keep/.test(r[1].error), 'the kept address unsigned: refused');
+  r = pool.merge({ from: A, to: B, sig_from: signCompact(kC, msg, 39), sig_to: signCompact(kB, msg, 39) }, 'm1');
+  ok(r[0] === 403 && /merge/.test(r[1].error), 'the merged address signed by another key: refused');
+  r = pool.merge({ from: A, to: B, sig_from: signCompact(kA, msg + ' ', 39), sig_to: signCompact(kB, msg, 39) }, 'm1');
+  eq(r[0], 403, 'a signature of another text: refused');
+  r = pool.merge({ from: A, to: B, sig_from: signCompact(kA, pool.mergeMessage(B, A), 39), sig_to: signCompact(kB, pool.mergeMessage(B, A), 39) }, 'm1');
+  eq(r[0], 403, 'signatures of the other direction: refused');
+  ok(player(A) && player(A).chunks === 3, 'nothing moved by the refused tries');
+
+  r = pool.merge({ from: A, to: B, sig_from: signCompact(kA, msg, 31), sig_to: signCompact(kB, msg, 39) }, 'm1');
+  ok(r[0] === 200 && r[1].chunks === 3, 'both signed (Electrum style and BIP-137): merged', r);
+  ok(!player(A) && !pp(A), 'A has no row any more');
+  eq(player(B).chunks, 5, 'B: 5 pieces'); eq(player(B).keys, 5 * size, 'B: their keys');
+  eq(pp(B).chunks, 5, "B's count on the puzzle: 5 pieces");
+  eq(db.prepare("SELECT COUNT(*) AS n FROM leases WHERE addr = ? AND status = 'done'").get(A).n, 0, "A's credited leases now carry B");
+  eq(leaseOf(openA.lease).addr, A, "the open lease keeps A (a find on it is committed to A)");
+  eq(player(C).ref, B, "C now counts as B's invite");
+  eq(db.prepare('SELECT COALESCE(SUM(keys), 0) AS k FROM addr_1h WHERE addr = ?').get(A).k, 0, "A's chart rows moved");
+  eq(db.prepare('SELECT SUM(keys) AS k FROM addr_1h WHERE addr = ?').get(B).k, 5 * size, "B's chart holds all 5 pieces");
+  ok(notes.some((t) => /Merged/.test(t)), 'the owner is told');
+
+  const meA = pool.me(A)[1], meB = pool.me(B)[1];
+  eq(meA.merged_into, B, "A's page: merged into B");
+  ok(meB.merged.length === 1 && meB.merged[0].addr === A && meB.chunks === 5, "B's page lists A and has its pieces");
+  const list = pool.merges().merges;
+  ok(list.length === 1 && list[0].from === A && list[0].to === B && MSG.verify(A, list[0].message, list[0].sig_from) && MSG.verify(B, list[0].message, list[0].sig_to), 'the public list: both signatures check against the message');
+
+  eq(pool.merge({ from: A, to: B, sig_from: signCompact(kA, msg, 39), sig_to: signCompact(kB, msg, 39) }, 'm1')[0], 409, 'merged again: 409');
+  const m2 = pool.mergeMessage(C, A);
+  eq(pool.merge({ from: C, to: A, sig_from: signCompact(kC, m2, 39), sig_to: signCompact(kA, m2, 39) }, 'm1')[0], 409, 'into a merged address: 409 (keep the address it went to)');
+
+  console.log('after the merge');
+  clock += 5;
+  r = pool.report({ lease: openA.lease, keys: checks(openA), rate: 1e8 });
+  eq(r[0], 200, 'the open piece of A is reported');
+  eq(leaseOf(openA.lease).addr, B, 'credited to B, its lease row too');
+  eq(player(B).chunks, 6, 'B: 6 pieces'); ok(!player(A), 'A stays without a row');
+  await piece(A, { who: WHO });
+  eq(player(B).chunks, 7, 'a new piece searched under A goes to B as well');
+
+  // a failed report of the browser that searched A's pieces sends them back: taken from B, which is recounted
+  const bad = await lease(A, { who: WHO });
+  clock += 5;
+  r = pool.report({ lease: bad.lease, keys: [], rate: 1e8 });
+  ok(r[0] === 422 && r[1].back > 0, 'a failed report of that browser: its pieces go back (' + r[1].back + ')');
+  eq(player(B).chunks, 7 - r[1].back, "B is recounted without them");
+  eq(pp(B).chunks, 7 - r[1].back, "and B's count on the puzzle");
+
+  console.log('a merge of the kept address later');
+  const bLeft = player(B).chunks;
+  const m3 = pool.mergeMessage(B, D);
+  r = pool.merge({ from: B, to: D, sig_from: signCompact(kB, m3, 39), sig_to: signCompact(kD, m3, 39) }, 'm1');
+  eq(r[0], 200, 'B merged into D (D had no work: it gets a row)');
+  eq(pool.me(A)[1].merged_into, D, 'A now points at D, in one step');
+  eq(player(D).chunks, bLeft, 'D holds all of it (' + bLeft + ' pieces)');
+  eq(player(C).ref, D, "C's invite follows to D");
+
+  console.log('invites around a merge');
+  const kE = 1005, kF = 1006, kG = 1007, E = p2wpkh(kE), F = p2wpkh(kF), G = p2wpkh(kG);
+  await piece(F);
+  await piece(E, { ref: F }); // E was invited by F
+  eq(player(E).ref, F, 'E invited by F');
+  const m4 = pool.mergeMessage(F, E);
+  eq(pool.merge({ from: F, to: E, sig_from: signCompact(kF, m4, 39), sig_to: signCompact(kE, m4, 39) }, 'm1')[0], 200, 'F merged into E, the address it invited');
+  eq(player(E).ref, null, 'E is not "invited by" the address merged into it');
+  await piece(G, { ref: A }); // an old invite link of A (A went to B, B to D)
+  eq(player(G).ref, D, 'an invite link of a merged address invites for the address kept');
+  const pre = db.prepare('SELECT COUNT(*) AS n FROM players WHERE ref = addr').get().n;
+  eq(pre, 0, 'nobody is invited by itself');
+
+  console.log('limits');
+  process.env.POOL_MERGE_PER_MIN = '';
+  let lim = 0;
+  for (let i = 0; i < 1100; i++) if (pool.merge({ from: C, to: D }, 'flood')[0] === 429) lim++;
+  ok(lim > 0, 'a network trying too often: 429');
+
+  pool.stop();
+  done();
+})().catch((e) => { console.error(e); process.exitCode = 1; });

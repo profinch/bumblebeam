@@ -908,7 +908,9 @@ function createPool(o) {
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
     if (isPuzzle(addr)) return [400, { error: 'that is a puzzle address, not yours' }];
     let ref = normAddr(body.ref) || null;
-    if (ref && (!TX.isAddress(ref) || ref === addr || isPuzzle(ref))) ref = null;
+    // an invite link of an address merged since invites for the address kept
+    if (ref) ref = mergedTo(ref) || ref;
+    if (ref && (!TX.isAddress(ref) || ref === addr || mergedTo(addr) === ref || isPuzzle(ref))) ref = null;
     const slots = Math.min(TARGETS, Math.floor(Number(body.slots) || 0));
     if (slots < TARGETS) return [426, { error: 'this page is out of date: reload it to go on searching' }];
     const who = /^[0-9a-f]{32}$/.test(String(body.who || '')) ? hmac('who', body.who).toString('hex').slice(0, 16) : null;
@@ -1012,6 +1014,12 @@ function createPool(o) {
     if (sl) for (let k = l.sub; k < l.sub + cnt; k++) splitMark(l.puzzle, l.chunk, k, sign);
     if (!l.addr) return;
     if (sign < 0) return;
+    // a piece searched under an address merged since: credited to the address kept (its lease row too, so a redo
+    // and recount() find it there)
+    const fwd = mergedTo(l.addr);
+    if (fwd) { db.prepare('UPDATE leases SET addr = ? WHERE id = ?').run(fwd, l.id); l.addr = fwd; }
+    // its invite the same way, never one to itself
+    if (l.ref) { const r = mergedTo(l.ref) || l.ref; l.ref = r === l.addr ? null : r; }
     // a searcher row only from the first credited piece or slice; the invite with it
     db.prepare('INSERT OR IGNORE INTO players (addr, first, last) VALUES (?, (SELECT MIN(issued) FROM leases WHERE addr = ?), ?)').run(l.addr, l.addr, now());
     db.prepare('UPDATE players SET ref = ? WHERE addr = ? AND ref IS NULL AND chunks = 0 AND slices = 0 AND ? IS NOT NULL').run(l.ref || null, l.addr, l.ref || null);
@@ -1066,6 +1074,107 @@ function createPool(o) {
   }
   fillPuzzlePlayers();
 
+  // ---------- merging two addresses of one owner (POST /api/pool/merge) ----------
+  // The owner signs one message with each address (a wallet's "sign message": the 65-byte signature, Electrum style or
+  // BIP-137, or BIP-322 simple; msgsig.js). Every credit of `from` then belongs to `to`, at once and for good: its
+  // credited pieces and slices (leases, slice folds), its charts and devices, its invites both ways, and the rating
+  // over all puzzles and of each one (recount(to)). Open leases stay under `from` (a find on one is committed to that
+  // address and must keep it); they and any later piece searched under `from` are credited to `to` (credit()). A
+  // find already made keeps the shares it froze. The same rule for everyone: two valid signatures, nothing else.
+  // The signatures are kept and listed (GET /api/pool/merges), so anyone can check every merge.
+  db.exec(`CREATE TABLE IF NOT EXISTS merges (src TEXT PRIMARY KEY, dst TEXT NOT NULL, at INTEGER NOT NULL, sig_src TEXT NOT NULL,
+      sig_dst TEXT NOT NULL, keys REAL DEFAULT 0, chunks INTEGER DEFAULT 0, slices INTEGER DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS merges_dst ON merges (dst);`);
+  const MSG = require('./msgsig.js');
+  MSG.init(TX);
+  // the exact text both addresses sign (one line, as wallets' message boxes keep it)
+  const mergeMessage = (from, to) => `BumbleBeam puzzle pool: I own both addresses. Move all work of ${from} to ${to}.`;
+  // where an address's credit goes now: the address it was merged into, or null
+  const mergedTo = (addr) => (addr ? (db.prepare('SELECT dst FROM merges WHERE src = ?').get(addr) || {}).dst || null : null);
+  // merge tries a network may make (each one costs two signature checks: a few ms of BigInt work)
+  const MERGE_PER_MIN = envNum('POOL_MERGE_PER_MIN', 6, 1, 1000);
+  // and all networks together (many networks at once still cost the event loop at most this many checks a minute)
+  const MERGE_ALL_PER_MIN = envNum('POOL_MERGE_ALL_PER_MIN', 120, 1, 100000);
+  const mergeTries = new Map();
+  let mergeAll = [];
+  function mergeLimited(client) {
+    const t = now(), w = (mergeTries.get(client) || []).filter((x) => x > t - 60);
+    mergeAll = mergeAll.filter((x) => x > t - 60);
+    if (mergeAll.length >= MERGE_ALL_PER_MIN) return true;
+    w.push(t); touch(mergeTries, client, w);
+    if (w.length > MERGE_PER_MIN) return true;
+    mergeAll.push(t);
+    return false;
+  }
+  function mergeCheck(body) {
+    const from = normAddr(body && body.from), to = normAddr(body && body.to);
+    if (!TX.isAddress(from) || !TX.isAddress(to)) return [400, { error: 'both addresses must be Bitcoin mainnet addresses' }];
+    if (from === to) return [400, { error: 'the two addresses are the same' }];
+    if (isPuzzle(from) || isPuzzle(to)) return [400, { error: 'that is a puzzle address, not yours' }];
+    const was = mergedTo(from);
+    if (was) return [409, { error: 'this address was already merged into ' + was, merged_into: was }];
+    const toWas = mergedTo(to);
+    if (toWas) return [409, { error: 'the address to keep was itself merged into ' + toWas + ': keep that one', merged_into: toWas }];
+    const p = db.prepare('SELECT chunks, slices, keys FROM players WHERE addr = ?').get(from);
+    if (!p || !(p.chunks > 0 || p.slices > 0)) return [404, { error: 'this address has no credited work to move' }];
+    return [200, { from, to, message: mergeMessage(from, to), keys: p.keys, chunks: p.chunks, slices: p.slices || 0 }];
+  }
+  function merge(body, client) {
+    if (mergeLimited(client)) return [429, { error: 'too many requests, please slow down' }];
+    const c = mergeCheck(body);
+    if (c[0] !== 200) return c;
+    const { from, to, message } = c[1];
+    const sf = String(body.sig_from || '').trim(), st = String(body.sig_to || '').trim();
+    if (!MSG.verify(from, message, sf)) return [403, { error: 'the signature of the address to merge does not match the message', message }];
+    if (!MSG.verify(to, message, st)) return [403, { error: 'the signature of the address to keep does not match the message', message }];
+    const r = atomic(() => {
+      // checked again inside the transaction (two requests at once)
+      if (mergedTo(from) || mergedTo(to)) return null;
+      const p = db.prepare('SELECT * FROM players WHERE addr = ?').get(from);
+      if (!p) return null;
+      const keep = db.prepare('SELECT * FROM players WHERE addr = ?').get(to);
+      // pieces and slices: every lease but the open ones (see above) and those of a find
+      db.prepare("UPDATE leases SET addr = ? WHERE addr = ? AND status NOT IN ('open', 'found')").run(to, from);
+      db.prepare('UPDATE leases SET ref = ? WHERE ref = ?').run(to, from);
+      db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) SELECT ?, puzzle, n, first, joined, last FROM slice_folds WHERE addr = ? AND true
+        ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(last, excluded.last)`).run(to, from);
+      db.prepare('DELETE FROM slice_folds WHERE addr = ?').run(from);
+      for (const t of ['addr_5m', 'addr_1h']) {
+        db.prepare(`INSERT INTO ${t} (addr, t, keys) SELECT ?, t, keys FROM ${t} WHERE addr = ? AND true ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`).run(to, from);
+        db.prepare(`DELETE FROM ${t} WHERE addr = ?`).run(from);
+      }
+      db.prepare(`INSERT INTO addr_devices (addr, dev, h, pieces, slices, keys, last, gpu, worker, app) SELECT ?, dev, h, pieces, slices, keys, last, gpu, worker, app FROM addr_devices WHERE addr = ? AND true
+        ON CONFLICT (addr, dev, h) DO UPDATE SET pieces = pieces + excluded.pieces, slices = slices + excluded.slices, keys = keys + excluded.keys, last = MAX(last, excluded.last),
+          gpu = COALESCE(gpu, excluded.gpu), worker = COALESCE(worker, excluded.worker), app = COALESCE(app, excluded.app)`).run(to, from);
+      db.prepare('DELETE FROM addr_devices WHERE addr = ?').run(from);
+      // the searcher row: the kept address's own invite, else the merged one's (never an invite to itself); those
+      // invited by the merged address now count as the kept one's; the earliest "early bird"
+      const cand = keep && keep.ref ? keep.ref : p.ref, ref = cand && cand !== from && cand !== to ? cand : null;
+      if (!keep) db.prepare('INSERT INTO players (addr, first, last) VALUES (?, ?, ?)').run(to, p.first, p.last);
+      const early = [p.early, keep && keep.early].filter((x) => x != null);
+      db.prepare('UPDATE players SET ref = ?, early = ? WHERE addr = ?').run(ref, early.length ? Math.min(...early) : null, to);
+      db.prepare('UPDATE players SET ref = ? WHERE ref = ? AND addr <> ?').run(to, from, to);
+      db.prepare('UPDATE players SET ref = NULL WHERE addr = ? AND ref = ?').run(to, to);
+      db.prepare('DELETE FROM players WHERE addr = ?').run(from);
+      db.prepare('DELETE FROM puzzle_players WHERE addr = ?').run(from);
+      recount(to);
+      // an address merged into `from` before now goes to `to` too (one step, never a chain)
+      db.prepare('UPDATE merges SET dst = ? WHERE dst = ?').run(to, from);
+      db.prepare('INSERT INTO merges (src, dst, at, sig_src, sig_dst, keys, chunks, slices) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(from, to, now(), sf, st, p.keys, p.chunks, p.slices || 0);
+      return { keys: p.keys, chunks: p.chunks, slices: p.slices || 0 };
+    });
+    if (!r) return [409, { error: 'this address was merged a moment ago' }];
+    meHist.clear(); meDev.clear();
+    console.log(`pool: merged ${from} into ${to} (${r.chunks} pieces, ${r.slices} slices)`);
+    if (o.notify) o.notify(`🔗 Merged ${short(from)} into ${short(to)}: ${r.chunks} pieces, ${r.slices} slices (both signatures checked)`);
+    return [200, { ok: true, from, to, keys: r.keys, chunks: r.chunks, slices: r.slices }];
+  }
+  // the merges done, newest first (public: each with both signatures and the message they sign)
+  function merges() {
+    return { merges: db.prepare('SELECT src, dst, at, sig_src, sig_dst, keys, chunks, slices FROM merges ORDER BY at DESC, src LIMIT 1000').all()
+      .map((m) => ({ from: m.src, to: m.dst, at: m.at, keys: m.keys, pieces: m.chunks, slices: m.slices, message: mergeMessage(m.src, m.dst), sig_from: m.sig_src, sig_to: m.sig_dst })) };
+  }
+
   // ---------- the work part of a prize (claimkit workSplit) ----------
   // The top KIT.TOP of `puzzle` by its keys (pieces, then the address break a tie, as /api/pool/top). extra: a lease
   // whose work counts too (a find's own piece: 'found', never credited), added to its address before the ranking
@@ -1078,6 +1187,8 @@ function createPool(o) {
       if (payable(r.addr)) rows.push(r);
       if (rows.length >= KIT.TOP) break;
     }
+    // (a find on a piece leased under an address merged since: ranked with the address kept, where its work is)
+    if (extra && extra.addr && mergedTo(extra.addr)) extra = Object.assign({}, extra, { addr: mergedTo(extra.addr) });
     if (extra && extra.addr && extra.puzzle === puzzle && extra.status !== 'done' && payable(extra.addr)) {
       let r = rows.find((x) => x.addr === extra.addr);
       if (!r) {
@@ -1624,11 +1735,16 @@ function createPool(o) {
   function me(addr) {
     addr = normAddr(addr);
     if (!TX.isAddress(addr)) return [400, { error: 'not a Bitcoin mainnet address' }];
+    // an address merged into another has no numbers of its own any more: the page sends to the kept one
+    const into = mergedTo(addr);
+    if (into) return [200, { addr, merged_into: into, chunks: 0, slices: 0, keys: 0, speed: 0, early: null, refs: 0, ref_keys: 0, rank: null, referrals: [], puzzle: target(), puzzle_keys: 0, puzzle_rank: null, share_sats: 0, merged: [] }];
+    // the addresses merged into this one
+    const merged = db.prepare('SELECT src AS addr, at, keys FROM merges WHERE dst = ? ORDER BY at').all(addr);
     const p = db.prepare('SELECT * FROM players WHERE addr = ?').get(addr);
     const refs = db.prepare('SELECT COUNT(*) AS n FROM players WHERE ref = ?').get(addr).n;
     const refKeys = db.prepare('SELECT COALESCE(SUM(keys), 0) AS k FROM players WHERE ref = ?').get(addr).k;
     const referrals = db.prepare('SELECT addr, chunks, slices, keys, first, last FROM players WHERE ref = ? ORDER BY keys DESC, first DESC LIMIT 200').all(addr);
-    if (!p) return [200, { addr, chunks: 0, slices: 0, keys: 0, speed: Math.round(liveRates(target(), now()).byAddr.get(addr) || 0), early: null, refs, ref_keys: refKeys, rank: null, referrals, puzzle: target(), puzzle_keys: 0, puzzle_rank: null, share_sats: 0 }];
+    if (!p) return [200, { addr, chunks: 0, slices: 0, keys: 0, speed: Math.round(liveRates(target(), now()).byAddr.get(addr) || 0), early: null, refs, ref_keys: refKeys, rank: null, referrals, puzzle: target(), puzzle_keys: 0, puzzle_rank: null, share_sats: 0, merged }];
     // by keys checked, as /api/pool/top (pieces, then the address break a tie)
     const rank = db.prepare('SELECT COUNT(*) AS n FROM players WHERE keys > ? OR (keys = ? AND (chunks > ? OR (chunks = ? AND addr < ?)))').get(p.keys, p.keys, p.chunks, p.chunks, p.addr).n + 1;
     const speed = Math.round(liveRates(target(), now()).byAddr.get(addr) || 0);
@@ -1636,7 +1752,7 @@ function createPool(o) {
     const pz = target(), q = pz ? db.prepare('SELECT chunks, keys FROM puzzle_players WHERE puzzle = ? AND addr = ?').get(pz, addr) : null;
     const prank = q ? db.prepare('SELECT COUNT(*) AS n FROM puzzle_players WHERE puzzle = ? AND (keys > ? OR (keys = ? AND (chunks > ? OR (chunks = ? AND addr < ?))))').get(pz, q.keys, q.keys, q.chunks, q.chunks, addr).n + 1 : null;
     return [200, { addr, chunks: p.chunks, slices: p.slices || 0, keys: p.keys, speed, refs, ref_keys: refKeys, rank, first: p.first, last: p.last, early: p.early || null, ref: p.ref ? short(p.ref) : null, referrals,
-      puzzle: pz, puzzle_keys: q ? q.keys : 0, puzzle_rank: prank, share_sats: sharesNow(pz).get(addr) || 0 }];
+      puzzle: pz, puzzle_keys: q ? q.keys : 0, puzzle_rank: prank, share_sats: sharesNow(pz).get(addr) || 0, merged }];
   }
 
   // ---------- a searcher's own chart and devices (its page), from addr_5m / addr_1h / addr_devices ----------
@@ -1986,6 +2102,16 @@ function createPool(o) {
       if (req.method === 'GET' && p === '/api/pool/recent') { send(res, 200, recent(), 10); return true; }
       if (req.method === 'GET' && p === '/api/pool/me') { const r = me(url.searchParams.get('addr') || ''); send(res, r[0], r[1]); return true; }
       if (req.method === 'GET' && p === '/api/pool/me/history') { const r = meHistory(url.searchParams.get('addr') || '', url.searchParams.get('range') || '24h'); send(res, r[0], r[1]); return true; }
+      if (req.method === 'GET' && p === '/api/pool/merges') { send(res, 200, merges(), 30); return true; }
+      if (req.method === 'GET' && p === '/api/pool/merge') { const r = mergeCheck({ from: url.searchParams.get('from'), to: url.searchParams.get('to') }); send(res, r[0], r[1]); return true; }
+      if (req.method === 'POST' && p === '/api/pool/merge') {
+        const body = await readJson(req, 8192);
+        if (!body) { send(res, 400, { error: 'JSON body' }); return true; }
+        const r = merge(body, client);
+        send(res, r[0], r[1]);
+        if (r[0] === 200) changed();
+        return true;
+      }
       if (req.method === 'GET' && p === '/api/pool/me/devices') { const r = meDevices(url.searchParams.get('addr') || ''); send(res, r[0], r[1]); return true; }
       if (req.method === 'POST' && ['/api/pool/lease', '/api/pool/report', '/api/pool/release', '/api/pool/ping'].includes(p)) {
         const old = (p === '/api/pool/lease' || p === '/api/pool/report') && tooOld(req.headers['user-agent']);
@@ -1999,7 +2125,7 @@ function createPool(o) {
         if (r[0] === 200) changed();
         return true;
       }
-      send(res, 404, { error: 'not found', endpoints: ['GET /api/pool', 'GET /api/pool/live (event stream)', 'GET /api/pool/top', 'GET /api/pool/history?range=24h|7d|30d|all', 'GET /api/pool/recent', 'GET /api/pool/me?addr=', 'GET /api/pool/me/history?addr=&range=24h|7d|30d|all', 'GET /api/pool/me/devices?addr=', 'POST /api/pool/lease', 'POST /api/pool/report', 'POST /api/pool/release', 'POST /api/pool/ping', 'POST /api/pool/found (sealed)', 'POST /api/pool/solo (sealed)', 'POST /api/pool/found/address (sealed)', 'POST /api/pool/found/check', 'GET /api/pool/finds', 'GET /api/pool/finds/{commitment}.ots'] });
+      send(res, 404, { error: 'not found', endpoints: ['GET /api/pool', 'GET /api/pool/live (event stream)', 'GET /api/pool/top', 'GET /api/pool/history?range=24h|7d|30d|all', 'GET /api/pool/recent', 'GET /api/pool/me?addr=', 'GET /api/pool/me/history?addr=&range=24h|7d|30d|all', 'GET /api/pool/me/devices?addr=', 'GET /api/pool/merges', 'GET /api/pool/merge?from=&to=', 'POST /api/pool/merge', 'POST /api/pool/lease', 'POST /api/pool/report', 'POST /api/pool/release', 'POST /api/pool/ping', 'POST /api/pool/found (sealed)', 'POST /api/pool/solo (sealed)', 'POST /api/pool/found/address (sealed)', 'POST /api/pool/found/check', 'GET /api/pool/finds', 'GET /api/pool/finds/{commitment}.ots'] });
     } catch (e) {
       console.error('pool:', e);
       send(res, 500, { error: 'internal error' });
@@ -2011,7 +2137,7 @@ function createPool(o) {
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
   function stop() { stopped = true; timers.forEach(clearInterval); }
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, lease, report, reports, release, releases, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
     _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }

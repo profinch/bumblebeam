@@ -95,7 +95,7 @@ function skill() {
 }
 
 // (not the ones robots.txt keeps crawlers from: they ask the node each time, or are one searcher's numbers)
-const NOCRAWL = ['/api/puzzles/{n}/utxos', '/api/pool/me', '/api/pool/me/history', '/api/pool/me/devices', '/api/fees', '/api/'];
+const NOCRAWL = ['/api/puzzles/{n}/utxos', '/api/pool/merge', '/api/pool/me', '/api/pool/me/history', '/api/pool/me/devices', '/api/fees', '/api/'];
 function llmsBlock() {
   return C.ENDPOINTS.filter((e) => e.example && !NOCRAWL.includes(e.path)).map((e) => '- [' + e.what + '](' + C.SITE + e.example + ')' + (e.fields ? ': ' + e.fields : '')).join('\n')
     + '\n- MCP server for agents: ' + C.MCP.url + ' (`' + MCP_CMD + '`)';

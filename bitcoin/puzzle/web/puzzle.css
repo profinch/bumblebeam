@@ -973,3 +973,15 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 /* /proof: a find's work shares (ui's .faq opens them in place), up to 50 rows, scrolling past about 10 */
 .proof-shares { margin: 0 0 14px; }
 .proof-shares .table-wrap { max-height: 386px; overflow: auto; }
+
+/* searcher page: merging another address into this one (pool.js mergeWire, mergeNotes) */
+.note.s-merged { margin-bottom: 16px; }
+.note.s-merged[hidden] { display: none; }
+#mg .mg-help { margin: 10px 0 4px; }
+#mg .field { margin-top: 12px; }
+#mg .mg-what { margin-top: 6px; font-size: var(--fs-s); min-height: 1.2em; }
+#mg .mg-msg { margin-top: 12px; }
+#mg .mg-msg pre { white-space: pre-wrap; word-break: break-all; }
+#mg .mg-msg[hidden] { display: none; }
+#mg .actions-row { margin-top: 14px; }
+#mg-out[hidden] { display: none; }

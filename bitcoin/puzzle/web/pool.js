@@ -137,11 +137,67 @@
       $('j-ref').textContent = mode === 'own' && m.ref ? 'invited by ' + m.ref : '';
       lastMe = m; lastMeFor = a;
       badges();
+      mergeNotes(m);
     }).catch(function (err) {
       if (a !== pageAddr) return;
       // too many requests (nginx's zone for a network's reads: a farm's tabs): the numbers shown stay, asked again
       // soon; else the API is down: empty, not loaders
       if (busy(err)) later('me', me); else if (window.BBNoData) window.BBNoData($('me-tiles'));
+    });
+  }
+  // ---------- merging another address of the owner into this one (POST /api/pool/merge) ----------
+  // the notes over the tiles: this address went into another one, or others came into it
+  function mergeNotes(m) {
+    var out = $('s-merged'), inn = $('s-merged-in');
+    if (!out || !inn) return;
+    if (m.merged_into) {
+      out.innerHTML = 'This address was merged into <a class="mono" href="/pool/' + encodeURIComponent(m.merged_into) + '">' + esc(short(m.merged_into)) + '</a> by its owner (both addresses signed): its work counts there, and so does every piece still searched under it.';
+      out.hidden = false;
+    } else out.hidden = true;
+    var M = m.merged || [];
+    inn.innerHTML = M.length ? 'Merged into this address: ' + M.map(function (x) { return '<a class="mono" href="/pool/' + encodeURIComponent(x.addr) + '" title="' + esc(x.addr) + '">' + esc(short(x.addr)) + '</a> (' + esc(day(x.at)) + ')'; }).join(', ') + '. <a href="/api/pool/merges" target="_blank" rel="noopener">Every merge with its signatures</a>' : '';
+    inn.hidden = !M.length;
+    $('merge-panel').hidden = !!m.merged_into;
+  }
+  // the form: the address to merge -> the exact message (the server's, GET /api/pool/merge) -> both signatures
+  var mgFor = null, mgMsg = null;
+  function mgN(n, one, many) { return P.int(n) + ' ' + (n === 1 ? one : many); }
+  function mergeWire() {
+    mgFor = null; mgMsg = null; // (another address's page before: nothing of its form is kept)
+    var from = $('mg-from'), sf = $('mg-sig-from'), st = $('mg-sig-to'), go = $('mg-go'), outEl = $('mg-out');
+    function say(text, kind) { outEl.className = 'note' + (kind ? ' ' + kind : ''); outEl.textContent = text; outEl.hidden = !text; }
+    function ready() { go.disabled = !(mgMsg && sf.value.trim() && st.value.trim()); }
+    var seq = 0;
+    function look() {
+      var a = window.BBKeep.norm(from.value.trim()), mine = ++seq;
+      mgMsg = null; $('mg-msg-box').hidden = true; $('mg-what').textContent = ''; say(''); ready();
+      if (!a) return;
+      if (!T.isAddress(a)) { $('mg-what').textContent = 'Not a Bitcoin address'; return; }
+      if (a === pageAddr) { $('mg-what').textContent = 'That is this address: give the other one'; return; }
+      P.get('/api/pool/merge?from=' + encodeURIComponent(a) + '&to=' + encodeURIComponent(pageAddr)).then(function (r) {
+        if (mine !== seq) return;
+        mgFor = a; mgMsg = r.message;
+        $('mg-msg').textContent = r.message; $('mg-msg-box').hidden = false;
+        $('mg-what').textContent = 'Moves ' + P.sci(r.keys) + ' keys: ' + mgN(r.chunks, 'piece', 'pieces') + ', ' + mgN(r.slices, 'slice', 'slices') + '. Sign this exact text with both addresses:';
+        ready();
+      }, function (e) { if (mine === seq) $('mg-what').textContent = e && e.message ? e.message : 'the pool did not answer: try again'; });
+    }
+    from.addEventListener('input', look);
+    sf.addEventListener('input', ready); st.addEventListener('input', ready);
+    $('mg-copy').addEventListener('click', function () {
+      var b = this;
+      if (!mgMsg || !navigator.clipboard) return;
+      navigator.clipboard.writeText(mgMsg).then(function () { b.classList.add('done'); setTimeout(function () { b.classList.remove('done'); }, 1500); }, function () { /* select it by hand */ });
+    });
+    go.addEventListener('click', function () {
+      if (go.disabled || !mgMsg) return;
+      if (!window.confirm('Move all the work of ' + short(mgFor) + ' to ' + short(pageAddr) + ' for good?')) return;
+      go.disabled = true; say('Checking the signatures…');
+      P.post('/api/pool/merge', { from: mgFor, to: pageAddr, sig_from: sf.value.trim(), sig_to: st.value.trim() }).then(function (r) {
+        say('Merged: ' + mgN(r.chunks, 'piece', 'pieces') + ' and ' + mgN(r.slices, 'slice', 'slices') + ' of ' + short(r.from) + ' count for this address now.', 'ok');
+        sf.value = ''; st.value = ''; from.value = ''; mgMsg = null; $('mg-msg-box').hidden = true; $('mg-what').textContent = '';
+        me();
+      }, function (e) { say(e && e.message ? e.message : 'the pool did not answer: try again', 'bad'); ready(); });
     });
   }
   // ---------- the chart (Search panel) and the Devices panel: the address on all its devices ----------
@@ -1215,6 +1271,7 @@
       var nav = document.getElementById('nav-my'); if (nav) { nav.hidden = false; nav.href = '/pool/' + pageAddr; }
       whose(); invite(); me(); paint(); sChart(); devices();
     });
+    mergeWire();
     $('s-range').addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('button[data-r]');
       if (!b || b.dataset.r === sRange) return;
