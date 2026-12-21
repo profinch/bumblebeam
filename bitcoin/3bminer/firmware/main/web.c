@@ -89,6 +89,7 @@ void web_cors(httpd_req_t *r) {
     if (hdr(r, "Origin", o, sizeof o) == 1 && from_ok(r, o)) { httpd_resp_set_hdr(r, "Access-Control-Allow-Origin", o); httpd_resp_set_hdr(r, "Vary", "Origin"); }
 }
 esp_err_t web_json(httpd_req_t *r, const char *b) { httpd_resp_set_type(r, "application/json"); web_cors(r); return httpd_resp_send(r, b, -1); }
+static esp_err_t bad(httpd_req_t *r, const char *status, const char *msg);   // defined below, used by the head update handler
 // a POST that changes the board: browsers always send Origin with it; none = a program
 bool web_post_allowed(httpd_req_t *r) {
     char o[96]; int k = hdr(r, "Origin", o, sizeof o); if (k == 0 || (k > 0 && from_ok(r, o))) return true;
@@ -244,6 +245,31 @@ static esp_err_t h_head_wifi(httpd_req_t *r) {
     if (port < 1 || !head_board_wifi(port, s)) { httpd_resp_set_status(r, "404 Not Found"); return web_json(r, "{\"error\":\"no board open on that port\"}"); }
     return web_json(r, "{\"status\":\"ok\"}");
 }
+// POST /api/head/update?port=N: the raw firmware image in the body is pushed to the board on hub port N over the link
+// (head_board_update: "@3B U/B/E"), so a board with no network of its own is updated through the head
+static esp_err_t h_head_update(httpd_req_t *r) {
+    if (!web_post_allowed(r)) return ESP_OK;
+    char q[48] = "", v[8]; int port = -1;
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "port", v, sizeof v) == ESP_OK) port = atoi(v);
+    int len = r->content_len;
+    if (port < 1) return bad(r, "400 Bad Request", "{\"error\":\"port?\"}");
+    if (len < 65536 || len > 2 * 1024 * 1024) return bad(r, "400 Bad Request", "{\"error\":\"no image or too large\"}");
+    uint8_t *img = heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!img) return bad(r, "500 Internal Server Error", "{\"error\":\"no memory\"}");
+    int got = 0, waits = 0;
+    while (got < len) {
+        int n = httpd_req_recv(r, (char *)img + got, len - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++waits < 5) continue;   // a slow upload, not a dead one
+        if (n <= 0) { free(img); return bad(r, "408 Request Timeout", "{\"error\":\"upload stopped\"}"); }
+        got += n; waits = 0;
+    }
+    if (img[0] != ESP_IMAGE_HEADER_MAGIC) { free(img); return bad(r, "400 Bad Request", "{\"error\":\"not a firmware image\"}"); }
+    char msg[64]; g_web_long++; bool ok = head_board_update(port, img, len, msg, sizeof msg); g_web_long--; free(img);
+    char b[128]; char safe[64]; net_plain(safe, sizeof safe, msg);
+    snprintf(b, sizeof b, "{\"status\":\"%s\",\"note\":\"%s\"}", ok ? "ok" : "error", safe);
+    if (!ok) httpd_resp_set_status(r, "409 Conflict");
+    return web_json(r, b);
+}
 static esp_err_t h_head_cycle(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; head_hub_cycle(); return web_json(r, "{\"status\":\"ok\"}"); }
 static esp_err_t h_head(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 6144; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); head_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 #endif
@@ -377,12 +403,11 @@ static esp_err_t h_update(httpd_req_t *r) {   // POST raw firmware image
     // the server takes one request at a time: a second upload sent with the first one waits and comes here after it. Once an
     // image is in (or a camera board restarts after a failed one) the restart is 0.6 s away, and this upload would be
     // erasing the slot just written, the one the board is about to boot
-    if (g_ota_busy) return bad(r, "503 Service Unavailable", "the board is restarting after an upload: try again in 15 s");
+    if (!ota_claim()) return bad(r, "503 Service Unavailable", "another upload is under way, or the board is restarting after one: try again in a minute");
     // a new image runs unconfirmed for its first ~10 s (main.c marks it valid once its page answers): the slot it came from
     // is its way back, and esp_ota_begin refuses to write over it until then
     esp_ota_img_states_t st; const esp_partition_t *run = esp_ota_get_running_partition();
-    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) return bad(r, "503 Service Unavailable", "this firmware has just started and is not confirmed yet: try again in 15 s");
-    g_ota_busy = true;
+    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) { g_ota_busy = false; return bad(r, "503 Service Unavailable", "this firmware has just started and is not confirmed yet: try again in 15 s"); }
     // on a camera board the image is written with the sensor off (a restart follows anyway); a viewer that does not let go of
     // the stream keeps the camera, and the upload is refused rather than freeing frame buffers under it
     if (!camera_stop()) { g_ota_busy = false; httpd_resp_set_status(r, "409 Conflict"); web_cors(r); return httpd_resp_send(r, "the camera stream is still open: close it and try again", -1); }
@@ -427,7 +452,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 37 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 38 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -443,6 +468,7 @@ void web_start(void) {
     { const httpd_uri_t hu = { .uri = "/api/head", .method = HTTP_GET, .handler = h_head }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/cycle", .method = HTTP_POST, .handler = h_head_cycle }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/wifi", .method = HTTP_POST, .handler = h_head_wifi }; web_register(s, &hu); }
+    { const httpd_uri_t hu = { .uri = "/api/head/update", .method = HTTP_POST, .handler = h_head_update }; web_register(s, &hu); }
 #endif
     camera_register_http(s);
 #ifdef CONFIG_BOARD_HAS_CAMERA

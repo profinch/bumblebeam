@@ -22,6 +22,9 @@
 #include <stdlib.h>
 static const char *TAG = "swarm";
 volatile bool g_ota_busy; volatile int g_web_long;
+// the Wi-Fi upload (httpd) and the link's (rx_task) may come at once: only one gets the slot
+static portMUX_TYPE s_ota_mux = portMUX_INITIALIZER_UNLOCKED;
+bool ota_claim(void) { bool ok; portENTER_CRITICAL(&s_ota_mux); ok = !g_ota_busy; if (ok) g_ota_busy = true; portEXIT_CRITICAL(&s_ota_mux); return ok; }
 
 #define MAXM 32
 #define PASS_S (30 * 60)

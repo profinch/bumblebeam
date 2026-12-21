@@ -17,6 +17,11 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | board -> head | `@3B P <n> <path> <JSON body>` | POST `<path>` on the pool (the head carries `/api/pool/...` only) |
 | head -> board | `@3B R <n> <HTTP status> <body>` | the answer on one line (newlines become spaces), status 0 = none |
 | head -> board | `@3B W <seconds>` | Wi-Fi on for that long (at most an hour, 0 ends it): the Head card's *Wi-Fi 10 min* |
+| head -> board | `@3B U <bytes>` | a firmware image of that size follows (1.3.6): the board opens its spare slot (an update left half-done is dropped first) |
+| head -> board | `@3B B <offset> <base64>` | the piece of the image at that offset, 12 KB a line |
+| head -> board | `@3B E` | the image is complete: the board checks it, switches slots and restarts |
+| head -> board | `@3B A` | the head gave up: the board drops the update (it also does after 30 s with no piece) |
+| board -> head | `@3B O <U\|B\|E> <ok or why>` | its answer to U and E, and to a B only when it stops on it. U: `busy` (a Wi-Fi upload under way, or the restart after one), `pending` (its own image not kept yet), `range`, `beginfail`; B: `syntax`, `gap` (a line lost), `b64`, `size`, `notimage`, `writefail`, `timeout` (no piece for 30 s); E: `noupd`, `marker` (built for another board), `short`, `endfail` (the image check failed), `bootfail` |
 
 The board reads its USB Serial/JTAG FIFO directly, without the driver (with the driver installed, the log would block
 whenever nobody reads the port, for example on a charger). On a UART board it installs the UART driver for the receive
@@ -44,6 +49,18 @@ the board neither waits for Wi-Fi nor restarts for the lack of it. Updates still
 once it is on Wi-Fi (or the board has no network saved), never on the strength of a head, so an image with broken Wi-Fi
 still goes back to the previous one. The link is in puzzle mode only: a board in mining mode does not listen for a head
 (a find left from puzzle mode goes out over Wi-Fi). `/api/puzzle` has a `link` block (up, use, head, posts, failed).
+
+**Updates through the head (1.3.6).** A board on 1.3.6 or later takes a new image over the link itself, so a board with
+no radio (`wt0132-p4`) or with its Wi-Fi off is updated where it sits: the Head card's *update* button next to each
+board (`POST /api/head/update?port=N`, the image as the body) on the P4, `update <port> <file>` in head.py. The board
+writes it to its spare slot as it comes (the search goes on meanwhile), refuses an image not built for its board (the
+`3BMINER_BOARD=` marker), a line lost on the way (each piece carries its offset) and an image that fails ESP-IDF's image
+check (its SHA-256), then restarts into it; an image that does not start goes back to the previous one as with any
+update. A new image is kept as before: on Wi-Fi within 5 min (so a board whose own network is out of reach cannot keep
+one pushed through the head), and on a `wt0132-p4` once a head has said hello to it, else it goes back. Through the
+P4 head a `wt0132-p4` image (780 KB) takes ~21 s (2026-12-21, USB Serial/JTAG); behind a CP210x or CH34x at 115200 the
+line is the limit, ~2 min a MB. Boards on 1.3.5 or older lack the receiver: they need one more update the old way (USB, or
+Wi-Fi) first.
 
 ## The head on the P4 (`firmware/main/head.c`, Kconfig `PZ_HEAD`)
 
@@ -104,7 +121,8 @@ copy restarted the P4). 5.5 points:
 `python tools/head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]` (pyserial). The ports are opened
 with DTR and RTS low, so a devkit is not reset. The board's log is printed along with each request it makes. A board on
 `pzlink` 2 turns its Wi-Fi off behind it too: type `wifi [seconds] [port]` and Enter (600 s and all ports by default,
-`wifi 0` ends it) to have it on for the board's page and its updates.
+`wifi 0` ends it) to have it on for the board's page and its updates. `update <port> <image.bin>` sends a board on
+1.3.6 or later a new image over the link.
 
 ## Test
 

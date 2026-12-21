@@ -2,6 +2,17 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.6 (2026-12-21)
+- **Updates through the head**: a board on its hub takes a new firmware image over the USB link (`@3B U/B/E`, answered
+  by `@3B O`), so the no-radio `wt0132-p4`, or a board with its Wi-Fi off behind the head, is updated where it sits.
+  The P4 head's Head card has an *update* button next to each board (`POST /api/head/update?port=N`); `tools/head.py`
+  has `update <port> <file>`. The board writes the image to its spare slot as it comes, refuses one built for another
+  board, a lost line (each piece carries its offset) and one that fails ESP-IDF's image check, then restarts into it,
+  with the usual rollback; a push the head abandons is dropped (at once, or after 30 s quiet), never left hanging. A
+  `wt0132-p4` keeps a new image only once a head has said hello to it (it goes back otherwise).
+- A Wi-Fi upload and one through the head cannot both take the spare slot.
+  Boards on 1.3.5 or older need this one update the old way (USB or Wi-Fi) first.
+
 ## 1.3.5 (2026-12-21)
 - Puzzle search ~14% faster on the ESP32-P4 revision v3.x (the Wireless-Tag WT0132P4-A1, `wt0132-p4`): the rotate-heavy
   RIPEMD-160 and SHA-256 and the field compile with the RISC-V **Zbb** bit-manipulation extension (one-instruction

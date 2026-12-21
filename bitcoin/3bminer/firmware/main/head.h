@@ -5,6 +5,7 @@
 // HTTPS POSTs, their answers back as "@3B R" lines (link.h has the protocol and the boards' side)
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #if __has_include("sdkconfig.h")
 #include "sdkconfig.h"
 #endif
@@ -12,6 +13,7 @@
 void head_start(void);
 size_t head_json(char *b, size_t n);   // /api/head: the hub's ports and the boards on them
 bool head_board_wifi(int hub_port, int seconds);   // POST /api/head/wifi?port=N: that board's Wi-Fi on for a while ("@3B W"), false if no board is open there
+bool head_board_update(int hub_port, const uint8_t *img, int len, char *msg, size_t msgn);   // POST /api/head/update?port=N: push a firmware image to the board ("@3B U/B/E"); msg gets the outcome
 void head_hub_cycle(void);              // POST /api/head/cycle: the hub's power off for 1 s and on (a hub that lost power)
 #else
 static inline void head_start(void) {}

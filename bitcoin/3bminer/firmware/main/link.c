@@ -7,6 +7,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
+#include "esp_app_format.h"
+#include "puzzle.h"   // puzzle_before_restart
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -96,13 +98,105 @@ static void answer(char *a) {
     portEXIT_CRITICAL(&s_mux);
     if (taken) xSemaphoreGive(s_got); else free(o);   // given up on in between
 }
+// ---------------------------------------------------------------- firmware update over the link (head -> board)
+// The head pushes a new image here, so a board with no network of its own (wt0132-p4) is updated without a computer:
+//   "@3B U <total>"         begin: esp_ota_begin on the other slot (an update left half-done is dropped first); the
+//                           board answers "@3B O U ok|<why>"
+//   "@3B B <offset> <b64>"  a block of the image at that offset; on an error (a gap included) "@3B O B <why>" and stop
+//   "@3B E"                 end: the board marker and the image's own SHA (esp_ota_end) checked, the boot slot set;
+//                           "@3B O E ok", then it restarts into it (the bootloader takes the old one back if it fails)
+//   "@3B A"                 the head gave up: the update is dropped
+// The search keeps running meanwhile (rx_task outranks it). An update with no block for 30 s is dropped, so a head that
+// went away mid-way does not leave the board unable to take the next one.
+#define OTA_IDLE_US (30LL * 1000000)
+static esp_ota_handle_t s_ota; static const esp_partition_t *s_ota_part; static bool s_ota_on;
+static int s_ota_got, s_ota_total; static bool s_mark; static int64_t s_ota_last;
+static char s_mtail[sizeof FW_BOARD_MARKER]; static int s_mtl;
+static void ota_reply(const char *k, const char *v) { char b[48]; int n = snprintf(b, sizeof b, "@3B O %s %s\n", k, v); send_line(b, n); }
+static void ota_drop(void) { if (s_ota_on) { esp_ota_abort(s_ota); s_ota_on = false; g_ota_busy = false; } }
+static void ota_abort(const char *why) {
+    ota_drop();
+    if (why) { ESP_LOGW(TAG, "link update stopped: %s", why); ota_reply("B", why); }
+}
+// the board marker (version.h) scanned across the blocks: an image for another board is refused (the anchored
+// "=id;" keeps one board id from matching inside another)
+static void mark_scan(const uint8_t *d, int n) {
+    if (s_mark) return;
+    static const char MK[] = FW_BOARD_MARKER; const int ml = sizeof MK - 1;
+    for (int i = 0; i < n && !s_mark; i++) {
+        if (s_mtl < ml) { s_mtail[s_mtl++] = d[i]; }
+        else { memmove(s_mtail, s_mtail + 1, ml - 1); s_mtail[ml - 1] = d[i]; }
+        if (s_mtl == ml && !memcmp(s_mtail, MK, ml)) s_mark = true;
+    }
+}
+// base64 decoded in place (3 bytes out for every 4 characters in, so the output never overtakes the input); returns the
+// bytes, or -1 on a bad character; '=' pads the tail
+static int b64dec(char *s) {
+    static const char AL[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static int8_t T[256]; static bool init;
+    if (!init) { for (int i = 0; i < 256; i++) T[i] = -1; for (int i = 0; i < 64; i++) T[(uint8_t)AL[i]] = i; init = true; }
+    uint8_t *o = (uint8_t *)s; int acc = 0, bits = 0, k = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p == '=') break;
+        int8_t v = T[(uint8_t)*p]; if (v < 0) return -1;
+        acc = (acc << 6 | v) & 0xFFFFFF; bits += 6;
+        if (bits >= 8) { bits -= 8; o[k++] = (acc >> bits) & 0xFF; }
+    }
+    return k;
+}
+static void ota_begin(const char *a) {
+    long total = strtol(a, NULL, 10);
+    if (s_ota_on) { ESP_LOGW(TAG, "link update: a new one replaces the one under way"); ota_drop(); }
+    if (!ota_claim()) { ota_reply("U", "busy"); return; }   // a Wi-Fi upload under way, or its restart
+    const esp_partition_t *run = esp_ota_get_running_partition(); esp_ota_img_states_t st;
+    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) { g_ota_busy = false; ota_reply("U", "pending"); return; }
+    s_ota_part = esp_ota_get_next_update_partition(NULL);
+    if (!s_ota_part || total < 65536 || total > (long)s_ota_part->size) { g_ota_busy = false; ota_reply("U", "range"); return; }
+    if (esp_ota_begin(s_ota_part, total, &s_ota) != ESP_OK) { g_ota_busy = false; ota_reply("U", "beginfail"); return; }
+    s_ota_on = true; s_ota_got = 0; s_ota_total = (int)total; s_mark = false; s_mtl = 0; s_ota_last = esp_timer_get_time();
+    ESP_LOGI(TAG, "link update: %ld bytes -> %s", total, s_ota_part->label);
+    ota_reply("U", "ok");
+}
+static void ota_block(char *a) {
+    if (!s_ota_on) return;
+    char *e; long off = strtol(a, &e, 10);
+    if (e == a || *e != ' ') { ota_abort("syntax"); return; }
+    if (off != s_ota_got) { ota_abort("gap"); return; }   // a line lost or cut on the way
+    int n = b64dec(e + 1); const uint8_t *d = (const uint8_t *)(e + 1);
+    if (n < 0) { ota_abort("b64"); return; }
+    if (s_ota_got + n > s_ota_total) { ota_abort("size"); return; }
+    if (s_ota_got == 0 && (n == 0 || d[0] != ESP_IMAGE_HEADER_MAGIC)) { ota_abort("notimage"); return; }
+    mark_scan(d, n);
+    if (esp_ota_write(s_ota, d, n) != ESP_OK) { ota_abort("writefail"); return; }
+    s_ota_got += n; s_ota_last = esp_timer_get_time();
+}
+// the restart in a task of its own: puzzle_before_restart hands the slices back through the head, and their answers
+// come in through rx_task, which must keep reading
+static void ota_restart_task(void *arg) {
+    (void)arg; vTaskDelay(pdMS_TO_TICKS(300)); puzzle_before_restart(3000); esp_restart();
+}
+static void ota_end(void) {
+    if (!s_ota_on) { ota_reply("E", "noupd"); return; }
+    const char *why = !s_mark ? "marker" : s_ota_got != s_ota_total ? "short" : NULL;
+    if (why) { ota_drop(); ota_reply("E", why); return; }
+    s_ota_on = false;   // esp_ota_end frees the handle whatever it returns
+    if (esp_ota_end(s_ota) != ESP_OK) { g_ota_busy = false; ota_reply("E", "endfail"); return; }
+    if (esp_ota_set_boot_partition(s_ota_part) != ESP_OK) { g_ota_busy = false; ota_reply("E", "bootfail"); return; }
+    ESP_LOGI(TAG, "link update done, %d bytes -> %s, restarting", s_ota_got, s_ota_part->label);
+    ota_reply("E", "ok");   // g_ota_busy stays: no upload starts in the restart's shadow
+    if (xTaskCreatePinnedToCore(ota_restart_task, "linkrst", 4096, NULL, 3, NULL, APP_CORE) != pdPASS) { puzzle_keep_find(); vTaskDelay(pdMS_TO_TICKS(300)); esp_restart(); }
+}
+
 static void rx_task(void *arg) {
     (void)arg;
     char *line = NULL; int len = 0; bool ours = false, skip = false; char head[4]; int hn = 0;
     uint8_t b[64];
     for (;;) {
         int n = rx(b, sizeof b);
-        if (n <= 0) { vTaskDelay(pdMS_TO_TICKS(n < 0 ? 100 : 5)); continue; }
+        if (n <= 0) {
+            if (s_ota_on && esp_timer_get_time() - s_ota_last > OTA_IDLE_US) ota_abort("timeout");   // the head went away
+            vTaskDelay(n < 0 ? pdMS_TO_TICKS(100) : s_ota_on ? 1 : pdMS_TO_TICKS(5)); continue;   // an update: the FIFO drained each tick
+        }
         for (int i = 0; i < n; i++) {
             char c = b[i];
             if (c == '\n' || c == '\r') {
@@ -111,6 +205,10 @@ static void rx_task(void *arg) {
                     if (line[0] == 'H' && line[1] == ' ') hello(line + 2);
                     else if (line[0] == 'R' && line[1] == ' ') answer(line + 2);
                     else if (line[0] == 'W' && line[1] == ' ') hold(line + 2);
+                    else if (line[0] == 'U' && line[1] == ' ') ota_begin(line + 2);
+                    else if (line[0] == 'B' && line[1] == ' ') ota_block(line + 2);
+                    else if (line[0] == 'E' && (line[1] == ' ' || line[1] == 0)) ota_end();
+                    else if (line[0] == 'A' && (line[1] == ' ' || line[1] == 0)) { if (s_ota_on) { ota_drop(); ESP_LOGW(TAG, "link update dropped by the head"); } }
                 }
                 free(line); line = NULL; len = 0; ours = false; skip = false; hn = 0; continue;
             }
@@ -196,7 +294,7 @@ void link_start(void) {
     if (!uart_is_driver_installed(UART_NUM_0) && uart_driver_install(UART_NUM_0, 2048, 0, 0, NULL, 0) != ESP_OK) { ESP_LOGW(TAG, "no UART driver: no head link"); return; }
 #endif
     s_req = xSemaphoreCreateMutex(); s_got = xSemaphoreCreateBinary();
-    xTaskCreatePinnedToCore(rx_task, "link", 3072, NULL, 4, NULL, APP_CORE);
+    if (xTaskCreatePinnedToCore(rx_task, "link", 8192, NULL, 4, NULL, APP_CORE) != pdPASS) ESP_LOGE(TAG, "no memory for the link task: no head link");
 #if !CONFIG_PZ_HEAD && !CONFIG_BOARD_NO_RADIO
     xTaskCreatePinnedToCore(radio_task, "linkradio", 3072, NULL, 2, NULL, APP_CORE);
 #endif

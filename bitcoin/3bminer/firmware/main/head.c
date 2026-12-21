@@ -41,6 +41,8 @@ typedef struct {
     char log[120];                  // its last log line
     cdc_acm_dev_hdl_t gone;         // a board gone from the hub: its handle, closed by usb_task (not in the driver's callback)
     int64_t gone_at; int gone_tries;
+    SemaphoreHandle_t ota;          // the board's "@3B O" reply during a firmware push (head_board_update)
+    char ota_key; char ota_val[16];
 } port_t;
 static port_t P[PORTS];
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
@@ -63,15 +65,23 @@ static void jsafe(char *d, size_t n, const char *s) { size_t k = 0; for (; *s &&
 
 // ---------------------------------------------------------------- to a board
 
-static void port_write(port_t *p, const char *s, size_t n) {
-    if (!p->open) return;
+// false when the line did not go out whole: the board then has a cut line, which the next "\n" ends (dropped there as
+// garbage), so a failed write is followed by one
+static bool port_write(port_t *p, const char *s, size_t n) {
+    if (!p->open) return false;
+    bool ok = true;
     xSemaphoreTake(p->tx, portMAX_DELAY);
     for (size_t o = 0; p->open && o < n;) {
         size_t k = n - o > 512 ? 512 : n - o;
-        if (cdc_acm_host_data_tx_blocking(p->h, (const uint8_t *)s + o, k, 3000) != ESP_OK) { ESP_LOGW(TAG, "port %u: write failed", p->hub_port); break; }
+        if (cdc_acm_host_data_tx_blocking(p->h, (const uint8_t *)s + o, k, 3000) != ESP_OK) {
+            ESP_LOGW(TAG, "port %u: write failed", p->hub_port); ok = false;
+            if (o) cdc_acm_host_data_tx_blocking(p->h, (const uint8_t *)"\n", 1, 500);
+            break;
+        }
         o += k;
     }
     xSemaphoreGive(p->tx);
+    return ok && p->open;
 }
 
 // ---------------------------------------------------------------- from a board
@@ -89,6 +99,9 @@ static void on_line(int i, char *l) {
         const bool ok = cJSON_IsObject(j); cJSON_Delete(j);
         if (!ok) return;
         xSemaphoreTake(s_lock, portMAX_DELAY); memcpy(p->info, l + 2, n + 1); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
+    } else if (l[0] == 'O' && l[1] == ' ') {   // a reply to a firmware push: "O <key> <value>"
+        xSemaphoreTake(s_lock, portMAX_DELAY); p->ota_key = l[2]; snprintf(p->ota_val, sizeof p->ota_val, "%s", l[3] == ' ' ? l + 4 : ""); xSemaphoreGive(s_lock);
+        if (p->ota) xSemaphoreGive(p->ota);
     } else if (l[0] == 'P' && l[1] == ' ') {
         job_t j = { .port = i, .at = esp_timer_get_time() };
         int k = 0;
@@ -208,7 +221,8 @@ static void open_board(const newdev_t *d) {
     port_t *p = &P[i];
     if (!p->line) p->line = heap_caps_malloc(LINE_CAP + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!p->tx) p->tx = xSemaphoreCreateMutex();
-    if (!p->line || !p->tx) return;
+    if (!p->ota) p->ota = xSemaphoreCreateBinary();
+    if (!p->line || !p->tx || !p->ota) return;
     p->len = 0; p->pn = 0; p->ours = p->skip = false;
     cdc_acm_dev_hdl_t h = NULL; esp_err_t e;
     const bool jtag = d->vid == 0x303a, cp = d->vid == 0x10c4, ch34x = d->vid == 0x1a86 && d->pid != 0x55d3 && d->pid != 0x55d4;
@@ -281,6 +295,63 @@ bool head_board_wifi(int hub_port, int seconds) {
         return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------- a firmware push to a board on the hub (link.c receives it)
+static SemaphoreHandle_t s_upd_lock;   // one push at a time
+static void b64enc(const uint8_t *in, int n, char *out) {
+    static const char AL[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    int k = 0;
+    for (int i = 0; i < n; i += 3) {
+        uint32_t v = in[i] << 16 | (i + 1 < n ? in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
+        out[k++] = AL[v >> 18 & 63]; out[k++] = AL[v >> 12 & 63];
+        out[k++] = i + 1 < n ? AL[v >> 6 & 63] : '='; out[k++] = i + 2 < n ? AL[v & 63] : '=';
+    }
+    out[k] = 0;
+}
+// wait up to ms for the board's "@3B O <key> ..." (a reply with another key is passed over, but a B, a failed block,
+// ends the wait at once); its value into v. 'B' back means the board stopped on a block, 0 a timeout
+static char upd_wait(port_t *p, char key, int ms, char *v, size_t vn) {
+    const int64_t until = esp_timer_get_time() + ms * 1000LL;
+    for (;;) {
+        int64_t left = until - esp_timer_get_time(); if (left < 0) left = 0;
+        if (xSemaphoreTake(p->ota, pdMS_TO_TICKS(left / 1000)) != pdTRUE) return 0;
+        xSemaphoreTake(s_lock, portMAX_DELAY); char k = p->ota_key; snprintf(v, vn, "%s", p->ota_val); xSemaphoreGive(s_lock);
+        if (k == key || k == 'B') return k;
+    }
+}
+// push the image to the board on hub_port; msg gets the outcome. "@3B U <len>", "@3B B <offset> <base64>" blocks, "@3B E";
+// the board answers "@3B O U|B|E ...". On any failure "@3B A" drops the board's half-written update. Runs in the web
+// task, one at a time
+bool head_board_update(int hub_port, const uint8_t *img, int len, char *msg, size_t msgn) {
+    port_t *p = NULL;
+    for (int i = 0; i < PORTS; i++) if (P[i].open && P[i].hub_port == hub_port) { p = &P[i]; break; }
+    if (!p) { snprintf(msg, msgn, "no board open on port %d", hub_port); return false; }
+    if (!s_upd_lock) s_upd_lock = xSemaphoreCreateMutex();
+    if (!s_upd_lock || xSemaphoreTake(s_upd_lock, 0) != pdTRUE) { snprintf(msg, msgn, "another update is running"); return false; }
+    bool ok = false, sent_u = false; char v[16]; char k;
+    const int CH = 12288; char *b = malloc(24 + ((CH + 2) / 3) * 4 + 2);
+    if (!b) { snprintf(msg, msgn, "no memory"); goto out; }
+    while (xSemaphoreTake(p->ota, 0) == pdTRUE) {}   // a stale reply out of the way
+    { char u[32]; int n = snprintf(u, sizeof u, "@3B U %d\n", len); sent_u = true; if (!port_write(p, u, n)) { snprintf(msg, msgn, "write failed"); goto out; } }
+    k = upd_wait(p, 'U', 30000, v, sizeof v);
+    if (k != 'U' || strcmp(v, "ok")) { snprintf(msg, msgn, "board refused: %s", k ? v : "no answer"); if (k == 'U') sent_u = false; goto out; }
+    for (int off = 0; off < len; off += CH) {
+        int c = len - off > CH ? CH : len - off;
+        int h = snprintf(b, 24, "@3B B %d ", off); b64enc(img + off, c, b + h); int bl = strlen(b); b[bl++] = '\n';
+        if (!port_write(p, b, bl)) { snprintf(msg, msgn, p->open ? "write failed at %d" : "board went away", off); goto out; }
+        if (xSemaphoreTake(p->ota, 0) == pdTRUE) {
+            xSemaphoreTake(s_lock, portMAX_DELAY); k = p->ota_key; snprintf(v, sizeof v, "%s", p->ota_val); xSemaphoreGive(s_lock);
+            if (k == 'B') { snprintf(msg, msgn, "board error: %s", v); sent_u = false; goto out; }
+        }
+    }
+    if (!port_write(p, "@3B E\n", 6)) { snprintf(msg, msgn, "write failed"); goto out; }
+    k = upd_wait(p, 'E', 60000, v, sizeof v);
+    if (k == 'E' && !strcmp(v, "ok")) { ok = true; snprintf(msg, msgn, "done, %d bytes, board restarting", len); }
+    else { snprintf(msg, msgn, "%s: %s", k == 'B' ? "board error" : "end failed", k ? v : "no answer"); if (k) sent_u = false; }
+out:
+    if (!ok && sent_u && p->open) port_write(p, "@3B A\n", 6);   // the board's update dropped now, not after its 30 s
+    free(b); xSemaphoreGive(s_upd_lock); return ok;
 }
 // the root port's power off for 1 s, then on: the hub and every board behind it go away mid-transfer and come back, as
 // when the hub loses power (a restart of the hub from the page; the test for the gone-hub paths). In usb_task's loop

@@ -5,7 +5,7 @@
 # A board on "Pool through: head, radio off" (pzlink 2) turns its Wi-Fi off behind the head. Type 'wifi [seconds] [port]'
 # (default 600 s, all ports) and Enter: its Wi-Fi comes on for that long, for its page and its updates; 'wifi 0' ends it.
 # Needs pyserial. A port is opened with DTR and RTS low, so a devkit is not reset by it.
-import sys, time, threading, json, re, urllib.request, urllib.error, serial
+import sys, time, threading, json, re, base64, os, urllib.request, urllib.error, serial
 
 USAGE = 'python head.py COM6 [COM7 ...] [--url https://puzzle.bumblebeam.org] [--quiet]'
 URL = 'https://puzzle.bumblebeam.org'
@@ -21,6 +21,7 @@ PATH_OK = re.compile(r'/api/pool/[a-z/]{1,37}$')   # as the P4 head: the pool's 
 NAME = 'pc-head'
 out = threading.Lock()
 senders = {}   # port -> its send()
+osync = {}     # port -> (threading.Event, [key, value]) for the board's '@3B O' update replies
 
 def say(port, text):
     with out: print('%s %-6s %s' % (time.strftime('%H:%M:%S'), port, text), flush=True)
@@ -40,6 +41,7 @@ def serve(port):
     def hellos():
         while True: send('@3B H %d %s' % (int(time.time()), NAME)); time.sleep(10)
     senders[port] = send
+    osync[port] = (threading.Event(), [None, None])
     threading.Thread(target=hellos, daemon=True).start()
     buf = b''
     while True:
@@ -51,7 +53,9 @@ def serve(port):
                 if not quiet and line.strip(): say(port, line)
                 continue
             kind, _, rest = line[4:].partition(' ')
-            if kind == 'I': say(port, 'board: ' + rest)
+            if kind == 'O':   # a reply to a firmware push (update below)
+                k, _, v = rest.partition(' '); ev, slot = osync[port]; slot[0], slot[1] = k, v.strip(); ev.set()
+            elif kind == 'I': say(port, 'board: ' + rest)
             elif kind == 'P':
                 n, _, rest = rest.partition(' '); path, _, body = rest.partition(' ')
                 if not PATH_OK.match(path): send('@3B R %s 0 ' % n); say(port, 'refused path ' + path); continue
@@ -66,6 +70,44 @@ def serve(port):
                     say(port, '%s -> %d (%.1f s, %d bytes)%s' % (path, st, time.time() - t0, len(ans), extra))
                 threading.Thread(target=carry, daemon=True).start()
 
+def wait_o(port, key, timeout):
+    """the board's '@3B O <key> ...' within timeout s, or a B (it stopped on a block): (key, value), or (None, None)"""
+    ev, slot = osync[port]
+    until = time.time() + timeout
+    while time.time() < until:
+        if not ev.wait(max(0, until - time.time())): break
+        ev.clear()
+        if slot[0] in (key, 'B'): return slot[0], slot[1]
+    return None, None
+
+def update(port, path):
+    port = next((p for p in senders if p.lower() == port.lower()), port)
+    if port not in senders: say('head', 'update: no such port'); return
+    try: img = open(path, 'rb').read()
+    except OSError as e: say('head', 'update: %s' % e); return
+    if len(img) < 65536 or img[0] != 0xE9: say('head', 'update: not an ESP firmware image'); return
+    send, (ev, slot) = senders[port], osync[port]
+    say(port, 'update: %s, %d bytes' % (os.path.basename(path), len(img)))
+    ev.clear(); slot[0] = None
+    def fail(why, abort=True):
+        if abort:
+            try: send('@3B A')   # the board drops its half-written update now
+            except Exception: pass
+        say(port, 'update: ' + why)
+    try:
+        send('@3B U %d' % len(img))
+        k, v = wait_o(port, 'U', 30)
+        if k != 'U' or v != 'ok': return fail('board refused (%s)' % (v or 'no answer'), k is None)
+        t0 = time.time(); CH = 12288
+        for i in range(0, len(img), CH):
+            send('@3B B %d %s' % (i, base64.b64encode(img[i:i+CH]).decode()))
+            if ev.is_set() and slot[0] == 'B': return fail('board error (%s)' % slot[1], False)
+        send('@3B E')
+        k, v = wait_o(port, 'E', 60)
+        if k == 'E' and v == 'ok': say(port, 'update: done in %.1f s, board restarting' % (time.time() - t0))
+        else: fail('%s (%s)' % ('board error' if k == 'B' else 'failed', v or 'no answer'), k is None)
+    except Exception as e: fail('stopped (%s)' % e)
+
 for p in ports: threading.Thread(target=serve, args=(p,), daemon=True).start()
 say('head', 'serving %s for %s' % (', '.join(ports), URL))
 # commands from the keyboard only: run in the background (nohup, &) the head just serves
@@ -74,7 +116,10 @@ try:
         for cmd in sys.stdin:
             w = cmd.split()
             if not w: continue
-            if w[0] != 'wifi': say('head', "commands: wifi [seconds] [port]"); continue
+            if w[0] == 'update':
+                if len(w) != 3: say('head', 'update: update <port> <image.bin>'); continue
+                threading.Thread(target=update, args=(w[1], w[2]), daemon=True).start(); continue
+            if w[0] != 'wifi': say('head', "commands: wifi [seconds] [port], update <port> <image.bin>"); continue
             try: secs = max(0, min(3600, int(w[1]))) if len(w) > 1 else 600
             except ValueError: say('head', 'wifi: seconds as a number'); continue
             to = [p for p in list(senders) if len(w) < 3 or p == w[2]]
