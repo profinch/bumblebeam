@@ -33,8 +33,8 @@ One program for the cards and the processor, in place of `bbsearch` and `bbsearc
   line after the cards' (with the threads it keeps beside them); its exit code still says whether there is a card (with `--cpu`: a usable processor).
 - `--stats` has each device's `kind` (`gpu` or `cpu`; the processor's `bus` is null). On HiveOS the processor's speed is
   in the rig's total, the rows are the cards'.
-- The search itself is the same as 0.3.4 (same kernels, same processor code). The host code is now built at -O3 (0.3.4:
-  -O2), the Windows program with mingw-w64 GCC 14 (0.3.4: GCC 10), as `bbsearch-cpu` was.
+- The cards' search is the same as 0.3.4 (same kernels), and so is the processor's on x86. The host code is now built at
+  -O3 (0.3.4: -O2), the Windows program with mingw-w64 GCC 14 (0.3.4: GCC 10), as `bbsearch-cpu` was.
 
 ## 0.3.4 (2026-12-21)
 
