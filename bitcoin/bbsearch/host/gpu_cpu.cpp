@@ -285,8 +285,8 @@ struct Walker {
     int n = 0;
     std::vector<Hit> hits;
 
-    void flush() {
-        if (!n) return;
+    // n keys (eight at most) hashed and looked up
+    void hash_keys(uint32_t x[cpuh::LANES][8], uint8_t odd[cpuh::LANES], uint64_t idx[cpuh::LANES], int n) {
         for (int k = n; k < cpuh::LANES; k++) { memset(x[k], 0, 32); odd[k] = 0; idx[k] = UINT64_MAX; }
         uint32_t h[cpuh::LANES][5];
         c->hash(x, odd, h);
@@ -295,6 +295,10 @@ struct Walker {
             const uint64_t i = idx[k];
             T->each(h[k], [&](uint32_t t) { hits.push_back(Hit{i, t}); });
         }
+    }
+    void flush() {
+        if (!n) return;
+        hash_keys(x, odd, idx, n);
         n = 0;
     }
     // a key from its x and y (each field's words_be gives the bytes of x; odd is y's parity)
@@ -400,19 +404,41 @@ struct Walker {
     }
 
 #ifdef BB_HAS_NEON
-    // four keys from the NEON field's lanes: x (normalized) and y's parity (normalized); lane L's index base + d * L
+    // r[L] = (a[L], b[L], c[L], d[L]): four registers of one word each for four keys, as one key's four words each
+    static inline void rows(uint32x4_t r[4], uint32x4_t a, uint32x4_t b, uint32x4_t c, uint32x4_t d) {
+        const uint32x4_t t0 = vtrn1q_u32(a, b), t1 = vtrn2q_u32(a, b), t2 = vtrn1q_u32(c, d), t3 = vtrn2q_u32(c, d);
+        r[0] = vreinterpretq_u32_u64(vtrn1q_u64(vreinterpretq_u64_u32(t0), vreinterpretq_u64_u32(t2)));
+        r[1] = vreinterpretq_u32_u64(vtrn1q_u64(vreinterpretq_u64_u32(t1), vreinterpretq_u64_u32(t3)));
+        r[2] = vreinterpretq_u32_u64(vtrn2q_u64(vreinterpretq_u64_u32(t0), vreinterpretq_u64_u32(t2)));
+        r[3] = vreinterpretq_u32_u64(vtrn2q_u64(vreinterpretq_u64_u32(t1), vreinterpretq_u64_u32(t3)));
+    }
+    // four keys from the NEON field's lanes: x (normalized) and y's parity (normalized); lane L's index base + d * L.
+    // The words go from the registers to the hash's rows (most significant first) without a pass through memory
     inline void emit4(const fneon::Fe &px, const fneon::Fe &py, uint64_t base, int64_t d) {
-        uint32x4_t w[8];
+        if (n & 3) flush();                          // after keys made one at a time (the lowest groups)
+        uint32x4_t w[8], hi[4], lo[4];
         fneon::words_le(w, px);
-        uint32_t t[8][4], par[4];
-        for (int i = 0; i < 8; i++) vst1q_u32(t[i], w[i]);
+        rows(hi, w[7], w[6], w[5], w[4]);
+        rows(lo, w[3], w[2], w[1], w[0]);
+        uint32_t par[4];
         vst1q_u32(par, vandq_u32(py.n[0], vdupq_n_u32(1)));
         for (int L = 0; L < 4; L++) {
-            for (int j = 0; j < 8; j++) x[n][j] = t[7 - j][L];
-            odd[n] = (uint8_t)par[L];
-            idx[n] = base + (uint64_t)(d * L);
-            if (++n == cpuh::LANES) flush();
+            vst1q_u32(x[n + L], hi[L]);
+            vst1q_u32(x[n + L] + 4, lo[L]);
+            odd[n + L] = (uint8_t)par[L];
+            idx[n + L] = base + (uint64_t)(d * L);
         }
+        n += 4;
+        if (n == cpuh::LANES) flush();
+    }
+    // the groups' centres, one a group, wait apart: the lanes' keys stay four and four
+    uint32_t xc[cpuh::LANES][8];
+    uint8_t oddc[cpuh::LANES];
+    uint64_t idxc[cpuh::LANES];
+    int nc = 0;
+    void flush_centres() {
+        if (nc) hash_keys(xc, oddc, idxc, nc);
+        nc = 0;
     }
 
     std::vector<fneon::Fe> dxN, accN;
@@ -449,10 +475,10 @@ struct Walker {
                 uint64_t d[4], e[4];
                 to64(d, cx, 0);
                 to64(e, cy, 0);
-                fcommon::words_be64(x[n], d);
-                odd[n] = (uint8_t)(e[0] & 1);
-                idx[n] = centre;
-                if (++n == cpuh::LANES) flush();
+                fcommon::words_be64(xc[nc], d);
+                oddc[nc] = (uint8_t)(e[0] & 1);
+                idxc[nc] = centre;
+                if (++nc == cpuh::LANES) flush_centres();
             }
             for (uint32_t q = 0; q < QUARTER; q++) {
                 const fneon::Fe &gxq = c->gxN[q], &gyq = c->gyN[q], &dq = dxN[q];
@@ -503,6 +529,7 @@ struct Walker {
             }
         }
         flush();
+        flush_centres();
     }
 #endif
 
