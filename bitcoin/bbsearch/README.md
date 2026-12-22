@@ -9,11 +9,11 @@ on an Apple silicon Mac's own GPU (Metal), and on the processor (`--cpu`), alone
 is fast) and uses the best field and hash code the processor has: a BMI2/ADX 4x64 secp256k1 field and SHA-256 with the
 x86 SHA extensions on a recent x86; on ARM64 a field of four values at once in NEON, a fifth beside them in the 64-bit
 multiplier, and SHA-256 with the ARMv8 SHA-2 instructions (a Raspberry Pi 5: ~15.2 M keys/s; a Pi 4 has no SHA-2
-instructions); a portable 52-bit field and SSE2/NEON hashes elsewhere, all chosen at run time. It needs no driver, so it runs on a laptop with no usable card, a server or an ARM board. On a Ryzen 9 5900X it does
-~104 M keys/s across 24 threads, on a Mac with an M5 Pro ~130 M across 15 (~11 M with one thread alone): a small part of
-what a card does. With `--cpu --gpu` both search in one program, each as a device of its own in the pool; one logical
-processor a card is left free for the threads that feed the cards. On an RTX 3090
-with a 5900X both keep nearly their own speed.
+instructions); a portable 52-bit field and SSE2/NEON hashes elsewhere, all chosen at run time. It needs no driver, so it
+runs on a laptop with no usable card, a server or an ARM board. On a Ryzen 9 5900X it does ~104 M keys/s across 24
+threads, on a Mac with an M5 Pro ~130 M across 15 (~11 M with one thread alone): a small part of what a card does. With
+`--cpu --gpu` both search in one program, each as a device of its own in the pool; one logical processor a card is left
+free for the threads that feed the cards. On an RTX 3090 with a 5900X both keep nearly their own speed.
 
 It speaks the protocol of the site's search page ([`../puzzle/web/pool.js`](../puzzle/web/pool.js)): lease a piece,
 search it against its 256 targets (the puzzle's hash160, the pool's hidden check keys, decoys), report the check keys,
