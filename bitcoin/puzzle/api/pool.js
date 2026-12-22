@@ -109,8 +109,8 @@ function createPool(o) {
   // checks, limits, report): only the requests are fewer. At most PIECES_MAX and what its card (`who`) proved it
   // searches in PIECES_S: an unproven one gets one. Reports the same way (body.reports, at most PIECES_MAX)
   const PIECES_MAX = 16, PIECES_S = 30;
-  // credited pieces and slices older than this fold into one row per address and puzzle (slice_folds): a redo reaches
-  // no further
+  // credited pieces and slices this old at the month's kept backup fold into one row per address and puzzle
+  // (slice_folds, fold()): a redo reaches no further
   const FOLD_DAYS = REDO_DAYS;
 
   // ---------- the keys ----------
@@ -1971,7 +1971,7 @@ function createPool(o) {
 
   // ---------- housekeeping: once at start and once a day ----------
   // drop given-back pieces, limit log and never-credited searchers after KEEP_DAYS. Done pieces and slices
-  // are folded, not dropped (below, foldPieces()); found ones stay for good: finds rest on them
+  // are folded, not dropped (below, fold()); found ones stay for good: finds rest on them
   const KEEP_DAYS = envNum('POOL_KEEP_DAYS', 30, 1, 3650);
   function prune() {
     const before = now() - KEEP_DAYS * 86400;
@@ -1993,31 +1993,40 @@ function createPool(o) {
     db.prepare('DELETE FROM addr_5m WHERE t < ?').run(now() - ADDR_FINE_S - 3600);
     db.prepare('DELETE FROM pool_5m WHERE t < ?').run(now() - POOL_FINE_S - 3600);
     db.prepare('DELETE FROM addr_devices WHERE h < ?').run(Math.floor(now() / 3600) - DEV_HOURS);
-    // credited slices past a redo's reach fold into one row per address and puzzle (a CPU tab credits thousands a day;
-    // one of an address merged away and not moved yet folds under the address kept):
-    // their credit stays (players, totals, recount), their coverage stays in splits.map
-    const fold = now() - FOLD_DAYS * 86400;
-    const e = atomic(() => {
-      db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last)
-        SELECT COALESCE((SELECT dst FROM merges WHERE src = leases.addr), addr, ''), puzzle, SUM(COALESCE(subn, 1)), MIN(issued), MIN(done_at), MAX(done_at) FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ? GROUP BY 1, 2
-        ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(joined, excluded.joined), last = MAX(last, excluded.last)`).run(fold);
-      return db.prepare("DELETE FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ?").run(fold).changes;
-    });
-    if (a + b + c + d + e) console.log(`pool: older than ${KEEP_DAYS} days dropped: ${a} pieces given back, run out or failed; ${b} limit log rows; ${c} searchers with no finished piece; ${d} fault counter rows; ${e} credited slices folded`);
-    return { leases: a, limitLog: b, players: c, faultStats: d, folded: e };
+    if (a + b + c + d) console.log(`pool: older than ${KEEP_DAYS} days dropped: ${a} pieces given back, run out or failed; ${b} limit log rows; ${c} searchers with no finished piece; ${d} fault counter rows`);
+    return { leases: a, limitLog: b, players: c, faultStats: d };
   }
-  // Credited whole pieces past a redo's reach fold the same way (they are nearly all of the file: ~0.5 KB each with its
-  // indexes, up to 1.7 million a day). Their credit stays in players, totals, the charts' tables and the fold
-  // (recount()), their coverage in `issued`; gone is who searched a given piece, when and at what speed. A piece on the
-  // suspects list keeps its row (report.js looks for a later credit of it). FOLD_BATCH a turn of the event loop, each
-  // whole in itself: requests are answered in between, a restart goes on where it stopped. The room is taken by the
-  // next rows, the file does not shrink
-  const FOLD_BATCH = envNum('POOL_FOLD_BATCH', 500, 1, 1e6);
+  // Credited pieces and slices past a redo's reach fold into one row per address and puzzle (they are nearly all of the
+  // file: ~0.5 KB each with their indexes, up to 1.7 million a day), once a month and only after a backup that is kept
+  // for good: bb-backup (the backup host) checks the month's first archive, keeps it, then has FOLD_OK written here
+  // with that snapshot's time (s). What was credited FOLD_DAYS before the snapshot is in the archive row by row, and is
+  // folded. No such file, or one already done (meta `folded`): nothing folds, the file only grows.
+  // Their credit stays in players, totals, the charts' tables and the fold (recount()), their coverage in `issued` and
+  // splits.map; gone from here is who searched a given piece, when and at what speed. A piece on the suspects list keeps
+  // its row (report.js looks for a later credit of it). FOLD_BATCH a turn of the event loop, each whole in itself:
+  // requests are answered in between, a restart goes on where it stopped (`folded` is written at the end). The room is
+  // taken by the next rows, the file does not shrink. One of an address merged away and not moved yet folds under the
+  // address kept
+  const FOLD_OK = path.join(o.dataDir, 'fold-ok'), FOLD_BATCH = envNum('POOL_FOLD_BATCH', 500, 1, 1e6);
   db.exec('CREATE TEMP TABLE IF NOT EXISTS fold_move (id TEXT PRIMARY KEY)');
-  let folding = null;
-  function foldPieces() {
+  let folding = null, foldBad = null;
+  // the time of the kept backup's snapshot, or null: no file, not a time, one ahead of the clock, or one done
+  function foldOk() {
+    let t;
+    try { t = fs.readFileSync(FOLD_OK, 'utf8').trim(); } catch (e) { if (e.code !== 'ENOENT') console.error('pool: fold-ok:', e.message); return null; }
+    if (!/^\d{10}$/.test(t) || Number(t) > now() + 60) {
+      if (foldBad !== t) console.error('pool: fold-ok is not the time of a past backup: nothing folded');
+      foldBad = t;
+      return null;
+    }
+    return Number(t) > Number(metaGet('folded') || 0) ? Number(t) : null;
+  }
+  // resolves to the number of rows folded
+  function fold() {
     if (folding) return folding;
-    const before = now() - FOLD_DAYS * 86400;
+    const snap = foldOk();
+    if (!snap) return Promise.resolve(0);
+    const before = snap - FOLD_DAYS * 86400;
     let n = 0;
     folding = new Promise((resolve) => {
       const step = () => {
@@ -2025,12 +2034,12 @@ function createPool(o) {
         if (!stopped) try {
           more = atomic(() => {
             db.exec('DELETE FROM fold_move');
-            const k = db.prepare(`INSERT INTO fold_move (id) SELECT id FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at < ? AND sub IS NULL
-              AND NOT EXISTS (SELECT 1 FROM suspects s WHERE s.puzzle = leases.puzzle AND s.chunk = leases.chunk) LIMIT ?`).run(before, FOLD_BATCH).changes;
-            if (!k) return 0;
+            const k = db.prepare(`INSERT INTO fold_move (id) SELECT id FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at < ?
+              AND (sub IS NOT NULL OR NOT EXISTS (SELECT 1 FROM suspects s WHERE s.puzzle = leases.puzzle AND s.chunk = leases.chunk)) LIMIT ?`).run(before, FOLD_BATCH).changes;
+            if (!k) { metaSet('folded', String(snap)); return 0; }
             db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, pieces, first, joined, last)
-              SELECT COALESCE((SELECT dst FROM merges WHERE src = l.addr), l.addr, ''), l.puzzle, 0, COUNT(*), MIN(l.issued), MIN(l.done_at), MAX(l.done_at) FROM fold_move v CROSS JOIN leases l ON l.id = v.id GROUP BY 1, 2
-              ON CONFLICT (addr, puzzle) DO UPDATE SET pieces = pieces + excluded.pieces, first = MIN(COALESCE(first, excluded.first), COALESCE(excluded.first, first)), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(COALESCE(last, excluded.last), COALESCE(excluded.last, last))`).run();
+              SELECT COALESCE((SELECT dst FROM merges WHERE src = l.addr), l.addr, ''), l.puzzle, SUM(${SUBS}), SUM(sub IS NULL), MIN(l.issued), MIN(l.done_at), MAX(l.done_at) FROM fold_move v CROSS JOIN leases l ON l.id = v.id GROUP BY 1, 2
+              ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, pieces = pieces + excluded.pieces, first = MIN(COALESCE(first, excluded.first), COALESCE(excluded.first, first)), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(COALESCE(last, excluded.last), COALESCE(excluded.last, last))`).run();
             db.exec('DELETE FROM leases WHERE id IN (SELECT id FROM fold_move)');
             return k;
           });
@@ -2041,7 +2050,7 @@ function createPool(o) {
         n += more;
         if (more) return setImmediate(step);
         folding = null;
-        if (n) console.log(`pool: ${n} credited pieces older than ${FOLD_DAYS} days folded`);
+        if (!stopped) console.log(`pool: the backup of ${new Date(snap * 1000).toISOString()} is kept: ${n} pieces and slices credited more than ${FOLD_DAYS} days before it folded`);
         resolve(n);
       };
       setImmediate(step);
@@ -2063,7 +2072,8 @@ function createPool(o) {
   }
   prune();
   checksSweep();
-  every(86400 * 1000, () => { prune(); checksSweep(); foldPieces(); });
+  every(86400 * 1000, () => { prune(); checksSweep(); });
+  every(600 * 1000, fold);
 
   // ---------- the file made small again: once, at the start after the check keys left the lease rows ----------
   // The rows of a database from before stay ~2 KB of file each until the file is rewritten (VACUUM): done here, before
@@ -2271,8 +2281,8 @@ function createPool(o) {
   function stop() { stopped = true; timers.forEach(clearInterval); }
   // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
   mergeMove();
-  foldPieces();
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, foldPieces, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
+  fold();
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, fold, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
     _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }

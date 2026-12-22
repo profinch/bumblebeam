@@ -107,7 +107,7 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 | `open` | `open` (expires moved) | non-idle ping when `expires < now+600`, up to `issued + 4×LEASE_MIN + held`; first, the quiet time an outage held it for past that cap is written in (`held` += it, the end set to the new cap), as the ping moves its last ping to now and would wipe it out | `ping` 896-934 | pool.test "pings extend a lease to at most four times its length", "page 1 pings first: 200, its end and cap moved on by the time the outage held it past the cap", "... its report 30 s later: credited" |
 
 Not a status: `pinged` (1 on any first ping, 2 on the first with a speed), `over`, `silent`, `ext`, `held` (s an outage
-held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1369-1398); `done` rows fold after `POOL_REDO_DAYS` (§10 "Rows"), `found` are never dropped. Its check keys are in `lease_checks` only while it is `open`: every row of the table above that leaves `open`, and a lease deleted, drops them (triggers; T: db.test "every other way out of `open` drops the row"). T: pool.test
+held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1369-1398); `done` rows fold monthly, after a kept backup (§10 "Rows"), `found` are never dropped. Its check keys are in `lease_checks` only while it is `open`: every row of the table above that leaves `open`, and a lease deleted, drops them (triggers; T: db.test "every other way out of `open` drops the row"). T: pool.test
 "none of them older than 30 days: none dropped … dropped".
 
 ### 2.2 Piece (chunk)
@@ -959,11 +959,11 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
    `new Worker`, and the CSP allows no blob workers); they are compared with GitHub's as files. /verify's own result
    is only as good as the site that serves it: `tools/verify.js` from one's own copy is the independent check.
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.
-8. `pool.db` holds every piece credited in the last `POOL_REDO_DAYS` (30): ~0.5 KB of file each (its row ~0.2 KB, the
-   rest its indexes), so ~120 MB a day at 230,000 pieces a day, ~0.85 GB at the 1.7 million of 2026-12-20. Older ones
-   fold (`foldPieces`, §10 "Rows"), so the file levels off at about 30 days of pieces (`issued`
-   alone grows for good: ~20 bytes a piece, ~5 MB a day). What goes then is who
-   searched a given piece, when and at what speed. Fewer days hold less, but a redo reaches less far back too.
+8. `pool.db` holds every piece credited in the last 30 to 61 days: ~0.5 KB of file each (its row ~0.2 KB, the rest its
+   indexes), so ~120 MB a day at 230,000 pieces a day, ~0.85 GB at the 1.7 million of 2026-12-20, ~7 GB at that pace.
+   Older ones fold once a month (`fold`, §10 "Rows"), after which the file levels off (`issued` alone grows for good:
+   ~20 bytes a piece, ~5 MB a day). Who searched a given folded piece, when and at what speed, is in the kept backups
+   only. A server with no such backup never folds: its file only grows.
 
 ## 10. Slices (in the code, off by default: `POOL_SLICES`)
 
@@ -1015,13 +1015,15 @@ leases a minute per network: `POOL_SLICES_PER_MINUTE` (120) + 2 per slice credit
 `slices`. Slices credited do not raise the network's piece limits
 (`provenOf.done` counts pieces). A report's speed is capped by the slice's size.
 
-**Rows.** `prune` folds credited slices older than `REDO_DAYS` (30, the redo's reach) into `slice_folds` (address,
-puzzle: n, pieces, first, joined, last) and drops their rows; coverage stays in `splits.map`. `foldPieces` (at a
-start and daily) does the same for whole pieces (`pieces`), `POOL_FOLD_BATCH` (500, ~50 ms) a turn of the event loop;
-their coverage stays in `issued`, a piece on the `suspects` list keeps its row. An older image does not know `pieces`:
-once pieces have folded, its `recount` (a redo) and a merge
-would lose them (the merge for good), so no going back past this build then. A find sent for a folded lease (its
-searcher credited more than 30 days ago) takes the `pruned` path: the key kept in the vault, the owner told.
+**Rows.** Credited pieces and slices fold together, once a month, into `slice_folds` (address, puzzle: n slices, pieces,
+first, joined, last), and their rows go. First the backup: the backup host's nightly job (`bb-backup`, `bb-keep-month`)
+checks the month's first archive of `pool.db`, keeps it for good, then has its snapshot's time written to
+`DATA_DIR/fold-ok` (`bb-fold-ok`). `fold` (at a start and every 10 minutes) sees a newer time than the last one done (`meta.folded`) and folds what was
+credited `POOL_REDO_DAYS` (30, the redo's reach) before that snapshot, `POOL_FOLD_BATCH` (500, ~50 ms) a turn of the
+event loop. No file, no backup: nothing folds. Coverage stays in `issued` and `splits.map`; a piece on the `suspects`
+list keeps its row. An image from before `pieces` (sha-e1de7e6 and older) does not know them: once pieces have folded,
+its `recount` (a redo) and a merge would lose them (the merge for good), so no going back to one then. A find sent for a
+folded lease takes the `pruned` path: the key kept in the vault, the owner told.
 
 **Statistics.** The dash: `slices` (done, open, 24 h given back, failed, redo; splits, open, the oldest's age, those
 with every slice handed out but not all credited, subretry, subkeyed): owner only, since a split that never finishes

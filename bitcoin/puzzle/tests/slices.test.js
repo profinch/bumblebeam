@@ -28,12 +28,14 @@ function makePool(env) {
     target: () => box.targets[0], targets: () => box.targets, solved: () => false, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
   });
   for (const k of Object.keys(env)) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; }
-  return { pool, box, db: pool.db };
+  // a kept backup's time, as bb-fold-ok writes it; the fold it lets run
+  const foldAt = (t) => { fs.writeFileSync(path.join(dir, 'fold-ok'), t + '\n'); return pool.fold(); };
+  return { pool, box, db: pool.db, dir, foldAt };
 }
 
 (async () => {
   const base = { POOL_CHUNK_BITS: String(CB), POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '33'.repeat(32), FOUND_CHECK_SECONDS: '3600' };
-  const { pool, box, db } = makePool(Object.assign({ POOL_SLICES: '1', POOL_FOLD_BATCH: '2' }, base)); // (folds in several batches)
+  const { pool, box, db, dir, foldAt } = makePool(Object.assign({ POOL_SLICES: '1', POOL_FOLD_BATCH: '2' }, base)); // (folds in several batches)
   const row = (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id);
   const checks = (L) => { const l = row(L.lease), { from } = pool.piece(l); return JSON.parse(db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
   let net = 0;
@@ -332,8 +334,14 @@ function makePool(env) {
     const tb = db.prepare('SELECT SUM(slices) AS slices, SUM(keys) AS keys FROM totals').get(), pb = db.prepare('SELECT slices, chunks, keys FROM players WHERE addr = ?').get(A(2000));
     const n0 = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL").get().n;
     clock += 31 * 86400;
-    const pr = pool.prune();
-    eq(pr.folded, n0, 'every credited slice older than 30 days folded (' + n0 + ')');
+    pool.prune();
+    const done = (w) => db.prepare(`SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS ${w}`).get().n, p0 = done('NULL');
+    eq(await pool.fold(), 0, 'no backup kept yet: nothing folds');
+    for (const t of ['', 'soon', '-1', String(clock + 3600)]) eq(await foldAt(t), 0, `fold-ok "${t}": not a past time, nothing folds`);
+    eq(await foldAt(clock - 31 * 86400), 0, 'a backup of a month ago: nothing was 30 days old then');
+    eq(done('NOT NULL') + '/' + done('NULL'), n0 + '/' + p0, '... every row still there');
+    eq(await foldAt(clock), n0 + p0, 'the backup kept: every slice (' + n0 + ') and piece (' + p0 + ') older than 30 days folded together');
+    fs.unlinkSync(path.join(dir, 'fold-ok'));
     eq(db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL").get().n, 0, 'their rows gone');
     const ta = db.prepare('SELECT SUM(slices) AS slices, SUM(keys) AS keys FROM totals').get(), pa = db.prepare('SELECT slices, chunks, keys FROM players WHERE addr = ?').get(A(2000));
     ok(ta.slices === tb.slices && ta.keys === tb.keys, 'totals the same');
@@ -362,16 +370,18 @@ function makePool(env) {
     eq(pb.chunks, 5, 'five whole pieces credited');
     const s0 = row(P[0].lease); db.prepare('INSERT INTO suspects (puzzle, chunk, lease, done_at, flagged_at) VALUES (?, ?, ?, ?, ?)').run(s0.puzzle, s0.chunk, s0.id, s0.done_at, clock);
     clock += 29 * 86400;
-    await pool.foldPieces();
+    await foldAt(clock);
     eq(doneRows(addr), 5, 'at 29 days: none folded (a redo may still reach them)');
     clock += 2 * 86400;
     clock += 61; const Lnew = (await lease({ who: w, addr }))[1]; clock += 2; good(Lnew);
-    const n = await pool.foldPieces();
+    await pool.fold();
+    eq(doneRows(addr), 6, 'at 31 days, no newer backup: still none (the same one never folds twice)');
+    const n = await foldAt(clock);
     ok(n >= 4, 'at 31 days: folded (' + n + ')');
     ok(doneRows(addr) === 2 && row(P[0].lease) && row(Lnew.lease), 'left: the piece on the suspects list and the new one');
     const f = db.prepare('SELECT SUM(pieces) AS p, SUM(n) AS n FROM slice_folds WHERE addr = ?').get(addr);
     ok(f.p === 4 && !f.n, 'the fold holds the four, no slices', f);
-    eq(await pool.foldPieces(), 0, 'a second run finds nothing');
+    eq(await foldAt(clock + 1), 0, 'a second run finds nothing');
     const ta = db.prepare('SELECT SUM(chunks) AS chunks, SUM(keys) AS keys FROM totals').get();
     ok(ta.chunks === tb.chunks + 1, 'totals untouched by the fold');
     // a failed report takes back the new one only and recounts from rows and folds.

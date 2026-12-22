@@ -159,8 +159,8 @@ taken only where it means something: `POOL_MAX_BACK_ADDR`/`_NET` (no piece given
 | `POOL_TARGETS` | 256 | the targets the page's engine holds (255 places for check keys and decoys); a page that holds fewer is told to reload (426) |
 | `POOL_CHECKS_MEAN` | 192 | check keys per piece on average (1 + Poisson(mean − 1)) |
 | `POOL_REDO_WINDOW` | 64 | pieces sent back at a failed report |
-| `POOL_REDO_DAYS` | 30 | how far back they are taken; credited pieces and slices older than this fold into counts, for good |
-| `POOL_FOLD_BATCH` | 500 | credited pieces folded in one turn of the event loop |
+| `POOL_REDO_DAYS` | 30 | how far back they are taken; credited pieces and slices older than this at the month's kept backup fold into counts (`DATA_DIR/fold-ok`, FLOWS §10 "Rows") |
+| `POOL_FOLD_BATCH` | 500 | credited pieces and slices folded in one turn of the event loop |
 | `POOL_STRIKE_DAYS` | 7 | a second failure within this sends back all of `POOL_REDO_DAYS` |
 | `POOL_LEASE_MINUTES` | 90 | a lease; pings stretch it to four times this |
 | `POOL_MAX_OPEN` | 256 | open pieces per network (an office of 128 browsers, each its piece and the next), plus 3 for each browser the network was credited a piece for in the last 2 hours, at most `POOL_MAX_OPEN_CAP` in all |
@@ -305,8 +305,9 @@ leaves are taken by the next rows, and `auto_vacuum` would not have helped here 
 were pages a tenth full).
 
 **Growth from here.** A lease costs about 0.5 KB of file with its indexes (0.2 KB the row). Credited pieces and slices
-fold into one row per address and puzzle after `POOL_REDO_DAYS` (30), the rest is dropped after 30 days: the file levels
-off at about 30 days of pieces (3.5 GB at 230,000 a day); only `issued` goes on, ~20 bytes a piece handed out. See FLOWS §9.
+fold into one row per address and puzzle once a month, 30 to 61 days old, only after a backup that is kept for good
+(`DATA_DIR/fold-ok`; without one nothing folds); the rest is dropped after 30 days. The file levels off at about 61
+days of pieces (7 GB at 230,000 a day); only `issued` goes on, ~20 bytes a piece handed out. See FLOWS §9.
 
 ## Plan
 
