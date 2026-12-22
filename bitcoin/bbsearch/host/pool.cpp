@@ -1009,10 +1009,12 @@ int run_list(const Options &o) {
     if (c.empty()) printf("No usable processor: %s\n", whyCpu.c_str());
     for (auto &g : all) printf("%s\n", describe(g).c_str());
     // the threads it searches with beside the cards (--cpu --gpu): one left free a card, as pick_cpu
-    const int hw = cpu_threads(), beside = hw - std::min((int)all.size(), hw / 2);
+    int searching = 0;   // the cards that would search beside it (--gpus: those of them listed here)
+    for (auto &g : all) searching += o.gpus.empty() || std::find(o.gpus.begin(), o.gpus.end(), g.index) != o.gpus.end();
+    const int hw = cpu_threads(), beside = hw - std::min(searching, hw / 2);
     for (auto &g : c) {
         std::string with = has_cards() ? " (with --cpu" : "";
-        if (!o.threads && !all.empty() && beside < g.sms) with += "; " + std::to_string(beside) + " threads with --cpu --gpu";
+        if (!o.threads && searching && beside < g.sms) with += "; " + std::to_string(beside) + " threads with --cpu --gpu";
         printf("%s%s\n", describe(g).c_str(), (with + (has_cards() ? ")" : "")).c_str());
     }
     return (wants_cpu(o) ? c.empty() : all.empty()) ? 1 : 0;

@@ -137,7 +137,11 @@ jobs:
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch-arm64 --list
           ./bbsearch-arm64 --selftest
+          # each field with each hash (a core without the SHA-2 instructions, a Pi 4, hashes eight keys: plain)
+          for f in mix neon 52; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h ./bbsearch-arm64 --selftest; done; done
           make cpu-test CXX=g++-12
+          for f in mix neon; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h make cpu-walk-test CXX=g++-12; done; done
+          BBSEARCH_FIELD=52 BBSEARCH_HASH=plain make cpu-walk-test CXX=g++-12
       - name: Package
         run: |
           mkdir -p dist
@@ -236,7 +240,11 @@ jobs:
           ! grep -vE '^\s*(/usr/lib/|/System/Library/Frameworks/)' libs.txt
           ./bbsearch-mac --cpu --list
           ./bbsearch-mac --cpu --selftest
+          # each field with each hash (a core without the SHA-2 instructions, a Pi 4, hashes eight keys: plain)
+          for f in mix neon 52; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h ./bbsearch-mac --cpu --selftest; done; done
           make cpu-test CXX=clang++
+          for f in mix neon; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h make cpu-walk-test CXX=clang++; done; done
+          BBSEARCH_FIELD=52 BBSEARCH_HASH=plain make cpu-walk-test CXX=clang++
       - name: Package
         run: |
           mkdir -p dist

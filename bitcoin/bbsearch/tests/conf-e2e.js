@@ -22,7 +22,7 @@ function run(card, args, conf, state) {
     const on = (d) => { log += d; if (!searching && /no piece:/.test(log)) { searching = true; p.kill('SIGKILL'); } };
     p.stdout.on('data', on); p.stderr.on('data', on);
     const t = setTimeout(() => p.kill('SIGKILL'), 60000);
-    p.on('exit', (code) => { clearTimeout(t); fs.rmSync(dir, { recursive: true, force: true }); res({ code, log, searching, cpu: /CPU: self-test passed/.test(log), gpu: /GPU \d+: self-test passed/.test(log) }); });
+    p.on('close', (code) => { clearTimeout(t); fs.rmSync(dir, { recursive: true, force: true }); res({ code, log, searching, cpu: /CPU: self-test passed/.test(log), gpu: /GPU \d+: self-test passed/.test(log) }); });
   });
 }
 (async () => {
