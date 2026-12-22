@@ -1,9 +1,10 @@
 // The processor's back end of Gpu (--cpu), beside the cards' (gpu.cpp's CUDA, gpu_metal.mm's Metal): it is one device,
 // searched by every logical processor (or --threads). The same search as the kernels: a range cut into groups of 2B+1
 // keys around a centre C, each key C ± iG from one table of iG, the B+1 denominators of a group inverted at once
-// (Montgomery's trick), the centre stepped by (2B+1)G with the last of them. Hashes eight keys at a time (cpu/hash.hpp:
-// SHA-NI, AVX2, SSE2, the ARMv8 SHA-2 instructions or NEON, the best this processor has). On ARM64 the field may run
-// four values at once in NEON (cpu/field_neon.hpp, when faster here). Every hit is re-derived by the host's own
+// (Montgomery's trick), the centre stepped by (2B+1)G with the last of them. Hashes eight keys at a time, nine with
+// ARM64's SHA-2 instructions (cpu/hash.hpp: SHA-NI, AVX2, SSE2, the ARMv8 SHA-2 instructions or NEON, the best this
+// processor has). On ARM64 the field may run four values at once in NEON, or five, the fifth in the 64-bit multiplier
+// beside them (cpu/field_neon.hpp, whichever is the fastest here). Every hit is re-derived by the host's own
 // reference (secp.cpp) before it counts, as the GPU's are.
 #include "gpu.hpp"
 #include <stdint.h>
@@ -304,7 +305,7 @@ struct Walker {
 #else
     static constexpr int WIDE = cpuh::LANES;
 #endif
-    static constexpr int BUF = 4 * WIDE;
+    static constexpr int BUF = WIDE == cpuh::LANES ? cpuh::LANES : 4 * WIDE;
     uint32_t x[BUF][8];
     uint8_t odd[BUF];
     uint64_t idx[BUF];

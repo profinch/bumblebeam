@@ -149,6 +149,38 @@ static void mix_tests() {
         y = a; Y = A;
         fneon::sqr5(y, y, Y, Y);
         CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "sqr5 over a #%d", n);
+        fneon::mul5(y, a, a, Y, A, A);
+        fneon::mul(x, a, a);
+        f52::mul(X, A, A);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "mul5 a * a #%d", n);
+        y = a; Y = A;
+        fneon::mul5(y, y, y, Y, Y, Y);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "mul5 r = a = b #%d", n);
+        if (n < 256) {
+            // edges: 0, 1, p - 1 in a lane or the fifth value (a 0 anywhere gives 0 in all five)
+            static const uint64_t E[3][4] = {{0, 0, 0, 0}, {1, 0, 0, 0},
+                                             {0xFFFFFFFEFFFFFC2EULL, ~0ULL, ~0ULL, ~0ULL}};
+            uint64_t v[5][4];
+            for (int j = 0; j < 5; j++) { const int e = (n / (j ? 3 * j : 1)) % 4; if (e < 3) memcpy(v[j], E[e], 32); else os_random(v[j], 32), v[j][3] >>= 1; }
+            a = fneon::from64(v[0], v[1], v[2], v[3]);
+            A = f52::from64(v[4]);
+            fneon::inv5(y, a, Y, A);
+            fneon::normalize(y);
+            f52::normalize(Y);
+            bool zero = false;
+            for (int j = 0; j < 5; j++) zero |= !(v[j][0] | v[j][1] | v[j][2] | v[j][3]);
+            uint64_t r[4], one[4] = {1, 0, 0, 0}, z[4] = {0, 0, 0, 0};
+            for (int j = 0; j < 4; j++) {
+                fneon::to64(r, y, j);
+                if (zero) { CHECK(!memcmp(r, z, 32), "inv5 edge #%d lane %d not 0", n, j); continue; }
+                uint64_t m[4]; ref_mul(m, r, v[j]);
+                CHECK(!memcmp(m, one, 32), "inv5 edge #%d lane %d", n, j);
+            }
+            f52::to64(r, Y);
+            if (zero) CHECK(!memcmp(r, z, 32), "inv5 edge #%d fifth not 0", n);
+            else { uint64_t m[4]; ref_mul(m, r, v[4]); CHECK(!memcmp(m, one, 32), "inv5 edge #%d fifth", n); }
+            continue;
+        }
         if (n % 16) continue;
         fneon::inv(x, a);
         f52::inv(X, A);

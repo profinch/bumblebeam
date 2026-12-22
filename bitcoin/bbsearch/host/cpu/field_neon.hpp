@@ -400,7 +400,8 @@ static inline void sqr(Fe &r, const Fe &a) {
 // general registers' unit while the lanes' run in NEON's: on a Cortex-A76 the fifth is nearly free (5 products in
 // ~128 ns against 4 in ~120), as long as the two kinds of instructions stay mixed. GCC keeps the statements' order at
 // -O1 only (above it all the 64-bit multiplies move to the start, and the fifth costs its full ~58 ns), hence the
-// attribute; clang has none and gains nothing (the search times each field at the start and takes the fastest).
+// attribute (its helpers must still inline: tests/cpu_test.cpp's speed lines show a loss if a compiler stops); clang
+// has none and gains nothing (the search times each field at the start and takes the fastest).
 // The same limbs as mul/sqr and f52::mul/sqr give; r may be a or b, rs may be A or B
 #if defined(__GNUC__) && !defined(__clang__)
 #define BB_MIXED __attribute__((noinline, optimize("O1")))

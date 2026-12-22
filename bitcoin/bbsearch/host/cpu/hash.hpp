@@ -1,4 +1,4 @@
-// The CPU search's hashes: hash160 (RIPEMD-160 of SHA-256) of compressed public keys, eight at a time. One generic
+// The CPU search's hashes: hash160 (RIPEMD-160 of SHA-256) of compressed public keys, eight at a time (nine: hash_wide_sha2). One generic
 // code (hash_impl.hpp) on GCC/clang vector types: built plain (SSE2 on x86-64, NEON on arm64), with AVX2
 // (hash_avx2.cpp) and the SHA-256 with the SHA extensions (hash_shani.cpp); the best one the processor has is chosen
 // at the first use (on ARM64 the SHA-2 instructions with NEON: hash_arm.cpp). The host's own sha256/ripemd160
