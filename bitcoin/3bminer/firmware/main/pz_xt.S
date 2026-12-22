@@ -6628,10 +6628,12 @@ pz_fe_sub\sfx:
     .endm
     .section .iram1.pz_xt_fe, "ax"
     pz_field
-#if CONFIG_IDF_TARGET_ESP32
+#if CONFIG_IDF_TARGET_ESP32 || CONFIG_PZ_S3_IRAM
     pz_classic
-#if CONFIG_PZ_CORE1_COPY
+#if CONFIG_PZ_CORE1_COPY || CONFIG_PZ_S3_IRAM
     pz_rmd
+#endif
+#if CONFIG_PZ_CORE1_COPY
     .section .pzb, "ax"
     pz_field _b
     pz_classic _b

@@ -391,7 +391,10 @@ def emit():
     s += ['    .endm', '    .macro pz_classic sfx']
     for name, sub in (('pz_fe_add', False), ('pz_fe_sub', True)): s += fn(name + '\\sfx', [re.sub(r'(\.Lpzr\w+)(:?)$', r'\1\\sfx\2', l) for l in gen_addsub(sub)])
     s += ['    .endm']
-    s += ['    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32', '    pz_classic', '#if CONFIG_PZ_CORE1_COPY', '    pz_rmd',
+    # add/sub on the classic ESP32 and on an S3 with no screen (PZ_S3_IRAM: the walk in IRAM); RIPEMD-160 where each core
+    # has its own copy of the hot code or the S3 (one copy is slower on the classic ESP32: both cores fetch the same block)
+    s += ['    .section .iram1.pz_xt_fe, "ax"', '    pz_field', '#if CONFIG_IDF_TARGET_ESP32 || CONFIG_PZ_S3_IRAM', '    pz_classic',
+          '#if CONFIG_PZ_CORE1_COPY || CONFIG_PZ_S3_IRAM', '    pz_rmd', '#endif', '#if CONFIG_PZ_CORE1_COPY',
           '    .section .pzb, "ax"', '    pz_field _b', '    pz_classic _b', '    pz_rmd _b', '#endif', '#endif', '']
     return '\n'.join(s), sha, cs
 

@@ -22,7 +22,7 @@
 #if defined(ESP_PLATFORM)
 #include "sdkconfig.h"
 #endif
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_PZ_S3_IRAM
 #define PZ_KEEP_DD 0                  // the S3 (T-Display) is short of internal RAM, and keeping the x differences gains it ~1%
 #else
 #define PZ_KEEP_DD 1                  // the batch's x differences kept for the way back instead of computed twice

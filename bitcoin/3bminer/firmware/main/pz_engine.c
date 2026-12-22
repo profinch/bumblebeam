@@ -4,7 +4,7 @@
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
 #include "sdkconfig.h"
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_PZ_S3_IRAM
 #define HOT   // the S3 runs the C from flash (its IRAM is internal RAM that TLS and the screen need); pz_xt.S's field is in IRAM
 #elif PZ_B
 #define HOT __attribute__((section(".pzb")))   // the second copy (pz_core1.c)
@@ -172,7 +172,7 @@ void pz_sha33(const uint32_t w[9], uint32_t out[8]);   // pz_xt.S (tools/gen_pz_
 #define PZ_XT 0
 #endif
 // one copy of the unrolled block (~7 KB of code), called from both hash paths: the walk's code must fit the instruction cache
-#if PZ_XT && CONFIG_PZ_CORE1_COPY
+#if PZ_XT && (CONFIG_PZ_CORE1_COPY || CONFIG_PZ_S3_IRAM)
 void pz_rmd32(const uint32_t m[8], uint32_t h[5]);     // pz_xt.S: ~1,750 cycles against this C's ~2,270
 #define RMD(m, h) pz_rmd32(m, h)
 #else

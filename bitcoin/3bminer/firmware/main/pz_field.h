@@ -18,7 +18,7 @@ void fe_sqr(fe_t *r, const fe_t *a);
 #if defined(ESP_PLATFORM)
 #include "sdkconfig.h"
 #endif
-#if defined(ESP_PLATFORM) && (defined(__riscv) || CONFIG_IDF_TARGET_ESP32)
+#if defined(ESP_PLATFORM) && (defined(__riscv) || CONFIG_IDF_TARGET_ESP32 || CONFIG_PZ_S3_IRAM)
 // RISC-V and the classic ESP32: add and sub in assembly (pz_rv.S, pz_xt.S); r may be a or b
 void pz_fe_add(fe_t *r, const fe_t *a, const fe_t *b);
 void pz_fe_sub(fe_t *r, const fe_t *a, const fe_t *b);

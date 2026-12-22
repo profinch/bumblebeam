@@ -18,6 +18,7 @@ interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software ha
 | ESP32-WROOM-32 devkit (ESP32-D0WD-V3) | [`firmware/boards/devkit`](firmware/boards/devkit) | miner (also the 38-pin DevKitC, which has no user LED) | ~968 KH/s engine + ~44 KH/s software (`sha_s3.S` from flash) = **~1012 KH/s**, ~247 cycles/nonce |
 | AI-Thinker ESP32-CAM + ESP32-CAM-MB (OV2640, 8 MB PSRAM of which the ESP32 maps 4) | [`firmware/boards/esp32cam`](firmware/boards/esp32cam) | camera (everything Espressif's CameraWebServer does) and, when switched on, the miner | stream (quality 10 / 4) 50 / 33 fps at 400x296, 25 / 25 at 640x480, 12.5 / 5.6 at 1280x720, 3.5 / 3.0 at 1600x1200 (the sensor's limit there); mining ~968 KH/s engine + ~44 software = **~1012 KH/s**, ~946 while streaming VGA (measured on 1.0.1); microSD for photos |
 | LILYGO T-Display-S3 (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, 1.9" 170x320 screen) | [`firmware/boards/tdisplay-s3`](firmware/boards/tdisplay-s3) | miner with a screen: four pages (big number, all stats, block clock with halving, BTC price with a 24 h chart), in puzzle mode a fifth (the pool's speedometer), KEY turns the page, BOOT the backlight | ~361 KH/s engine (`hwsha_s3.S`, 663 cycles/nonce) + ~44 software (`sha_s3.S`) = **~405 KH/s**, the same with the screen on (a frame: 8 ms drawn, 12 ms sent) |
+| ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM) | [`firmware/boards/s3-mini`](firmware/boards/s3-mini) | miner or searcher, ~407 KH/s or ~66,600 keys/s (the walk in IRAM: no screen to leave room for) |
 | ESP32-C3 SuperMini (ESP32-C3, 4 MB flash) | [`firmware/boards/c3-supermini`](firmware/boards/c3-supermini) | miner | ~455 KH/s engine (`hwsha.c`, loop in C, ~350 cycles/nonce at 160 MHz), one core, no software side task: **~450 KH/s** live |
 | Seeed Studio XIAO ESP32-C6 (ESP32-C6, 4 MB flash) | [`firmware/boards/xiao-c6`](firmware/boards/xiao-c6) | miner | the C3's loop, ~961 cycles/nonce (the C6's SHA registers sit behind a 40 MHz bus): **~165 KH/s** live |
 | ESP32-WROVER-E devkit (ESP32-D0WD-V3, 16 MB flash, 8 MB PSRAM left off) | [`firmware/boards/wrover`](firmware/boards/wrover) | miner | ~968 KH/s engine + ~44 software (`sha_s3.S` from flash) = **~1012 KH/s** |
@@ -86,7 +87,7 @@ esptool.py --port <port> --baud 460800 write_flash 0x1000 dist/bootloader-<board
     0xe000 dist/ota_data_initial.bin 0x10000 dist/3bminer-<board>-<version>.bin
 ```
 
-The ESP32-S3 (`tdisplay-s3`), the ESP32-C3 (`c3-supermini`) and the ESP32-C6 (`xiao-c6`) take their bootloader at 0x0
+The ESP32-S3 (`tdisplay-s3`, `s3-mini`), the ESP32-C3 (`c3-supermini`) and the ESP32-C6 (`xiao-c6`) take their bootloader at 0x0
 instead of 0x1000 (`--chip esp32s3` / `--chip esp32c3` / `--chip esp32c6`, the rest the same); their USB-C port is the
 chip's own USB, so no driver and no BOOT button are needed (a C3 that does not show up: hold BOOT while plugging it in;
 the XIAO C6 seen on Windows: put it in download mode with BOOT held and RESET tapped, and power-cycle it after flashing,

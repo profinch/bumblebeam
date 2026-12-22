@@ -12,7 +12,7 @@
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
 #include "sdkconfig.h"
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_PZ_S3_IRAM
 #define HOT   // the S3 runs the C from flash (its IRAM is internal RAM that TLS and the screen need); pz_xt.S's field is in IRAM
 #else
 #define HOT IRAM_ATTR

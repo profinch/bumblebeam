@@ -10,6 +10,7 @@ USB is only needed the first time. After that, the board updates itself over Wi-
 | `esp32cam` | AI-Thinker ESP32-CAM | flash it through the ESP32-CAM-MB USB board |
 | `wrover` | ESP32-WROVER-E devkit | |
 | `tdisplay-s3` | LILYGO T-Display-S3 | screen pages (mining and puzzle) |
+| `s3-mini` | ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM) | the fastest S3 in puzzle mode |
 | `c3-supermini` | ESP32-C3 SuperMini | |
 | `xiao-c6` | Seeed XIAO ESP32-C6 | |
 | `p4-mini` | ESP32-P4 Mini with an ESP32-C6 for Wi-Fi | the fastest at puzzle search; the C6 keeps its factory ESP-Hosted firmware |

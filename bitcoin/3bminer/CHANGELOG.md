@@ -2,6 +2,14 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.7 (unreleased)
+- **New board `s3-mini`**: a small ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM in the chip,
+  WS2812 on GPIO48). Mining ~407 KH/s (as the T-Display), puzzle **~66,600 keys/s** against the T-Display's ~48,600: with
+  no screen the S3 has the internal RAM for the walk's C in IRAM, the x differences kept, the classic ESP32's assembly
+  add/sub and RIPEMD-160 and a core-1 copy of the hot code (Kconfig `PZ_S3_IRAM`, on for an S3 without a screen; the
+  T-Display is unchanged). Measured on the board: 59,600 (C in IRAM) -> 65,500 (assembly) -> 66,600 (core-1 copy);
+  K = 256 gained nothing.
+
 ## 1.3.6 (2026-12-21)
 - **Updates through the head**: a board on its hub takes a new firmware image over the USB link (`@3B U/B/E`, answered
   by `@3B O`), so the no-radio `wt0132-p4`, or a board with its Wi-Fi off behind the head, is updated where it sits.
