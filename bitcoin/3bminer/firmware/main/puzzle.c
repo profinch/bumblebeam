@@ -244,10 +244,10 @@ static psa_key_id_t sym_key(psa_key_type_t t, psa_algorithm_t alg, psa_key_usage
     psa_set_key_type(&a, t); psa_set_key_algorithm(&a, alg); psa_set_key_usage_flags(&a, u);
     return psa_import_key(&a, k, kn, &id) == PSA_SUCCESS ? id : 0;
 }
-static void hmac(const uint8_t *k, size_t kn, const uint8_t *m, size_t mn, uint8_t out[32]) {
-    size_t l; psa_crypto_init(); psa_key_id_t id = sym_key(PSA_KEY_TYPE_HMAC, PSA_ALG_HMAC(PSA_ALG_SHA_256), PSA_KEY_USAGE_SIGN_MESSAGE, k, kn);
-    if (!id || psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), m, mn, out, 32, &l) != PSA_SUCCESS) memset(out, 0, 32);
-    psa_destroy_key(id);
+static bool hmac(const uint8_t *k, size_t kn, const uint8_t *m, size_t mn, uint8_t out[32]) {
+    size_t l = 0; psa_crypto_init(); psa_key_id_t id = sym_key(PSA_KEY_TYPE_HMAC, PSA_ALG_HMAC(PSA_ALG_SHA_256), PSA_KEY_USAGE_SIGN_MESSAGE, k, kn);
+    bool ok = id && psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), m, mn, out, 32, &l) == PSA_SUCCESS && l == 32;
+    psa_destroy_key(id); return ok;   // a failure never yields a key: the seal is refused
 }
 // an ephemeral P-256 key: its public half (65 bytes, uncompressed) and the shared x with the peer's
 static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
@@ -261,15 +261,16 @@ static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
 }
 // AES-256-GCM, the tag after the text (the same layout both ways as Mbed TLS 3's)
 static bool gcm(bool enc, const uint8_t key[32], const uint8_t iv[12], const char *ad, const uint8_t *in, size_t n, uint8_t *out) {
+    if (!enc && n < 16) return false;
     psa_crypto_init(); size_t l = 0;
     psa_key_id_t id = sym_key(PSA_KEY_TYPE_AES, PSA_ALG_GCM, enc ? PSA_KEY_USAGE_ENCRYPT : PSA_KEY_USAGE_DECRYPT, key, 32);
     bool ok = id && (enc ? psa_aead_encrypt(id, PSA_ALG_GCM, iv, 12, (const uint8_t *)ad, strlen(ad), in, n, out, n + 16, &l) == PSA_SUCCESS && l == n + 16
-                         : psa_aead_decrypt(id, PSA_ALG_GCM, iv, 12, (const uint8_t *)ad, strlen(ad), in, n, out, n, &l) == PSA_SUCCESS && l == n - 16);
+                         : psa_aead_decrypt(id, PSA_ALG_GCM, iv, 12, (const uint8_t *)ad, strlen(ad), in, n, out, n - 16, &l) == PSA_SUCCESS && l == n - 16);
     psa_destroy_key(id); return ok;
 }
 #else
 static int rng(void *p, unsigned char *b, size_t n) { (void)p; esp_fill_random(b, n); return 0; }
-static void hmac(const uint8_t *k, size_t kn, const uint8_t *m, size_t mn, uint8_t out[32]) { mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), k, kn, m, mn, out); }
+static bool hmac(const uint8_t *k, size_t kn, const uint8_t *m, size_t mn, uint8_t out[32]) { return !mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), k, kn, m, mn, out); }
 static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
     size_t ol; mbedtls_ecp_group g; mbedtls_mpi d, z; mbedtls_ecp_point Q, P;
     mbedtls_ecp_group_init(&g); mbedtls_mpi_init(&d); mbedtls_mpi_init(&z); mbedtls_ecp_point_init(&Q); mbedtls_ecp_point_init(&P);
@@ -282,6 +283,7 @@ static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
 }
 // in: n bytes (decrypting: the text and its 16-byte tag), out: the text and the tag after it (encrypting) or the text
 static bool gcm(bool enc, const uint8_t key[32], const uint8_t iv[12], const char *ad, const uint8_t *in, size_t n, uint8_t *out) {
+    if (!enc && n < 16) return false;
     mbedtls_gcm_context gc; mbedtls_gcm_init(&gc);
     bool ok = !mbedtls_gcm_setkey(&gc, MBEDTLS_CIPHER_ID_AES, key, 256) &&
               (enc ? !mbedtls_gcm_crypt_and_tag(&gc, MBEDTLS_GCM_ENCRYPT, n, iv, 12, (const uint8_t *)ad, strlen(ad), in, out, 16, out + n)
@@ -289,22 +291,27 @@ static bool gcm(bool enc, const uint8_t key[32], const uint8_t iv[12], const cha
     mbedtls_gcm_free(&gc); return ok;
 }
 #endif
-static void key_for(const uint8_t shared[32], const char *way, const char *path, uint8_t out[32]) {
+static bool key_for(const uint8_t shared[32], const char *way, const char *path, uint8_t out[32]) {
     uint8_t salt[32] = { 0 }, prk[32]; char info[96];
-    hmac(salt, 32, shared, 32, prk);
-    int n = snprintf(info, sizeof info, "bumblebeam-puzzle seal 1|%s|%s", way, path); info[n++] = 1;
-    hmac(prk, 32, (const uint8_t *)info, n, out);
+    int n = snprintf(info, sizeof info, "bumblebeam-puzzle seal 1|%s|%s", way, path);
+    if (n < 0 || n >= (int)sizeof info - 1) return false;
+    info[n++] = 1;
+    bool ok = hmac(salt, 32, shared, 32, prk) && hmac(prk, 32, (const uint8_t *)info, n, out);
+    memset(prk, 0, sizeof prk); return ok;
 }
 typedef struct { char *body; uint8_t answer_key[32]; } sealed_t;
 static bool seal(const char *path, const char *plain, sealed_t *s) {
     uint8_t peer[65], mine[65], shared[32], kreq[32], iv[12];
     for (int i = 0; i < 65; i++) sscanf(s_pub + 2 * i, "%2hhx", &peer[i]);
     if (!ecdh(peer, mine, shared)) return false;
-    key_for(shared, "request", path, kreq); key_for(shared, "answer", path, s->answer_key);
+    bool keys = key_for(shared, "request", path, kreq) && key_for(shared, "answer", path, s->answer_key);
+    memset(shared, 0, sizeof shared);
+    if (!keys) { memset(kreq, 0, sizeof kreq); return false; }
     esp_fill_random(iv, 12);
     const size_t n = strlen(plain);
     uint8_t *ct = malloc(n + 16); if (!ct) return false;
     bool ok = gcm(true, kreq, iv, path, (const uint8_t *)plain, n, ct);
+    memset(kreq, 0, sizeof kreq);
     const size_t cap = 4 * (n + 16) / 3 + 260;
     s->body = ok ? malloc(cap) : NULL;
     if (s->body) {
@@ -902,7 +909,7 @@ static void seal_check(void) {
              !mbedtls_base64_decode(ivb, 12, &il, (const uint8_t *)iv, strlen(iv)) && il == 12 &&
              !mbedtls_base64_decode(db, sizeof db, &dl, (const uint8_t *)d, strlen(d)) &&
              psa_raw_key_agreement(PSA_ALG_ECDH, srv, e, 65, sh, 32, &l) == PSA_SUCCESS;
-        if (ok) { key_for(sh, "request", "/api/pool/found", kreq); ok = gcm(false, kreq, ivb, "/api/pool/found", db, dl, pt) && dl - 16 == strlen(msg) && !memcmp(pt, msg, dl - 16); }
+        if (ok) { ok = key_for(sh, "request", "/api/pool/found", kreq) && gcm(false, kreq, ivb, "/api/pool/found", db, dl, pt) && dl - 16 == strlen(msg) && !memcmp(pt, msg, dl - 16); }
         cJSON_Delete(j); free(sd.body);
     }
     psa_destroy_key(srv);
