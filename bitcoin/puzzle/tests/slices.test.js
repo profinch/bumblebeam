@@ -28,7 +28,7 @@ function makePool(env) {
     target: () => box.targets[0], targets: () => box.targets, solved: () => false, address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
   });
   for (const k of Object.keys(env)) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; }
-  // a kept backup's time, as bb-fold-ok writes it; the fold it lets run
+  // a kept backup's time, as the monthly backup writes it; the fold it lets run
   const foldAt = (t) => { fs.writeFileSync(path.join(dir, 'fold-ok'), t + '\n'); return pool.fold(); };
   return { pool, box, db: pool.db, dir, foldAt };
 }

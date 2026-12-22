@@ -1998,8 +1998,8 @@ function createPool(o) {
   }
   // Credited pieces and slices past a redo's reach fold into one row per address and puzzle (they are nearly all of the
   // file: ~0.5 KB each with their indexes, up to 1.7 million a day), once a month and only after a backup that is kept
-  // for good: bb-backup (the backup host) checks the month's first archive, keeps it, then has FOLD_OK written here
-  // with that snapshot's time (s). What was credited FOLD_DAYS before the snapshot is in the archive row by row, and is
+  // for good: the server's monthly job makes and checks a full archive of this file, then writes FOLD_OK with that
+  // snapshot's time (s). What was credited FOLD_DAYS before the snapshot is in the archive row by row, and is
   // folded. No such file, or one already done (meta `folded`): nothing folds, the file only grows.
   // Their credit stays in players, totals, the charts' tables and the fold (recount()), their coverage in `issued` and
   // splits.map; gone from here is who searched a given piece, when and at what speed. A piece on the suspects list keeps
