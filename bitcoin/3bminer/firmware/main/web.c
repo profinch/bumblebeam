@@ -242,13 +242,14 @@ static esp_err_t h_head_wifi(httpd_req_t *r) {
         if (httpd_query_key_value(q, "s", v, sizeof v) == ESP_OK) s = atoi(v);
     }
     if (s < 0 || s > 3600) s = 600;
-    if (httpd_query_key_value(q, "x", v, sizeof v) == ESP_OK) s = -1;   // x: the board reattaches to USB ("@3B X")
+    if (httpd_query_key_value(q, "x", v, sizeof v) == ESP_OK && !strcmp(v, "1")) s = -1;   // x=1: the board reattaches to USB ("@3B X")
     if (port < 1 || !head_board_wifi(port, s)) { httpd_resp_set_status(r, "404 Not Found"); return web_json(r, "{\"error\":\"no board open on that port\"}"); }
     return web_json(r, "{\"status\":\"ok\"}");
 }
 // GET /api/head/log?port=N: the log ring of the board on hub port N (its lines from before its last restart included),
 // fetched over the link: a board with no radio has no other way out, one with a radio has it off while on the hub
 static esp_err_t h_head_log(httpd_req_t *r) {
+    if (!web_get_allowed(r)) return ESP_OK;   // it makes the board dump its log and holds the head's server: LAN pages only
     char q[32] = "", v[8]; int port = -1;
     if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "port", v, sizeof v) == ESP_OK) port = atoi(v);
     const size_t cap = 48 * 1024;

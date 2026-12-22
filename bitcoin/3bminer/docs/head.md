@@ -21,6 +21,10 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | head -> board | `@3B B <offset> <base64>` | the piece of the image at that offset, 12 KB a line |
 | head -> board | `@3B E` | the image is complete: the board checks it, switches slots and restarts |
 | head -> board | `@3B A` | the head gave up: the board drops the update (it also does after 30 s with no piece) |
+| head -> board | `@3B L` | send the log ring (1.3.7): the lines kept over restarts, a `restarted (<reason>)` mark where one happened |
+| board -> head | `@3B L <line>` | one line of the ring (at most ~250 characters, control characters blanked) |
+| board -> head | `@3B LE <lines>` | the end of the ring, and how many lines it had |
+| head -> board | `@3B X` | leave the USB bus for 0.5 s and come back (1.3.7; a test of the head's reopen path, never sent by itself) |
 | board -> head | `@3B O <U\|B\|E> <ok or why>` | its answer to U and E, and to a B only when it stops on it. U: `busy` (a Wi-Fi upload under way, or the restart after one), `pending` (its own image not kept yet), `range`, `beginfail`; B: `syntax`, `gap` (a line lost), `b64`, `size`, `notimage`, `writefail`, `timeout` (no piece for 30 s); E: `noupd`, `marker` (built for another board), `short`, `endfail` (the image check failed), `bootfail` |
 
 The board reads its USB Serial/JTAG FIFO directly, without the driver (with the driver installed, the log would block
@@ -58,7 +62,7 @@ writes it to its spare slot as it comes (the search goes on meanwhile), refuses 
 check (its SHA-256), then restarts into it; an image that does not start goes back to the previous one as with any
 update. A new image is kept as before: on Wi-Fi within 5 min (so a board whose own network is out of reach cannot keep
 one pushed through the head), and on a `wt0132-p4` once a head has said hello to it, else it goes back. Through the
-P4 head a `wt0132-p4` image of 780 KB took ~21 s (2026-12-21, USB Serial/JTAG; the lean 1.3.6 image is 471 KB, `docs/boards.md`); behind a CP210x or CH34x at 115200 the
+P4 head a `wt0132-p4` image of 780 KB took ~21 s (2026-12-21, USB Serial/JTAG; the lean 1.3.7 image is 475 KB, `docs/boards.md`); behind a CP210x or CH34x at 115200 the
 line is the limit, ~2 min a MB. Boards on 1.3.5 or older lack the receiver: they need one more update the old way (USB, or
 Wi-Fi) first.
 
@@ -108,7 +112,10 @@ at a given USB address, so a second CH340 board would be left out. Such boards s
   dead. Feed the P4 and its hub from a 5 V supply of 2-3 A, not a computer's port (0.5-0.9 A), or give boards with
   Wi-Fi their own power; the no-radio `wt0132-p4` boards on the same hub did not do it.
 - `POST /api/head/cycle`: the hub's power off for 1 s and on (a restart of the hub, and the test for the paths above).
-- `POST /api/head/wifi?port=N[&s=600]`: the board on hub port N turns its Wi-Fi on for s seconds (10 min by default).
+- `POST /api/head/wifi?port=N[&s=600]`: the board on hub port N turns its Wi-Fi on for s seconds (10 min by default);
+  with `&x=1` it leaves the USB bus and comes back instead (`@3B X`).
+- `GET /api/head/log?port=N`: the log ring of the board on hub port N, as text (LAN pages only; at most 48 KB, the
+  fetch ends 3 s after the last line or after 30 s in all). The Head card's *log* button opens it.
 
 The P4 builds with **ESP-IDF 5.5.7** (external hubs came in 5.5): `firmware/boards/p4-mini/idf` names it, and
 `tools/build.sh p4-mini` uses `~/esp/esp-idf-v5.5.7`, builds from a copy of `firmware/` in `build/p4-mini-src` and keeps

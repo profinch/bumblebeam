@@ -8,6 +8,9 @@
 //   head -> board  @3B W <seconds>                           Wi-Fi on for that long (the radio is off behind a head with pzlink 2)
 //   board -> head  @3B P <n> <path> <JSON body>              POST <path> on the puzzle pool for the board
 //   head -> board  @3B R <n> <HTTP status> <body>            its answer (status 0 = none), on one line
+//   head -> board  @3B U/B/E/A, board -> head @3B O           a firmware image through the head (docs/head.md)
+//   head -> board  @3B L                                     send the log ring: "@3B L <line>" each, then "@3B LE <lines>"
+//   head -> board  @3B X                                     leave the USB bus for 0.5 s and come back (asked only)
 // The board's search, leases, pings, reports and seals stay its own: the head only carries the requests (paths
 // /api/pool/... only), so a find goes over USB sealed to the pool, as it goes over Wi-Fi
 #include <stdbool.h>

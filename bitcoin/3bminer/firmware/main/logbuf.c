@@ -16,7 +16,12 @@
 // not cleared at start: a software restart (a watchdog, a panic, an update, esp_restart) keeps the lines from before it.
 // The magic and the bounds tell a ring left by the last run from what a power-up leaves in RAM
 // the first KBs of PSRAM do not survive a restart on the P4 (start-up writes there: seen, not documented): the ring starts 4 KB in
-static EXT_RAM_NOINIT_ATTR struct { char pad[4096]; uint32_t magic; uint32_t head, len; char ring[CAP]; } s;   // head: where the next byte goes
+#if CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY
+#define PAD 4096
+#else
+#define PAD 4      // in internal RAM (noinit there too) the start is not overwritten: no 4 KB of padding off the heap
+#endif
+static EXT_RAM_NOINIT_ATTR struct { char pad[PAD]; uint32_t magic; uint32_t head, len; char ring[CAP]; } s;   // head: where the next byte goes
 static SemaphoreHandle_t s_lock; static vprintf_like_t s_prev;
 // PSRAM sits behind a write-back cache that a restart does not write out: each line is pushed to the chip as it is put
 // (a few hundred bytes every few seconds), or the ring after a restart would hold what the cache last let go of

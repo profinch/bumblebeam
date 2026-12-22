@@ -19,6 +19,27 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   13 and 14, a tampered tag refused) and, with Mbed TLS 4, opens a whole seal with a key pair made on the board.
 - The seal of a find checks its HMACs and refuses to go out when one fails (their result was not checked before), and
   its shared secret and keys are wiped after use; all boards.
+- The no-radio `wt0132-p4` image is lean: no network stack, HTTP client, TLS, stratum or miner linked in (its requests
+  go over the head link only): 475 KB against 780 KB, so a push through the head is shorter. Search speed is unchanged
+  (~150,000 keys/s); other boards' images are unchanged. On a chip with no radio the seal's IV and the find's salt come
+  from the SAR ADC noise source, turned on around each draw, one draw at a time (the hardware RNG has no entropy there
+  otherwise).
+- **Board logs over the head**: a board keeps its log ring over a restart (a watchdog, a crash, an update), the lines
+  from before it under a `restarted (<reason>)` mark; on the P4 boards it is ~350 lines (32 KB) in PSRAM. The head
+  fetches it over USB (`@3B L`): `GET /api/head/log?port=N` (LAN pages only), and a *log* button next to each board on
+  the Head card. The `wt0132-p4`, with no radio, and a board with its Wi-Fi off behind the head have no other way out.
+  A power cut clears the ring.
+- The head logs why a board's request to the pool failed: the step (connect, send, headers), the error and how long it
+  took, or why it was not sent (too old, no Wi-Fi); a slow answer (over 5 s) is logged too. A request that comes while
+  the head's Wi-Fi is still coming up waits for it, instead of failing: no failed pings after the head starts.
+- The head copes with a hub that drops: a board whose endpoint is dead is taken for gone and opened again (also when
+  the bus keeps it but sends no new-device event: offered again after 5 s), the USB client keeps 64 events (16 lost
+  one while all four boards left at once) and the bus addresses are logged when they change. A board logs what the bus
+  did while the head was silent; the head can make it leave the bus and come back (`POST /api/head/wifi?port=N&x=1`,
+  `@3B X`; never by itself).
+- Head card: Searcher, Board and Firmware columns, the total speed and the number of boards in its title, hints on
+  Requests and Failed, log lines without the ESP-IDF prefix; a hub that drops for a second keeps the rows.
+- docs/head.md: a supply dip restarts the P4 head (ESP-Hosted loses its SDIO link): feed it from a real 5 V supply.
 
 ## 1.3.6 (2026-12-21)
 - **Updates through the head**: a board on its hub takes a new firmware image over the USB link (`@3B U/B/E`, answered
@@ -30,8 +51,6 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   `wt0132-p4` keeps a new image only once a head has said hello to it (it goes back otherwise). Boards on 1.3.5 or
   older need this one update the old way (USB or Wi-Fi) first.
 - A Wi-Fi upload and one through the head cannot both take the spare slot.
-- The no-radio `wt0132-p4` image is lean: no network stack, HTTP client, TLS, stratum, miner or log ring linked in (its
-  requests go over the head link only): 471 KB against 780 KB, so a push through the head is shorter. Search, the link, its updates and rollback are as before; other boards' images are unchanged.
 
 ## 1.3.5 (2026-12-21)
 - Puzzle search ~14% faster on the ESP32-P4 revision v3.x (the Wireless-Tag WT0132P4-A1, `wt0132-p4`): the rotate-heavy
