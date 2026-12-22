@@ -44,6 +44,8 @@ the board carries them over its own Wi-Fi for 10 minutes and then tries the head
 neither stalls the search nor flaps the radio. Not turned off: a new image not yet kept (it must reach Wi-Fi first), a
 board with no network saved (it keeps its set-up network), a board in the middle of an upload, and the P4 head itself.
 A board always starts with Wi-Fi on. While the radio is off the head's hello keeps the board's clock (no NTP then).
+The chip's RNG is not true random with the radio off, so a find's seal then draws from HMAC-SHA256 keyed by 32 bytes the
+RNG gave just before the radio went off (from 1.3.8).
 While it is off the board's page is not reachable: the head's Head card shows each board's Wi-Fi (off, or its address
 as a link) with a *Wi-Fi 10 min* button (`POST /api/head/wifi?port=N[&s=600]` on the head), which is also the way to
 update it. Tested 2026-12-19 with four boards: all off ~40 s after start, 0 failed requests, back on for exactly the
@@ -82,6 +84,8 @@ Wi-Fi) first.
 CP2102 or CH343 bridge (the devkits, the WROVER). **Boards behind a CH340 do not go on the hub**: the ESP32-CAM on its
 ESP32-CAM-MB, and any devkit sold with a CH340. The CH34x driver opens only the first such device on the bus, not one
 at a given USB address, so a second CH340 board would be left out. Such boards stay on their own Wi-Fi.
+A device that cannot be a board by its descriptors (none of those chips and no CDC serial interface: a memory stick, a
+keyboard, an FTDI chip) gets one log line and is left alone until it leaves the bus (from 1.3.8).
 - Every 10 s the head sends a hello to each board, only while the head itself is on Wi-Fi: a head that lost its network
   stops saying hello, and within 30 s the boards use their own Wi-Fi. A request older than 25 s (the board gives up
   after 30 s) is answered 0 without being sent, so a slow pool does not leave the relay working through dead requests.

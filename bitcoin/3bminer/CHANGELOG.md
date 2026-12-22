@@ -2,6 +2,23 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## 1.3.8 (unreleased)
+- **The seal's random numbers on a board with a radio, behind a head**: with its Wi-Fi off there (`pzlink` 2) the chip's
+  RNG is not true random, and its noise source may not be switched on beside the ADC (the T-Display S3's battery) or,
+  on the ESP32, I2S (the ESP32-CAM's camera). The board now keeps 32 bytes the RNG gave just before each radio-off, and a
+  seal's ephemeral key, IV and a find's salt come from HMAC-SHA256 keyed by them and the RNG's bytes at the draw, the key
+  moved on after each draw. With Mbed TLS 4 (the S31) the ephemeral key is imported from these bytes, not left to PSA.
+- Head: a device left on the bus that no board slot holds is offered again 5 s after, then no sooner than 30 s after the
+  last offer, the wait doubling up to 10 min, counted afresh once it has been held a minute or leaves the bus
+  (one that never opens wrote a warning every 30 s: ~2,900 lines a day into the log ring); a device queued twice in one
+  look is opened once; a board log fetch cut at 30 s says so (it said "the board went quiet"). A device that cannot be a
+  board by its descriptors (no Espressif USB, CP210x or CH34x/CH343 and no CDC serial interface: a memory stick, a
+  keyboard, an FTDI chip) gets one log line and is left alone until it leaves the bus; never decided by failed opens.
+- The `s3-mini`'s log through the head came back empty: with its hot code in IRAM it has ~2 KB of internal RAM free,
+  too little for the 3 KB stack of the task that sends the log. On a board whose stacks may live in PSRAM (`s3-mini`,
+  `tdisplay-s3`, `esp32cam`) that task is now made once, at the first fetch, with its stack in PSRAM; a board that
+  still finds no memory says so in the log it sends, and the head names an empty answer.
+
 ## 1.3.7 (2026-12-22)
 - **New board `s3-mini`**: a small ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM in the chip,
   WS2812 on GPIO48). Mining ~407 KH/s (as the T-Display), puzzle **~66,600 keys/s** against the T-Display's ~48,600: with

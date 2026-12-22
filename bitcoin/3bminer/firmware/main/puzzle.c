@@ -249,7 +249,11 @@ size_t puzzle_searcher_json(char *b, size_t n) {
 // The seal's ephemeral key, its IV and a find's salt need true random numbers. ESP-IDF guarantees them only while an RF
 // subsystem runs or the SAR ADC noise source is on (docs: api-reference/system/random). The ESP32-P4 has no radio of its
 // own (a P4 Mini's Wi-Fi is on its C6), so there the noise source is turned on around each draw; nothing else on a P4
-// build uses the SAR ADC. Chips with a radio are left as they were (their source is on with Wi-Fi, and the ADC may be in use).
+// build uses the SAR ADC. A chip with a radio has its radio off behind a head (pzlink 2), and there the noise source is
+// not ours to switch: the docs forbid it beside the ADC driver (the T-Display S3's battery) and, on the ESP32, I2S (the
+// ESP32-CAM's camera). So there the draws come from HMAC-SHA256 (below, after hmac) keyed by a state that takes in 32
+// bytes the RNG gave while the radio was still on (wifi.c, at every radio-off) and the RNG's own bytes at each draw (true
+// random while the radio is on), and that moves on after every draw.
 #include "soc/soc_caps.h"
 #if !SOC_WIFI_SUPPORTED
 #include "bootloader_random.h"
@@ -260,7 +264,7 @@ static void true_random(void *b, size_t n) {
     xSemaphoreTake(m, portMAX_DELAY); bootloader_random_enable(); esp_fill_random(b, n); bootloader_random_disable(); xSemaphoreGive(m);
 }
 #else
-static void true_random(void *b, size_t n) { esp_fill_random(b, n); }
+static void true_random(void *b, size_t n);
 #endif
 #if MBEDTLS_VERSION_MAJOR >= 4
 static psa_key_id_t sym_key(psa_key_type_t t, psa_algorithm_t alg, psa_key_usage_t u, const uint8_t *k, size_t kn) {
@@ -279,7 +283,12 @@ static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
     psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT; psa_key_id_t id = 0; size_t l1 = 0, l2 = 0;
     psa_set_key_type(&a, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)); psa_set_key_bits(&a, 256);
     psa_set_key_algorithm(&a, PSA_ALG_ECDH); psa_set_key_usage_flags(&a, PSA_KEY_USAGE_DERIVE);
-    bool ok = psa_generate_key(&a, &id) == PSA_SUCCESS && psa_export_public_key(id, mine, 65, &l1) == PSA_SUCCESS && l1 == 65 &&
+    // the private scalar from true_random, imported (psa_generate_key would take the RNG's bytes as they come); the import
+    // refuses 0 and the group order or above (a chance of about 2^-32 a draw): drawn again
+    uint8_t d[32]; psa_status_t st = PSA_ERROR_INVALID_ARGUMENT;
+    for (int t = 0; t < 4 && st != PSA_SUCCESS; t++) { true_random(d, 32); st = psa_import_key(&a, d, 32, &id); }
+    memset(d, 0, sizeof d);
+    bool ok = st == PSA_SUCCESS && psa_export_public_key(id, mine, 65, &l1) == PSA_SUCCESS && l1 == 65 &&
               psa_raw_key_agreement(PSA_ALG_ECDH, id, peer, 65, shared, 32, &l2) == PSA_SUCCESS && l2 == 32;   // checks the peer's point
     psa_destroy_key(id); return ok;
 }
@@ -313,6 +322,30 @@ static bool gcm(bool enc, const uint8_t key[32], const uint8_t iv[12], const cha
               (enc ? !mbedtls_gcm_crypt_and_tag(&gc, MBEDTLS_GCM_ENCRYPT, n, iv, 12, (const uint8_t *)ad, strlen(ad), in, out, 16, out + n)
                    : !mbedtls_gcm_auth_decrypt(&gc, n - 16, iv, 12, (const uint8_t *)ad, strlen(ad), in + n - 16, 16, in, out));
     mbedtls_gcm_free(&gc); return ok;
+}
+#endif
+#if SOC_WIFI_SUPPORTED
+// K takes in the radio-on bytes of every radio-off it has not seen yet and the RNG's bytes now; each 32-byte block out is
+// HMAC(K, 1 | block number), and K moves on (HMAC(K, 3)) before the next draw, so a later K tells nothing of earlier output.
+// One draw at a time (the sender and pznet tasks both seal). A failed HMAC (none expected) leaves the RNG's bytes as they are
+static void true_random(void *b, size_t n) {
+    static StaticSemaphore_t mb; static SemaphoreHandle_t m; static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    static uint8_t K[32]; static uint32_t seen;
+    portENTER_CRITICAL(&mux); if (!m) m = xSemaphoreCreateMutexStatic(&mb); portEXIT_CRITICAL(&mux);
+    xSemaphoreTake(m, portMAX_DELAY);
+    uint8_t in[33], blk[32]; uint32_t gen = 0; bool ok = true;
+    if (wifi_noise(in + 1, &gen) && gen != seen) { in[0] = 2; ok = hmac(K, 32, in, 33, blk); if (ok) { memcpy(K, blk, 32); seen = gen; } }
+    in[0] = 0; esp_fill_random(in + 1, 32); ok = ok && hmac(K, 32, in, 33, blk); if (ok) memcpy(K, blk, 32);
+    uint8_t *o = b;
+    for (uint32_t i = 0; ok && n; i++) {
+        uint8_t c[5] = { 1, (uint8_t)(i >> 24), (uint8_t)(i >> 16), (uint8_t)(i >> 8), (uint8_t)i };
+        ok = hmac(K, 32, c, 5, blk); const size_t k = n < 32 ? n : 32;
+        if (ok) { memcpy(o, blk, k); o += k; n -= k; }
+    }
+    if (!ok) { ESP_LOGE(TAG, "seal random: HMAC failed, the RNG's bytes as they are"); esp_fill_random(o, n); }
+    in[0] = 3; if (hmac(K, 32, in, 1, blk)) memcpy(K, blk, 32);   // moved on (a failure here leaves the output as it is: the next draw takes in fresh bytes first)
+    memset(in, 0, sizeof in); memset(blk, 0, sizeof blk);
+    xSemaphoreGive(m);
 }
 #endif
 static bool key_for(const uint8_t shared[32], const char *way, const char *path, uint8_t out[32]) {

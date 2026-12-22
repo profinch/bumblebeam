@@ -6,6 +6,7 @@
 #include "swarm.h"   // g_ota_busy
 #include "logbuf.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
 #include "esp_app_format.h"
@@ -52,6 +53,7 @@ bool link_use(void) { return link_up() && (g_cfg.pzlink >= 1 || !wifi_connected(
 // one line out, whole: one fwrite holds stdout's lock for all of it, and the log prints through the same stream, so no
 // log line lands inside it
 static void send_line(const char *s, size_t n) { fwrite(s, 1, n, stdout); fflush(stdout); }
+static void send_str(const char *s) { send_line(s, strlen(s)); }
 // a string into JSON as it is: no quote, backslash or control character
 static void jsafe(char *d, size_t n, const char *s) { size_t k = 0; for (; *s && k + 1 < n; s++) d[k++] = *s == '"' ? '\'' : (*s == '\\' || (unsigned char)*s < 32) ? ' ' : *s; d[k] = 0; }
 
@@ -233,9 +235,13 @@ static void usb_reattach(void) {}
 // task of its own at a low priority, so the link keeps reading (an answer to a request is not held up) and the search
 // loses nothing it would notice: ~350 lines once, when someone opens the log
 static volatile bool s_dumping;
-static void dump_task(void *arg) {
-    (void)arg;
+static void dump_body(void) {
+#if CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY
+    // in PSRAM: such a board may have only ~2 KB of internal RAM free (malloc tries internal first for small blocks)
+    char *t = malloc(LOGBUF_CAP + 1), *o = heap_caps_malloc(260, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); int lines = 0;
+#else
     char *t = malloc(LOGBUF_CAP + 1), *o = malloc(260); int lines = 0;
+#endif
     if (t && o) {
         const size_t n = logbuf_read(t, LOGBUF_CAP); t[n] = 0;
         for (char *a = t; *a;) {
@@ -247,14 +253,39 @@ static void dump_task(void *arg) {
             a = e + 1;
         }
     }
+    else { send_str("@3B L (the board had no memory for its log just now)\n"); lines = 1; }
     char b[32]; send_line(b, snprintf(b, sizeof b, "@3B LE %d\n", lines));
-    free(t); free(o); s_dumping = false; vTaskDelete(NULL);
+    free(t); free(o);
 }
-static void dump_log(void) {   // the task's stack: 3 KB, 1.5 KB of it left after a dump (measured on a wt0132-p4)
+#if CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY
+// one task for good, made at the first fetch, its stack in PSRAM: an S3 with its hot code in IRAM (the s3-mini) has
+// ~2 KB of internal RAM free, too little for a 3 KB stack there (1.3.7 answered such a fetch with no lines). Never
+// deleted: deleting a task with an external stack needs a helper task in internal RAM, the very thing missing
+static TaskHandle_t s_dump_task;
+static void dump_task(void *arg) { (void)arg; for (;;) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); dump_body(); s_dumping = false; } }
+static void dump_log(void) {   // the task's stack: 3 KB, 1.5 KB of it left after a dump on a wt0132-p4, 1.2 KB on an s3-mini (measured)
     if (s_dumping) return;
     s_dumping = true;
-    if (xTaskCreate(dump_task, "logdump", 3072, NULL, 1, NULL) != pdPASS) { s_dumping = false; send_line("@3B LE 0\n", 9); }
+    if (!s_dump_task) {
+        // its control block in internal RAM (FreeRTOS wants it there, ~350 B), taken only when a log is first fetched
+        StackType_t *st = heap_caps_malloc(3072, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        StaticTask_t *tcb = heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (st && tcb) s_dump_task = xTaskCreateStatic(dump_task, "logdump", 3072, NULL, 1, st, tcb);
+        if (!s_dump_task) { free(st); free(tcb); }
+    }
+    if (s_dump_task) xTaskNotifyGive(s_dump_task);
+    else { s_dumping = false; send_str("@3B L (the board had no memory for its log task)\n"); send_str("@3B LE 1\n"); }
 }
+#else
+static void dump_task(void *arg) { (void)arg; dump_body(); s_dumping = false; vTaskDelete(NULL); }
+static void dump_log(void) {   // the task's stack: 3 KB, 1.5 KB of it left after a dump on a wt0132-p4, 1.2 KB on an s3-mini (measured)
+    if (s_dumping) return;
+    s_dumping = true;
+    if (xTaskCreate(dump_task, "logdump", 3072, NULL, 1, NULL) != pdPASS) {
+        s_dumping = false; send_str("@3B L (the board had no memory for its log task)\n"); send_str("@3B LE 1\n");
+    }
+}
+#endif
 static void rx_task(void *arg) {
     (void)arg;
     char *line = NULL; int len = 0; bool ours = false, skip = false; char head[4]; int hn = 0;

@@ -18,6 +18,7 @@ bool wifi_connected(void) { return false; }
 bool wifi_ap_active(void) { return false; }
 void wifi_pause(bool off) { (void)off; }
 bool wifi_paused(void) { return true; }
+bool wifi_noise(uint8_t out[32], uint32_t *gen) { (void)out; (void)gen; return false; }
 int wifi_rssi(void) { return 0; }
 const char *wifi_ip(void) { return ""; }
 const char *wifi_hostname(void) { return s_host; }
@@ -33,6 +34,7 @@ const char *wifi_hostname(void) { return s_host; }
 #include "esp_netif_sntp.h"
 #include <sys/time.h>
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -56,6 +58,7 @@ static volatile bool s_ap = false; static int64_t s_down_since; static char s_ap
 static volatile bool s_paused;   // the radio off for the head link (wifi_pause)
 // ap_check (esp_timer task) and wifi_pause (the link's radio task, the other core) change the mode one at a time
 static SemaphoreHandle_t s_mode_lock;
+static uint8_t s_noise[32]; static uint32_t s_noise_gen;   // wifi_noise: drawn under s_mode_lock just before each radio-off
 static void ap_set(bool on) {
     if (on == s_ap || (on && s_paused)) return;
     if (on) { wifi_config_t ac = { .ap = { .max_connection = 2, .authmode = WIFI_AUTH_OPEN, .channel = 1 } };
@@ -131,6 +134,7 @@ void wifi_pause(bool off) {
     xSemaphoreTake(s_mode_lock, portMAX_DELAY);
     if (off == s_paused) { xSemaphoreGive(s_mode_lock); return; }
     if (off) {
+        esp_fill_random(s_noise, sizeof s_noise); s_noise_gen++;   // the radio still on: true random numbers
         s_paused = true; ap_set(false);
         esp_wifi_disconnect(); esp_wifi_stop(); s_conn = false;
         ESP_LOGI(TAG, "radio off: the puzzle's pool through the head on USB");
@@ -140,6 +144,12 @@ void wifi_pause(bool off) {
         ESP_LOGI(TAG, "radio on");
     }
     xSemaphoreGive(s_mode_lock);
+}
+bool wifi_noise(uint8_t out[32], uint32_t *gen) {
+    if (!s_mode_lock) return false;
+    xSemaphoreTake(s_mode_lock, portMAX_DELAY);
+    const bool ok = s_noise_gen != 0; if (ok) { memcpy(out, s_noise, sizeof s_noise); *gen = s_noise_gen; }
+    xSemaphoreGive(s_mode_lock); return ok;
 }
 int wifi_rssi(void) { wifi_ap_record_t r; return esp_wifi_sta_get_ap_info(&r) == ESP_OK ? r.rssi : 0; }
 const char *wifi_ip(void) { return s_ip; }
