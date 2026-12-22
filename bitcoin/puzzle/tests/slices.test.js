@@ -33,7 +33,7 @@ function makePool(env) {
 
 (async () => {
   const base = { POOL_CHUNK_BITS: String(CB), POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '33'.repeat(32), FOUND_CHECK_SECONDS: '3600' };
-  const { pool, box, db } = makePool(Object.assign({ POOL_SLICES: '1' }, base));
+  const { pool, box, db } = makePool(Object.assign({ POOL_SLICES: '1', POOL_FOLD_BATCH: '2' }, base)); // (folds in several batches)
   const row = (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id);
   const checks = (L) => { const l = row(L.lease), { from } = pool.piece(l); return JSON.parse(db.prepare('SELECT checks FROM lease_checks WHERE id = ?').get(l.id).checks).map((x) => '0x' + (from + BigInt('0x' + x)).toString(16)); };
   let net = 0;

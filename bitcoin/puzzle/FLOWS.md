@@ -961,7 +961,8 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.
 8. `pool.db` holds every piece credited in the last `POOL_REDO_DAYS` (30): ~0.5 KB of file each (its row ~0.2 KB, the
    rest its indexes), so ~120 MB a day at 230,000 pieces a day, ~0.85 GB at the 1.7 million of 2026-12-20. Older ones
-   fold (`foldPieces`, §10 "Rows"), so the file stops growing at about 30 days of pieces. What goes then is who
+   fold (`foldPieces`, §10 "Rows"), so the file levels off at about 30 days of pieces (`issued`
+   alone grows for good: ~20 bytes a piece, ~5 MB a day). What goes then is who
    searched a given piece, when and at what speed. Fewer days hold less, but a redo reaches less far back too.
 
 ## 10. Slices (in the code, off by default: `POOL_SLICES`)
@@ -1016,9 +1017,11 @@ leases a minute per network: `POOL_SLICES_PER_MINUTE` (120) + 2 per slice credit
 
 **Rows.** `prune` folds credited slices older than `REDO_DAYS` (30, the redo's reach) into `slice_folds` (address,
 puzzle: n, pieces, first, joined, last) and drops their rows; coverage stays in `splits.map`. `foldPieces` (at a
-start and daily) does the same for whole pieces (`pieces`), `POOL_FOLD_BATCH` (500, ~45 ms) a turn of the event loop;
+start and daily) does the same for whole pieces (`pieces`), `POOL_FOLD_BATCH` (500, ~50 ms) a turn of the event loop;
 their coverage stays in `issued`, a piece on the `suspects` list keeps its row. An older image does not know `pieces`:
-once pieces have folded, its `recount` (a redo) would lose them, so no going back past this build then.
+once pieces have folded, its `recount` (a redo) and a merge
+would lose them (the merge for good), so no going back past this build then. A find sent for a folded lease (its
+searcher credited more than 30 days ago) takes the `pruned` path: the key kept in the vault, the owner told.
 
 **Statistics.** The dash: `slices` (done, open, 24 h given back, failed, redo; splits, open, the oldest's age, those
 with every slice handed out but not all credited, subretry, subkeyed): owner only, since a split that never finishes

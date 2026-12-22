@@ -270,7 +270,7 @@ function createFinds(o) {
     failed: 'a pool searcher sent the key, but its find failed a check (see the server\'s log): kept here with its piece; the finder\'s browser may still send it again',
     refused: 'a pool searcher sent the key from a piece it had given back (or whose report failed): not taken as a find, kept here with its piece; the piece is searched on by whoever holds it now',
     badcommit: 'a /play or lucky key came with a commitment that does not match it (its page is broken): not taken as a find, kept here; the finder was told 422',
-    pruned: 'a pool searcher sent the key from a lease dropped long ago (given back or run out more than 30 days before): not taken as a find; the finder was told to write to support',
+    pruned: 'a pool searcher sent the key from a lease dropped long ago (given back, run out or credited more than 30 days before): not taken as a find; the finder was told to write to support',
     badpayout: 'a /play or lucky key came with a puzzle\'s own address as its payout address: not taken as a find, kept here; the finder was told 422',
     unknown: 'a key written into the vault just before a stop, its row not: found by the vault\'s files on start; how it came is not known (see the server\'s log)',
   };

@@ -273,9 +273,11 @@ console.log('signed messages: the 65-byte form');
     ok(rb[0] === 422 && rb[1].back === 2, "a failed report takes back P's two recent pieces");
     eq(pl(Q).slices, before, 'and Q keeps the folded slices after the recount');
     // a fold left under a merged address (by a build before this one) goes to the address kept at the next move
-    d2.prepare('INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) VALUES (?, 24, 3, 1, 1, 1)').run(P);
+    d2.prepare('INSERT INTO slice_folds (addr, puzzle, n, pieces, first, joined, last) VALUES (?, 24, 3, 2, 1, 1, 1)').run(P);
+    const fq = () => d2.prepare('SELECT SUM(n) AS n, SUM(pieces) AS p FROM slice_folds WHERE addr = ?').get(Q), q0 = fq();
     await p2.mergeMove();
     ok(!d2.prepare('SELECT 1 FROM slice_folds WHERE addr = ?').get(P), 'an old fold under P is moved to Q');
+    ok(fq().n === q0.n + 3 && fq().p === q0.p + 2, '... its slices and its whole pieces', fq());
     // whole pieces folded under an address merged later, and folded while their rows still name it
     const kR = 1012, R = p2wpkh(kR), kT = 1013, T2 = p2wpkh(kT), mv = (f, t, kf, kt, c) => { const m = p2.mergeMessage(f, t); return p2.merge({ from: f, to: t, sig_from: signCompact(kf, m, 39), sig_to: signCompact(kt, m, 39) }, c)[0]; };
     const pieces = (a) => d2.prepare('SELECT COALESCE(SUM(pieces), 0) AS n FROM slice_folds WHERE addr = ?').get(a).n;

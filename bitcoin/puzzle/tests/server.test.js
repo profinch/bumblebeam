@@ -14,7 +14,7 @@ const { sleep } = require('./browser.js');
 // a port in 22000-22499 nothing listens on
 const port = () => freePort(22000, 22500);
 
-// the node: every address empty, any block's hash one made up; the tip as `mode` says: 'ok', 'stall' (headers, then a body that never ends), 'down';
+// the node: every address empty, any block's hash one made up; the tip as `mode` says: 'ok', 'stall' (headers, then a body that never ends), 'down' (every address too);
 // `badAddr`: one address (or several, an array) whose reads always fail; the price only with `prices`
 const node = { mode: 'ok', asks: 0, badAddr: null, prices: true, feeAsks: 0 };
 const stalled = new Set();
@@ -26,6 +26,7 @@ const nodeSrv = http.createServer((req, res) => {
     if (node.mode === 'stall') { res.writeHead(200, { 'content-type': 'text/plain' }); res.write('9'); stalled.add(res); return; }
     res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('900000');
   }
+  if (node.mode === 'down' && p.startsWith('/node/address/')) { res.writeHead(502); return res.end('bad gateway'); }
   if (node.badAddr && [].concat(node.badAddr).some((a) => p === '/node/address/' + a)) { res.writeHead(500); return res.end('history too long'); }
   if (/^\/node\/address\/[^/]+$/.test(p)) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } })); }
   // a Shuffle's block hash (the pool's first lease)
