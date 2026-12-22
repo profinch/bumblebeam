@@ -7,6 +7,8 @@ const path = require('path');
 const http = require('http');
 const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
 
+const BOARDS = require('./engine.js').p2wpkh(9071);
+
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-pool-'));
   Object.assign(process.env, { POOL_EARLY_BIRD_PIECES: '3', POOL_CHUNK_BITS: '16', POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '22'.repeat(32), FOUND_CHECK_SECONDS: '3600' });
@@ -976,6 +978,19 @@ const { S, T, K, PZ, FINDER, POOL, ok, eq, done } = require('./engine.js');
         ok(cb && cb.app === 'bbsearch-cpu 0.3.4' && cb.gpu === 'CPU', 'bbsearch\'s processor build: bbsearch-cpu 0.3.4, model CPU (never a card read from its processor\'s name: ' + JSON.stringify(cb) + ')');
         const nb = dl.find((d) => d.app === 'bbsearch 0.3.2'), bd = dl.find((d) => d.worker === 'desk board');
         ok(nb && bd && bd.app === '3BMiner 1.3.3' && bd.gpu === 'ESP32 DevKit', 'the client named from its User-Agent (bbsearch 0.3.2, 3BMiner 1.3.3) and a board\'s model from its report (' + JSON.stringify([nb, bd]) + ')');
+        // every board the firmware is built for, on its own Wi-Fi and behind a head (whose name the requests carry)
+        const titles = fs.readFileSync(path.join(__dirname, '../../3bminer/firmware/main/Kconfig.projbuild'), 'utf8').split('config BOARD_TITLE')[1].split('\nconfig ')[0].match(/default "[^"]+"/g).map((x) => x.slice(9, -1));
+        const seen = [];
+        for (const [i, t] of titles.entries()) for (const [ua, app] of [['3BMiner/1.3.7', '3BMiner 1.3.7'], ['3BMiner-head/1.3.7', '3BMiner (USB head)'], ['BumbleBeam-head/1', '3BMiner (USB head)']]) {
+          clock += 61;
+          const w = 'board-' + i + '-' + ua.replace(/\W/g, ''), L = (await pd.lease({ addr: BOARDS, slots: 256, who: (seen.length + 0xb0).toString(16).padStart(32, '0'), worker: w }, 'boards' + i))[1];
+          clock += 1;
+          pd.report({ lease: L.lease, keys: keysOf(pd, L.lease), rate: 32768, gpu: '3BMiner ' + t }, 'boards' + i, ua);
+          const d = pd.db.prepare('SELECT app, gpu FROM addr_devices WHERE worker = ?').get(w);
+          seen.push(!!d && d.app === app && d.gpu === t);
+        }
+        eq(pd.db.prepare('SELECT COUNT(DISTINCT dev) AS n FROM addr_devices WHERE addr = ?').get(BOARDS).n, seen.length, '... each a device of its own');
+        ok(titles.length >= 10 && ['WT0132P4-A1', 'ESP32-S3 Mini', 'WeAct ESP32-S31'].every((t) => titles.includes(t)) && seen.every(Boolean), 'all ' + titles.length + ' boards of the firmware known by their model, behind a head too (they were "unknown card")', seen);
         ok(dl.filter((d) => d.app == null).length === 2, '... a page that sent no User-Agent: no app');
       }
       // a failed report of rig-1's card: its pieces sent back come out of the chart and the device too

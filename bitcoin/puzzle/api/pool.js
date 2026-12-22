@@ -564,6 +564,9 @@ function createPool(o) {
     if (m) return (/^\S+ \(cpu\)/.test(u) ? 'bbsearch-cpu ' : 'bbsearch ') + m[1];   // the processor build: bbsearch/<v> (cpu)
     m = /^3BMiner\/v?(\d+(?:\.\d+){1,3})\b/.exec(u);
     if (m) return '3BMiner ' + m[1];
+    // a board behind a head (3bminer docs/head.md): the head sends its requests under its own name, the P4's or
+    // tools/head.py's; the board's version is not in them, its model is (modelOf)
+    if (/^(?:3BMiner|BumbleBeam)-head\//.test(u)) return '3BMiner (USB head)';
     const b = browserOf(u);
     return b === 'other' ? null : b;
   }
