@@ -73,8 +73,17 @@ static bool port_write(port_t *p, const char *s, size_t n) {
     xSemaphoreTake(p->tx, portMAX_DELAY);
     for (size_t o = 0; p->open && o < n;) {
         size_t k = n - o > 512 ? 512 : n - o;
-        if (cdc_acm_host_data_tx_blocking(p->h, (const uint8_t *)s + o, k, 3000) != ESP_OK) {
-            ESP_LOGW(TAG, "port %u: write failed", p->hub_port); ok = false;
+        const esp_err_t e = cdc_acm_host_data_tx_blocking(p->h, (const uint8_t *)s + o, k, 3000);
+        if (e != ESP_OK) {
+            ESP_LOGW(TAG, "port %u: write failed: %s", p->hub_port, esp_err_to_name(e)); ok = false;
+            // the board's endpoint no longer there (its "gone" event lost, as when the client queue overflowed in a hub drop):
+            // taken for gone, as the event would have (closed by usb_task), so the slot is free when it comes back
+            if (e == ESP_ERR_INVALID_STATE) {
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+                if (p->open && !p->gone) { ESP_LOGW(TAG, "port %u: board gone (its endpoint is)", p->hub_port); p->open = false; p->info[0] = 0; p->gone = p->h; p->gone_at = esp_timer_get_time() + 100000; p->gone_tries = 0; }
+                xSemaphoreGive(s_lock);
+                break;
+            }
             if (o) cdc_acm_host_data_tx_blocking(p->h, (const uint8_t *)"\n", 1, 500);
             break;
         }
@@ -254,6 +263,11 @@ static void open_board(const newdev_t *d) {
     p->h = h; p->addr = d->addr; p->hub_port = d->hub_port; p->vid = d->vid; p->pid = d->pid; p->info[0] = 0; p->log[0] = 0; p->open = true;
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "port %u: %s %04x:%04x open", d->hub_port, kind(d->vid, d->pid), d->vid, d->pid);
+    {   // an experiment (wt0132-lite): every address on the bus; the hub's own changing after a drop = the hub itself re-attached
+        uint8_t a[16]; int n = 0; char b[80]; int k = 0;
+        if (usb_host_device_addr_list_fill(sizeof a, a, &n) == ESP_OK) for (int i = 0; i < n && k < (int)sizeof b - 5; i++) k += snprintf(b + k, sizeof b - k, " %u", a[i]);
+        b[k] = 0; ESP_LOGW(TAG, "bus addresses:%s (board %u)", b, d->addr);
+    }
 }
 static void client_cb(const usb_host_client_event_msg_t *m, void *arg) {
     if (m->event != USB_HOST_CLIENT_EVENT_NEW_DEV) return;
@@ -290,7 +304,7 @@ bool head_board_wifi(int hub_port, int seconds) {
     for (int i = 0; i < PORTS; i++) {
         port_t *p = &P[i];
         if (!p->open || p->hub_port != hub_port) continue;
-        char b[24]; int n = snprintf(b, sizeof b, "@3B W %d\n", seconds);
+        char b[24]; int n = seconds < 0 ? snprintf(b, sizeof b, "@3B X\n") : snprintf(b, sizeof b, "@3B W %d\n", seconds);   // < 0: a USB reattach test (wt0132-lite)
         port_write(p, b, n);
         return true;
     }
@@ -372,6 +386,14 @@ static void usb_task(void *arg) {
         usb_host_client_handle_events(s_client, pdMS_TO_TICKS(200));
         close_gone();
         if (s_cycle) hub_cycle();
+        {   // an experiment (wt0132-lite): the addresses on the bus whenever they change (the hub is one of them), looked at every 2 s
+            static int64_t seen; static char was[80];
+            if (esp_timer_get_time() - seen > 2000000) {
+                seen = esp_timer_get_time(); uint8_t a[16]; int n = 0; char b[80]; int k = 0;
+                if (usb_host_device_addr_list_fill(sizeof a, a, &n) == ESP_OK) for (int i = 0; i < n && k < (int)sizeof b - 5; i++) k += snprintf(b + k, sizeof b - k, " %u", a[i]);
+                b[k] = 0; if (strcmp(b, was)) { ESP_LOGW(TAG, "bus now:%s", k ? b : " nothing"); strcpy(was, b); }
+            }
+        }
         while (xQueueReceive(s_new, &d, 0) == pdTRUE) open_board(&d);
         // the hello only while this head reaches the pool: without it the boards' link goes down within 30 s and they use
         // their own Wi-Fi (a head that said hello would hold them on a dead path)
@@ -391,7 +413,7 @@ void head_start(void) {
     usb_host_config_t hc = { .root_port_unpowered = true, .intr_flags = ESP_INTR_FLAG_LEVEL1, .fsls_only = true };
     if (usb_host_install(&hc) != ESP_OK) { ESP_LOGE(TAG, "USB host not installed: no head mode"); return; }
     xTaskCreatePinnedToCore(lib_task, "usblib", 4096, NULL, 6, NULL, APP_CORE);
-    usb_host_client_config_t cc = { .is_synchronous = false, .max_num_event_msg = 16, .async = { .client_event_callback = client_cb } };
+    usb_host_client_config_t cc = { .is_synchronous = false, .max_num_event_msg = 64, .async = { .client_event_callback = client_cb } };
     if (usb_host_client_register(&cc, &s_client) != ESP_OK || cdc_acm_host_install(NULL) != ESP_OK) { ESP_LOGE(TAG, "USB client not registered"); return; }
     usb_host_lib_set_root_port_power(true);
     xTaskCreatePinnedToCore(usb_task, "head", 6144, NULL, 5, NULL, APP_CORE);

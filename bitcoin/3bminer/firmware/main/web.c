@@ -242,6 +242,7 @@ static esp_err_t h_head_wifi(httpd_req_t *r) {
         if (httpd_query_key_value(q, "s", v, sizeof v) == ESP_OK) s = atoi(v);
     }
     if (s < 0 || s > 3600) s = 600;
+    if (httpd_query_key_value(q, "x", v, sizeof v) == ESP_OK) s = -1;   // a USB reattach test (wt0132-lite)
     if (port < 1 || !head_board_wifi(port, s)) { httpd_resp_set_status(r, "404 Not Found"); return web_json(r, "{\"error\":\"no board open on that port\"}"); }
     return web_json(r, "{\"status\":\"ok\"}");
 }

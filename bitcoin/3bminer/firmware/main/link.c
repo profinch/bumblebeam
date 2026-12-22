@@ -187,6 +187,46 @@ static void ota_end(void) {
     if (xTaskCreatePinnedToCore(ota_restart_task, "linkrst", 4096, NULL, 3, NULL, APP_CORE) != pdPASS) { puzzle_keep_find(); vTaskDelay(pdMS_TO_TICKS(300)); esp_restart(); }
 }
 
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+// The USB port watched once a second (an experiment, wt0132-lite): what the host did on the bus - frames (SOF), IN tokens
+// (the host asking for our data), OUT packets (its data to us), bus resets - and, once a head that was there has said
+// nothing for USB_STUCK_S, the board detaches from the bus for half a second (D+ pull-up off) so the hub sees it unplugged
+// and plugged in again. What the bus did in the silence is logged when the head is heard again.
+#define USB_STUCK_S 45
+static struct { uint32_t sof, in, out, reset, fifo_full; } s_us;   // seconds in which each was seen, since the head went silent
+static uint32_t s_reattach;
+// off the bus for half a second, then back: D+ pull-up off (both lines pulled down, as a host's), then the reset values
+// put back (D+ pull-up on, no pull-downs) before the override is let go - letting go alone leaves the pads as last set
+static void usb_reattach(void) {
+    s_reattach++;
+    const usb_serial_jtag_pull_override_vals_t off = { .dp_pu = false, .dm_pu = false, .dp_pd = true, .dm_pd = true };
+    const usb_serial_jtag_pull_override_vals_t on = { .dp_pu = true, .dm_pu = false, .dp_pd = false, .dm_pd = false };
+    usb_serial_jtag_ll_phy_enable_pull_override(&off); vTaskDelay(pdMS_TO_TICKS(500));
+    usb_serial_jtag_ll_phy_enable_pull_override(&on); vTaskDelay(pdMS_TO_TICKS(10)); usb_serial_jtag_ll_phy_disable_pull_override();
+}
+static void usb_watch(void) {
+    static int64_t last; static int32_t silent_since; static bool was_up; static int32_t last_fix;
+    const int64_t t = esp_timer_get_time(); if (t - last < 1000000) return; last = t;
+    const uint32_t m = USB_SERIAL_JTAG_INTR_SOF | USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1 | USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT | USB_SERIAL_JTAG_INTR_BUS_RESET;
+    const uint32_t r = usb_serial_jtag_ll_get_intraw_mask() & m; usb_serial_jtag_ll_clr_intsts_mask(r);
+    const bool full = !usb_serial_jtag_ll_txfifo_writable();
+    const int32_t now = now_s(), quiet = s_hello_s ? now - s_hello_s : 0;
+    if (s_hello_s && quiet > 15) {   // the head silent (it says hello every 10 s)
+        if (!silent_since) { silent_since = now; memset(&s_us, 0, sizeof s_us); }
+        s_us.sof += !!(r & USB_SERIAL_JTAG_INTR_SOF); s_us.in += !!(r & USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+        s_us.out += !!(r & USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT); s_us.reset += !!(r & USB_SERIAL_JTAG_INTR_BUS_RESET); s_us.fifo_full += full;
+        if (quiet > USB_STUCK_S && now - last_fix > USB_STUCK_S) { last_fix = now; usb_reattach(); }
+        was_up = true;
+    } else if (was_up && quiet <= 15) {
+        ESP_LOGW(TAG, "usb: head silent %ld s: frames %lu s, IN tokens %lu s, OUT packets %lu s, bus resets %lu s, tx FIFO full %lu s; reattached %lu times so far",
+                 (long)(now - silent_since), (unsigned long)s_us.sof, (unsigned long)s_us.in, (unsigned long)s_us.out, (unsigned long)s_us.reset, (unsigned long)s_us.fifo_full, (unsigned long)s_reattach);
+        was_up = false; silent_since = 0;
+    }
+}
+#else
+static void usb_watch(void) {}
+static void usb_reattach(void) {}
+#endif
 static void rx_task(void *arg) {
     (void)arg;
     char *line = NULL; int len = 0; bool ours = false, skip = false; char head[4]; int hn = 0;
@@ -194,6 +234,7 @@ static void rx_task(void *arg) {
     for (;;) {
         int n = rx(b, sizeof b);
         if (n <= 0) {
+            usb_watch();
             if (s_ota_on && esp_timer_get_time() - s_ota_last > OTA_IDLE_US) ota_abort("timeout");   // the head went away
             vTaskDelay(n < 0 ? pdMS_TO_TICKS(100) : s_ota_on ? 1 : pdMS_TO_TICKS(5)); continue;   // an update: the FIFO drained each tick
         }
@@ -208,6 +249,7 @@ static void rx_task(void *arg) {
                     else if (line[0] == 'U' && line[1] == ' ') ota_begin(line + 2);
                     else if (line[0] == 'B' && line[1] == ' ') ota_block(line + 2);
                     else if (line[0] == 'E' && (line[1] == ' ' || line[1] == 0)) ota_end();
+                    else if (line[0] == 'X' && line[1] == 0) { ESP_LOGW(TAG, "usb: reattach asked by the head"); usb_reattach(); }   // a test (wt0132-lite)
                     else if (line[0] == 'A' && (line[1] == ' ' || line[1] == 0)) { if (s_ota_on) { ota_drop(); ESP_LOGW(TAG, "link update dropped by the head"); } }
                 }
                 free(line); line = NULL; len = 0; ours = false; skip = false; hn = 0; continue;
