@@ -5,6 +5,10 @@
 #include "esp_attr.h"
 #include "esp_cpu.h"
 #include "sdkconfig.h"
+#if !defined(SHA_H_BASE) && defined(SHA_2_SM_3_H_MEM)   // the S31 (IDF 6.1): the same registers under these names
+#define SHA_H_BASE SHA_2_SM_3_H_MEM
+#define SHA_TEXT_BASE SHA_2_SM_3_M_MEM
+#endif
 #ifndef SHA_H_BASE   // the C6: IDF 5.3 names the same registers SHA_H_MEM / SHA_M_MEM (soc/sha_reg.h)
 #define SHA_H_BASE SHA_H_MEM
 #define SHA_TEXT_BASE SHA_M_MEM
@@ -16,7 +20,7 @@
 #define HREG ((volatile uint32_t *)SHA_H_BASE)
 #define REG(a) (*(volatile uint32_t *)(a))
 #define BS __builtin_bswap32
-#if CONFIG_IDF_TARGET_ESP32P4
+#if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S31
 #include "hal/sha_ll.h"
 #include "esp_private/esp_crypto_lock_internal.h"
 // the P4's SHA block has no periph_module_enable entry in IDF 5.3: its clock and reset bits through the LL layer
@@ -86,7 +90,7 @@ uint32_t IRAM_ATTR hwsha_scan(const uint32_t mid[8], const uint32_t w3[3], uint3
 // add) and Zbb rotates (an illegal instruction on this core). The software hasher (sha256.c) is ~7,000 cycles a hash on
 // core 1 (~51 KH/s): the C code at about one instruction a cycle; its round constants in DRAM, the code in IRAM or fully
 // unrolled (10,900: the I-cache) change nothing or make it slower.
-#if CONFIG_IDF_TARGET_ESP32P4
+#if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S31
 #define HWSHA_W1 80
 #elif CONFIG_IDF_TARGET_ESP32C6
 #define HWSHA_W1 76

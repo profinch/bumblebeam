@@ -10,7 +10,16 @@ if(CONFIG_PUZZLE)
         list(APPEND srcs "pz_rv.S")   # RISC-V: the field's add and sub
     endif()
 endif()
-set(reqs espressif__esp32-camera nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update json esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc)
+set(reqs nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc)
+# ESP-IDF 6 has cJSON as a managed component (espressif/cjson), 5.x as its own json
+if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
+    list(APPEND reqs espressif__cjson esp_driver_gpio esp_driver_rmt esp_driver_tsens esp_driver_usb_serial_jtag esp_driver_uart esp_driver_ledc esp_driver_spi esp_driver_i2c esp_driver_gptimer)   # and its drivers no longer come with `driver`
+else()
+    list(APPEND reqs json)
+endif()
+if(NOT IDF_TARGET STREQUAL "esp32s31")
+    list(APPEND reqs espressif__esp32-camera)   # the S31 builds with ESP-IDF 6.1 (boards/s31-devkit/idf) and no camera component
+endif()
 if(CONFIG_PZ_HEAD)
     list(APPEND srcs "head.c")   # head mode: the boards on the P4's USB hub (Kconfig PZ_HEAD, ESP-IDF 5.5)
     list(APPEND reqs usb hal)
@@ -19,7 +28,7 @@ if(IDF_TARGET STREQUAL "esp32")
     list(APPEND srcs "mine.S" "mine2.S" "sha_s3.S")   # the classic ESP32's SHA engine kernels; the software hasher (from flash here)
 elseif(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND srcs "hwsha.c" "hwsha_s3.S" "sha_s3.S")   # the S3's engine, continued from a midstate; its software hasher
-elseif(IDF_TARGET STREQUAL "esp32c3" OR IDF_TARGET STREQUAL "esp32c6" OR IDF_TARGET STREQUAL "esp32p4")
+elseif(IDF_TARGET STREQUAL "esp32c3" OR IDF_TARGET STREQUAL "esp32c6" OR IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32s31")
     list(APPEND srcs "hwsha.c")   # the same engine design on the C3, C6 and P4, its loop in C
 endif()
 if(CONFIG_BOARD_HAS_DISPLAY)

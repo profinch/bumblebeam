@@ -22,9 +22,14 @@
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "mbedtls/build_info.h"
+#if MBEDTLS_VERSION_MAJOR >= 4
+#include "psa/crypto.h"   // ESP-IDF 6 (Mbed TLS 4): ECDH, HMAC and AES-GCM through PSA, the old modules are private
+#else
 #include "mbedtls/ecdh.h"
 #include "mbedtls/gcm.h"
 #include "mbedtls/md.h"
+#endif
 #include "mbedtls/base64.h"
 #include <string.h>
 #include <stdio.h>
@@ -233,8 +238,57 @@ size_t puzzle_searcher_json(char *b, size_t n) {
 
 // ---------------------------------------------------------------- the seal (bbsearch/host/seal.cpp, web/engine/seal.js)
 
+#if MBEDTLS_VERSION_MAJOR >= 4
+static psa_key_id_t sym_key(psa_key_type_t t, psa_algorithm_t alg, psa_key_usage_t u, const uint8_t *k, size_t kn) {
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT; psa_key_id_t id = 0;
+    psa_set_key_type(&a, t); psa_set_key_algorithm(&a, alg); psa_set_key_usage_flags(&a, u);
+    return psa_import_key(&a, k, kn, &id) == PSA_SUCCESS ? id : 0;
+}
+static void hmac(const uint8_t *k, size_t kn, const uint8_t *m, size_t mn, uint8_t out[32]) {
+    size_t l; psa_crypto_init(); psa_key_id_t id = sym_key(PSA_KEY_TYPE_HMAC, PSA_ALG_HMAC(PSA_ALG_SHA_256), PSA_KEY_USAGE_SIGN_MESSAGE, k, kn);
+    if (!id || psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), m, mn, out, 32, &l) != PSA_SUCCESS) memset(out, 0, 32);
+    psa_destroy_key(id);
+}
+// an ephemeral P-256 key: its public half (65 bytes, uncompressed) and the shared x with the peer's
+static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
+    psa_crypto_init();
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT; psa_key_id_t id = 0; size_t l1 = 0, l2 = 0;
+    psa_set_key_type(&a, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)); psa_set_key_bits(&a, 256);
+    psa_set_key_algorithm(&a, PSA_ALG_ECDH); psa_set_key_usage_flags(&a, PSA_KEY_USAGE_DERIVE);
+    bool ok = psa_generate_key(&a, &id) == PSA_SUCCESS && psa_export_public_key(id, mine, 65, &l1) == PSA_SUCCESS && l1 == 65 &&
+              psa_raw_key_agreement(PSA_ALG_ECDH, id, peer, 65, shared, 32, &l2) == PSA_SUCCESS && l2 == 32;   // checks the peer's point
+    psa_destroy_key(id); return ok;
+}
+// AES-256-GCM, the tag after the text (the same layout both ways as Mbed TLS 3's)
+static bool gcm(bool enc, const uint8_t key[32], const uint8_t iv[12], const char *ad, const uint8_t *in, size_t n, uint8_t *out) {
+    psa_crypto_init(); size_t l = 0;
+    psa_key_id_t id = sym_key(PSA_KEY_TYPE_AES, PSA_ALG_GCM, enc ? PSA_KEY_USAGE_ENCRYPT : PSA_KEY_USAGE_DECRYPT, key, 32);
+    bool ok = id && (enc ? psa_aead_encrypt(id, PSA_ALG_GCM, iv, 12, (const uint8_t *)ad, strlen(ad), in, n, out, n + 16, &l) == PSA_SUCCESS && l == n + 16
+                         : psa_aead_decrypt(id, PSA_ALG_GCM, iv, 12, (const uint8_t *)ad, strlen(ad), in, n, out, n, &l) == PSA_SUCCESS && l == n - 16);
+    psa_destroy_key(id); return ok;
+}
+#else
 static int rng(void *p, unsigned char *b, size_t n) { (void)p; esp_fill_random(b, n); return 0; }
 static void hmac(const uint8_t *k, size_t kn, const uint8_t *m, size_t mn, uint8_t out[32]) { mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), k, kn, m, mn, out); }
+static bool ecdh(const uint8_t peer[65], uint8_t mine[65], uint8_t shared[32]) {
+    size_t ol; mbedtls_ecp_group g; mbedtls_mpi d, z; mbedtls_ecp_point Q, P;
+    mbedtls_ecp_group_init(&g); mbedtls_mpi_init(&d); mbedtls_mpi_init(&z); mbedtls_ecp_point_init(&Q); mbedtls_ecp_point_init(&P);
+    bool ok = !mbedtls_ecp_group_load(&g, MBEDTLS_ECP_DP_SECP256R1) && !mbedtls_ecdh_gen_public(&g, &d, &Q, rng, NULL) &&
+              !mbedtls_ecp_point_write_binary(&g, &Q, MBEDTLS_ECP_PF_UNCOMPRESSED, &ol, mine, 65) && ol == 65 &&
+              !mbedtls_ecp_point_read_binary(&g, &P, peer, 65) && !mbedtls_ecp_check_pubkey(&g, &P) &&
+              !mbedtls_ecdh_compute_shared(&g, &z, &P, &d, rng, NULL) && !mbedtls_mpi_write_binary(&z, shared, 32);
+    mbedtls_ecp_group_free(&g); mbedtls_mpi_free(&d); mbedtls_mpi_free(&z); mbedtls_ecp_point_free(&Q); mbedtls_ecp_point_free(&P);
+    return ok;
+}
+// in: n bytes (decrypting: the text and its 16-byte tag), out: the text and the tag after it (encrypting) or the text
+static bool gcm(bool enc, const uint8_t key[32], const uint8_t iv[12], const char *ad, const uint8_t *in, size_t n, uint8_t *out) {
+    mbedtls_gcm_context gc; mbedtls_gcm_init(&gc);
+    bool ok = !mbedtls_gcm_setkey(&gc, MBEDTLS_CIPHER_ID_AES, key, 256) &&
+              (enc ? !mbedtls_gcm_crypt_and_tag(&gc, MBEDTLS_GCM_ENCRYPT, n, iv, 12, (const uint8_t *)ad, strlen(ad), in, out, 16, out + n)
+                   : !mbedtls_gcm_auth_decrypt(&gc, n - 16, iv, 12, (const uint8_t *)ad, strlen(ad), in + n - 16, 16, in, out));
+    mbedtls_gcm_free(&gc); return ok;
+}
+#endif
 static void key_for(const uint8_t shared[32], const char *way, const char *path, uint8_t out[32]) {
     uint8_t salt[32] = { 0 }, prk[32]; char info[96];
     hmac(salt, 32, shared, 32, prk);
@@ -243,24 +297,14 @@ static void key_for(const uint8_t shared[32], const char *way, const char *path,
 }
 typedef struct { char *body; uint8_t answer_key[32]; } sealed_t;
 static bool seal(const char *path, const char *plain, sealed_t *s) {
-    uint8_t peer[65], mine[65], shared[32], kreq[32], iv[12]; size_t ol;
+    uint8_t peer[65], mine[65], shared[32], kreq[32], iv[12];
     for (int i = 0; i < 65; i++) sscanf(s_pub + 2 * i, "%2hhx", &peer[i]);
-    mbedtls_ecp_group g; mbedtls_mpi d, z; mbedtls_ecp_point Q, P;
-    mbedtls_ecp_group_init(&g); mbedtls_mpi_init(&d); mbedtls_mpi_init(&z); mbedtls_ecp_point_init(&Q); mbedtls_ecp_point_init(&P);
-    bool ok = !mbedtls_ecp_group_load(&g, MBEDTLS_ECP_DP_SECP256R1) && !mbedtls_ecdh_gen_public(&g, &d, &Q, rng, NULL) &&
-              !mbedtls_ecp_point_write_binary(&g, &Q, MBEDTLS_ECP_PF_UNCOMPRESSED, &ol, mine, sizeof mine) && ol == 65 &&
-              !mbedtls_ecp_point_read_binary(&g, &P, peer, 65) && !mbedtls_ecp_check_pubkey(&g, &P) &&
-              !mbedtls_ecdh_compute_shared(&g, &z, &P, &d, rng, NULL) && !mbedtls_mpi_write_binary(&z, shared, 32);
-    mbedtls_ecp_group_free(&g); mbedtls_mpi_free(&d); mbedtls_mpi_free(&z); mbedtls_ecp_point_free(&Q); mbedtls_ecp_point_free(&P);
-    if (!ok) return false;
+    if (!ecdh(peer, mine, shared)) return false;
     key_for(shared, "request", path, kreq); key_for(shared, "answer", path, s->answer_key);
     esp_fill_random(iv, 12);
     const size_t n = strlen(plain);
     uint8_t *ct = malloc(n + 16); if (!ct) return false;
-    mbedtls_gcm_context gc; mbedtls_gcm_init(&gc);
-    ok = !mbedtls_gcm_setkey(&gc, MBEDTLS_CIPHER_ID_AES, kreq, 256) &&
-         !mbedtls_gcm_crypt_and_tag(&gc, MBEDTLS_GCM_ENCRYPT, n, iv, 12, (const uint8_t *)path, strlen(path), (const uint8_t *)plain, ct, 16, ct + n);
-    mbedtls_gcm_free(&gc);
+    bool ok = gcm(true, kreq, iv, path, (const uint8_t *)plain, n, ct);
     const size_t cap = 4 * (n + 16) / 3 + 260;
     s->body = ok ? malloc(cap) : NULL;
     if (s->body) {
@@ -283,10 +327,7 @@ static char *unseal(const sealed_t *s, const char *path, const char *answer) {
         uint8_t *db = malloc(dn); out = malloc(dn + 1);
         if (db && out && !mbedtls_base64_decode(ivb, sizeof ivb, &il, (const uint8_t *)iv->valuestring, strlen(iv->valuestring)) && il == 12 &&
             !mbedtls_base64_decode(db, dn, &dl, (const uint8_t *)data->valuestring, dn) && dl >= 16) {
-            mbedtls_gcm_context gc; mbedtls_gcm_init(&gc);
-            bool ok = !mbedtls_gcm_setkey(&gc, MBEDTLS_CIPHER_ID_AES, s->answer_key, 256) &&
-                      !mbedtls_gcm_auth_decrypt(&gc, dl - 16, ivb, 12, (const uint8_t *)path, strlen(path), db + dl - 16, 16, db, (uint8_t *)out);
-            mbedtls_gcm_free(&gc);
+            bool ok = gcm(false, s->answer_key, ivb, path, db, dl, (uint8_t *)out);
             if (ok) out[dl - 16] = 0; else { free(out); out = NULL; }
         } else { free(out); out = NULL; }
         free(db);
@@ -831,10 +872,47 @@ bool puzzle_send_pending(void) {
 }
 #if PZ_BENCH
 void pz_bench_start(void);
+// the seal's pieces against published vectors (RFC 4231 case 2, the GCM spec's cases 13 and 14) and, with Mbed TLS 4,
+// a whole seal opened by a key pair made here: the bench build checks them on the board (ESP-IDF 6 runs them through PSA)
+static bool hexeq(const uint8_t *b, const char *h) { for (; *h; h += 2, b++) { unsigned v; sscanf(h, "%2x", &v); if (*b != v) return false; } return true; }
+static void seal_check(void) {
+    uint8_t o[48], z[32] = { 0 }; bool ok;
+    hmac((const uint8_t *)"Jefe", 4, (const uint8_t *)"what do ya want for nothing?", 28, o);
+    ok = hexeq(o, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    ESP_LOGI(TAG, "SEAL hmac rfc4231: %s", ok ? "OK" : "BAD");
+    ok = gcm(true, z, z, "", z, 0, o) && hexeq(o, "530f8afbc74536b9a963b4f1c4cb738b");
+    ok = ok && gcm(true, z, z, "", z, 16, o) && hexeq(o, "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919");
+    uint8_t back[16]; ok = ok && gcm(false, z, z, "", o, 32, back) && !memcmp(back, z, 16);
+    o[3] ^= 1; ok = ok && !gcm(false, z, z, "", o, 32, back);   // a changed byte must not open
+    ESP_LOGI(TAG, "SEAL aes-gcm spec 13/14 + tamper: %s", ok ? "OK" : "BAD");
+#if MBEDTLS_VERSION_MAJOR >= 4
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT; psa_key_id_t srv = 0; uint8_t pub[65], sh[32], kreq[32]; size_t l;
+    psa_set_key_type(&a, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)); psa_set_key_bits(&a, 256);
+    psa_set_key_algorithm(&a, PSA_ALG_ECDH); psa_set_key_usage_flags(&a, PSA_KEY_USAGE_DERIVE);
+    ok = psa_generate_key(&a, &srv) == PSA_SUCCESS && psa_export_public_key(srv, pub, 65, &l) == PSA_SUCCESS;
+    char keep[131]; memcpy(keep, s_pub, sizeof keep);
+    for (int i = 0; i < 65; i++) sprintf(s_pub + 2 * i, "%02x", pub[i]);
+    sealed_t sd = { 0 }; const char *msg = "{\"key\":\"seal check\"}";
+    ok = ok && seal("/api/pool/found", msg, &sd);
+    memcpy(s_pub, keep, sizeof keep);
+    if (ok) {   // the pool's side: its ECDH with the epk, the request key, open the data
+        cJSON *j = cJSON_Parse(sd.body); const char *epk = cJSON_GetStringValue(cJSON_GetObjectItem(j, "epk")), *iv = cJSON_GetStringValue(cJSON_GetObjectItem(j, "iv")), *d = cJSON_GetStringValue(cJSON_GetObjectItem(j, "data"));
+        uint8_t e[65], ivb[12], db[96], pt[96]; size_t el = 0, il = 0, dl = 0;
+        ok = epk && iv && d && !mbedtls_base64_decode(e, 65, &el, (const uint8_t *)epk, strlen(epk)) && el == 65 &&
+             !mbedtls_base64_decode(ivb, 12, &il, (const uint8_t *)iv, strlen(iv)) && il == 12 &&
+             !mbedtls_base64_decode(db, sizeof db, &dl, (const uint8_t *)d, strlen(d)) &&
+             psa_raw_key_agreement(PSA_ALG_ECDH, srv, e, 65, sh, 32, &l) == PSA_SUCCESS;
+        if (ok) { key_for(sh, "request", "/api/pool/found", kreq); ok = gcm(false, kreq, ivb, "/api/pool/found", db, dl, pt) && dl - 16 == strlen(msg) && !memcmp(pt, msg, dl - 16); }
+        cJSON_Delete(j); free(sd.body);
+    }
+    psa_destroy_key(srv);
+    ESP_LOGI(TAG, "SEAL round trip (ECDH P-256, HKDF, AES-GCM): %s", ok ? "OK" : "BAD");
+#endif
+}
 #endif
 void puzzle_start(void) {
 #if PZ_BENCH
-    pz_bench_start(); return;
+    seal_check(); pz_bench_start(); return;
 #endif
     g_pz.started_us = esp_timer_get_time();
     snprintf(s_url, sizeof s_url, "%s", g_cfg.pzurl[0] ? g_cfg.pzurl : PZ_URL_DEFAULT);

@@ -10,6 +10,14 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   T-Display is unchanged). Measured on the board: 59,600 (C in IRAM) -> 65,500 (assembly) -> 66,600 (core-1 copy);
   K = 256 gained nothing.
 
+- **New board `s31-devkit`**: the ESP32-S31 (two RISC-V cores at 320 MHz, Wi-Fi 6), 16 MB flash, no PSRAM. Built with
+  ESP-IDF 6.1.1 (its `idf` file), the first board on 6.x: cJSON comes from the component registry, the drivers are named
+  one by one, and the puzzle's seal (ECDH P-256, HKDF-SHA256, AES-256-GCM) goes through PSA with Mbed TLS 4 (the 5.x
+  boards keep the Mbed TLS 3 calls). Mining ~321 KH/s (250 engine + 71 software), puzzle **~112,500 keys/s** at ~40 C.
+  The compiler's default for the chip already has the B extension (Zbb); K = 512 gained under 1%, so K stays 128.
+- The bench build (`PZ_BENCH=1`) checks the seal's pieces against published vectors (RFC 4231, the GCM spec's cases
+  13 and 14, a tampered tag refused) and, with Mbed TLS 4, opens a whole seal with a key pair made on the board.
+
 ## 1.3.6 (2026-12-21)
 - **Updates through the head**: a board on its hub takes a new firmware image over the USB link (`@3B U/B/E`, answered
   by `@3B O`), so the no-radio `wt0132-p4`, or a board with its Wi-Fi off behind the head, is updated where it sits.

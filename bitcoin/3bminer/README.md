@@ -19,6 +19,7 @@ interrupts off; core 1 keeps Wi-Fi, the web server, the camera and a software ha
 | AI-Thinker ESP32-CAM + ESP32-CAM-MB (OV2640, 8 MB PSRAM of which the ESP32 maps 4) | [`firmware/boards/esp32cam`](firmware/boards/esp32cam) | camera (everything Espressif's CameraWebServer does) and, when switched on, the miner | stream (quality 10 / 4) 50 / 33 fps at 400x296, 25 / 25 at 640x480, 12.5 / 5.6 at 1280x720, 3.5 / 3.0 at 1600x1200 (the sensor's limit there); mining ~968 KH/s engine + ~44 software = **~1012 KH/s**, ~946 while streaming VGA (measured on 1.0.1); microSD for photos |
 | LILYGO T-Display-S3 (ESP32-S3R8, 16 MB flash, 8 MB PSRAM, 1.9" 170x320 screen) | [`firmware/boards/tdisplay-s3`](firmware/boards/tdisplay-s3) | miner with a screen: four pages (big number, all stats, block clock with halving, BTC price with a 24 h chart), in puzzle mode a fifth (the pool's speedometer), KEY turns the page, BOOT the backlight | ~361 KH/s engine (`hwsha_s3.S`, 663 cycles/nonce) + ~44 software (`sha_s3.S`) = **~405 KH/s**, the same with the screen on (a frame: 8 ms drawn, 12 ms sent) |
 | ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM) | [`firmware/boards/s3-mini`](firmware/boards/s3-mini) | miner or searcher, ~407 KH/s or ~66,600 keys/s (the walk in IRAM: no screen to leave room for) |
+| ESP32-S31 devkit (2 RISC-V cores at 320 MHz, Wi-Fi 6, 16 MB flash) | [`firmware/boards/s31-devkit`](firmware/boards/s31-devkit) | miner or searcher, ~321 KH/s or ~113,000 keys/s; built with ESP-IDF 6.1 |
 | ESP32-C3 SuperMini (ESP32-C3, 4 MB flash) | [`firmware/boards/c3-supermini`](firmware/boards/c3-supermini) | miner | ~455 KH/s engine (`hwsha.c`, loop in C, ~350 cycles/nonce at 160 MHz), one core, no software side task: **~450 KH/s** live |
 | Seeed Studio XIAO ESP32-C6 (ESP32-C6, 4 MB flash) | [`firmware/boards/xiao-c6`](firmware/boards/xiao-c6) | miner | the C3's loop, ~961 cycles/nonce (the C6's SHA registers sit behind a 40 MHz bus): **~165 KH/s** live |
 | ESP32-WROVER-E devkit (ESP32-D0WD-V3, 16 MB flash, 8 MB PSRAM left off) | [`firmware/boards/wrover`](firmware/boards/wrover) | miner | ~968 KH/s engine + ~44 software (`sha_s3.S` from flash) = **~1012 KH/s** |
@@ -50,6 +51,8 @@ tools/build.sh tdisplay-s3   # -> dist/3bminer-tdisplay-s3-<version>.bin (ESP32-
 tools/build.sh c3-supermini  # -> dist/3bminer-c3-supermini-<version>.bin (ESP32-C3)
 tools/build.sh xiao-c6       # -> dist/3bminer-xiao-c6-<version>.bin (ESP32-C6)
 tools/build.sh p4-mini       # -> dist/3bminer-p4-mini-<version>.bin (ESP32-P4; esp_hosted and esp_wifi_remote from the registry)
+tools/build.sh s3-mini       # -> dist/3bminer-s3-mini-<version>.bin (an ESP32-S3 with no screen)
+tools/build.sh s31-devkit    # -> dist/3bminer-s31-devkit-<version>.bin (ESP32-S31; ESP-IDF 6.1.1 in ~/esp/esp-idf-v6.1.1, the file boards/s31-devkit/idf)
 tools/build.sh devkit --no-puzzle   # -> dist/3bminer-devkit-<version>-nopuzzle.bin (mining only, any board)
 ```
 

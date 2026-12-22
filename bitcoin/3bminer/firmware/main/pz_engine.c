@@ -197,6 +197,10 @@ static inline uint32_t bswap(uint32_t x) { return __builtin_bswap32(x); }
 #include "soc/periph_defs.h"
 #else
 #include "hwsha.h"
+#if !defined(SHA_H_BASE) && defined(SHA_2_SM_3_H_MEM)   // the S31 (IDF 6.1)
+#define SHA_H_BASE SHA_2_SM_3_H_MEM
+#define SHA_TEXT_BASE SHA_2_SM_3_M_MEM
+#endif
 #ifndef SHA_H_BASE   // the C6: IDF 5.3 names them SHA_H_MEM / SHA_M_MEM
 #define SHA_H_BASE SHA_H_MEM
 #define SHA_TEXT_BASE SHA_M_MEM

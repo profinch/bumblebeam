@@ -10,6 +10,7 @@ USB is only needed the first time. After that, the board updates itself over Wi-
 | `esp32cam` | AI-Thinker ESP32-CAM | flash it through the ESP32-CAM-MB USB board |
 | `wrover` | ESP32-WROVER-E devkit | |
 | `tdisplay-s3` | LILYGO T-Display-S3 | screen pages (mining and puzzle) |
+| `s31-devkit` | ESP32-S31 devkit (Wi-Fi 6, 16 MB flash) | ~113,000 keys/s in puzzle mode, bootloader at 0x2000 |
 | `s3-mini` | ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM) | the fastest S3 in puzzle mode |
 | `c3-supermini` | ESP32-C3 SuperMini | |
 | `xiao-c6` | Seeed XIAO ESP32-C6 | |
@@ -28,7 +29,7 @@ From the [releases](https://github.com/profinch/bumblebeam/releases) (tags `3bmi
 - `partition-table.bin`
 - `ota_data_initial.bin`
 
-To build them yourself instead (ESP-IDF 5.3), run `tools/build.sh <board>`. The files land in `dist/`, and
+To build them yourself instead (ESP-IDF 5.3; the P4 boards 5.5.7 and the S31 6.1.1, each named in its board folder's `idf` file), run `tools/build.sh <board>`. The files land in `dist/`, and
 `tools/flash.py` finds them there.
 
 ## 3. Install esptool

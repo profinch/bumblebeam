@@ -1,0 +1,4 @@
+# in place of main/idf_component.yml for this board (tools/build.sh): built with ESP-IDF 6.1 (the file `idf`): no camera,
+# ESP-Hosted or USB host (its own radio, not a head); cJSON is a managed component from 6.0 on
+dependencies:
+  espressif/cjson: "^1.7.19"
