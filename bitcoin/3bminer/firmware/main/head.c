@@ -220,8 +220,11 @@ static void relay_task(void *arg) {
         port_t *p = &P[j.port]; int st = 0, len = 0;
         // only the puzzle pool's API: a board cannot use the head to reach anything else
         // a job its board has given up on by now (the relay was busy with others: a slow pool) is answered 0 unsent
-        const int64_t t_pick = esp_timer_get_time(); const long waited = (long)((t_pick - j.at) / 1000);
         const bool path_ok = !strncmp(j.path, "/api/pool/", 10) && strspn(j.path, "abcdefghijklmnopqrstuvwxyz/") == strlen(j.path);
+        // no Wi-Fi yet (the head just started, or it is reconnecting): the job is held while the board still waits for it
+        // (its first ping comes ~5 s after the head's start, the Wi-Fi a few seconds later), not answered 0 at once
+        while (path_ok && !wifi_connected() && esp_timer_get_time() - j.at < JOB_MAX_AGE_US - 2000000LL) vTaskDelay(pdMS_TO_TICKS(250));
+        const int64_t t_pick = esp_timer_get_time(); const long waited = (long)((t_pick - j.at) / 1000);
         const bool wifi = wifi_connected();
         if (path_ok && wifi && t_pick - j.at < JOB_MAX_AGE_US) {
             st = pool_post(j.path, j.body, ans, ANSWER_CAP, &len);
