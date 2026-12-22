@@ -27,14 +27,16 @@ template <class Fe> static inline void inv_chain(Fe &r, const Fe &a) {
 }
 
 // r = a^-1 mod p for a below p (0 for 0) by the binary extended Euclid: shifts and subtractions on four 64-bit limbs,
-// no multiplication (a Cortex-A76's 64-bit multiplier is slow: ~3 us against ~25 for a NEON field's inv_chain). Its
+// no multiplication (a Cortex-A76's 64-bit multiplier is slow: ~5 us against ~25 for a NEON field's inv_chain). Its
 // time follows a: only for public values, as everything this search inverts is
 static inline void inv_var(uint64_t r[4], const uint64_t a[4]) {
     typedef unsigned __int128 u128;
     static const uint64_t P[4] = {0xFFFFFFFEFFFFFC2FULL, ~0ULL, ~0ULL, ~0ULL};
     uint64_t u[4] = {a[0], a[1], a[2], a[3]}, v[4] = {P[0], P[1], P[2], P[3]};
     uint64_t x1[4] = {1, 0, 0, 0}, x2[4] = {0, 0, 0, 0};
-    if (!(u[0] | u[1] | u[2] | u[3])) { r[0] = r[1] = r[2] = r[3] = 0; return; }
+    // 0, and p itself (never passed: the loop below would not end on it), give 0
+    const bool isP = u[0] == P[0] && u[1] == P[1] && u[2] == P[2] && u[3] == P[3];
+    if (isP || !(u[0] | u[1] | u[2] | u[3])) { r[0] = r[1] = r[2] = r[3] = 0; return; }
     auto is1 = [](const uint64_t *w) { return w[0] == 1 && !(w[1] | w[2] | w[3]); };
     // w /= 2 and x = x / 2 mod p (x + p when x is odd, the 257th bit shifted in)
     auto half = [](uint64_t *w, uint64_t *x) {

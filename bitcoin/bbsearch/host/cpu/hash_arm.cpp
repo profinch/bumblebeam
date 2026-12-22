@@ -10,7 +10,7 @@
 #include "hash_neon.hpp"
 
 // the SHA-2 instructions: in a build for every AArch64 processor (GCC's default) only in these functions; a target that
-// has them always (Apple silicon) needs no attribute
+// has them always (Apple silicon) needs no attribute ("+crypto": GCC 12, the release's compiler, knows no "+sha2")
 #if defined(__ARM_FEATURE_SHA2)
 #define BB_SHA2
 #else

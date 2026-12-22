@@ -146,12 +146,20 @@ bbsearch-mac-test: $(MAC_SRC) host/gpu_metal.mm $(HDRS) $(METALSRC) kernel/build
 	clang++ $(MAC_FLAGS) -DBB_TEST -fobjc-arc -o $@ $(filter %.cpp,$(MAC_SRC)) -x objective-c++ host/gpu_metal.mm -x none kernel/build/seal_ck.o $(MAC_LIBS)
 
 # the processor's own tests: field and hashes against the host's reference, every hash build this processor runs
-# the x86 hash builds only on an x86-64 machine (an ARM box or a Mac runs the plain one)
+# the x86 hash builds only on an x86-64 machine (an ARM box or a Mac runs the plain one and hash_arm.cpp's)
 CPU_TEST = tests/cpu_test.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
 cpu-test: $(CPU_TEST) $(HDRS) tests/cpu_ref.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -Ihost -o build/cpu_test $(CPU_TEST) -lpthread
 	./build/cpu_test
+# the processor's search itself through the Gpu interface, every key of its ranges planted (tests/cpu_walk_test.cpp);
+# BBSEARCH_FIELD and BBSEARCH_HASH choose the code under test, WALK_SOAK the seconds of random searches
+WALK_TEST = tests/cpu_walk_test.cpp host/gpu_cpu.cpp host/gpu_common.cpp host/gpu_none.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
+WALK_SOAK ?= 5
+cpu-walk-test: $(WALK_TEST) $(HDRS)
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -Ihost -o build/cpu_walk_test $(WALK_TEST) -lpthread
+	./build/cpu_walk_test 0 $(WALK_SOAK)
 # the BMI2/ADX field alone (a processor with both only)
 cpu-test-adx: tests/cpu_test_adx.cpp tests/cpu_ref.hpp host/cpu/field_adx.hpp host/cpu/field_common.hpp host/util.cpp
 	mkdir -p build
@@ -163,4 +171,4 @@ clean:
 	rm -f bbsearch-nogpu bbsearch-nogpu-test bbsearch-arm64
 	rm -rf build
 
-.PHONY: cpu-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

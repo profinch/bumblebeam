@@ -137,7 +137,12 @@ jobs:
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch-arm64 --list
           ./bbsearch-arm64 --selftest
+          # each field and hash this build holds, whichever the start chose
+          BBSEARCH_FIELD=neon ./bbsearch-arm64 --selftest
+          BBSEARCH_FIELD=52 BBSEARCH_HASH=plain ./bbsearch-arm64 --selftest
           make cpu-test CXX=g++-12
+          BBSEARCH_FIELD=neon make cpu-walk-test CXX=g++-12
+          BBSEARCH_FIELD=52 BBSEARCH_HASH=plain make cpu-walk-test CXX=g++-12
       - name: Package
         run: |
           mkdir -p dist
@@ -236,7 +241,11 @@ jobs:
           ! grep -vE '^\s*(/usr/lib/|/System/Library/Frameworks/)' libs.txt
           ./bbsearch-mac --cpu --list
           ./bbsearch-mac --cpu --selftest
+          BBSEARCH_FIELD=neon ./bbsearch-mac --cpu --selftest
+          BBSEARCH_FIELD=52 BBSEARCH_HASH=plain ./bbsearch-mac --cpu --selftest
           make cpu-test CXX=clang++
+          BBSEARCH_FIELD=neon make cpu-walk-test CXX=clang++
+          BBSEARCH_FIELD=52 BBSEARCH_HASH=plain make cpu-walk-test CXX=clang++
       - name: Package
         run: |
           mkdir -p dist

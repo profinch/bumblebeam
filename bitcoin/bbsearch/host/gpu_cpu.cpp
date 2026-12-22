@@ -39,6 +39,7 @@ constexpr uint32_t GROUP = 2 * HALF + 1;
 constexpr uint32_t UNIT_GROUPS = 256;                // a thread's unit of work: 256 groups (262,400 keys, ~0.1 s)
 constexpr uint64_t UNIT_KEYS = (uint64_t)UNIT_GROUPS * GROUP;
 constexpr uint32_t QUARTER = HALF / 4;               // the NEON field's four lanes: lane L takes iG for i = q + 128L + 1
+static_assert(HALF % 4 == 0, "the NEON walker's lanes share a group's B keys evenly");
 
 // the processor's name: its brand string (x86), the system's (macOS), or /proc/cpuinfo's (Linux on ARM)
 std::string cpu_name() {
@@ -579,7 +580,8 @@ struct Walker {
 #ifdef BB_HAS_NEON
 bool neon_field() {
     static const bool r = [] {
-        if (const char *f = getenv("BBSEARCH_FIELD"); f && *f) return !strcmp(f, "neon");
+        // any other value: the choice below, as on x86
+        if (const char *f = getenv("BBSEARCH_FIELD"); f && (!strcmp(f, "neon") || !strcmp(f, "52"))) return f[0] == 'n';
         Cpu cpu;
         cpu.hash = cpuh::best(nullptr);
         fill_tables(&cpu, false, true);
