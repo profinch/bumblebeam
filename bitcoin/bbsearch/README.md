@@ -189,7 +189,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
 - `make cpu-test` (the processor field against a bitwise reference and the host's points, every hash build it runs
   against the host's SHA-256/RIPEMD-160, with speed lines) and `make cpu-test-adx` (the BMI2/ADX field alone, weak
   values included); `make cpu-walk-test`: the processor's search itself with every key of its ranges planted
-  (`BBSEARCH_FIELD=52|neon|mix` and `BBSEARCH_HASH=plain|sha2|...` choose the code under test). `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
+  (`BBSEARCH_FIELD=52|neon|mix` and `BBSEARCH_HASH=plain|sha2|sha2-wide|...` choose the code under test).
+  `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
   `bbsearch --cpu` against the local stack takes slices, searches them to the end, and the pool credits its payout
   address by the hidden check keys; then it finds the key, and the find is taken.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that

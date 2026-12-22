@@ -1,6 +1,8 @@
 // The plain build of hash_impl.hpp (SSE2 on x86-64, NEON on arm64) and the choice of the best one at run time.
 #include "hash_impl.hpp"
 #include <string.h>
+#include <algorithm>
+#include <chrono>
 #if defined(__x86_64__) || defined(_M_X64)
 #include <cpuid.h>
 #endif
@@ -48,6 +50,26 @@ bool sha2() {
     return false;
 #endif
 }
+// nine keys a pass when that is the faster here: timed once, a key's share of each, the best of three
+static bool wide_faster() {
+    static const bool r = [] {
+        uint32_t x[WIDE][8], out[WIDE][5];
+        uint8_t odd[WIDE] = {};
+        memset(x, 0x5a, sizeof x);
+        double t8 = 1e9, t9 = 1e9;
+        for (int k = 0; k < 3; k++) {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 2000; i++) { hash8_sha2(x, odd, out); x[0][0] += out[0][0]; }
+            const auto t1 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 2000; i++) { hash_wide_sha2(x, odd, out); x[0][0] += out[0][0]; }
+            const auto t2 = std::chrono::steady_clock::now();
+            t8 = std::min(t8, std::chrono::duration<double>(t1 - t0).count() / LANES);
+            t9 = std::min(t9, std::chrono::duration<double>(t2 - t1).count() / WIDE);
+        }
+        return t9 < t8;
+    }();
+    return r;
+}
 #endif
 
 Hash8 by_name(const char *name) {
@@ -61,6 +83,7 @@ Hash8 by_name(const char *name) {
 #endif
 #if defined(__aarch64__)
     if (!strcmp(name, "sha2")) return sha2() ? hash8_sha2 : nullptr;
+    if (!strcmp(name, "sha2-wide")) return sha2() ? hash8_sha2_wide : nullptr;
 #endif
     return nullptr;
 }
@@ -74,6 +97,7 @@ Hash8 best(const char **name) {
     if (sha) { if (name) *name = "SHA-NI + SSE2"; return hash8_shani; }
     if (name) *name = "SSE2";
 #elif defined(__aarch64__)
+    if (sha2() && wide_faster()) { if (name) *name = "SHA-2 + NEON, 9 keys"; return hash8_sha2_wide; }
     if (sha2()) { if (name) *name = "SHA-2 + NEON"; return hash8_sha2; }
     if (name) *name = "NEON";
 #else

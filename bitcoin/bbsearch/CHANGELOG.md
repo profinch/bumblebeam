@@ -12,8 +12,9 @@ One program for the cards and the processor, in place of `bbsearch` and `bbsearc
 - The processor search on ARM64 is ~2.8 times faster (a Raspberry Pi 500: 5.4 -> 15.2 M keys/s): the field runs four
   values at once in NEON with a fifth beside them in the 64-bit multiplier, where that is the fastest (timed at the
   start; `BBSEARCH_FIELD=52`, `neon` or `mix` forces one), and SHA-256 uses the ARMv8 SHA-2 instructions where the
-  processor has them (a Pi 5, a Graviton, Apple silicon; not a Pi 4), nine keys a pass, the ninth's RIPEMD-160 in the
-  general registers; `BBSEARCH_HASH=sha2` or `plain` forces one. New test: `make cpu-walk-test`.
+  processor has them (a Pi 5, a Graviton, Apple silicon; not a Pi 4), nine keys a pass where that is the faster (the
+  ninth's RIPEMD-160 in the general registers; a Pi 5 gains, an Apple M1 does not); `BBSEARCH_HASH=sha2-wide`, `sha2`
+  or `plain` forces one. New test: `make cpu-walk-test`.
 - `bbsearch-cpu` is no longer released: use `bbsearch --cpu`. Its `bbsearch.conf` goes on working in the same folder:
   where only the processor searched, it alone does, with a card in the machine too (`gpu = yes` adds the cards); a
   `threads` line of a file both programs shared has both search. The processor keeps its name in the pool, which still

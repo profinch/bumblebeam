@@ -30,15 +30,17 @@ Features features();
 // the SHA-256 with the ARMv8 SHA-2 instructions, the RIPEMD-160 in NEON (hash_arm.cpp); sha2(): this processor has them
 void hash8_sha2(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]);
 bool sha2();
-// the same for WIDE keys, the RIPEMD-160 of those past the eighth in the general registers beside the eight (the
-// walker's own count of keys when the hash is hash8_sha2)
+// the same for WIDE keys, the RIPEMD-160 of those past the eighth in the general registers beside the eight
 constexpr int WIDE = 9;
 void hash_wide_sha2(const uint32_t x[WIDE][8], const uint8_t odd[WIDE], uint32_t out[WIDE][5]);
+// hash8_sha2 under another address: the walker's sign to hash WIDE keys at a time with hash_wide_sha2. best() gives it
+// where that is the faster (a Cortex-A76: ~12% more keys; an Apple M1: ~10% fewer), BBSEARCH_HASH=sha2-wide forces it
+void hash8_sha2_wide(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]);
 #endif
 
 // the best for this processor, and its name ("AVX2", "SHA-NI + AVX2", "SSE2", "NEON", ...)
 Hash8 best(const char **name);
-// force one by name (tests, BBSEARCH_HASH): "plain", "avx2", "shani", "shani-avx2", "sha2"; nullptr when it cannot run
+// force one by name (tests, BBSEARCH_HASH): "plain", "avx2", "shani", "shani-avx2", "sha2", "sha2-wide"; nullptr when it cannot run
 // here
 Hash8 by_name(const char *name);
 

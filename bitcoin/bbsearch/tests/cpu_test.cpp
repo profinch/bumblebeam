@@ -323,7 +323,7 @@ int main() {
         printf("field_neon + 52 (five values): %s\n", fails == b5 ? "ok" : "FAILED");
     }
 #endif
-    const char *names[] = {"plain", "avx2", "shani", "shani-avx2", "sha2"};
+    const char *names[] = {"plain", "avx2", "shani", "shani-avx2", "sha2", "sha2-wide"};
     for (const char *n : names) {
         cpuh::Hash8 f = cpuh::by_name(n);
         if (!f) { printf("hash %-10s not on this processor\n", n); continue; }

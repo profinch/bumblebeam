@@ -105,7 +105,7 @@ cpuh::Hash8 hash_wanted(const char **name, std::string &why) {
     if (!forced || !*forced) return cpuh::best(name);
     *name = forced;
     cpuh::Hash8 h = cpuh::by_name(forced);
-    if (!h) why = std::string("BBSEARCH_HASH=") + forced + ": not on this processor (plain, avx2, shani, shani-avx2, sha2)";
+    if (!h) why = std::string("BBSEARCH_HASH=") + forced + ": not on this processor (plain, avx2, shani, shani-avx2, sha2, sha2-wide)";
     return h;
 }
 
@@ -311,7 +311,7 @@ struct Walker {
     uint64_t idx[BUF];
     int n = 0;
 #if defined(__aarch64__)
-    bool nine() const { return c->hash == cpuh::hash8_sha2; }
+    bool nine() const { return c->hash == cpuh::hash8_sha2_wide; }
 #else
     bool nine() const { return false; }
 #endif

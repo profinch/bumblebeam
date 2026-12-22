@@ -117,5 +117,11 @@ BB_SHA2 void hash_wide_sha2(const uint32_t x[WIDE][8], const uint8_t odd[WIDE], 
     store(out, h);
 }
 
+// a function of its own (not an alias): its address must differ from hash8_sha2's
+BB_SHA2 __attribute__((noinline)) void hash8_sha2_wide(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]) {
+    hash8_sha2(x, odd, out);
+    __asm__ volatile("");
+}
+
 }  // namespace cpuh
 #endif
