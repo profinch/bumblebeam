@@ -2,14 +2,13 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.3.7 (unreleased)
+## 1.3.7 (2026-12-22)
 - **New board `s3-mini`**: a small ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM in the chip,
   WS2812 on GPIO48). Mining ~407 KH/s (as the T-Display), puzzle **~66,600 keys/s** against the T-Display's ~48,600: with
   no screen the S3 has the internal RAM for the walk's C in IRAM, the x differences kept, the classic ESP32's assembly
   add/sub and RIPEMD-160 and a core-1 copy of the hot code (Kconfig `PZ_S3_IRAM`, on for an S3 without a screen; the
   T-Display is unchanged). Measured on the board: 59,600 (C in IRAM) -> 65,500 (assembly) -> 66,600 (core-1 copy);
   K = 256 gained nothing.
-
 - **New board `weact-s31`**: the WeAct ESP32-S31 Core Board (module ESP32-S31-WROOM-3-N16R16V: two RISC-V cores at
   320 MHz, Wi-Fi 6, 16 MB flash, 16 MB octal PSRAM for TLS and big allocations; WS2812 on IO42). Built with
   ESP-IDF 6.1.1 (its `idf` file), the first board on 6.x: cJSON comes from the component registry, the drivers are named
@@ -18,6 +17,8 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   The compiler's default for the chip already has the B extension (Zbb); K = 512 gained under 1%, so K stays 128.
 - The bench build (`PZ_BENCH=1`) checks the seal's pieces against published vectors (RFC 4231, the GCM spec's cases
   13 and 14, a tampered tag refused) and, with Mbed TLS 4, opens a whole seal with a key pair made on the board.
+- The seal of a find checks its HMACs and refuses to go out when one fails (their result was not checked before), and
+  its shared secret and keys are wiped after use; all boards.
 
 ## 1.3.6 (2026-12-21)
 - **Updates through the head**: a board on its hub takes a new firmware image over the USB link (`@3B U/B/E`, answered
