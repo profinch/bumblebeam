@@ -10,7 +10,7 @@ USB is only needed the first time. After that, the board updates itself over Wi-
 | `esp32cam` | AI-Thinker ESP32-CAM | flash it through the ESP32-CAM-MB USB board |
 | `wrover` | ESP32-WROVER-E devkit | |
 | `tdisplay-s3` | LILYGO T-Display-S3 | screen pages (mining and puzzle) |
-| `s31-devkit` | ESP32-S31 devkit (Wi-Fi 6, 16 MB flash) | ~113,000 keys/s in puzzle mode, bootloader at 0x2000 |
+| `weact-s31` | WeAct ESP32-S31 Core Board (Wi-Fi 6, 16 MB flash, 16 MB PSRAM) | ~113,000 keys/s in puzzle mode, flashed through the Full-Speed USB-C port, bootloader at 0x2000 |
 | `s3-mini` | ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM) | the fastest S3 in puzzle mode |
 | `c3-supermini` | ESP32-C3 SuperMini | |
 | `xiao-c6` | Seeed XIAO ESP32-C6 | |

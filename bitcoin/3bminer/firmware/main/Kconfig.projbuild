@@ -5,7 +5,7 @@ choice MINER_BOARD
     default BOARD_C3_SUPERMINI if IDF_TARGET_ESP32C3
     default BOARD_XIAO_C6 if IDF_TARGET_ESP32C6
     default BOARD_P4_MINI if IDF_TARGET_ESP32P4
-    default BOARD_S31_DEVKIT if IDF_TARGET_ESP32S31
+    default BOARD_WEACT_S31 if IDF_TARGET_ESP32S31
     default BOARD_DEVKIT
 config BOARD_DEVKIT
     bool "ESP32-WROOM-32 devkit (no peripherals)"
@@ -24,8 +24,8 @@ config BOARD_TDISPLAY_S3
 config BOARD_S3_MINI
     bool "ESP32-S3 mini board, no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM in the chip; WS2812 on GPIO48)"
     depends on IDF_TARGET_ESP32S3
-config BOARD_S31_DEVKIT
-    bool "ESP32-S31 devkit (2 RISC-V cores at 320 MHz, Wi-Fi 6, 16 MB flash, no PSRAM; WS2812 status LED)"
+config BOARD_WEACT_S31
+    bool "WeAct ESP32-S31 Core Board (ESP32-S31-WROOM-3-N16R16V: 2 RISC-V cores at 320 MHz, Wi-Fi 6, 16 MB flash, 16 MB PSRAM; WS2812 on IO42)"
     depends on IDF_TARGET_ESP32S31
 config BOARD_C3_SUPERMINI
     bool "ESP32-C3 SuperMini (4 MB flash, LED on GPIO8, BOOT on GPIO9)"
@@ -50,7 +50,7 @@ config BOARD_HAS_CAMERA
     bool
 config BOARD_ID
     string
-    default "s31-devkit" if BOARD_S31_DEVKIT
+    default "weact-s31" if BOARD_WEACT_S31
     default "s3-mini" if BOARD_S3_MINI
     default "devkit" if BOARD_DEVKIT
     default "esp32cam" if BOARD_ESP32CAM
@@ -62,7 +62,7 @@ config BOARD_ID
     default "wt0132-p4" if BOARD_WT0132_P4
 config BOARD_NAME
     string
-    default "esp32-s31-devkit" if BOARD_S31_DEVKIT
+    default "weact-esp32-s31" if BOARD_WEACT_S31
     default "esp32-s3-mini" if BOARD_S3_MINI
     default "esp32-wroom-32" if BOARD_DEVKIT
     default "esp32-cam" if BOARD_ESP32CAM
@@ -74,7 +74,7 @@ config BOARD_NAME
     default "wt0132p4-a1" if BOARD_WT0132_P4
 config BOARD_TITLE
     string
-    default "ESP32-S31" if BOARD_S31_DEVKIT
+    default "WeAct ESP32-S31" if BOARD_WEACT_S31
     default "ESP32-S3 Mini" if BOARD_S3_MINI
     default "ESP32-WROOM-32" if BOARD_DEVKIT
     default "ESP32-CAM" if BOARD_ESP32CAM
@@ -89,7 +89,7 @@ config BOARD_HOST_PREFIX
     default "3BMiner"
 config BOARD_DEFAULT_WORKER
     string
-    default "s31" if BOARD_S31_DEVKIT
+    default "s31" if BOARD_WEACT_S31
     default "s3" if BOARD_S3_MINI
     default "esp32" if BOARD_DEVKIT
     default "esp32cam" if BOARD_ESP32CAM
@@ -101,7 +101,7 @@ config BOARD_DEFAULT_WORKER
     default "p4w" if BOARD_WT0132_P4
 config BOARD_LED_GPIO
     int
-    default 8 if BOARD_S31_DEVKIT
+    default 42 if BOARD_WEACT_S31
     default 48 if BOARD_S3_MINI
     default 2 if BOARD_DEVKIT
     default 33 if BOARD_ESP32CAM
@@ -122,7 +122,7 @@ config BOARD_LED_WS2812   # the status LED is one WS2812 pixel on BOARD_LED_GPIO
     default y if BOARD_P4_MINI
     default y if BOARD_WT0132_P4
     default y if BOARD_S3_MINI
-    default y if BOARD_S31_DEVKIT
+    default y if BOARD_WEACT_S31
 config BOARD_MINING_DEFAULT
     bool "Mine by default (until changed in the settings)"
     default y if BOARD_DEVKIT
@@ -130,7 +130,7 @@ config BOARD_MINING_DEFAULT
     default y if BOARD_WROVER
     default y if BOARD_TDISPLAY_S3
     default y if BOARD_S3_MINI
-    default y if BOARD_S31_DEVKIT
+    default y if BOARD_WEACT_S31
     default y if BOARD_C3_SUPERMINI
     default y if BOARD_XIAO_C6
     default y if BOARD_P4_MINI

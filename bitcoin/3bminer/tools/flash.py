@@ -23,7 +23,7 @@ BOARDS = {   # board: (chip, bootloader offset, what it is)
     "wrover":       ("esp32",   "0x1000", "ESP32-WROVER-E devkit"),
     "tdisplay-s3":  ("esp32s3", "0x0",    "LILYGO T-Display-S3"),
     "s3-mini":      ("esp32s3", "0x0",    "ESP32-S3 mini board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM)"),
-    "s31-devkit":   ("esp32s31", "0x2000", "ESP32-S31 devkit (2 RISC-V cores at 320 MHz, Wi-Fi 6, 16 MB flash)"),
+    "weact-s31":   ("esp32s31", "0x2000", "WeAct ESP32-S31 Core Board (2 RISC-V cores at 320 MHz, Wi-Fi 6, 16 MB flash, 16 MB PSRAM)"),
     "c3-supermini": ("esp32c3", "0x0",    "ESP32-C3 SuperMini"),
     "xiao-c6":      ("esp32c6", "0x0",    "Seeed XIAO ESP32-C6"),
     "p4-mini":      ("esp32p4", "0x2000", "ESP32-P4 Mini with an ESP32-C6 for Wi-Fi"),

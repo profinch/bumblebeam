@@ -10,7 +10,8 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   T-Display is unchanged). Measured on the board: 59,600 (C in IRAM) -> 65,500 (assembly) -> 66,600 (core-1 copy);
   K = 256 gained nothing.
 
-- **New board `s31-devkit`**: the ESP32-S31 (two RISC-V cores at 320 MHz, Wi-Fi 6), 16 MB flash, no PSRAM. Built with
+- **New board `weact-s31`**: the WeAct ESP32-S31 Core Board (module ESP32-S31-WROOM-3-N16R16V: two RISC-V cores at
+  320 MHz, Wi-Fi 6, 16 MB flash, 16 MB octal PSRAM for TLS and big allocations; WS2812 on IO42). Built with
   ESP-IDF 6.1.1 (its `idf` file), the first board on 6.x: cJSON comes from the component registry, the drivers are named
   one by one, and the puzzle's seal (ECDH P-256, HKDF-SHA256, AES-256-GCM) goes through PSA with Mbed TLS 4 (the 5.x
   boards keep the Mbed TLS 3 calls). Mining ~321 KH/s (250 engine + 71 software), puzzle **~112,500 keys/s** at ~40 C.

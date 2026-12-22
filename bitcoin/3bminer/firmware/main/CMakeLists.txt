@@ -18,7 +18,7 @@ else()
     list(APPEND reqs json)
 endif()
 if(NOT IDF_TARGET STREQUAL "esp32s31")
-    list(APPEND reqs espressif__esp32-camera)   # the S31 builds with ESP-IDF 6.1 (boards/s31-devkit/idf) and no camera component
+    list(APPEND reqs espressif__esp32-camera)   # the S31 builds with ESP-IDF 6.1 (boards/weact-s31/idf) and no camera component
 endif()
 if(CONFIG_PZ_HEAD)
     list(APPEND srcs "head.c")   # head mode: the boards on the P4's USB hub (Kconfig PZ_HEAD, ESP-IDF 5.5)
