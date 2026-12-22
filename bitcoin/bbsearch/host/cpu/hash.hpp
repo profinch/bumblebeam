@@ -30,6 +30,10 @@ Features features();
 // the SHA-256 with the ARMv8 SHA-2 instructions, the RIPEMD-160 in NEON (hash_arm.cpp); sha2(): this processor has them
 void hash8_sha2(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]);
 bool sha2();
+// the same for WIDE keys, the RIPEMD-160 of those past the eighth in the general registers beside the eight (the
+// walker's own count of keys when the hash is hash8_sha2)
+constexpr int WIDE = 9;
+void hash_wide_sha2(const uint32_t x[WIDE][8], const uint8_t odd[WIDE], uint32_t out[WIDE][5]);
 #endif
 
 // the best for this processor, and its name ("AVX2", "SHA-NI + AVX2", "SSE2", "NEON", ...)

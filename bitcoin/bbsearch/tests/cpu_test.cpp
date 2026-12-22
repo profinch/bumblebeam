@@ -255,6 +255,28 @@ int main() {
         while ((now_s() - t) < 0.5) { for (int i = 0; i < 1000; i++) { f(x, odd, out); x[0][0] += out[0][0]; } keys += 1000 * cpuh::LANES; }
         printf("hash %-10s %s  %.2f M keys/s a thread\n", n, fails == before ? "ok    " : "FAILED", keys / (now_s() - t) / 1e6);
     }
+#if defined(__aarch64__)
+    if (cpuh::sha2()) {
+        // the wide hash against the eight's (itself checked above), then its speed
+        const int before = fails, W = cpuh::WIDE;
+        uint32_t x[16][8], ow[cpuh::WIDE][5], o8[16][5];
+        uint8_t odd[16];
+        for (int it = 0; it < 20000; it++) {
+            os_random(x, sizeof x);
+            os_random(odd, sizeof odd);
+            for (auto &o : odd) o &= 1;
+            if (it < 64) memset(x, it & 1 ? 0xff : 0, sizeof x), x[it % W][(it / W) % 8] ^= 1u << (it % 32);
+            cpuh::hash_wide_sha2(x, odd, ow);
+            cpuh::hash8_sha2(x, odd, o8);
+            cpuh::hash8_sha2(x + 8, odd + 8, o8 + 8);
+            if (memcmp(ow, o8, sizeof ow)) { fails++; break; }
+        }
+        double t = now_s();
+        uint64_t keys = 0;
+        while ((now_s() - t) < 0.5) { for (int i = 0; i < 1000; i++) { cpuh::hash_wide_sha2(x, odd, ow); x[0][0] += ow[0][0]; } keys += 1000 * W; }
+        printf("hash %-10s %s  %.2f M keys/s a thread (%d keys)\n", "sha2 wide", fails == before ? "ok    " : "FAILED", keys / (now_s() - t) / 1e6, W);
+    }
+#endif
     const char *bn = "";
     cpuh::best(&bn);
     printf("best: %s\n", bn);

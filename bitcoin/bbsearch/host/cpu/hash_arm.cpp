@@ -39,13 +39,14 @@ static inline void transpose(uint32x4_t r[4], const uint32x4_t m[4]) {
     r[3] = vreinterpretq_u32_u64(vtrn2q_u64(vreinterpretq_u64_u32(t1), vreinterpretq_u64_u32(t3)));
 }
 
-// SHA-256 of keys k0..k0+3 (one block each: 02/03 || x, padded); w: the digests' words as RIPEMD reads them
-// (little-endian), word i of the four in one register
-BB_SHA2 static inline void sha4(const uint32_t x[LANES][8], const uint8_t odd[LANES], int k0,
-                            uint32x4_t w[8]) {
+// SHA-256 of keys k0..k0+N-1, N = 4 or 5 (one block each: 02/03 || x, padded), their rounds interleaved; a, e: each
+// digest's two halves, its words big-endian
+template <int N> BB_SHA2 static inline __attribute__((always_inline)) void sha_n(const uint32_t x[][8], const uint8_t odd[], int k0,
+                                                                              uint32x4_t a[N], uint32x4_t e[N]) {
     const uint32x4_t IV0 = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a}, IV1 = {0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    uint32x4_t m[4][4], a[4], e[4];
-    for (int j = 0; j < 4; j++) {
+    uint32x4_t m[N][4];
+#pragma GCC unroll 5
+    for (int j = 0; j < N; j++) {
         const uint32_t *X = x[k0 + j];
         const uint32x4_t lo = vld1q_u32(X), hi = vld1q_u32(X + 4);
         const uint32x4_t p = vsetq_lane_u32(odd[k0 + j] ? 3u : 2u, vdupq_n_u32(0), 3);
@@ -60,36 +61,60 @@ BB_SHA2 static inline void sha4(const uint32_t x[LANES][8], const uint8_t odd[LA
 #pragma GCC unroll 16
     for (int k = 0; k < 16; k++) {
         const uint32x4_t kk = vld1q_u32(K256 + 4 * k);
-#pragma GCC unroll 4
-        for (int j = 0; j < 4; j++) {
+#pragma GCC unroll 5
+        for (int j = 0; j < N; j++) {
             const uint32x4_t t = vaddq_u32(m[j][k & 3], kk), a0 = a[j];
             if (k < 12) m[j][k & 3] = vsha256su1q_u32(vsha256su0q_u32(m[j][k & 3], m[j][(k + 1) & 3]), m[j][(k + 2) & 3], m[j][(k + 3) & 3]);
             a[j] = vsha256hq_u32(a[j], e[j], t);
             e[j] = vsha256h2q_u32(e[j], a0, t);
         }
     }
-    for (int j = 0; j < 4; j++) {
+    for (int j = 0; j < N; j++) {
         a[j] = vaddq_u32(a[j], IV0);
         e[j] = vaddq_u32(e[j], IV1);
     }
+}
+// four digests as RIPEMD reads them (little-endian), word i of the four in one register
+static inline void lanes(uint32x4_t w[8], const uint32x4_t a[4], const uint32x4_t e[4]) {
     transpose(w, a);
     transpose(w + 4, e);
     for (int i = 0; i < 8; i++) w[i] = vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(w[i])));
 }
-
-}  // namespace
-
-BB_SHA2 void hash8_sha2(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]) {
-    uint32x4_t w[2][8], h[2][5];
-    sha4(x, odd, 0, w[0]);
-    sha4(x, odd, 4, w[1]);
-    neon::ripemd4x2(w, h);
+static inline void store(uint32_t out[][5], const uint32x4_t h[2][5]) {
     for (int g = 0; g < 2; g++) {
         uint32_t t[5][4];
         for (int i = 0; i < 5; i++) vst1q_u32(t[i], h[g][i]);
         for (int k = 0; k < 4; k++)
             for (int i = 0; i < 5; i++) out[4 * g + k][i] = t[i][k];
     }
+}
+
+}  // namespace
+
+BB_SHA2 void hash8_sha2(const uint32_t x[LANES][8], const uint8_t odd[LANES], uint32_t out[LANES][5]) {
+    uint32x4_t a[4], e[4], w[2][8], h[2][5];
+    sha_n<4>(x, odd, 0, a, e);
+    lanes(w[0], a, e);
+    sha_n<4>(x, odd, 4, a, e);
+    lanes(w[1], a, e);
+    neon::ripemd4x2(w, h);
+    store(out, h);
+}
+
+// nine keys: the ninth's SHA-256 rides with four others', its RIPEMD-160 runs in the general registers beside the
+// eight in NEON. A Cortex-A76: ~12% more keys in the same time (a tenth key there already loses)
+static_assert(WIDE == 9, "one key in the general registers");
+BB_SHA2 void hash_wide_sha2(const uint32_t x[WIDE][8], const uint8_t odd[WIDE], uint32_t out[WIDE][5]) {
+    uint32x4_t a[5], e[5], w[2][8], h[2][5];
+    sha_n<4>(x, odd, 0, a, e);
+    lanes(w[0], a, e);
+    sha_n<5>(x, odd, 4, a, e);
+    lanes(w[1], a, e);
+    uint32_t xs[1][8];
+    vst1q_u32(xs[0], vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(a[4]))));
+    vst1q_u32(xs[0] + 4, vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(e[4]))));
+    neon::ripemd4x2s(w, h, xs, out + LANES);
+    store(out, h);
 }
 
 }  // namespace cpuh

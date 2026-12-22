@@ -278,22 +278,43 @@ struct Walker {
     const Cpu *c;
     const Targets *T;
     uint64_t count;
-    // eight keys waiting for the hash
-    uint32_t x[cpuh::LANES][8];
-    uint8_t odd[cpuh::LANES];
-    uint64_t idx[cpuh::LANES];
+    // keys waiting for the hash, which takes eight at a time, or WIDE (ARM64's with the SHA-2 instructions: the
+    // buffer then fills to four of them, so keys that come four at a time need no moving)
+#if defined(__aarch64__)
+    static constexpr int WIDE = cpuh::WIDE;
+#else
+    static constexpr int WIDE = cpuh::LANES;
+#endif
+    static constexpr int BUF = 4 * WIDE;
+    uint32_t x[BUF][8];
+    uint8_t odd[BUF];
+    uint64_t idx[BUF];
     int n = 0;
+#if defined(__aarch64__)
+    bool nine() const { return c->hash == cpuh::hash8_sha2; }
+#else
+    bool nine() const { return false; }
+#endif
+    int cap() const { return nine() ? BUF : cpuh::LANES; }
     std::vector<Hit> hits;
 
-    // n keys (eight at most) hashed and looked up
-    void hash_keys(uint32_t x[cpuh::LANES][8], uint8_t odd[cpuh::LANES], uint64_t idx[cpuh::LANES], int n) {
-        for (int k = n; k < cpuh::LANES; k++) { memset(x[k], 0, 32); odd[k] = 0; idx[k] = UINT64_MAX; }
-        uint32_t h[cpuh::LANES][5];
-        c->hash(x, odd, h);
-        for (int k = 0; k < n; k++) {
-            if (!T->maybe(h[k][0]) || idx[k] >= count) continue;
-            const uint64_t i = idx[k];
-            T->each(h[k], [&](uint32_t t) { hits.push_back(Hit{i, t}); });
+    // n keys hashed and looked up, a hash's worth at a time (the last one filled up with zero keys)
+    void hash_keys(uint32_t x[][8], uint8_t odd[], uint64_t idx[], int n) {
+        const int W = nine() ? WIDE : cpuh::LANES;
+        for (int o = 0; o < n; o += W) {
+            const int m = n - o < W ? n - o : W;
+            for (int k = o + m; k < o + W; k++) { memset(x[k], 0, 32); odd[k] = 0; }
+            uint32_t h[WIDE][5];
+#if defined(__aarch64__)
+            if (W == WIDE) cpuh::hash_wide_sha2(x + o, odd + o, h);
+            else
+#endif
+                c->hash(x + o, odd + o, h);
+            for (int k = 0; k < m; k++) {
+                if (!T->maybe(h[k][0]) || idx[o + k] >= count) continue;
+                const uint64_t i = idx[o + k];
+                T->each(h[k], [&](uint32_t t) { hits.push_back(Hit{i, t}); });
+            }
         }
     }
     void flush() {
@@ -306,7 +327,7 @@ struct Walker {
         words_be(x[n], px);
         odd[n] = (uint8_t)yOdd;
         idx[n] = index;
-        if (++n == cpuh::LANES) flush();
+        if (++n == cap()) flush();
     }
     inline void emit5(const f52::Fe &px, const f52::Fe &py, uint64_t index) { emit(px, py.n[0] & 1, index); }
 
@@ -324,7 +345,7 @@ struct Walker {
             fcommon::words_be64(x[n], a.x.v);
             odd[n] = (uint8_t)(a.y.v[0] & 1);
             idx[n] = i;
-            if (++n == cpuh::LANES) flush();
+            if (++n == cap()) flush();
         }
         return secp::mul_g(from.add(centre + GROUP));
     }
@@ -429,12 +450,12 @@ struct Walker {
             idx[n + L] = base + (uint64_t)(d * L);
         }
         n += 4;
-        if (n == cpuh::LANES) flush();
+        if (n == cap()) flush();
     }
     // the groups' centres, one a group, wait apart: the lanes' keys stay four and four
-    uint32_t xc[cpuh::LANES][8];
-    uint8_t oddc[cpuh::LANES];
-    uint64_t idxc[cpuh::LANES];
+    uint32_t xc[WIDE][8];
+    uint8_t oddc[WIDE];
+    uint64_t idxc[WIDE];
     int nc = 0;
     void flush_centres() {
         if (nc) hash_keys(xc, oddc, idxc, nc);
@@ -478,7 +499,7 @@ struct Walker {
                 fcommon::words_be64(xc[nc], d);
                 oddc[nc] = (uint8_t)(e[0] & 1);
                 idxc[nc] = centre;
-                if (++nc == cpuh::LANES) flush_centres();
+                if (++nc == (nine() ? WIDE : cpuh::LANES)) flush_centres();
             }
             for (uint32_t q = 0; q < QUARTER; q++) {
                 const fneon::Fe &gxq = c->gxN[q], &gyq = c->gyN[q], &dq = dxN[q];
