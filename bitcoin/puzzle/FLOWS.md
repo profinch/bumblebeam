@@ -960,7 +960,8 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
    is only as good as the site that serves it: `tools/verify.js` from one's own copy is the independent check.
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.
 8. `pool.db` holds every piece credited in the last 30 to 61 days: ~0.5 KB of file each (its row ~0.2 KB, the rest its
-   indexes), so ~120 MB a day at 230,000 pieces a day, ~0.85 GB at the 1.7 million of 2026-12-20, ~7 GB at that pace.
+   indexes), so ~120 MB a day at 230,000 pieces a day, ~0.85 GB at the 1.7 million of 2026-12-20; 61 days are
+   ~7 GB at 230,000 a day (~50 GB at 1.7 million: watch the disks of both hosts, a backup unpacks the whole file).
    Older ones fold once a month (`fold`, §10 "Rows"), after which the file levels off (`issued` alone grows for good:
    ~20 bytes a piece, ~5 MB a day). Who searched a given folded piece, when and at what speed, is in the kept backups
    only. A server with no such backup never folds: its file only grows.
@@ -1021,7 +1022,8 @@ checks the month's first archive of `pool.db`, keeps it for good, then has its s
 `DATA_DIR/fold-ok` (`bb-fold-ok`). `fold` (at a start and every 10 minutes) sees a newer time than the last one done (`meta.folded`) and folds what was
 credited `POOL_REDO_DAYS` (30, the redo's reach) before that snapshot, `POOL_FOLD_BATCH` (500, ~50 ms) a turn of the
 event loop. No file, no backup: nothing folds. Coverage stays in `issued` and `splits.map`; a piece on the `suspects`
-list keeps its row. An image from before `pieces` (sha-e1de7e6 and older) does not know them: once pieces have folded,
+list keeps its row. sha-960c99b and 78d5d08 fold with no backup, at a start and
+daily: never go back to them. An image from before `pieces` (sha-e1de7e6 and older) does not know them: once pieces have folded,
 its `recount` (a redo) and a merge would lose them (the merge for good), so no going back to one then. A find sent for a
 folded lease takes the `pruned` path: the key kept in the vault, the owner told.
 

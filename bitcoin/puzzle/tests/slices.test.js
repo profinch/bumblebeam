@@ -340,7 +340,13 @@ function makePool(env) {
     for (const t of ['', 'soon', '-1', String(clock + 3600)]) eq(await foldAt(t), 0, `fold-ok "${t}": not a past time, nothing folds`);
     eq(await foldAt(clock - 31 * 86400), 0, 'a backup of a month ago: nothing was 30 days old then');
     eq(done('NOT NULL') + '/' + done('NULL'), n0 + '/' + p0, '... every row still there');
-    eq(await foldAt(clock), n0 + p0, 'the backup kept: every slice (' + n0 + ') and piece (' + p0 + ') older than 30 days folded together');
+    // a run of slices stands for each of its slices
+    const run = A(2051), src = db.prepare("SELECT * FROM leases WHERE status = 'done' AND sub IS NOT NULL LIMIT 1").get();
+    db.prepare("INSERT INTO leases (id, puzzle, chunk, sub, subn, addr, issued, done_at, status) VALUES ('run', ?, 'x', 0, 5, ?, ?, ?, 'done')").run(src.puzzle, run, src.issued, src.done_at);
+    eq(await foldAt(clock), n0 + p0 + 1, 'the backup kept: every slice (' + n0 + ') and piece (' + p0 + ') older than 30 days folded together');
+    const fr = db.prepare('SELECT n, pieces FROM slice_folds WHERE addr = ?').get(run);
+    ok(fr && fr.n === 5 && fr.pieces === 0, '... a run of five as five slices', fr);
+    db.prepare('DELETE FROM slice_folds WHERE addr = ?').run(run);
     fs.unlinkSync(path.join(dir, 'fold-ok'));
     eq(db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL").get().n, 0, 'their rows gone');
     const ta = db.prepare('SELECT SUM(slices) AS slices, SUM(keys) AS keys FROM totals').get(), pa = db.prepare('SELECT slices, chunks, keys FROM players WHERE addr = ?').get(A(2000));
@@ -376,7 +382,13 @@ function makePool(env) {
     clock += 61; const Lnew = (await lease({ who: w, addr }))[1]; clock += 2; good(Lnew);
     await pool.fold();
     eq(doneRows(addr), 6, 'at 31 days, no newer backup: still none (the same one never folds twice)');
-    const n = await foldAt(clock);
+    // cut short by a stop, it must go on: the backup is marked done only with the last row
+    const due = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND done_at < ? AND sub IS NULL AND id <> ?"), mark = db.prepare("SELECT v FROM meta WHERE k = 'folded'");
+    let over = false, early = 0, turns = 0;
+    const p = foldAt(clock).then((x) => { over = true; return x; });
+    while (!over) { if (due.get(clock - 30 * 86400, s0.id).n) { turns++; if (mark.get().v === String(clock)) early++; } await new Promise((r) => setImmediate(r)); }
+    ok(turns >= 2 && early === 0, 'the backup is not marked done while rows are left (' + turns + ' turns)');
+    const n = await p;
     ok(n >= 4, 'at 31 days: folded (' + n + ')');
     ok(doneRows(addr) === 2 && row(P[0].lease) && row(Lnew.lease), 'left: the piece on the suspects list and the new one');
     const f = db.prepare('SELECT SUM(pieces) AS p, SUM(n) AS n FROM slice_folds WHERE addr = ?').get(addr);
