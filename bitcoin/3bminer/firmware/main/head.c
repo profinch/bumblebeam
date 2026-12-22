@@ -294,7 +294,7 @@ static void open_board(const newdev_t *d) {
     p->h = h; p->addr = d->addr; p->hub_port = d->hub_port; p->vid = d->vid; p->pid = d->pid; p->info[0] = 0; p->log[0] = 0; p->open = true;
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "port %u: %s %04x:%04x open", d->hub_port, kind(d->vid, d->pid), d->vid, d->pid);
-    {   // an experiment (wt0132-lite): every address on the bus; the hub's own changing after a drop = the hub itself re-attached
+    {   // every address on the bus: the hub's own changing after a drop = the hub itself re-attached
         uint8_t a[16]; int n = 0; char b[80]; int k = 0;
         if (usb_host_device_addr_list_fill(sizeof a, a, &n) == ESP_OK) for (int i = 0; i < n && k < (int)sizeof b - 5; i++) k += snprintf(b + k, sizeof b - k, " %u", a[i]);
         b[k] = 0; ESP_LOGW(TAG, "bus addresses:%s (board %u)", b, d->addr);
@@ -335,7 +335,7 @@ bool head_board_wifi(int hub_port, int seconds) {
     for (int i = 0; i < PORTS; i++) {
         port_t *p = &P[i];
         if (!p->open || p->hub_port != hub_port) continue;
-        char b[24]; int n = seconds < 0 ? snprintf(b, sizeof b, "@3B X\n") : snprintf(b, sizeof b, "@3B W %d\n", seconds);   // < 0: a USB reattach test (wt0132-lite)
+        char b[24]; int n = seconds < 0 ? snprintf(b, sizeof b, "@3B X\n") : snprintf(b, sizeof b, "@3B W %d\n", seconds);   // < 0: a USB reattach ("@3B X")
         port_write(p, b, n);
         return true;
     }
@@ -446,7 +446,7 @@ static void usb_task(void *arg) {
         usb_host_client_handle_events(s_client, pdMS_TO_TICKS(200));
         close_gone();
         if (s_cycle) hub_cycle();
-        {   // an experiment (wt0132-lite): the addresses on the bus whenever they change (the hub is one of them), looked at every 2 s
+        {   // the addresses on the bus whenever they change (the hub is one of them), looked at every 2 s
             static int64_t seen; static char was[80];
             if (esp_timer_get_time() - seen > 2000000) {
                 seen = esp_timer_get_time(); uint8_t a[16]; int n = 0; char b[80]; int k = 0;

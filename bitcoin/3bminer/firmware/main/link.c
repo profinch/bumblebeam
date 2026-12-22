@@ -189,11 +189,12 @@ static void ota_end(void) {
 }
 
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
-// The USB port watched once a second (an experiment, wt0132-lite): what the host did on the bus - frames (SOF), IN tokens
-// (the host asking for our data), OUT packets (its data to us), bus resets - and, once a head that was there has said
-// nothing for USB_STUCK_S, the board detaches from the bus for half a second (D+ pull-up off) so the hub sees it unplugged
-// and plugged in again. What the bus did in the silence is logged when the head is heard again.
-#define USB_STUCK_S 45
+// The USB port watched once a second: what the host did on the bus - frames (SOF), IN tokens (the host asking for our
+// data), OUT packets (its data to us), bus resets - while a head that was there says nothing, logged when it is heard
+// again. A reattach (off the bus for half a second, so the hub sees the board unplugged and plugged in again) is only on
+// the head's "@3B X" (POST /api/head/wifi?port=N&x=1); USB_STUCK_S > 0 would do it by itself after that many seconds of
+// silence: off, as that has not yet been seen to help a board the head lost
+#define USB_STUCK_S 0
 static struct { uint32_t sof, in, out, reset, fifo_full; } s_us;   // seconds in which each was seen, since the head went silent
 static uint32_t s_reattach;
 // off the bus for half a second, then back: D+ pull-up off (both lines pulled down, as a host's), then the reset values
@@ -216,7 +217,7 @@ static void usb_watch(void) {
         if (!silent_since) { silent_since = now; memset(&s_us, 0, sizeof s_us); }
         s_us.sof += !!(r & USB_SERIAL_JTAG_INTR_SOF); s_us.in += !!(r & USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
         s_us.out += !!(r & USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT); s_us.reset += !!(r & USB_SERIAL_JTAG_INTR_BUS_RESET); s_us.fifo_full += full;
-        if (quiet > USB_STUCK_S && now - last_fix > USB_STUCK_S) { last_fix = now; usb_reattach(); }
+        if (USB_STUCK_S > 0 && quiet > USB_STUCK_S && now - last_fix > USB_STUCK_S) { last_fix = now; usb_reattach(); }
         was_up = true;
     } else if (was_up && quiet <= 15) {
         ESP_LOGW(TAG, "usb: head silent %ld s: frames %lu s, IN tokens %lu s, OUT packets %lu s, bus resets %lu s, tx FIFO full %lu s; reattached %lu times so far",
@@ -277,7 +278,7 @@ static void rx_task(void *arg) {
                     else if (line[0] == 'B' && line[1] == ' ') ota_block(line + 2);
                     else if (line[0] == 'E' && (line[1] == ' ' || line[1] == 0)) ota_end();
                     else if (line[0] == 'L' && line[1] == 0) dump_log();
-                    else if (line[0] == 'X' && line[1] == 0) { ESP_LOGW(TAG, "usb: reattach asked by the head"); usb_reattach(); }   // a test (wt0132-lite)
+                    else if (line[0] == 'X' && line[1] == 0) { ESP_LOGW(TAG, "usb: reattach asked by the head"); usb_reattach(); }
                     else if (line[0] == 'A' && (line[1] == ' ' || line[1] == 0)) { if (s_ota_on) { ota_drop(); ESP_LOGW(TAG, "link update dropped by the head"); } }
                 }
                 free(line); line = NULL; len = 0; ours = false; skip = false; hn = 0; continue;
