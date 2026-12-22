@@ -7,8 +7,8 @@ on an Apple silicon Mac's own GPU (Metal), and on the processor (`--cpu`), alone
 
 **The processor.** With `--cpu` it takes the small slices the pool cuts for slow devices (whole pieces once it proves it
 is fast) and uses the best field and hash code the processor has: a BMI2/ADX 4x64 secp256k1 field and SHA-256 with the
-x86 SHA extensions on a recent x86; on ARM64 a field of four values at once in NEON and SHA-256 with the ARMv8 SHA-2
-instructions (a Raspberry Pi 5: ~13.7 M keys/s; a Pi 4 has no SHA-2 instructions); a portable 52-bit field and
+x86 SHA extensions on a recent x86; on ARM64 a field of four values at once in NEON, a fifth beside them in the 64-bit
+multiplier, and SHA-256 with the ARMv8 SHA-2 instructions (a Raspberry Pi 5: ~15.2 M keys/s; a Pi 4 has no SHA-2 instructions); a portable 52-bit field and
 SSE2/NEON hashes elsewhere, all chosen at run time. It
 needs no driver, so it runs on a laptop with no usable card, a server or an ARM board. On a Ryzen 9 5900X it does
 ~104 M keys/s across 24 threads, on a Mac with an M5 Pro ~89 M across 15 (~7 M with one thread alone): a small part of
@@ -190,7 +190,7 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
 - `make cpu-test` (the processor field against a bitwise reference and the host's points, every hash build it runs
   against the host's SHA-256/RIPEMD-160, with speed lines) and `make cpu-test-adx` (the BMI2/ADX field alone, weak
   values included); `make cpu-walk-test`: the processor's search itself with every key of its ranges planted
-  (`BBSEARCH_FIELD=52|neon` and `BBSEARCH_HASH=plain|sha2|...` choose the code under test). `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
+  (`BBSEARCH_FIELD=52|neon|mix` and `BBSEARCH_HASH=plain|sha2|...` choose the code under test). `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
   `bbsearch --cpu` against the local stack takes slices, searches them to the end, and the pool credits its payout
   address by the hidden check keys; then it finds the key, and the find is taken.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that

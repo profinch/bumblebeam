@@ -40,6 +40,11 @@ constexpr uint32_t UNIT_GROUPS = 256;                // a thread's unit of work:
 constexpr uint64_t UNIT_KEYS = (uint64_t)UNIT_GROUPS * GROUP;
 constexpr uint32_t QUARTER = HALF / 4;               // the NEON field's four lanes: lane L takes iG for i = q + 128L + 1
 static_assert(HALF % 4 == 0, "the NEON walker's lanes share a group's B keys evenly");
+// the five lanes' walker: MQ entries of four NEON lanes (lane L: i = q + MQ * L + 1) and one 52-bit lane beside them,
+// which takes the MS keys left (i = 4 MQ + q + 1) and then the step to the next centre
+constexpr uint32_t MQ = 103, MS = HALF - 4 * MQ;
+static_assert(MS < MQ, "the fifth lane holds its keys and the step");
+enum { ARM_52 = 0, ARM_NEON = 1, ARM_MIX = 2 };
 
 // the processor's name: its brand string (x86), the system's (macOS), or /proc/cpuinfo's (Linux on ARM)
 std::string cpu_name() {
@@ -109,10 +114,12 @@ struct Cpu {
     // iG for i = 1..B (affine) and (2B+1)G, the step from one centre to the next, in the field this processor uses
     std::vector<f52::Fe> gx5, gy5;                   // the 52-bit field
     f52::Fe sx5, sy5;
-    bool useAdx = false, useNeon = false;
+    bool useAdx = false;
+    int arm = ARM_52;                                // ARM64's field: arm_field()
 #ifdef BB_HAS_NEON
     std::vector<fneon::Fe> gxN, gyN;                 // the NEON field, QUARTER entries of four lanes
     fneon::Fe sxN, syN, oneN;                        // (2B+1)G and 1 in every lane
+    std::vector<fneon::Fe> gxM, gyM;                 // the five lanes' walker: MQ entries of four
 #endif
 #ifdef BB_HAS_ADX
     std::vector<fadx::Fe> gxA, gyA;                  // the BMI2/ADX 4x64 field
@@ -156,6 +163,13 @@ void fill_tables(Cpu *c, bool adx, bool neon) {
         c->syN = fneon::splat64(s.y.v);
         const uint64_t one[4] = {1, 0, 0, 0};
         c->oneN = fneon::splat64(one);
+        c->gxM.resize(MQ);
+        c->gyM.resize(MQ);
+        for (uint32_t q = 0; q < MQ; q++) {
+            const Affine &a0 = ig[q], &a1 = ig[q + MQ], &a2 = ig[q + 2 * MQ], &a3 = ig[q + 3 * MQ];
+            c->gxM[q] = fneon::from64(a0.x.v, a1.x.v, a2.x.v, a3.x.v);
+            c->gyM[q] = fneon::from64(a0.y.v, a1.y.v, a2.y.v, a3.y.v);
+        }
     }
 #else
     (void)neon;
@@ -163,10 +177,15 @@ void fill_tables(Cpu *c, bool adx, bool neon) {
 }
 
 #ifdef BB_HAS_NEON
-// ARM64: the NEON field when it is the faster here (BBSEARCH_FIELD=52 or neon forces one). A Cortex-A76 (Raspberry
+// ARM64: the field that is the fastest here (BBSEARCH_FIELD=52, neon or mix forces one). A Cortex-A76 (Raspberry
 // Pi 5) multiplies 64 x 64 bits once in 3-4 cycles but 32 x 32 twice a cycle in NEON: its four lanes search ~1.6
-// times faster there; a core with fast 64-bit multipliers (Apple's) may not gain. Timed once, on a few groups each
-bool neon_field();
+// times faster there, and a fifth value in the idle 64-bit multiplier beside them (mix) adds to that; a core with
+// fast 64-bit multipliers (Apple's) may not gain. Timed once, on a few groups each
+int arm_field();
+const char *arm_field_name() {
+    const int f = arm_field();
+    return f == ARM_MIX ? "NEON (4 lanes) + 52-bit (1 lane)" : f == ARM_NEON ? "26-bit NEON (4 lanes)" : "52-bit";
+}
 #endif
 
 class CpuDevice : public Gpu {
@@ -194,7 +213,7 @@ std::vector<GpuInfo> cpu_list(int threads, std::string &why) {
     g.sms = threads > 0 ? std::min(threads, 4096) : cpu_threads();
     g.cpu = true;
 #ifdef BB_HAS_NEON
-    const char *field = neon_field() ? "26-bit NEON (4 lanes)" : "52-bit";
+    const char *field = arm_field_name();
 #else
     const char *field = use_adx() ? "4x64 (BMI2+ADX)" : "52-bit";
 #endif
@@ -212,9 +231,9 @@ bool CpuDevice::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     if (!c->hash) return false;
     c->useAdx = use_adx();
 #ifdef BB_HAS_NEON
-    c->useNeon = neon_field();
+    c->arm = arm_field();
 #endif
-    fill_tables(c, c->useAdx, c->useNeon);
+    fill_tables(c, c->useAdx, c->arm != ARM_52);
     // the GPU's names for the layout, so the shared self-test plants keys at the edges of groups, units and threads:
     // a "thread" is a group, a "block" a thread's unit of groups
     B = HALF;
@@ -452,7 +471,7 @@ struct Walker {
         n += 4;
         if (n == cap()) flush();
     }
-    // the groups' centres, one a group, wait apart: the lanes' keys stay four and four
+    // keys that come one at a time (the groups' centres, the fifth lane's) wait apart: the lanes' stay four and four
     uint32_t xc[WIDE][8];
     uint8_t oddc[WIDE];
     uint64_t idxc[WIDE];
@@ -552,6 +571,130 @@ struct Walker {
         flush();
         flush_centres();
     }
+
+    inline void emit1(const f52::Fe &px, const f52::Fe &py, uint64_t index) {
+        f52::words_be(xc[nc], px);
+        oddc[nc] = (uint8_t)(py.n[0] & 1);
+        idxc[nc] = index;
+        if (++nc == (nine() ? WIDE : cpuh::LANES)) flush_centres();
+    }
+    std::vector<f52::Fe> dxS, accS;
+    // run() in five lanes: run_neon's four with MQ entries (lane L: i = q + MQ * L + 1) and run5's one beside them,
+    // their multiplies together in mul5/sqr5. The fifth lane's entry q: the key pair i = 4 MQ + q + 1 for q < MS,
+    // the step to the next centre at q = MS (its C + iG side), nothing after (dx = 1, the results unused). One
+    // inversion for all five. The same formulas and magnitudes as run5
+    void run_mix(const U256 &from, uint64_t g0, uint32_t ng) {
+        dxN.resize(MQ);
+        accN.resize(MQ);
+        dxS.resize(MQ);
+        accS.resize(MQ);
+        const uint64_t one[4] = {1, 0, 0, 0};
+        const f52::Fe one5 = f52::from64(one);
+        const Affine a = secp::mul_g(from.add(g0 * GROUP + HALF));
+        fneon::Fe cxN = fneon::splat64(a.x.v), cyN = fneon::splat64(a.y.v);
+        f52::Fe cx = f52::from64(a.x.v), cy = f52::from64(a.y.v);
+        for (uint32_t g = 0; g < ng; g++) {
+            const uint64_t centre = (g0 + g) * GROUP + HALF;
+            if (centre - HALF >= count) break;
+            if (low(from, centre)) {
+                const Affine b = group_ref(from, centre);
+                cxN = fneon::splat64(b.x.v);
+                cyN = fneon::splat64(b.y.v);
+                cx = f52::from64(b.x.v);
+                cy = f52::from64(b.y.v);
+                continue;
+            }
+            fneon::Fe ncxN, ncyN;
+            f52::Fe ncx, ncy;
+            fneon::neg(ncxN, cxN, 1);
+            fneon::neg(ncyN, cyN, 1);
+            f52::neg(ncx, cx, 1);
+            f52::neg(ncy, cy, 1);
+            for (uint32_t q = 0; q < MQ; q++) fneon::add(dxN[q], c->gxM[q], ncxN);
+            for (uint32_t q = 0; q < MS; q++) f52::add(dxS[q], c->gx5[4 * MQ + q], ncx);
+            f52::add(dxS[MS], c->sx5, ncx);
+            for (uint32_t q = MS + 1; q < MQ; q++) dxS[q] = one5;
+            // Montgomery's trick over the five lanes
+            {
+                accN[0] = dxN[0];
+                accS[0] = dxS[0];
+                for (uint32_t q = 1; q < MQ; q++) fneon::mul5(accN[q], accN[q - 1], dxN[q], accS[q], accS[q - 1], dxS[q]);
+                fneon::Fe ivN, tN;
+                f52::Fe ivS, tS;
+                fneon::inv5(ivN, accN[MQ - 1], ivS, accS[MQ - 1]);
+                for (uint32_t q = MQ - 1; q > 0; q--) {
+                    fneon::mul5(tN, ivN, accN[q - 1], tS, ivS, accS[q - 1]);
+                    fneon::mul5(ivN, ivN, dxN[q], ivS, ivS, dxS[q]);
+                    dxN[q] = tN;
+                    dxS[q] = tS;
+                }
+                dxN[0] = ivN;
+                dxS[0] = ivS;
+            }
+            emit1(cx, cy, centre);
+            f52::Fe nextx = cx, nexty = cy;
+            for (uint32_t q = 0; q < MQ; q++) {
+                const fneon::Fe &gxq = c->gxM[q], &gyq = c->gyM[q];
+                const f52::Fe &hx = q < MS ? c->gx5[4 * MQ + q] : c->sx5, &hy = q < MS ? c->gy5[4 * MQ + q] : c->sy5;
+                const uint64_t i5 = 4 * MQ + q + 1;
+                fneon::Fe sN, nsN, numN, lN, l2N, pxN, pyN, tN, nxN;
+                f52::Fe s, ns, num, l, l2, px, py, t, nx;
+                fneon::add(sN, cxN, gxq);
+                fneon::neg(nsN, sN, 2);
+                f52::add(s, cx, hx);
+                f52::neg(ns, s, 2);
+                // C + iG
+                fneon::add(numN, gyq, ncyN);
+                f52::add(num, hy, ncy);
+                fneon::mul5(lN, numN, dxN[q], l, num, dxS[q]);
+                fneon::sqr5(l2N, lN, l2, l);
+                fneon::add(pxN, l2N, nsN);
+                fneon::normalize(pxN);
+                f52::add(px, l2, ns);
+                f52::normalize(px);
+                fneon::neg(nxN, pxN, 1);
+                fneon::add(tN, cxN, nxN);
+                f52::neg(nx, px, 1);
+                f52::add(t, cx, nx);
+                fneon::mul5(pyN, lN, tN, py, l, t);
+                fneon::add(pyN, pyN, ncyN);
+                fneon::normalize(pyN);
+                f52::add(py, py, ncy);
+                f52::normalize(py);
+                emit4(pxN, pyN, centre + q + 1, (int64_t)MQ);
+                if (q < MS) emit1(px, py, centre + i5);
+                else if (q == MS) { nextx = px; nexty = py; }
+                // C - iG: lambda' = (gy + cy) / dx = -lambda; y = lambda' (x - cx) - cy
+                fneon::add(numN, gyq, cyN);
+                f52::add(num, hy, cy);
+                fneon::mul5(lN, numN, dxN[q], l, num, dxS[q]);
+                fneon::sqr5(l2N, lN, l2, l);
+                fneon::add(pxN, l2N, nsN);
+                fneon::normalize(pxN);
+                f52::add(px, l2, ns);
+                f52::normalize(px);
+                fneon::add(tN, pxN, ncxN);
+                f52::add(t, px, ncx);
+                fneon::mul5(pyN, lN, tN, py, l, t);
+                fneon::add(pyN, pyN, ncyN);
+                fneon::normalize(pyN);
+                f52::add(py, py, ncy);
+                f52::normalize(py);
+                emit4(pxN, pyN, centre - q - 1, -(int64_t)MQ);
+                if (q < MS) emit1(px, py, centre - i5);
+            }
+            // the next centre, from the fifth lane
+            cx = nextx;
+            cy = nexty;
+            uint64_t d[4];
+            f52::to64(d, cx);
+            cxN = fneon::splat64(d);
+            f52::to64(d, cy);
+            cyN = fneon::splat64(d);
+        }
+        flush();
+        flush_centres();
+    }
 #endif
 
 #ifdef BB_HAS_ADX
@@ -626,10 +769,14 @@ struct Walker {
 };
 
 #ifdef BB_HAS_NEON
-bool neon_field() {
-    static const bool r = [] {
+int arm_field() {
+    static const int r = [] {
         // any other value: the choice below, as on x86
-        if (const char *f = getenv("BBSEARCH_FIELD"); f && (!strcmp(f, "neon") || !strcmp(f, "52"))) return f[0] == 'n';
+        if (const char *f = getenv("BBSEARCH_FIELD")) {
+            if (!strcmp(f, "52")) return (int)ARM_52;
+            if (!strcmp(f, "neon")) return (int)ARM_NEON;
+            if (!strcmp(f, "mix")) return (int)ARM_MIX;
+        }
         Cpu cpu;
         cpu.hash = cpuh::best(nullptr);
         fill_tables(&cpu, false, true);
@@ -641,16 +788,22 @@ bool neon_field() {
         w.count = UINT64_MAX;
         U256 from;
         from.v[1] = 1;                               // far from key 0 (no group made one key at a time)
-        double t52 = 1e9, tn = 1e9;
+        double t[3] = {1e9, 1e9, 1e9};
         for (int k = 0; k < 3; k++) {
             double t0 = now_s();
             w.run5(from, 0, 4);
-            t52 = std::min(t52, now_s() - t0);
+            t[ARM_52] = std::min(t[ARM_52], now_s() - t0);
             t0 = now_s();
             w.run_neon(from, 0, 4);
-            tn = std::min(tn, now_s() - t0);
+            t[ARM_NEON] = std::min(t[ARM_NEON], now_s() - t0);
+            t0 = now_s();
+            w.run_mix(from, 0, 4);
+            t[ARM_MIX] = std::min(t[ARM_MIX], now_s() - t0);
         }
-        return tn < t52;
+        int best = ARM_52;
+        if (t[ARM_NEON] < t[best]) best = ARM_NEON;
+        if (t[ARM_MIX] < t[best]) best = ARM_MIX;
+        return best;
     }();
     return r;
 }
@@ -691,7 +844,8 @@ std::vector<Found> CpuDevice::search(const U256 &from, uint64_t count, const std
                 else
 #endif
 #ifdef BB_HAS_NEON
-                if (c->useNeon) w.run_neon(from, u * UNIT_GROUPS, UNIT_GROUPS);
+                if (c->arm == ARM_MIX) w.run_mix(from, u * UNIT_GROUPS, UNIT_GROUPS);
+                else if (c->arm == ARM_NEON) w.run_neon(from, u * UNIT_GROUPS, UNIT_GROUPS);
                 else
 #endif
                     w.run5(from, u * UNIT_GROUPS, UNIT_GROUPS);

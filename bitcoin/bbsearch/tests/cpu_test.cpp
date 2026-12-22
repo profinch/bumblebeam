@@ -110,6 +110,54 @@ static void limbs_modp(uint64_t r[4], const uint32_t n[10]) {
     }
     memcpy(r, acc, 32);
 }
+// the five values' product and square: the same limbs as the lanes' and the 52-bit field's own, operands of every
+// magnitude to 8, results over an operand too; the five's inversion against each field's
+static void mix_tests() {
+    for (int n = 0; n < 20000; n++) {
+        fneon::Fe a, b, x, y;
+        f52::Fe A, B, X, Y;
+        const int ma = 1 + n % 8, mb = 1 + (n / 8) % 8;
+        for (int i = 0; i < 10; i++) {
+            uint32_t w[8];
+            os_random(w, sizeof w);
+            const uint32_t top = i == 9 ? fneon::M >> 4 : fneon::M;
+            for (int j = 0; j < 4; j++) { w[j] = n < 64 ? 2 * ma * top : w[j] % (2 * ma * top + 1); w[4 + j] = n < 64 ? 2 * mb * top : w[4 + j] % (2 * mb * top + 1); }
+            a.n[i] = vld1q_u32(w);
+            b.n[i] = vld1q_u32(w + 4);
+        }
+        for (int i = 0; i < 5; i++) {
+            uint64_t w[2];
+            os_random(w, sizeof w);
+            const uint64_t top = i == 4 ? f52::M48 : f52::M52;
+            A.n[i] = n < 64 ? 2 * ma * top : w[0] % (2 * ma * top + 1);
+            B.n[i] = n < 64 ? 2 * mb * top : w[1] % (2 * mb * top + 1);
+        }
+        fneon::mul(x, a, b);
+        f52::mul(X, A, B);
+        fneon::mul5(y, a, b, Y, A, B);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "mul5 #%d", n);
+        y = a; Y = A;
+        fneon::mul5(y, y, b, Y, Y, B);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "mul5 over a #%d", n);
+        y = b; Y = B;
+        fneon::mul5(y, a, y, Y, A, Y);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "mul5 over b #%d", n);
+        fneon::sqr(x, a);
+        f52::sqr(X, A);
+        fneon::sqr5(y, a, Y, A);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "sqr5 #%d", n);
+        y = a; Y = A;
+        fneon::sqr5(y, y, Y, Y);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "sqr5 over a #%d", n);
+        if (n % 16) continue;
+        fneon::inv(x, a);
+        f52::inv(X, A);
+        fneon::inv5(y, a, Y, A);
+        fneon::normalize(x); fneon::normalize(y);
+        f52::normalize(X); f52::normalize(Y);
+        CHECK(!memcmp(&x, &y, sizeof x) && !memcmp(&X, &Y, sizeof X), "inv5 #%d", n);
+    }
+}
 static void fneon_tests() {
     using fneon::Fe;
     for (int n = 0; n < 20000; n++) {
@@ -238,6 +286,9 @@ int main() {
         const int before = fails;
         fneon_tests();
         printf("field_neon: %s\n", fails == before ? "ok" : "FAILED");
+        const int b5 = fails;
+        mix_tests();
+        printf("field_neon + 52 (five values): %s\n", fails == b5 ? "ok" : "FAILED");
     }
 #endif
     const char *names[] = {"plain", "avx2", "shani", "shani-avx2", "sha2"};

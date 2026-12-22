@@ -9,6 +9,7 @@
 #include <arm_neon.h>
 #include <stdint.h>
 #include "field_common.hpp"
+#include "field52.hpp"
 
 namespace fneon {
 
@@ -395,6 +396,337 @@ static inline void sqr(Fe &r, const Fe &a) {
     addw(d, t2); r.n[2] = pack(d);
 }
 
+// Five values at once: four in the lanes and one more of the 52-bit field (rs = A * B), whose multiplies run in the
+// general registers' unit while the lanes' run in NEON's: on a Cortex-A76 the fifth is nearly free (5 products in
+// ~128 ns against 4 in ~120), as long as the two kinds of instructions stay mixed. GCC keeps the statements' order at
+// -O1 only (above it all the 64-bit multiplies move to the start, and the fifth costs its full ~58 ns), hence the
+// attribute; clang has none and gains nothing (the search times each field at the start and takes the fastest).
+// The same limbs as mul/sqr and f52::mul/sqr give; r may be a or b, rs may be A or B
+#if defined(__GNUC__) && !defined(__clang__)
+#define BB_MIXED __attribute__((noinline, optimize("O1")))
+#else
+#define BB_MIXED __attribute__((noinline))
+#endif
+BB_MIXED static void mul5(Fe &r, const Fe &a, const Fe &b, f52::Fe &rs, const f52::Fe &A, const f52::Fe &B) {
+    typedef unsigned __int128 u128;
+    const uint64_t M52 = f52::M52, R52 = f52::R;
+    u128 sc, sd; uint64_t st3, st4, stx, su0;
+    const uint64_t x0 = A.n[0], x1 = A.n[1], x2 = A.n[2], x3 = A.n[3], x4 = A.n[4];
+    const uint64_t y0 = B.n[0], y1 = B.n[1], y2 = B.n[2], y3 = B.n[3], y4 = B.n[4];
+    Acc d = mull(a.n[0], b.n[9]);
+    madd(d, a.n[1], b.n[8]);
+    madd(d, a.n[2], b.n[7]);
+    madd(d, a.n[3], b.n[6]);
+    madd(d, a.n[4], b.n[5]);
+    sd = (u128)x0 * y3 + (u128)x1 * y2;
+    madd(d, a.n[5], b.n[4]);
+    madd(d, a.n[6], b.n[3]);
+    madd(d, a.n[7], b.n[2]);
+    madd(d, a.n[8], b.n[1]);
+    sd += (u128)x2 * y1 + (u128)x3 * y0;
+    madd(d, a.n[9], b.n[0]);
+    const uint32x4_t t9 = low26(d); shr26(d);
+    Acc c = mull(a.n[0], b.n[0]);
+    Acc pd0 = mull(a.n[1], b.n[9]);
+    madd(pd0, a.n[2], b.n[8]);
+    sc = (u128)x4 * y4;
+    madd(pd0, a.n[3], b.n[7]);
+    madd(pd0, a.n[4], b.n[6]);
+    madd(pd0, a.n[5], b.n[5]);
+    madd(pd0, a.n[6], b.n[4]);
+    sd += (u128)R52 * (uint64_t)sc; sc >>= 64;
+    madd(pd0, a.n[7], b.n[3]);
+    madd(pd0, a.n[8], b.n[2]);
+    madd(pd0, a.n[9], b.n[1]);
+    acc(d, pd0);
+    const uint32x4_t u0 = low26(d); shr26(d); maddk(c, u0, R0);
+    st3 = (uint64_t)sd & M52; sd >>= 52;
+    const uint32x4_t t0 = low26(c); shr26(c); addshl10(c, u0);
+    Acc pc1 = mull(a.n[0], b.n[1]);
+    madd(pc1, a.n[1], b.n[0]);
+    Acc pd1 = mull(a.n[2], b.n[9]);
+    sd += (u128)x0 * y4 + (u128)x1 * y3;
+    madd(pd1, a.n[3], b.n[8]);
+    madd(pd1, a.n[4], b.n[7]);
+    madd(pd1, a.n[5], b.n[6]);
+    madd(pd1, a.n[6], b.n[5]);
+    madd(pd1, a.n[7], b.n[4]);
+    sd += (u128)x2 * y2 + (u128)x3 * y1;
+    madd(pd1, a.n[8], b.n[3]);
+    madd(pd1, a.n[9], b.n[2]);
+    acc(c, pc1);
+    acc(d, pd1);
+    sd += (u128)x4 * y0;
+    const uint32x4_t u1 = low26(d); shr26(d); maddk(c, u1, R0);
+    const uint32x4_t t1 = low26(c); shr26(c); addshl10(c, u1);
+    Acc pc2 = mull(a.n[0], b.n[2]);
+    madd(pc2, a.n[1], b.n[1]);
+    madd(pc2, a.n[2], b.n[0]);
+    sd += (u128)(R52 << 12) * (uint64_t)sc;
+    Acc pd2 = mull(a.n[3], b.n[9]);
+    madd(pd2, a.n[4], b.n[8]);
+    madd(pd2, a.n[5], b.n[7]);
+    madd(pd2, a.n[6], b.n[6]);
+    st4 = (uint64_t)sd & M52; sd >>= 52;
+    madd(pd2, a.n[7], b.n[5]);
+    madd(pd2, a.n[8], b.n[4]);
+    madd(pd2, a.n[9], b.n[3]);
+    acc(c, pc2);
+    acc(d, pd2);
+    stx = st4 >> 48; st4 &= (M52 >> 4);
+    const uint32x4_t u2 = low26(d); shr26(d); maddk(c, u2, R0);
+    const uint32x4_t t2 = low26(c); shr26(c); addshl10(c, u2);
+    Acc pc3 = mull(a.n[0], b.n[3]);
+    madd(pc3, a.n[1], b.n[2]);
+    sc = (u128)x0 * y0;
+    madd(pc3, a.n[2], b.n[1]);
+    madd(pc3, a.n[3], b.n[0]);
+    Acc pd3 = mull(a.n[4], b.n[9]);
+    madd(pd3, a.n[5], b.n[8]);
+    madd(pd3, a.n[6], b.n[7]);
+    sd += (u128)x1 * y4 + (u128)x2 * y3;
+    madd(pd3, a.n[7], b.n[6]);
+    madd(pd3, a.n[8], b.n[5]);
+    madd(pd3, a.n[9], b.n[4]);
+    acc(c, pc3);
+    sd += (u128)x3 * y2 + (u128)x4 * y1;
+    acc(d, pd3);
+    const uint32x4_t u3 = low26(d); shr26(d); maddk(c, u3, R0);
+    const uint32x4_t t3 = low26(c); shr26(c); addshl10(c, u3);
+    Acc pc4 = mull(a.n[0], b.n[4]);
+    madd(pc4, a.n[1], b.n[3]);
+    su0 = (uint64_t)sd & M52; sd >>= 52;
+    madd(pc4, a.n[2], b.n[2]);
+    madd(pc4, a.n[3], b.n[1]);
+    madd(pc4, a.n[4], b.n[0]);
+    Acc pd4 = mull(a.n[5], b.n[9]);
+    su0 = (su0 << 4) | stx;
+    madd(pd4, a.n[6], b.n[8]);
+    madd(pd4, a.n[7], b.n[7]);
+    madd(pd4, a.n[8], b.n[6]);
+    madd(pd4, a.n[9], b.n[5]);
+    acc(c, pc4);
+    sc += (u128)su0 * (R52 >> 4);
+    acc(d, pd4);
+    const uint32x4_t u4 = low26(d); shr26(d); maddk(c, u4, R0);
+    const uint32x4_t t4 = low26(c); shr26(c); addshl10(c, u4);
+    Acc pc5 = mull(a.n[0], b.n[5]);
+    rs.n[0] = (uint64_t)sc & M52; sc >>= 52;
+    madd(pc5, a.n[1], b.n[4]);
+    madd(pc5, a.n[2], b.n[3]);
+    madd(pc5, a.n[3], b.n[2]);
+    madd(pc5, a.n[4], b.n[1]);
+    madd(pc5, a.n[5], b.n[0]);
+    sc += (u128)x0 * y1 + (u128)x1 * y0;
+    Acc pd5 = mull(a.n[6], b.n[9]);
+    madd(pd5, a.n[7], b.n[8]);
+    madd(pd5, a.n[8], b.n[7]);
+    madd(pd5, a.n[9], b.n[6]);
+    sd += (u128)x2 * y4 + (u128)x3 * y3;
+    acc(c, pc5);
+    acc(d, pd5);
+    const uint32x4_t u5 = low26(d); shr26(d); maddk(c, u5, R0);
+    const uint32x4_t t5 = low26(c); shr26(c); addshl10(c, u5);
+    Acc pc6 = mull(a.n[0], b.n[6]);
+    sd += (u128)x4 * y2;
+    madd(pc6, a.n[1], b.n[5]);
+    madd(pc6, a.n[2], b.n[4]);
+    madd(pc6, a.n[3], b.n[3]);
+    madd(pc6, a.n[4], b.n[2]);
+    sc += (u128)((uint64_t)sd & M52) * R52; sd >>= 52;
+    madd(pc6, a.n[5], b.n[1]);
+    madd(pc6, a.n[6], b.n[0]);
+    Acc pd6 = mull(a.n[7], b.n[9]);
+    madd(pd6, a.n[8], b.n[8]);
+    madd(pd6, a.n[9], b.n[7]);
+    rs.n[1] = (uint64_t)sc & M52; sc >>= 52;
+    acc(c, pc6);
+    acc(d, pd6);
+    const uint32x4_t u6 = low26(d); shr26(d); maddk(c, u6, R0);
+    const uint32x4_t t6 = low26(c); shr26(c); addshl10(c, u6);
+    sc += (u128)x0 * y2 + (u128)x1 * y1;
+    Acc pc7 = mull(a.n[0], b.n[7]);
+    madd(pc7, a.n[1], b.n[6]);
+    madd(pc7, a.n[2], b.n[5]);
+    madd(pc7, a.n[3], b.n[4]);
+    madd(pc7, a.n[4], b.n[3]);
+    sc += (u128)x2 * y0;
+    madd(pc7, a.n[5], b.n[2]);
+    madd(pc7, a.n[6], b.n[1]);
+    madd(pc7, a.n[7], b.n[0]);
+    Acc pd7 = mull(a.n[8], b.n[9]);
+    sd += (u128)x3 * y4 + (u128)x4 * y3;
+    madd(pd7, a.n[9], b.n[8]);
+    acc(c, pc7);
+    acc(d, pd7);
+    const uint32x4_t u7 = low26(d); shr26(d); maddk(c, u7, R0);
+    const uint32x4_t t7 = low26(c); shr26(c); addshl10(c, u7);
+    sc += (u128)R52 * (uint64_t)sd; sd >>= 64;
+    Acc pc8 = mull(a.n[0], b.n[8]);
+    madd(pc8, a.n[1], b.n[7]);
+    madd(pc8, a.n[2], b.n[6]);
+    madd(pc8, a.n[3], b.n[5]);
+    rs.n[2] = (uint64_t)sc & M52; sc >>= 52;
+    madd(pc8, a.n[4], b.n[4]);
+    madd(pc8, a.n[5], b.n[3]);
+    madd(pc8, a.n[6], b.n[2]);
+    madd(pc8, a.n[7], b.n[1]);
+    madd(pc8, a.n[8], b.n[0]);
+    sc += (u128)(R52 << 12) * (uint64_t)sd + st3;
+    Acc pd8 = mull(a.n[9], b.n[9]);
+    acc(c, pc8);
+    acc(d, pd8);
+    const uint32x4_t u8 = low26(d); shr26(d); maddk(c, u8, R0);
+    rs.n[3] = (uint64_t)sc & M52; sc >>= 52;
+    r.n[3] = t3; r.n[4] = t4; r.n[5] = t5; r.n[6] = t6; r.n[7] = t7;
+    r.n[8] = low26(c); shr26(c); addshl10(c, u8);
+    maddw(c, d, R0); addw(c, t9);
+    r.n[9] = vandq_u32(pack(c), vdupq_n_u32(M >> 4)); shr22(c); maddw(c, d, R1 << 4);
+    d = mul977(c); addw(d, t0);
+    sc += st4;
+    r.n[0] = low26(d); shr26(d);
+    addshl6(d, c); addw(d, t1);
+    r.n[1] = low26(d); shr26(d);
+    addw(d, t2); r.n[2] = pack(d);
+    rs.n[4] = (uint64_t)sc;
+}
+
+BB_MIXED static void sqr5(Fe &r, const Fe &a, f52::Fe &rs, const f52::Fe &A) {
+    typedef unsigned __int128 u128;
+    const uint64_t M52 = f52::M52, R52 = f52::R;
+    u128 sc, sd; uint64_t st3, st4, stx, su0;
+    uint64_t x0 = A.n[0], x1 = A.n[1], x2 = A.n[2], x3 = A.n[3], x4 = A.n[4];
+    uint32x4_t a2[9]; for (int i = 0; i < 9; i++) a2[i] = vshlq_n_u32(a.n[i], 1);
+    Acc d = mull(a2[0], a.n[9]);
+    madd(d, a2[1], a.n[8]);
+    madd(d, a2[2], a.n[7]);
+    sd = (u128)(x0 * 2) * x3 + (u128)(x1 * 2) * x2;
+    madd(d, a2[3], a.n[6]);
+    madd(d, a2[4], a.n[5]);
+    const uint32x4_t t9 = low26(d); shr26(d);
+    sc = (u128)x4 * x4;
+    Acc c = mull(a.n[0], a.n[0]);
+    Acc pd0 = mull(a2[1], a.n[9]);
+    madd(pd0, a2[2], a.n[8]);
+    madd(pd0, a2[3], a.n[7]);
+    sd += (u128)R52 * (uint64_t)sc; sc >>= 64;
+    madd(pd0, a2[4], a.n[6]);
+    madd(pd0, a.n[5], a.n[5]);
+    acc(d, pd0);
+    st3 = (uint64_t)sd & M52; sd >>= 52;
+    const uint32x4_t u0 = low26(d); shr26(d); maddk(c, u0, R0);
+    const uint32x4_t t0 = low26(c); shr26(c); addshl10(c, u0);
+    Acc pc1 = mull(a2[0], a.n[1]);
+    Acc pd1 = mull(a2[2], a.n[9]);
+    x4 *= 2;
+    madd(pd1, a2[3], a.n[8]);
+    madd(pd1, a2[4], a.n[7]);
+    madd(pd1, a2[5], a.n[6]);
+    sd += (u128)x0 * x4 + (u128)(x1 * 2) * x3;
+    acc(c, pc1);
+    acc(d, pd1);
+    const uint32x4_t u1 = low26(d); shr26(d); maddk(c, u1, R0);
+    const uint32x4_t t1 = low26(c); shr26(c); addshl10(c, u1);
+    sd += (u128)x2 * x2;
+    Acc pc2 = mull(a2[0], a.n[2]);
+    madd(pc2, a.n[1], a.n[1]);
+    Acc pd2 = mull(a2[3], a.n[9]);
+    sd += (u128)(R52 << 12) * (uint64_t)sc;
+    madd(pd2, a2[4], a.n[8]);
+    madd(pd2, a2[5], a.n[7]);
+    madd(pd2, a.n[6], a.n[6]);
+    acc(c, pc2);
+    st4 = (uint64_t)sd & M52; sd >>= 52;
+    acc(d, pd2);
+    const uint32x4_t u2 = low26(d); shr26(d); maddk(c, u2, R0);
+    const uint32x4_t t2 = low26(c); shr26(c); addshl10(c, u2);
+    stx = st4 >> 48; st4 &= (M52 >> 4);
+    Acc pc3 = mull(a2[0], a.n[3]);
+    madd(pc3, a2[1], a.n[2]);
+    Acc pd3 = mull(a2[4], a.n[9]);
+    sc = (u128)x0 * x0;
+    madd(pd3, a2[5], a.n[8]);
+    madd(pd3, a2[6], a.n[7]);
+    acc(c, pc3);
+    acc(d, pd3);
+    sd += (u128)x1 * x4 + (u128)(x2 * 2) * x3;
+    const uint32x4_t u3 = low26(d); shr26(d); maddk(c, u3, R0);
+    const uint32x4_t t3 = low26(c); shr26(c); addshl10(c, u3);
+    Acc pc4 = mull(a2[0], a.n[4]);
+    su0 = (uint64_t)sd & M52; sd >>= 52;
+    madd(pc4, a2[1], a.n[3]);
+    madd(pc4, a.n[2], a.n[2]);
+    Acc pd4 = mull(a2[5], a.n[9]);
+    madd(pd4, a2[6], a.n[8]);
+    su0 = (su0 << 4) | stx;
+    madd(pd4, a.n[7], a.n[7]);
+    acc(c, pc4);
+    acc(d, pd4);
+    sc += (u128)su0 * (R52 >> 4);
+    const uint32x4_t u4 = low26(d); shr26(d); maddk(c, u4, R0);
+    const uint32x4_t t4 = low26(c); shr26(c); addshl10(c, u4);
+    Acc pc5 = mull(a2[0], a.n[5]);
+    madd(pc5, a2[1], a.n[4]);
+    rs.n[0] = (uint64_t)sc & M52; sc >>= 52;
+    madd(pc5, a2[2], a.n[3]);
+    Acc pd5 = mull(a2[6], a.n[9]);
+    madd(pd5, a2[7], a.n[8]);
+    x0 *= 2;
+    acc(c, pc5);
+    acc(d, pd5);
+    const uint32x4_t u5 = low26(d); shr26(d); maddk(c, u5, R0);
+    const uint32x4_t t5 = low26(c); shr26(c); addshl10(c, u5);
+    sc += (u128)x0 * x1;
+    Acc pc6 = mull(a2[0], a.n[6]);
+    madd(pc6, a2[1], a.n[5]);
+    madd(pc6, a2[2], a.n[4]);
+    sd += (u128)x2 * x4 + (u128)x3 * x3;
+    madd(pc6, a.n[3], a.n[3]);
+    Acc pd6 = mull(a2[7], a.n[9]);
+    madd(pd6, a.n[8], a.n[8]);
+    sc += (u128)((uint64_t)sd & M52) * R52; sd >>= 52;
+    acc(c, pc6);
+    acc(d, pd6);
+    const uint32x4_t u6 = low26(d); shr26(d); maddk(c, u6, R0);
+    const uint32x4_t t6 = low26(c); shr26(c); addshl10(c, u6);
+    rs.n[1] = (uint64_t)sc & M52; sc >>= 52;
+    Acc pc7 = mull(a2[0], a.n[7]);
+    madd(pc7, a2[1], a.n[6]);
+    madd(pc7, a2[2], a.n[5]);
+    sc += (u128)x0 * x2 + (u128)x1 * x1;
+    madd(pc7, a2[3], a.n[4]);
+    Acc pd7 = mull(a2[8], a.n[9]);
+    acc(c, pc7);
+    acc(d, pd7);
+    sd += (u128)x3 * x4;
+    const uint32x4_t u7 = low26(d); shr26(d); maddk(c, u7, R0);
+    const uint32x4_t t7 = low26(c); shr26(c); addshl10(c, u7);
+    Acc pc8 = mull(a2[0], a.n[8]);
+    sc += (u128)R52 * (uint64_t)sd; sd >>= 64;
+    madd(pc8, a2[1], a.n[7]);
+    madd(pc8, a2[2], a.n[6]);
+    madd(pc8, a2[3], a.n[5]);
+    madd(pc8, a.n[4], a.n[4]);
+    rs.n[2] = (uint64_t)sc & M52; sc >>= 52;
+    Acc pd8 = mull(a.n[9], a.n[9]);
+    acc(c, pc8);
+    acc(d, pd8);
+    sc += (u128)(R52 << 12) * (uint64_t)sd + st3;
+    const uint32x4_t u8 = low26(d); shr26(d); maddk(c, u8, R0);
+    r.n[3] = t3; r.n[4] = t4; r.n[5] = t5; r.n[6] = t6; r.n[7] = t7;
+    r.n[8] = low26(c); shr26(c); addshl10(c, u8);
+    maddw(c, d, R0); addw(c, t9);
+    rs.n[3] = (uint64_t)sc & M52; sc >>= 52;
+    r.n[9] = vandq_u32(pack(c), vdupq_n_u32(M >> 4)); shr22(c); maddw(c, d, R1 << 4);
+    d = mul977(c); addw(d, t0);
+    r.n[0] = low26(d); shr26(d);
+    sc += st4;
+    addshl6(d, c); addw(d, t1);
+    r.n[1] = low26(d); shr26(d);
+    addw(d, t2); r.n[2] = pack(d);
+    rs.n[4] = (uint64_t)sc;
+}
+
 // r = a^-1 in every lane (magnitude 8 at most; a 0 in one lane gives 0 in all); magnitude 1. One inversion for the
 // four: their product is inverted by inv_var (shifts and subtractions, ~5 us on a Cortex-A76 against ~25 for four
 // lanes' inv_chain), each lane's inverse is that times the other three
@@ -408,6 +740,33 @@ static inline void inv(Fe &r, const Fe &a) {
     uint64_t p[4], q[4];
     to64(p, P, 0);
     fcommon::inv_var(q, p);
+    const Fe Q = splat64(q);
+    mul(r, Q, A);
+    mul(r, r, C);
+}
+
+// ... and the fifth value's with them (rs = as^-1, as of magnitude 8 at most; a 0 anywhere gives 0 in all): still one
+// inversion, of the five's product
+static inline void inv5(Fe &r, const Fe &a, f52::Fe &rs, const f52::Fe &as) {
+    Fe A, B, C, P;
+    for (int i = 0; i < 10; i++) A.n[i] = vrev64q_u32(a.n[i]);
+    mul(B, a, A);
+    for (int i = 0; i < 10; i++) C.n[i] = vextq_u32(B.n[i], B.n[i], 2);
+    mul(P, B, C);
+    normalize(P);
+    uint64_t p[4], t[4], q[4];
+    to64(p, P, 0);
+    const f52::Fe P5 = f52::from64(p);               // the four lanes' product
+    f52::Fe T, Q5;
+    f52::mul(T, P5, as);
+    f52::normalize(T);
+    f52::to64(t, T);
+    fcommon::inv_var(q, t);
+    const f52::Fe TI = f52::from64(q);               // 1 / (the five's product)
+    f52::mul(Q5, TI, as);                            // 1 / (the four's)
+    f52::mul(rs, TI, P5);
+    f52::normalize(Q5);
+    f52::to64(q, Q5);
     const Fe Q = splat64(q);
     mul(r, Q, A);
     mul(r, r, C);
