@@ -107,7 +107,7 @@ plain body and the sealed answer's opener, `keep.js:34`), pings' beats on the se
 | `open` | `open` (expires moved) | non-idle ping when `expires < now+600`, up to `issued + 4×LEASE_MIN + held`; first, the quiet time an outage held it for past that cap is written in (`held` += it, the end set to the new cap), as the ping moves its last ping to now and would wipe it out | `ping` 896-934 | pool.test "pings extend a lease to at most four times its length", "page 1 pings first: 200, its end and cap moved on by the time the outage held it past the cap", "... its report 30 s later: credited" |
 
 Not a status: `pinged` (1 on any first ping, 2 on the first with a speed), `over`, `silent`, `ext`, `held` (s an outage
-held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1369-1398); `done` and `found` are never dropped. Its check keys are in `lease_checks` only while it is `open`: every row of the table above that leaves `open`, and a lease deleted, drops them (triggers; T: db.test "every other way out of `open` drops the row"). T: pool.test
+held it past its cap, ≤ HOLD_MAX in all), `held_to` (the time up to which a ping took the quiet time into account). Pruned after `POOL_KEEP_DAYS` if `released/expired/failed/redo` (`prune` 1369-1398); `done` rows fold after `POOL_REDO_DAYS` (§10 "Rows"), `found` are never dropped. Its check keys are in `lease_checks` only while it is `open`: every row of the table above that leaves `open`, and a lease deleted, drops them (triggers; T: db.test "every other way out of `open` drops the row"). T: pool.test
 "none of them older than 30 days: none dropped … dropped".
 
 ### 2.2 Piece (chunk)
@@ -959,17 +959,10 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
    `new Worker`, and the CSP allows no blob workers); they are compared with GitHub's as files. /verify's own result
    is only as good as the site that serves it: `tools/verify.js` from one's own copy is the independent check.
 7. The CI builds a release image from any `puzzle-v*` tag on a commit of main, and anyone who can push can tag.
-8. `pool.db` grows with every piece, for good. A lease costs ~0.75 KB of file (its row ~0.2 KB, the rest its seven
-   indexes: three copies of the payout address among them), and a credited piece is never dropped: ~75 MB a day at
-   100,000 pieces a day, ~0.75 GB a day at a million (before `lease_checks` it was 2 to 4 KB a piece). And some reads
-   walk every credited piece: the speed chart made anew (`history`, the first ask of each range after a start and
-   after every redo: ~3.6 µs a piece, 1.4 s at 390,000, the API answering nobody meanwhile), `firstIssued`, a
-   redo's `recount` (every piece of the address), and the dash's pieces an hour (7 days of them). Both are bounded
-   the way slices already are (§10 "Rows"): whole pieces credited more than `POOL_REDO_DAYS` ago folded into one
-   row per address and puzzle (credit and `recount`), their keys kept per 5 minutes for the chart (every range is a
-   sum of those), their coverage staying in `issued` (every piece handed out) less `retry` and the
-   open leases. What goes then is who searched a given piece, when and at what speed, past 30 days. Not done yet: wanted
-   before a few million credited pieces.
+8. `pool.db` holds every piece credited in the last `POOL_REDO_DAYS` (30): ~0.5 KB of file each (its row ~0.2 KB, the
+   rest its indexes), so ~120 MB a day at 230,000 pieces a day, ~0.85 GB at the 1.7 million of 2026-12-20. Older ones
+   fold (`foldPieces`, §10 "Rows"), so the file stops growing at about 30 days of pieces. What goes then is who
+   searched a given piece, when and at what speed. Fewer days hold less, but a redo reaches less far back too.
 
 ## 10. Slices (in the code, off by default: `POOL_SLICES`)
 
@@ -1022,8 +1015,10 @@ leases a minute per network: `POOL_SLICES_PER_MINUTE` (120) + 2 per slice credit
 (`provenOf.done` counts pieces). A report's speed is capped by the slice's size.
 
 **Rows.** `prune` folds credited slices older than `REDO_DAYS` (30, the redo's reach) into `slice_folds` (address,
-puzzle: n, first, joined, last) and drops their rows; coverage stays in `splits.map`. The speed chart's `all` loses
-their share by time.
+puzzle: n, pieces, first, joined, last) and drops their rows; coverage stays in `splits.map`. `foldPieces` (at a
+start and daily) does the same for whole pieces (`pieces`), `POOL_FOLD_BATCH` (500, ~45 ms) a turn of the event loop;
+their coverage stays in `issued`, a piece on the `suspects` list keeps its row. An older image does not know `pieces`:
+once pieces have folded, its `recount` (a redo) would lose them, so no going back past this build then.
 
 **Statistics.** The dash: `slices` (done, open, 24 h given back, failed, redo; splits, open, the oldest's age, those
 with every slice handed out but not all credited, subretry, subkeyed): owner only, since a split that never finishes

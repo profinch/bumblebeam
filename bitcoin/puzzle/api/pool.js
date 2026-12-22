@@ -109,8 +109,9 @@ function createPool(o) {
   // checks, limits, report): only the requests are fewer. At most PIECES_MAX and what its card (`who`) proved it
   // searches in PIECES_S: an unproven one gets one. Reports the same way (body.reports, at most PIECES_MAX)
   const PIECES_MAX = 16, PIECES_S = 30;
-  // credited slices older than this fold into one row per address and puzzle (slice_folds): a redo reaches no further
-  const SLICE_FOLD_DAYS = REDO_DAYS;
+  // credited pieces and slices older than this fold into one row per address and puzzle (slice_folds): a redo reaches
+  // no further
+  const FOLD_DAYS = REDO_DAYS;
 
   // ---------- the keys ----------
   // a hex key: env if valid(text, true), else DATA_DIR/file if valid(text, false), else make() written there (0600)
@@ -319,7 +320,8 @@ function createPool(o) {
   // ---------- slices' tables ----------
   // splits: a piece cut into slices; next: its first slice never handed out, done: slices credited, map: one bit a
   // slice credited (the coverage, kept when old slice leases fold). subretry: slices given back, handed out first.
-  // subkeyed: slices holding a find's key, never handed out again. slice_folds: credited slices folded out of `leases`
+  // subkeyed: slices holding a find's key, never handed out again. slice_folds: credited slices (n) and
+  // whole pieces (pieces) folded out of `leases`
   db.exec(`CREATE TABLE IF NOT EXISTS splits (puzzle INTEGER, chunk TEXT, next INTEGER DEFAULT 0, done INTEGER DEFAULT 0, made INTEGER, map BLOB, PRIMARY KEY (puzzle, chunk)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS splits_open ON splits (puzzle, made) WHERE next < ${SLICES};
     CREATE TABLE IF NOT EXISTS subretry (puzzle INTEGER, chunk TEXT, sub INTEGER, PRIMARY KEY (puzzle, chunk, sub));
@@ -329,6 +331,7 @@ function createPool(o) {
     CREATE INDEX IF NOT EXISTS leases_slices_done ON leases (done_at) WHERE status = 'done' AND sub IS NOT NULL;`);
   // (named in its queries, INDEXED BY: with no ANALYZE the planner takes leases_done and scans every credited lease)
   addColumn(db, 'players', 'slices', 'INTEGER DEFAULT 0');
+  addColumn(db, 'slice_folds', 'pieces', 'INTEGER DEFAULT 0');
   // each puzzle's own count of an address's credited work (players keeps the count over all puzzles, of every address:
   // the lifetime rating). A find pays the work part of its puzzle's prize by this one (workShares), so each puzzle
   // starts from zero. Filled from leases and slice_folds on the first start with it (fillPuzzlePlayers)
@@ -1048,7 +1051,7 @@ function createPool(o) {
     const all = '(SELECT ?1 UNION ALL SELECT src FROM merges WHERE dst = ?1)';
     const rows = db.prepare(`SELECT puzzle, SUM(sub IS NULL) AS n, SUM(${SUBS}) AS ns, MIN(issued) AS first, MIN(done_at) AS joined, MAX(done_at) AS last FROM leases
       WHERE addr IN ${all} AND status = 'done' GROUP BY puzzle`).all(addr)
-      .concat(db.prepare(`SELECT puzzle, 0 AS n, n AS ns, first, joined, last FROM slice_folds WHERE addr IN ${all}`).all(addr));
+      .concat(db.prepare(`SELECT puzzle, pieces AS n, n AS ns, first, joined, last FROM slice_folds WHERE addr IN ${all}`).all(addr));
     db.prepare('DELETE FROM puzzle_players WHERE addr = ?').run(addr);
     if (!rows.length) db.prepare('DELETE FROM players WHERE addr = ?').run(addr);
     else {
@@ -1081,7 +1084,7 @@ function createPool(o) {
       x.n += n; x.ns += ns; per.set(k, x);
     };
     for (const r of db.prepare(`SELECT puzzle, addr, SUM(sub IS NULL) AS n, SUM(${SUBS}) AS ns FROM leases WHERE status = 'done' AND addr IS NOT NULL GROUP BY puzzle, addr`).iterate()) add(r.puzzle, r.addr, r.n, r.ns);
-    for (const r of db.prepare('SELECT puzzle, addr, n FROM slice_folds').iterate()) add(r.puzzle, r.addr, 0, r.n);
+    for (const r of db.prepare('SELECT puzzle, addr, pieces, n FROM slice_folds').iterate()) add(r.puzzle, r.addr, r.pieces, r.n);
     atomic(() => {
       for (const x of per.values()) {
         db.prepare('INSERT INTO puzzle_players (puzzle, addr, chunks, slices, keys) VALUES (?, ?, ?, ?, ?)').run(x.pz, x.addr, x.n, x.ns, x.n * Number(chunkSize(x.pz)) + x.ns * Number(SLICE_SIZE));
@@ -1164,8 +1167,8 @@ function createPool(o) {
       // the credited lease rows move after this, in batches (mergeMove: a farm's millions of rows would stop the API
       // for long); the counts move here, so the kept address has all its work at once. (leases.ref needs no move:
       // credit() reads it through mergedTo)
-      db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) SELECT ?, puzzle, n, first, joined, last FROM slice_folds WHERE addr = ? AND true
-        ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(last, excluded.last)`).run(to, from);
+      db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, pieces, first, joined, last) SELECT ?, puzzle, n, pieces, first, joined, last FROM slice_folds WHERE addr = ? AND true
+        ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, pieces = pieces + excluded.pieces, first = MIN(first, excluded.first), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(last, excluded.last)`).run(to, from);
       db.prepare('DELETE FROM slice_folds WHERE addr = ?').run(from);
       for (const t of ['addr_5m', 'addr_1h']) {
         db.prepare(`INSERT INTO ${t} (addr, t, keys) SELECT ?, t, keys FROM ${t} WHERE addr = ? AND true ON CONFLICT (addr, t) DO UPDATE SET keys = keys + excluded.keys`).run(to, from);
@@ -1222,8 +1225,8 @@ function createPool(o) {
           more = atomic(() => {
             // folded slices of an address merged away (a fold by an older build, or one cut in): to the address kept
             if (db.prepare('SELECT 1 FROM slice_folds f JOIN merges m ON m.src = f.addr LIMIT 1').get()) {
-              db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) SELECT m.dst, f.puzzle, f.n, f.first, f.joined, f.last FROM slice_folds f JOIN merges m ON m.src = f.addr WHERE true
-                ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, first = MIN(first, excluded.first), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(last, excluded.last)`).run();
+              db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, pieces, first, joined, last) SELECT m.dst, f.puzzle, f.n, f.pieces, f.first, f.joined, f.last FROM slice_folds f JOIN merges m ON m.src = f.addr WHERE true
+                ON CONFLICT (addr, puzzle) DO UPDATE SET n = n + excluded.n, pieces = pieces + excluded.pieces, first = MIN(first, excluded.first), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(last, excluded.last)`).run();
               db.prepare('DELETE FROM slice_folds WHERE addr IN (SELECT src FROM merges)').run();
             }
             const m = db.prepare("SELECT src, dst FROM merges m WHERE EXISTS (SELECT 1 FROM leases WHERE addr = m.src AND status = 'done') LIMIT 1").get();
@@ -1967,8 +1970,8 @@ function createPool(o) {
   }
 
   // ---------- housekeeping: once at start and once a day ----------
-  // drop given-back pieces, limit log and never-credited searchers after KEEP_DAYS. Never drop done or found
-  // pieces: credit, history and finds rest on them
+  // drop given-back pieces, limit log and never-credited searchers after KEEP_DAYS. Done pieces and slices
+  // are folded, not dropped (below, foldPieces()); found ones stay for good: finds rest on them
   const KEEP_DAYS = envNum('POOL_KEEP_DAYS', 30, 1, 3650);
   function prune() {
     const before = now() - KEEP_DAYS * 86400;
@@ -1992,9 +1995,8 @@ function createPool(o) {
     db.prepare('DELETE FROM addr_devices WHERE h < ?').run(Math.floor(now() / 3600) - DEV_HOURS);
     // credited slices past a redo's reach fold into one row per address and puzzle (a CPU tab credits thousands a day;
     // one of an address merged away and not moved yet folds under the address kept):
-    // their credit stays (players, totals, recount), their coverage stays in splits.map; only the speed chart's `all`
-    // loses their share by time
-    const fold = now() - SLICE_FOLD_DAYS * 86400;
+    // their credit stays (players, totals, recount), their coverage stays in splits.map
+    const fold = now() - FOLD_DAYS * 86400;
     const e = atomic(() => {
       db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, first, joined, last)
         SELECT COALESCE((SELECT dst FROM merges WHERE src = leases.addr), addr, ''), puzzle, SUM(COALESCE(subn, 1)), MIN(issued), MIN(done_at), MAX(done_at) FROM leases INDEXED BY leases_slices_done WHERE status = 'done' AND sub IS NOT NULL AND done_at < ? GROUP BY 1, 2
@@ -2003,6 +2005,48 @@ function createPool(o) {
     });
     if (a + b + c + d + e) console.log(`pool: older than ${KEEP_DAYS} days dropped: ${a} pieces given back, run out or failed; ${b} limit log rows; ${c} searchers with no finished piece; ${d} fault counter rows; ${e} credited slices folded`);
     return { leases: a, limitLog: b, players: c, faultStats: d, folded: e };
+  }
+  // Credited whole pieces past a redo's reach fold the same way (they are nearly all of the file: ~0.5 KB each with its
+  // indexes, up to 1.7 million a day). Their credit stays in players, totals, the charts' tables and the fold
+  // (recount()), their coverage in `issued`; gone is who searched a given piece, when and at what speed. A piece on the
+  // suspects list keeps its row (report.js looks for a later credit of it). FOLD_BATCH a turn of the event loop, each
+  // whole in itself: requests are answered in between, a restart goes on where it stopped. The room is taken by the
+  // next rows, the file does not shrink
+  const FOLD_BATCH = envNum('POOL_FOLD_BATCH', 500, 1, 1e6);
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS fold_move (id TEXT PRIMARY KEY)');
+  let folding = null;
+  function foldPieces() {
+    if (folding) return folding;
+    const before = now() - FOLD_DAYS * 86400;
+    let n = 0;
+    folding = new Promise((resolve) => {
+      const step = () => {
+        let more = 0;
+        if (!stopped) try {
+          more = atomic(() => {
+            db.exec('DELETE FROM fold_move');
+            const k = db.prepare(`INSERT INTO fold_move (id) SELECT id FROM leases INDEXED BY leases_done WHERE status = 'done' AND done_at < ? AND sub IS NULL
+              AND NOT EXISTS (SELECT 1 FROM suspects s WHERE s.puzzle = leases.puzzle AND s.chunk = leases.chunk) LIMIT ?`).run(before, FOLD_BATCH).changes;
+            if (!k) return 0;
+            db.prepare(`INSERT INTO slice_folds (addr, puzzle, n, pieces, first, joined, last)
+              SELECT COALESCE((SELECT dst FROM merges WHERE src = l.addr), l.addr, ''), l.puzzle, 0, COUNT(*), MIN(l.issued), MIN(l.done_at), MAX(l.done_at) FROM fold_move v CROSS JOIN leases l ON l.id = v.id GROUP BY 1, 2
+              ON CONFLICT (addr, puzzle) DO UPDATE SET pieces = pieces + excluded.pieces, first = MIN(COALESCE(first, excluded.first), COALESCE(excluded.first, first)), joined = MIN(COALESCE(joined, excluded.joined), COALESCE(excluded.joined, joined)), last = MAX(COALESCE(last, excluded.last), COALESCE(excluded.last, last))`).run();
+            db.exec('DELETE FROM leases WHERE id IN (SELECT id FROM fold_move)');
+            return k;
+          });
+        } catch (e) {
+          console.error('pool: folding old pieces:', e.message);
+          if (!stopped) return setTimeout(step, 5000).unref();
+        }
+        n += more;
+        if (more) return setImmediate(step);
+        folding = null;
+        if (n) console.log(`pool: ${n} credited pieces older than ${FOLD_DAYS} days folded`);
+        resolve(n);
+      };
+      setImmediate(step);
+    });
+    return folding;
   }
   // lease_checks and the open leases, both ways (the triggers keep them so: this finds what they could not, a row
   // written by hand or by another build): a row whose lease is not open is dropped; an open lease without its row
@@ -2019,7 +2063,7 @@ function createPool(o) {
   }
   prune();
   checksSweep();
-  every(86400 * 1000, () => { prune(); checksSweep(); });
+  every(86400 * 1000, () => { prune(); checksSweep(); foldPieces(); });
 
   // ---------- the file made small again: once, at the start after the check keys left the lease rows ----------
   // The rows of a database from before stay ~2 KB of file each until the file is rewritten (VACUUM): done here, before
@@ -2227,7 +2271,8 @@ function createPool(o) {
   function stop() { stopped = true; timers.forEach(clearInterval); }
   // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
   mergeMove();
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
+  foldPieces();
+  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, foldPieces, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
     _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }

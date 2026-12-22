@@ -71,7 +71,7 @@ function makePool(env) {
     }
     const t = db.prepare('SELECT COALESCE(SUM(slices), 0) AS s, COALESCE(SUM(chunks), 0) AS c FROM totals').get();
     const ds = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NOT NULL").get().n + db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM slice_folds').get().n;
-    const dc = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NULL").get().n;
+    const dc = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NULL").get().n + db.prepare('SELECT COALESCE(SUM(pieces), 0) AS n FROM slice_folds').get().n;
     if (t.s !== ds) bad.push(`totals.slices ${t.s}, done slices ${ds}`);
     if (t.c !== dc) bad.push(`totals.chunks ${t.c}, done pieces ${dc}`);
     const p = db.prepare('SELECT COALESCE(SUM(slices), 0) AS s, COALESCE(SUM(chunks), 0) AS c FROM players').get();
@@ -349,6 +349,39 @@ function makePool(env) {
     ok(cover('fold redo'), 'coverage holds');
     const Ln = (await lease({ size: 'slice' }))[1];
     ok(!db.prepare("SELECT 1 FROM leases WHERE id = ? AND sub IN (SELECT sub FROM leases l2 WHERE l2.chunk = leases.chunk AND l2.status = 'done')").get(Ln.lease), 'no credited slice handed out again after the fold');
+  }
+
+  console.log('folding old whole pieces');
+  {
+    const addr = A(2050), w = who(), P = [];
+    const pl = () => db.prepare('SELECT slices, chunks, keys, first, joined FROM players WHERE addr = ?').get(addr);
+    const doneRows = (a) => db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND sub IS NULL AND addr = ?").get(a).n;
+    for (let i = 0; i < 5; i++) { clock += 61; const L = (await lease({ who: w, addr }))[1]; clock += 2; good(L); P.push(L); }
+    const pb = pl(), tb = db.prepare('SELECT SUM(chunks) AS chunks, SUM(keys) AS keys FROM totals').get();
+    const pzb = db.prepare('SELECT puzzle, chunks, keys FROM puzzle_players WHERE addr = ? ORDER BY puzzle').all(addr);
+    eq(pb.chunks, 5, 'five whole pieces credited');
+    const s0 = row(P[0].lease); db.prepare('INSERT INTO suspects (puzzle, chunk, lease, done_at, flagged_at) VALUES (?, ?, ?, ?, ?)').run(s0.puzzle, s0.chunk, s0.id, s0.done_at, clock);
+    clock += 29 * 86400;
+    await pool.foldPieces();
+    eq(doneRows(addr), 5, 'at 29 days: none folded (a redo may still reach them)');
+    clock += 2 * 86400;
+    clock += 61; const Lnew = (await lease({ who: w, addr }))[1]; clock += 2; good(Lnew);
+    const n = await pool.foldPieces();
+    ok(n >= 4, 'at 31 days: folded (' + n + ')');
+    ok(doneRows(addr) === 2 && row(P[0].lease) && row(Lnew.lease), 'left: the piece on the suspects list and the new one');
+    const f = db.prepare('SELECT SUM(pieces) AS p, SUM(n) AS n FROM slice_folds WHERE addr = ?').get(addr);
+    ok(f.p === 4 && !f.n, 'the fold holds the four, no slices', f);
+    eq(await pool.foldPieces(), 0, 'a second run finds nothing');
+    const ta = db.prepare('SELECT SUM(chunks) AS chunks, SUM(keys) AS keys FROM totals').get();
+    ok(ta.chunks === tb.chunks + 1, 'totals untouched by the fold');
+    // a failed report takes back the new one only and recounts from rows and folds.
+    clock += 61; const Lb = (await lease({ who: w, addr }))[1]; clock += 2; bad(Lb);
+    const pa = pl();
+    ok(pa.chunks === pb.chunks && pa.keys === pb.keys && pa.first === pb.first && pa.joined === pb.joined, 'a redo after the fold: the folded pieces stay credited, dates too', { pa, pb });
+    eq(JSON.stringify(db.prepare('SELECT puzzle, chunks, keys FROM puzzle_players WHERE addr = ? ORDER BY puzzle').all(addr)), JSON.stringify(pzb), '... per puzzle too (the payout shares)');
+    const gone = P.slice(1).map((L) => L.lease);
+    ok(gone.every((id) => !row(id)), 'the folded rows are gone');
+    ok(P.every((L) => db.prepare('SELECT 1 FROM issued WHERE puzzle = ? AND chunk = ?').get(s0.puzzle, String((BigInt(L.from) - (1n << BigInt(L.puzzle - 1))) / (BigInt(L.to) - BigInt(L.from) + 1n)))), 'their coverage stays in `issued`');
   }
 
   console.log('a run of slices: as many as asked, at most what the browser proved in 15 min, one row for them all');

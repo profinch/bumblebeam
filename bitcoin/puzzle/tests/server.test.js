@@ -15,7 +15,7 @@ const { sleep } = require('./browser.js');
 const port = () => freePort(22000, 22500);
 
 // the node: every address empty, any block's hash one made up; the tip as `mode` says: 'ok', 'stall' (headers, then a body that never ends), 'down';
-// `badAddr`: one address whose reads always fail; the price only with `prices`
+// `badAddr`: one address (or several, an array) whose reads always fail; the price only with `prices`
 const node = { mode: 'ok', asks: 0, badAddr: null, prices: true, feeAsks: 0 };
 const stalled = new Set();
 const nodeSrv = http.createServer((req, res) => {
@@ -26,7 +26,7 @@ const nodeSrv = http.createServer((req, res) => {
     if (node.mode === 'stall') { res.writeHead(200, { 'content-type': 'text/plain' }); res.write('9'); stalled.add(res); return; }
     res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('900000');
   }
-  if (node.badAddr && p === '/node/address/' + node.badAddr) { res.writeHead(500); return res.end('history too long'); }
+  if (node.badAddr && [].concat(node.badAddr).some((a) => p === '/node/address/' + a)) { res.writeHead(500); return res.end('history too long'); }
   if (/^\/node\/address\/[^/]+$/.test(p)) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } })); }
   // a Shuffle's block hash (the pool's first lease)
   if (/^\/node\/block-height\/\d+$/.test(p)) { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ab'.repeat(32)); }
@@ -134,6 +134,7 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     eq(told(/no good read of the Bitcoin node/).length, 1, '... once');
     node.mode = 'ok';
     ok(await until(() => told(/the Bitcoin node reads well again/).length === 1, 5000), '... and when it is over');
+    eq(told(/address/).length, 0, '... and not one notice more for its 160 addresses, failing as long (one each before: past the hourly limit)');
     node.badAddr = PZ.address(66);
     ok(await until(() => told(/puzzle #66's address has not been read for/).length === 1, 8000), 'one address failing for longer than ADDRESS_ALERT_MINUTES: told, by its number', tg.posts.map((x) => x.text));
     ok(!tg.posts.some((x) => x.text.includes(PZ.address(66))), '... never its address');
@@ -141,6 +142,12 @@ async function until(f, ms) { const end = Date.now() + ms; while (Date.now() < e
     eq(told(/puzzle #66's address has not been read/).length, 1, '... once');
     node.badAddr = null;
     ok(await until(() => told(/puzzle #66's address reads again/).length === 1, 5000), '... and when it reads again');
+    node.badAddr = [66, 67, 68, 71].map((n) => PZ.address(n));
+    ok(await until(() => told(/4 puzzles' addresses have not been read for up to \d+ min .*: #66-#68, #71\./).length === 1, 8000), 'four addresses failing: one notice with their numbers', tg.posts.map((x) => x.text));
+    await sleep(2500);
+    eq(told(/not been read/).length, 2, '... once');
+    node.badAddr = null;
+    ok(await until(() => told(/4 puzzles' addresses read again: #66-#68, #71$/).length === 1, 5000), '... and one when they read again');
 
     console.log('/solo: a key for a solved puzzle refused before any check (the radar here: every puzzle but #20 solved)');
     const r1 = await sealedPost(s.base, '/api/pool/solo', { puzzle: 21, source: 'play', key: '0x100000' });

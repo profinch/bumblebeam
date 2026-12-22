@@ -507,9 +507,12 @@ function compare() {
 // ---------- polling ----------
 // Strictness for the owner, not the site's pill: no good round for NODE_ALERT_MINUTES (15), or one puzzle's address
 // failing for ADDRESS_ALERT_MINUTES (60), is told once (critical; the puzzle's number, never its address), and once
-// it is over. Memory only: a restart starts the clocks again
+// it is over. The addresses of a round go in one notice, and none while the round is not good: the node as a whole
+// fails then, nodeWatch() tells it (an outage once made 160 notices, past the hourly limit). Memory only: a restart
+// starts the clocks again
 const NODE_ALERT_S = Number(process.env.NODE_ALERT_MINUTES || 15) * 60, ADDR_ALERT_S = Number(process.env.ADDRESS_ALERT_MINUTES || 60) * 60;
 const started = Date.now(), addrFail = new Map(); // n -> { since, told }
+let addrBack = []; // told, and read again since the last notice
 let nodeTold = false;
 function nodeWatch() {
   const ref = live.lastOk || started, gone = (Date.now() - ref) / 1000;
@@ -521,18 +524,35 @@ function nodeWatch() {
     telegram('✅ puzzle-api: the Bitcoin node reads well again', 'owner', 'critical');
   }
 }
+// [1, 2, 3, 7] -> '#1-#3, #7'
+function ranges(ns) {
+  const out = [];
+  for (const n of [...ns].sort((a, b) => a - b)) {
+    const r = out[out.length - 1];
+    if (r && r[1] === n - 1) r[1] = n; else out.push([n, n]);
+  }
+  return out.map(([a, b]) => (a === b ? `#${a}` : `#${a}-#${b}`)).join(', ');
+}
+function addrWatch(good) {
+  if (addrBack.length) {
+    const ns = addrBack; addrBack = [];
+    telegram(ns.length === 1 ? `✅ puzzle-api: puzzle #${ns[0]}'s address reads again` : `✅ puzzle-api: ${ns.length} puzzles' addresses read again: ${ranges(ns)}`, 'owner', 'critical');
+  }
+  if (!good) return;
+  const due = [...addrFail].filter(([, f]) => !f.told && Date.now() - f.since >= ADDR_ALERT_S * 1000);
+  if (!due.length) return;
+  for (const [, f] of due) f.told = true;
+  const min = Math.round((Date.now() - Math.min(...due.map(([, f]) => f.since))) / 60000), ns = due.map(([n]) => n);
+  telegram(ns.length === 1 ? `⚠️ puzzle-api: puzzle #${ns[0]}'s address has not been read for ${min} min (the node fails on it). Details in the server's log`
+    : `⚠️ puzzle-api: ${ns.length} puzzles' addresses have not been read for up to ${min} min (the node fails on them): ${ranges(ns)}. Details in the server's log`, 'owner', 'critical');
+}
 async function refreshWatched(n) {
   try {
     await refreshAddress(n);
     const f = addrFail.get(n);
-    if (f) { addrFail.delete(n); if (f.told) telegram(`✅ puzzle-api: puzzle #${n}'s address reads again`, 'owner', 'critical'); }
+    if (f) { addrFail.delete(n); if (f.told) addrBack.push(n); }
   } catch (e) {
-    const f = addrFail.get(n) || { since: Date.now(), told: false };
-    addrFail.set(n, f);
-    if (!f.told && Date.now() - f.since >= ADDR_ALERT_S * 1000) {
-      f.told = true;
-      telegram(`⚠️ puzzle-api: puzzle #${n}'s address has not been read for ${Math.round((Date.now() - f.since) / 60000)} min (the node fails on it). Details in the server's log`, 'owner', 'critical');
-    }
+    if (!addrFail.has(n)) addrFail.set(n, { since: Date.now(), told: false });
     throw e;
   }
 }
@@ -663,8 +683,10 @@ async function poll() {
     live.lastPoll = Date.now();
     // a good round for /api/health: the tip read and at most a quarter of the addresses failing (one address whose
     // history won't read, or the price, is for the log, not for the site's status)
-    if (tipOk && addrErrs <= due.length / 4) live.lastOk = live.lastPoll;
+    const good = tipOk && addrErrs <= due.length / 4;
+    if (good) live.lastOk = live.lastPoll;
     nodeWatch();
+    addrWatch(good);
     live.ready = true;
     compare();
     try { await refreshNotes(); } catch (e) { console.error('notes:', e.message); }

@@ -184,7 +184,7 @@ taken only where it means something: `POOL_MAX_BACK_ADDR`/`_NET` (no piece given
 | `FOUND_UNSIGNED_ALERT_MINUTES` | 10 | a find whose claim is still not signed after this is told to the owner (then hourly, and once signed) |
 | `FOUND_SMALL_HOLD_HOURS` | 6 | coins under `MIN_COIN` that come after the claim hold the key's publication back at most this long after the claim is deep (swept while they come); an unconfirmed one never does. So long, too, for an unconfirmed coin of `MIN_COIN` or more (a confirmed one is swept, and holds until then) |
 | `LUCKY_HOURS` | 24 | how long a kept /play or lucky key waits for its payout address; `GET /api/pool` tells it as `lucky_hours` |
-| `NODE_ALERT_MINUTES`, `ADDRESS_ALERT_MINUTES` | 15, 60 | the owner is told (once, and when it is over) when no good read of the node came for this long, or one puzzle's address has failed for this long |
+| `NODE_ALERT_MINUTES`, `ADDRESS_ALERT_MINUTES` | 15, 60 | the owner is told (once, and when it is over) when no good read of the node came for this long, or puzzles' addresses have failed for this long while the node reads otherwise (one notice for all of a round) |
 
 ## Tests
 
@@ -303,9 +303,9 @@ the database open; all or nothing), then start it. Nothing else ever needs a `VA
 leaves are taken by the next rows, and `auto_vacuum` would not have helped here (it frees whole empty pages; these
 were pages a tenth full).
 
-**Growth from here.** A lease costs about 0.75 KB of file with its seven indexes (0.2 KB the row), credited pieces
-and slices are kept for good (slices fold after 30 days), the rest 30 days: about 75 MB a day at 100,000 pieces a
-day, 0.75 GB a day at a million. What that asks for next is in FLOWS §9.
+**Growth from here.** A lease costs about 0.5 KB of file with its indexes (0.2 KB the row). Credited pieces and slices
+fold into one row per address and puzzle after `POOL_REDO_DAYS` (30), the rest is dropped after 30 days: the file levels
+off at about 30 days of pieces (3.5 GB at 230,000 a day). See FLOWS §9.
 
 ## Plan
 

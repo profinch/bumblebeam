@@ -276,6 +276,29 @@ console.log('signed messages: the 65-byte form');
     d2.prepare('INSERT INTO slice_folds (addr, puzzle, n, first, joined, last) VALUES (?, 24, 3, 1, 1, 1)').run(P);
     await p2.mergeMove();
     ok(!d2.prepare('SELECT 1 FROM slice_folds WHERE addr = ?').get(P), 'an old fold under P is moved to Q');
+    // whole pieces folded under an address merged later, and folded while their rows still name it
+    const kR = 1012, R = p2wpkh(kR), kT = 1013, T2 = p2wpkh(kT), mv = (f, t, kf, kt, c) => { const m = p2.mergeMessage(f, t); return p2.merge({ from: f, to: t, sig_from: signCompact(kf, m, 39), sig_to: signCompact(kt, m, 39) }, c)[0]; };
+    const pieces = (a) => d2.prepare('SELECT COALESCE(SUM(pieces), 0) AS n FROM slice_folds WHERE addr = ?').get(a).n;
+    for (let i = 0; i < 3; i++) await one(R);
+    for (let i = 0; i < 2; i++) await one(T2);
+    clock += 31 * 86400;
+    await p2.foldPieces();
+    eq(pieces(R) + '/' + pieces(T2), '3/2', 'whole pieces folded per address');
+    eq(mv(R, T2, kR, kT, 'm2'), 200, 'R merged into T');
+    await p2.mergeMove();
+    eq(pieces(R) + '/' + pieces(T2), '0/5', '... their folds with it');
+    const kU = 1014, U = p2wpkh(kU);
+    for (let i = 0; i < 2; i++) await one(U, { who: W });
+    clock += 31 * 86400;
+    eq(mv(U, T2, kU, kT, 'm3'), 200, 'U merged into T, its old rows not moved yet');
+    await Promise.all([p2.foldPieces(), p2.mergeMove()]);
+    eq(pieces(U) + '/' + pieces(T2), '0/7', 'folded under the address kept, none twice');
+    eq(pl(T2).chunks, 7, 'the searcher holds all seven');
+    await one(T2, { who: W });
+    clock += 61;
+    const L2 = await p2.lease({ addr: T2, slots: 256, who: W }, 'q-bad2'); clock += 2;
+    p2.report({ lease: L2[1].lease, keys: [], rate: 1e8 });
+    eq(pl(T2).chunks, 7, '... and after a recount');
     p2.stop();
   }
 
