@@ -4,6 +4,7 @@
 #include "wifi.h"
 #include "version.h"
 #include "swarm.h"   // g_ota_busy
+#include "logbuf.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
@@ -227,6 +228,32 @@ static void usb_watch(void) {
 static void usb_watch(void) {}
 static void usb_reattach(void) {}
 #endif
+// "@3B L": the board's log ring (logbuf.c) to the head, one "@3B L <line>" per line, then "@3B LE <lines>". Sent from a
+// task of its own at a low priority, so the link keeps reading (an answer to a request is not held up) and the search
+// loses nothing it would notice: ~350 lines once, when someone opens the log
+static volatile bool s_dumping;
+static void dump_task(void *arg) {
+    (void)arg;
+    char *t = malloc(LOGBUF_CAP + 1), *o = malloc(260); int lines = 0;
+    if (t && o) {
+        const size_t n = logbuf_read(t, LOGBUF_CAP); t[n] = 0;
+        for (char *a = t; *a;) {
+            char *e = strchr(a, '\n'); if (e) *e = 0;
+            int k = snprintf(o, 260 - 1, "@3B L %s", a); if (k > 258) k = 258;
+            for (int i = 6; i < k; i++) if ((unsigned char)o[i] < 0x20) o[i] = ' ';
+            o[k++] = '\n'; send_line(o, k); lines++;
+            if (!e) break;
+            a = e + 1;
+        }
+    }
+    char b[32]; send_line(b, snprintf(b, sizeof b, "@3B LE %d\n", lines));
+    free(t); free(o); s_dumping = false; vTaskDelete(NULL);
+}
+static void dump_log(void) {
+    if (s_dumping) return;
+    s_dumping = true;
+    if (xTaskCreate(dump_task, "logdump", 3072, NULL, 1, NULL) != pdPASS) { s_dumping = false; send_line("@3B LE 0\n", 9); }
+}
 static void rx_task(void *arg) {
     (void)arg;
     char *line = NULL; int len = 0; bool ours = false, skip = false; char head[4]; int hn = 0;
@@ -249,6 +276,7 @@ static void rx_task(void *arg) {
                     else if (line[0] == 'U' && line[1] == ' ') ota_begin(line + 2);
                     else if (line[0] == 'B' && line[1] == ' ') ota_block(line + 2);
                     else if (line[0] == 'E' && (line[1] == ' ' || line[1] == 0)) ota_end();
+                    else if (line[0] == 'L' && line[1] == 0) dump_log();
                     else if (line[0] == 'X' && line[1] == 0) { ESP_LOGW(TAG, "usb: reattach asked by the head"); usb_reattach(); }   // a test (wt0132-lite)
                     else if (line[0] == 'A' && (line[1] == ' ' || line[1] == 0)) { if (s_ota_on) { ota_drop(); ESP_LOGW(TAG, "link update dropped by the head"); } }
                 }

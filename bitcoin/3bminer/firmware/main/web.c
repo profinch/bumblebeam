@@ -246,6 +246,21 @@ static esp_err_t h_head_wifi(httpd_req_t *r) {
     if (port < 1 || !head_board_wifi(port, s)) { httpd_resp_set_status(r, "404 Not Found"); return web_json(r, "{\"error\":\"no board open on that port\"}"); }
     return web_json(r, "{\"status\":\"ok\"}");
 }
+// GET /api/head/log?port=N: the log ring of the board on hub port N (its lines from before its last restart included),
+// fetched over the link: a board with no radio has no other way out, one with a radio has it off while on the hub
+static esp_err_t h_head_log(httpd_req_t *r) {
+    char q[32] = "", v[8]; int port = -1;
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "port", v, sizeof v) == ESP_OK) port = atoi(v);
+    const size_t cap = 48 * 1024;
+    char *b = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!b) return httpd_resp_send_500(r);
+    char msg[64] = ""; g_web_long++; int n = port >= 1 ? head_board_log(port, b, cap, msg, sizeof msg) : -1; g_web_long--;
+    if (port < 1) snprintf(msg, sizeof msg, "port missing");
+    httpd_resp_set_type(r, "text/plain; charset=utf-8"); httpd_resp_set_hdr(r, "Cache-Control", "no-store"); web_cors(r);
+    esp_err_t e;
+    if (n <= 0) { httpd_resp_set_status(r, n < 0 && strncmp(msg, "no board", 8) ? "503 Service Unavailable" : n < 0 ? "404 Not Found" : "504 Gateway Timeout"); e = httpd_resp_sendstr(r, msg); }
+    else { if (msg[0]) { int k = snprintf(b + n, cap - n, "---- %s ----\n", msg); if (k > 0 && (size_t)(n + k) < cap) n += k; } e = httpd_resp_send(r, b, n); }
+    free(b); return e;
+}
 // POST /api/head/update?port=N: the raw firmware image in the body is pushed to the board on hub port N over the link
 // (head_board_update: "@3B U/B/E"), so a board with no network of its own is updated through the head
 static esp_err_t h_head_update(httpd_req_t *r) {
@@ -453,7 +468,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 38 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 39 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -470,6 +485,7 @@ void web_start(void) {
     { const httpd_uri_t hu = { .uri = "/api/head/cycle", .method = HTTP_POST, .handler = h_head_cycle }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/wifi", .method = HTTP_POST, .handler = h_head_wifi }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/update", .method = HTTP_POST, .handler = h_head_update }; web_register(s, &hu); }
+    { const httpd_uri_t hu = { .uri = "/api/head/log", .method = HTTP_GET, .handler = h_head_log }; web_register(s, &hu); }
 #endif
     camera_register_http(s);
 #ifdef CONFIG_BOARD_HAS_CAMERA

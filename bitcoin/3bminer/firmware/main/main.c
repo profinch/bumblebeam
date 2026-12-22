@@ -57,9 +57,7 @@ void app_main(void) {
     // under the task watchdog (60 s) from the first line: a new image that hangs while starting restarts, and the bootloader
     // takes the previous one back, instead of hanging unconfirmed until someone pulls the plug
     esp_task_wdt_add(NULL);
-#if !CONFIG_BOARD_NO_RADIO
-    logbuf_start();   // from the first line: /api/logs shows the start too (no page to show it on without a radio)
-#endif
+    logbuf_start();   // from the first line: /api/logs (or the head's /api/head/log for a board on its hub) shows the start too
     if (s_why_magic == 0x3B3B3B3B) { memcpy(s_last_why, s_why, sizeof s_last_why); s_last_why[sizeof s_last_why - 1] = 0; ESP_LOGW(TAG, "restarted itself: %s", s_last_why); } s_why_magic = 0;
     esp_err_t e = nvs_flash_init(); if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
     config_load();

@@ -10,7 +10,7 @@ if(CONFIG_PUZZLE)
         list(APPEND srcs "pz_rv.S")   # RISC-V: the field's add and sub
     endif()
 endif()
-set(reqs nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc bootloader_support)
+set(reqs nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update esp_timer esp_hw_support driver lwip fatfs sdmmc esp-tls mbedtls esp_lcd esp_http_client esp_adc bootloader_support esp_mm)
 # ESP-IDF 6 has cJSON as a managed component (espressif/cjson), 5.x as its own json
 if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
     list(APPEND reqs espressif__cjson esp_driver_gpio esp_driver_rmt esp_driver_tsens esp_driver_usb_serial_jtag esp_driver_uart esp_driver_ledc esp_driver_spi esp_driver_i2c esp_driver_gptimer)   # and its drivers no longer come with `driver`

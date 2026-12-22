@@ -43,6 +43,7 @@ typedef struct {
     int64_t gone_at; int gone_tries;
     SemaphoreHandle_t ota;          // the board's "@3B O" reply during a firmware push (head_board_update)
     char ota_key; char ota_val[16];
+    char *dump; size_t dump_n, dump_cap; SemaphoreHandle_t dump_done;   // the board's log ring while /api/head/log fetches it ("@3B L")
 } port_t;
 static port_t P[PORTS];
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
@@ -108,6 +109,15 @@ static void on_line(int i, char *l) {
         const bool ok = cJSON_IsObject(j); cJSON_Delete(j);
         if (!ok) return;
         xSemaphoreTake(s_lock, portMAX_DELAY); memcpy(p->info, l + 2, n + 1); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
+    } else if (l[0] == 'L' && (l[1] == ' ' || l[1] == 'E')) {   // the board's log ring, line by line, "LE <lines>" at its end
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (p->dump && l[1] == ' ') {
+            const size_t k = strlen(l + 2);
+            if (p->dump_n + k + 1 < p->dump_cap) { memcpy(p->dump + p->dump_n, l + 2, k); p->dump_n += k; p->dump[p->dump_n++] = '\n'; }
+        }
+        const bool end = p->dump && l[1] == 'E';
+        xSemaphoreGive(s_lock);
+        if (end && p->dump_done) xSemaphoreGive(p->dump_done);
     } else if (l[0] == 'O' && l[1] == ' ') {   // a reply to a firmware push: "O <key> <value>"
         xSemaphoreTake(s_lock, portMAX_DELAY); p->ota_key = l[2]; snprintf(p->ota_val, sizeof p->ota_val, "%s", l[3] == ' ' ? l + 4 : ""); xSemaphoreGive(s_lock);
         if (p->ota) xSemaphoreGive(p->ota);
@@ -162,10 +172,11 @@ static const char *pool_url(void) { return g_cfg.pzurl[0] ? g_cfg.pzurl : PZ_URL
 // A connection idle for 30 s is not trusted (the server may have dropped it): a new one. A request that fails on a kept
 // connection before its answer's headers is tried once more on a new one (the server closed it in between)
 static esp_http_client_handle_t s_http; static int64_t s_http_us;
+static char s_why[96];   // why the last pool_post gave no answer (for the relay's log line)
 static void http_drop(void) { if (s_http) { esp_http_client_close(s_http); esp_http_client_cleanup(s_http); s_http = NULL; } }
 static int pool_post(const char *path, const char *body, char *ans, int cap, int *len) {
     char url[128]; snprintf(url, sizeof url, "%s%s", pool_url(), path);
-    *len = 0; ans[0] = 0;
+    *len = 0; ans[0] = 0; s_why[0] = 0;
     if (s_http && esp_timer_get_time() - s_http_us > 30000000LL) http_drop();
     const int n = strlen(body); const int64_t t0 = esp_timer_get_time();
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -174,17 +185,25 @@ static int pool_post(const char *path, const char *body, char *ans, int cap, int
         if (!s_http) {
             esp_http_client_config_t c = { .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
                                            .buffer_size = 2048, .buffer_size_tx = 1024, .user_agent = "3BMiner-head/" FW_VERSION };
-            if (!(s_http = esp_http_client_init(&c))) return 0;
+            if (!(s_http = esp_http_client_init(&c))) { snprintf(s_why, sizeof s_why, "client init failed"); return 0; }
             esp_http_client_set_header(s_http, "Content-Type", "application/json");
         } else esp_http_client_set_url(s_http, url);
         esp_http_client_set_method(s_http, HTTP_METHOD_POST);
-        if (esp_http_client_open(s_http, n) == ESP_OK && esp_http_client_write(s_http, body, n) == n && esp_http_client_fetch_headers(s_http) >= 0) {
+        esp_err_t oe = ESP_OK; int wr = -2, fh = -2;
+        if ((oe = esp_http_client_open(s_http, n)) == ESP_OK && (wr = esp_http_client_write(s_http, body, n)) == n
+            && (fh = esp_http_client_fetch_headers(s_http)) >= 0) {
             int got = 0, k; while (got < cap && (k = esp_http_client_read(s_http, ans + got, cap - got)) > 0) got += k;
             ans[got] = 0; *len = got;
             const int st = esp_http_client_get_status_code(s_http);
             // an answer not read to its end (over cap) or not complete leaves the connection unusable
             if (!esp_http_client_is_complete_data_received(s_http)) http_drop(); else s_http_us = esp_timer_get_time();
             return st;
+        }
+        {   // which step failed, on which connection, after how long (appended per try: "try 1 ...; try 2 ...")
+            const int en = esp_http_client_get_errno(s_http); size_t w = strlen(s_why);
+            snprintf(s_why + w, sizeof s_why - w, "%stry %d %s conn: %s %s errno %d at %lld ms", w ? "; " : "", attempt + 1, kept ? "kept" : "new",
+                     oe != ESP_OK ? "open" : wr != n ? "write" : "headers", oe != ESP_OK ? esp_err_to_name(oe) : "", en,
+                     (long long)((esp_timer_get_time() - t0) / 1000));
         }
         http_drop();
         if (!kept) break;   // a new connection failed: no second try
@@ -201,10 +220,19 @@ static void relay_task(void *arg) {
         port_t *p = &P[j.port]; int st = 0, len = 0;
         // only the puzzle pool's API: a board cannot use the head to reach anything else
         // a job its board has given up on by now (the relay was busy with others: a slow pool) is answered 0 unsent
-        if (!strncmp(j.path, "/api/pool/", 10) && strspn(j.path, "abcdefghijklmnopqrstuvwxyz/") == strlen(j.path) && wifi_connected()
-            && esp_timer_get_time() - j.at < JOB_MAX_AGE_US)
+        const int64_t t_pick = esp_timer_get_time(); const long waited = (long)((t_pick - j.at) / 1000);
+        const bool path_ok = !strncmp(j.path, "/api/pool/", 10) && strspn(j.path, "abcdefghijklmnopqrstuvwxyz/") == strlen(j.path);
+        const bool wifi = wifi_connected();
+        if (path_ok && wifi && t_pick - j.at < JOB_MAX_AGE_US) {
             st = pool_post(j.path, j.body, ans, ANSWER_CAP, &len);
-        else s_jobs_dropped++;
+            const long took = (long)((esp_timer_get_time() - t_pick) / 1000);
+            if (!st) ESP_LOGW(TAG, "port %u: %s failed after %ld ms (waited %ld ms): %s", p->hub_port, j.path, took, waited, s_why);
+            else if (took > 5000 || st != 200) ESP_LOGW(TAG, "port %u: %s answered %d in %ld ms (waited %ld ms)", p->hub_port, j.path, st, took, waited);
+        } else {
+            s_jobs_dropped++;
+            ESP_LOGW(TAG, "port %u: %s not sent: %s (waited %ld ms, %u queued)", p->hub_port, j.path,
+                     !path_ok ? "path refused" : !wifi ? "no wifi" : "too old", waited, (unsigned)uxQueueMessagesWaiting(s_jobs));
+        }
         double rate = -1;
         if (!strcmp(j.path, "/api/pool/ping")) { const char *r = strstr(j.body, "\"rate\":"); if (r) { rate = atof(r + 7); if (!isfinite(rate) || rate > 1e12) rate = -1; } }
         free(j.body);
@@ -309,6 +337,35 @@ bool head_board_wifi(int hub_port, int seconds) {
         return true;
     }
     return false;
+}
+
+// the board's log ring ("@3B L"; link.c sends it line by line): into buf, at most cap bytes. 0 and why in msg when no board is
+// open there or it did not answer (a board from before 1.3.7 knows no "L"). One fetch at a time
+int head_board_log(int hub_port, char *buf, size_t cap, char *msg, size_t msgn) {
+    static SemaphoreHandle_t one; if (!one) one = xSemaphoreCreateMutex();
+    if (xSemaphoreTake(one, pdMS_TO_TICKS(20000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return -1; }
+    port_t *p = NULL; int n = -1;
+    for (int i = 0; i < PORTS; i++) if (P[i].open && P[i].hub_port == hub_port) { p = &P[i]; break; }
+    if (!p) { snprintf(msg, msgn, "no board open on port %d", hub_port); goto out; }
+    if (!p->dump_done) p->dump_done = xSemaphoreCreateBinary();
+    xSemaphoreTake(p->dump_done, 0);
+    xSemaphoreTake(s_lock, portMAX_DELAY); p->dump = buf; p->dump_n = 0; p->dump_cap = cap; xSemaphoreGive(s_lock);
+    if (!port_write(p, "@3B L\n", 6)) snprintf(msg, msgn, "write failed");
+    else {
+        // the end mark, or 3 s with no new line (an old board sends none: it never starts)
+        size_t seen = 0; int quiet = 0; bool done = false;
+        while (!(done = xSemaphoreTake(p->dump_done, pdMS_TO_TICKS(250)) == pdTRUE)) {
+            size_t now; xSemaphoreTake(s_lock, portMAX_DELAY); now = p->dump_n; xSemaphoreGive(s_lock);
+            if (now != seen) { seen = now; quiet = 0; } else if (++quiet >= 12) break;
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY); n = (int)p->dump_n; xSemaphoreGive(s_lock);
+        if (!done) snprintf(msg, msgn, n ? "cut short: the board went quiet" : "no answer (firmware before 1.3.7?)");
+        else msg[0] = 0;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY); p->dump = NULL; xSemaphoreGive(s_lock);
+out:
+    xSemaphoreGive(one);
+    return n;
 }
 
 // ---------------------------------------------------------------- a firmware push to a board on the hub (link.c receives it)
