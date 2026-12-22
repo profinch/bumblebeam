@@ -22,6 +22,7 @@
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "mbedtls/build_info.h"
 #if MBEDTLS_VERSION_MAJOR >= 4
 #include "psa/crypto.h"   // ESP-IDF 6 (Mbed TLS 4): ECDH, HMAC and AES-GCM through PSA, the old modules are private
@@ -252,7 +253,12 @@ size_t puzzle_searcher_json(char *b, size_t n) {
 #include "soc/soc_caps.h"
 #if !SOC_WIFI_SUPPORTED
 #include "bootloader_random.h"
-static void true_random(void *b, size_t n) { bootloader_random_enable(); esp_fill_random(b, n); bootloader_random_disable(); }
+// one draw at a time: the sender and pznet tasks both seal, and one's disable would cut the other's draw short
+static void true_random(void *b, size_t n) {
+    static StaticSemaphore_t mb; static SemaphoreHandle_t m; static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    portENTER_CRITICAL(&mux); if (!m) m = xSemaphoreCreateMutexStatic(&mb); portEXIT_CRITICAL(&mux);
+    xSemaphoreTake(m, portMAX_DELAY); bootloader_random_enable(); esp_fill_random(b, n); bootloader_random_disable(); xSemaphoreGive(m);
+}
 #else
 static void true_random(void *b, size_t n) { esp_fill_random(b, n); }
 #endif

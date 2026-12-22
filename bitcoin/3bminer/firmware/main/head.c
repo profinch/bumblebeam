@@ -300,17 +300,36 @@ static void open_board(const newdev_t *d) {
         b[k] = 0; ESP_LOGW(TAG, "bus addresses:%s (board %u)", b, d->addr);
     }
 }
-static void client_cb(const usb_host_client_event_msg_t *m, void *arg) {
-    if (m->event != USB_HOST_CLIENT_EVENT_NEW_DEV) return;
+// a device at this address, if it is not a hub, queued for open_board
+static void offer(uint8_t addr) {
     usb_device_handle_t dev; usb_device_info_t info; const usb_device_desc_t *dd;
-    if (usb_host_device_open(s_client, m->new_dev.address, &dev) != ESP_OK) return;
+    if (usb_host_device_open(s_client, addr, &dev) != ESP_OK) return;
     if (usb_host_device_info(dev, &info) == ESP_OK && usb_host_get_device_descriptor(dev, &dd) == ESP_OK && dd->bDeviceClass != USB_CLASS_HUB) {
         // the hub port from parent.port_num alone: esp-usb's usb 1.7 leaves parent.dev_hdl NULL for devices behind a hub too
         // (hub.c, IDF-10023); a device on the root port has port_num 0
-        newdev_t nd = { m->new_dev.address, info.parent.port_num, dd->idVendor, dd->idProduct };
+        newdev_t nd = { addr, info.parent.port_num, dd->idVendor, dd->idProduct };
         xQueueSend(s_new, &nd, 0);
     }
     usb_host_device_close(s_client, dev);
+}
+static void client_cb(const usb_host_client_event_msg_t *m, void *arg) {
+    if (m->event == USB_HOST_CLIENT_EVENT_NEW_DEV) offer(m->new_dev.address);
+}
+// a device still on the bus that no slot holds for 5 s (its board closed on a dead endpoint, a halted pipe through a
+// flaky hub, while it stayed enumerated: no new-device event comes for it) is offered again, every 30 s at most
+static void adopt_orphans(const uint8_t *a, int n) {
+    static uint32_t since[128], tried[128];   // seconds (from 1) it was first seen unheld, last offered; 0: none
+    const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000000) + 1;
+    bool held[128] = { false }, here[128] = { false };
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < PORTS; i++) if ((P[i].open || P[i].gone) && P[i].addr < 128) held[P[i].addr] = true;
+    xSemaphoreGive(s_lock);
+    for (int i = 0; i < n; i++) if (a[i] < 128) here[a[i]] = true;
+    for (int x = 1; x < 128; x++) {
+        if (!here[x] || held[x]) { since[x] = 0; continue; }
+        if (!since[x]) since[x] = now;
+        if (now - since[x] >= 5 && (!tried[x] || now - tried[x] >= 30)) { tried[x] = now; offer((uint8_t)x); }
+    }
 }
 // the handles of boards gone from the hub, closed here: retried every second, given up after 10 tries (the handle and
 // its host channels then stay taken, logged; the slot is free again for a board that comes back)
@@ -355,11 +374,13 @@ int head_board_log(int hub_port, char *buf, size_t cap, char *msg, size_t msgn) 
     xSemaphoreTake(s_lock, portMAX_DELAY); p->dump = buf; p->dump_n = 0; p->dump_cap = cap; xSemaphoreGive(s_lock);
     if (!port_write(p, "@3B L\n", 6)) snprintf(msg, msgn, "write failed");
     else {
-        // the end mark, or 3 s with no new line (an old board sends none: it never starts)
-        size_t seen = 0; int quiet = 0; bool done = false;
+        // the end mark, or 3 s with no new line (an old board sends none: it never starts), or 30 s in all (a device that
+        // keeps sending would hold the web server)
+        size_t seen = 0; int quiet = 0; bool done = false; const int64_t t0 = esp_timer_get_time();
         while (!(done = xSemaphoreTake(p->dump_done, pdMS_TO_TICKS(250)) == pdTRUE)) {
             size_t now; xSemaphoreTake(s_lock, portMAX_DELAY); now = p->dump_n; xSemaphoreGive(s_lock);
             if (now != seen) { seen = now; quiet = 0; } else if (++quiet >= 12) break;
+            if (esp_timer_get_time() - t0 > 30000000LL) break;
         }
         xSemaphoreTake(s_lock, portMAX_DELAY); n = (int)p->dump_n; xSemaphoreGive(s_lock);
         if (!done) snprintf(msg, msgn, n ? "cut short: the board went quiet" : "no answer (firmware before 1.3.7?)");
@@ -452,6 +473,7 @@ static void usb_task(void *arg) {
                 seen = esp_timer_get_time(); uint8_t a[16]; int n = 0; char b[80]; int k = 0;
                 if (usb_host_device_addr_list_fill(sizeof a, a, &n) == ESP_OK) for (int i = 0; i < n && k < (int)sizeof b - 5; i++) k += snprintf(b + k, sizeof b - k, " %u", a[i]);
                 b[k] = 0; if (strcmp(b, was)) { ESP_LOGW(TAG, "bus now:%s", k ? b : " nothing"); strcpy(was, b); }
+                adopt_orphans(a, n);
             }
         }
         while (xQueueReceive(s_new, &d, 0) == pdTRUE) open_board(&d);
