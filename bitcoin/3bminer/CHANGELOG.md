@@ -33,7 +33,7 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   took, or why it was not sent (too old, no Wi-Fi); a slow answer (over 5 s) is logged too. A request that comes while
   the head's Wi-Fi is still coming up waits for it, instead of failing: no failed pings after the head starts.
 - The head copes with a hub that drops: a board whose endpoint is dead is taken for gone and opened again (also when
-  the bus keeps it but sends no new-device event: offered again after 5 s), the USB client keeps 64 events (16 lost
+  the bus keeps it but sends no new-device event: offered again within 5-30 s), the USB client keeps 64 events (16 lost
   one while all four boards left at once) and the bus addresses are logged when they change. A board logs what the bus
   did while the head was silent; the head can make it leave the bus and come back (`POST /api/head/wifi?port=N&x=1`,
   `@3B X`; never by itself).
