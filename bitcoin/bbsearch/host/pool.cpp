@@ -86,9 +86,10 @@ static void note_date(int64_t date) {
             " the pool's: deadlines follow the pool's clock (setting the clock right is better still).");
 }
 
-static Answer api_post(const Options &o, const std::string &path, const json &body, int timeout_s = 30) {
+// ua: the User-Agent tag of the device it is for (Traits::ua)
+static Answer api_post(const Options &o, const std::string &path, const json &body, const char *ua, int timeout_s = 30) {
     Answer a;
-    HttpResp r = http_request("POST", o.server + path, body.dump(), timeout_s);
+    HttpResp r = http_request("POST", o.server + path, body.dump(), timeout_s, ua);
     a.status = r.status;
     if (!r.status) { a.error = r.error.empty() ? "no answer" : r.error; return a; }
     a.body = json::parse(r.body, nullptr, false);
@@ -165,10 +166,10 @@ struct LeaseResult {
 static constexpr double RUN_S = 20;
 static constexpr int RUN_MAX = 16;
 
-static LeaseResult lease_once(const Options &o, const std::string &who, int pieces = 1) {
+static LeaseResult lease_once(const Options &o, const std::string &who, const Traits &dev, int pieces) {
     LeaseResult r;
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
-    if (SLICES) {
+    if (dev.slices) {
         // runs of slices of 2^24 keys, as many as the pool gives (its BATCH_MAX, 64, and what this device proved it
         // searches in 15 minutes); a whole piece instead once it proved it searches one in 30 minutes
         body["size"] = "slice";
@@ -178,7 +179,7 @@ static LeaseResult lease_once(const Options &o, const std::string &who, int piec
     if (!o.worker.empty()) body["worker"] = o.worker;
     // always sent (1 too): the pool lets a lease asked for so hold what its network earned over the open limit
     body["pieces"] = std::max(1, std::min(pieces, RUN_MAX));
-    Answer a = api_post(o, "/api/pool/lease", body);
+    Answer a = api_post(o, "/api/pool/lease", body, dev.ua);
     if (a.ok()) {
         // a run ({ leases: [...] }), or a single piece when one was asked for
         std::vector<json> got;
@@ -251,11 +252,8 @@ struct Worker {
     std::string cur;               // the lease being searched, and its end as the last ping moved it
     int64_t curExpires = 0, curHold = 0;
     std::thread th;
-#ifdef BB_CPU
-    std::string tag() const { return "CPU"; }
-#else
-    std::string tag() const { return "GPU " + std::to_string(gi.index); }
-#endif
+    std::string tag() const { return gi.cpu ? "CPU" : "GPU " + std::to_string(gi.index); }
+    const Traits &dev() const { return gi.traits(); }
 };
 
 class Requests {
@@ -307,12 +305,13 @@ private:
             Job j = std::move(*it);
             q.erase(it);
             // the other reports due, and those still gathering (sent for the first time), go with it, up to a run's most
-            // (the pool answers each on its own)
+            // (the pool answers each on its own); a card's never with the processor's: the pool reads which it was from the
+            // request's User-Agent
             std::vector<Job> run_;
             run_.push_back(std::move(j));
             if (run_[0].kind == Job::REPORT)
                 for (auto i = q.begin(); i != q.end() && run_.size() < (size_t)RUN_MAX;) {
-                    if (i->kind == Job::REPORT && (i->next_at <= t || !i->tries)) { run_.push_back(std::move(*i)); i = q.erase(i); }
+                    if (i->kind == Job::REPORT && (i->next_at <= t || !i->tries) && i->w->gi.cpu == run_[0].w->gi.cpu) { run_.push_back(std::move(*i)); i = q.erase(i); }
                     else ++i;
                 }
             busy++;
@@ -327,7 +326,7 @@ private:
     std::vector<bool> run_reports(std::vector<Job> &js) {
         json body = {{"reports", json::array()}};
         for (auto &j : js) body["reports"].push_back(j.body);
-        Answer a = api_post(o, "/api/pool/report", body);
+        Answer a = api_post(o, "/api/pool/report", body, js[0].w->dev().ua);
         std::vector<bool> again(js.size(), false);
         if (a.ok() && a.body.contains("results") && a.body["results"].is_array() && a.body["results"].size() == js.size()) {
             for (size_t i = 0; i < js.size(); i++) {
@@ -347,7 +346,7 @@ private:
         // the run itself refused (too large: nginx's 413, or the API's 4xx): each report sent alone, never settled by the
         // run's answer (that would drop their credit)
         if (a.status == 413 || a.refused()) {
-            for (size_t i = 0; i < js.size(); i++) again[i] = settle(js[i], api_post(o, "/api/pool/report", js[i].body));
+            for (size_t i = 0; i < js.size(); i++) again[i] = settle(js[i], api_post(o, "/api/pool/report", js[i].body, js[i].w->dev().ua));
             return again;
         }
         // a 200 that is not a run's answer (a proxy's {}) is no answer: sent again, never taken as credited
@@ -361,7 +360,7 @@ private:
     bool run(Job &j) {
         Worker *w = j.w;
         if (j.kind == Job::PING) {
-            Answer a = api_post(o, "/api/pool/ping", j.body, 15);
+            Answer a = api_post(o, "/api/pool/ping", j.body, w->dev().ua, 15);
             if (a.ok()) {
                 w->pingEvery = 5;
                 // a ping moves the lease's end on (the pool keeps a piece being searched up to 6 h)
@@ -380,11 +379,11 @@ private:
             return false;
         }
         if (j.kind == Job::RELEASE) {
-            Answer a = api_post(o, "/api/pool/release", j.body, 15);
+            Answer a = api_post(o, "/api/pool/release", j.body, w->dev().ua, 15);
             if (!a.api && ++j.tries < 3) { j.next_at = now_s() + 5; return true; }
             return false;
         }
-        return settle(j, api_post(o, "/api/pool/report", j.body));
+        return settle(j, api_post(o, "/api/pool/report", j.body, w->dev().ua));
     }
     // a report's answer: credited, sent again later (true), or refused
     bool settle(Job &j, const Answer &a) {
@@ -417,7 +416,7 @@ private:
             if (n > 0) w->solved = n;
         }
         if (a.status == 422 && a.refused()) {
-            say(w->tag() + ": the pool's hidden checks found keys missing in a piece: this " DEV " may skip keys. It is tested again before it searches on.");
+            say(w->tag() + ": the pool's hidden checks found keys missing in a piece: this " + w->dev().dev + " may skip keys. It is tested again before it searches on.");
             w->fault = true;
         }
         return false;
@@ -661,7 +660,7 @@ static void found_key(const Options &o, Worker &w, const Lease &L, const U256 &k
                {"check", {{"path", "/api/pool/found/check"}, {"sealed", json::parse(f.check)}}}};
     f.text = bb.dump(2) + "\n";
     char name[128];
-    snprintf(name, sizeof name, "bbsearch-FOUND-puzzle%d-%lld-" FIND_TAG "%d.bbfind", L.puzzle, (long long)unix_now(), w.gi.index);
+    snprintf(name, sizeof name, "bbsearch-FOUND-puzzle%d-%lld-%s%d.bbfind", L.puzzle, (long long)unix_now(), w.dev().find, w.gi.index);
     f.name = name;
     std::string whys;
     if (save_find(o, f, whys)) {
@@ -735,7 +734,7 @@ static std::vector<Find> pending_finds(const Options &o) {
     return out;
 }
 
-// ---------------------------------------------------------------- one GPU
+// ---------------------------------------------------------------- one device
 
 static bool card_test(Worker &w) {
     std::string rep;
@@ -781,7 +780,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         const double t = now_s();
         faults.push_back(t);
         faults.erase(std::remove_if(faults.begin(), faults.end(), [&](double x) { return t - x > 1800; }), faults.end());
-        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this " DEV " stops (" FAULT_HINT ")."); return false; }
+        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this " + w.dev().dev + " stops (" + w.dev().fault + ")."); return false; }
         if (!card_test(w)) { say(w.tag() + ": stops."); return false; }
         return true;
     };
@@ -815,12 +814,12 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         bool fromAhead = false;
         if (!ahead.empty()) { r.ok = true; r.L = std::move(ahead.front()); ahead.pop_front(); fromAhead = true; }
         else if (haveNext) { r = next.get(); haveNext = false; take(r); }
-        else { r = lease_once(o, w.who, run_of(lastCount)); take(r); }
+        else { r = lease_once(o, w.who, w.dev(), run_of(lastCount)); take(r); }
         while (!r.ok && !halted()) {
             if (r.fatal) { say(w.tag() + ": no piece: " + r.msg); g_exit = 3; g_stop = true; break; }
             say(w.tag() + ": no piece: " + r.msg + ". Trying again in " + std::to_string((int)r.wait) + " s.");
             if (!wait_s(r.wait)) break;
-            r = lease_once(o, w.who, run_of(lastCount));
+            r = lease_once(o, w.who, w.dev(), run_of(lastCount));
             take(r);
         }
         if (!r.ok) break;
@@ -852,7 +851,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             }
             // the next piece asked for shortly before this one ends, so the card goes straight on
             // (a run's next piece is already here: asked for when the run's last one is under way)
-            if (!haveNext && !g_stop && ahead.empty() && left < 8) { next = std::async(std::launch::async, lease_once, std::cref(o), w.who, run_of(L.count)); haveNext = true; }
+            if (!haveNext && !g_stop && ahead.empty() && left < 8) { next = std::async(std::launch::async, [&o, &w, n = run_of(L.count)] { return lease_once(o, w.who, w.dev(), n); }); haveNext = true; }
             const double t = now_s();
             lastDone = (double)p.done;
             if (w.pace.empty()) w.rate = p.rate;            // the first seconds: the piece's own pace
@@ -907,7 +906,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         Job j{Job::REPORT};
         j.w = &w; j.lease = L.id; j.keys = L.count;
         j.body = {{"lease", L.id}, {"keys", keys}, {"rate", (double)(int64_t)(L.count / std::max(secs, 1e-3))}};
-        if (CARD_NAME) j.body["gpu"] = w.gi.name;
+        if (w.dev().name) j.body["gpu"] = w.gi.name;
         { std::lock_guard<std::mutex> l(w.m); j.deadline = w.curExpires + 600 + w.curHold; }
         rq.push(std::move(j));
     }
@@ -916,9 +915,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     give_back_ahead();
 }
 
-// ---------------------------------------------------------------- the card's lasting name in the pool (`who`)
+// ---------------------------------------------------------------- a device's lasting name in the pool (`who`)
 
-// one per card, kept in --out (bbsearch-state.json): the pool's checks follow a card across restarts as a browser's
+// one per device, kept in --out (bbsearch-state.json): the pool's checks follow a card across restarts as a browser's
 static std::string who_of(const Options &o, const GpuInfo &g) {
     const std::string path = o.outdir + "/bbsearch-state.json";
     static std::mutex mu;
@@ -928,38 +927,71 @@ static std::string who_of(const Options &o, const GpuInfo &g) {
     if (!st.is_object()) st = json::object();
     if (!st.contains("who") || !st["who"].is_object()) st["who"] = json::object();
     char id[320];
-    snprintf(id, sizeof id, WHO_TAG "%s@%04x:%02x:%02x", g.name.c_str(), g.pci_domain, g.pci_bus, g.pci_device);
+    snprintf(id, sizeof id, "%s%s@%04x:%02x:%02x", g.traits().who, g.name.c_str(), g.pci_domain, g.pci_bus, g.pci_device);
     auto &w = st["who"];
     if (w.contains(id) && w[id].is_string() && w[id].get<std::string>().size() == 32) return w[id].get<std::string>();
     uint8_t r[16];
     os_random(r, 16);
     w[id] = hex(r, 16);
-    if (!write_replace(path, st.dump(1) + "\n")) say("Cannot write " + path + ": the " DEV " gets a new name in the pool at every start.");
+    if (!write_replace(path, st.dump(1) + "\n")) say("Cannot write " + path + ": this " + g.traits().dev + " gets a new name in the pool at every start.");
     return w[id].get<std::string>();
+}
+
+Known known_devices(const std::string &outdir) {
+    Known k;
+    std::string t;
+    json st = read_file(outdir + "/bbsearch-state.json", t) ? json::parse(t, nullptr, false) : json();
+    if (!st.is_object() || !st.contains("who") || !st["who"].is_object()) return k;
+    for (auto &x : st["who"].items()) (x.key().compare(0, strlen(PROCESSOR.who), PROCESSOR.who) == 0 ? k.cpu : k.cards) = true;
+    return k;
 }
 
 // ---------------------------------------------------------------- entry points
 
-static std::vector<GpuInfo> pick(const Options &o) {
-    std::string why;
-    auto all = gpu_list(why);
-    if (all.empty()) { say("No usable " DEVICE ": " + why); return all; }
-    if (o.gpus.empty()) return all;
+// what to say when no card is usable and the processor was not asked for
+static const char *TRY_CPU = "To search on the processor: --cpu (or cpu = yes in bbsearch.conf).";
+
+static bool wants_cpu(const Options &o) { return o.cpu || (!has_cards() && !o.gpu && o.gpus.empty()); }
+static bool wants_cards(const Options &o) { return !o.no_gpu && (o.gpu || !o.gpus.empty() || !wants_cpu(o)); }
+
+// the cards to search with (--gpus: some of them); missing: asked for and not there. Where none is usable the program
+// ends unless the processor was asked for: a start before the driver is up must end, to be started again
+static std::vector<GpuInfo> pick_cards(const Options &o, bool *missing = nullptr) {
     std::vector<GpuInfo> out;
+    if (!wants_cards(o)) return out;
+    std::string why;
+    auto all = cards(why);
+    if (all.empty()) {
+        say(has_cards() ? "No usable " GPU_KIND " GPU: " + why + "." : std::string("This build has no cards: it searches on the processor only."));
+        if (missing) *missing = true;
+        return out;
+    }
+    if (o.gpus.empty()) return all;
     for (int i : o.gpus) {
         auto it = std::find_if(all.begin(), all.end(), [&](const GpuInfo &g) { return g.index == i; });
-        if (it == all.end()) say("There is no GPU " + std::to_string(i) + ": skipped.");
+        if (it == all.end()) { say("There is no GPU " + std::to_string(i) + ": skipped."); if (missing) *missing = true; }
         else out.push_back(*it);
     }
     return out;
 }
 
+// the processor; beside `cards` that search a logical processor is left free for each (their threads feed them), at
+// most half of all
+static std::vector<GpuInfo> pick_cpu(const Options &o, int cards) {
+    const int hw = cpu_threads(), n = o.threads ? o.threads : std::max(1, hw - std::min(cards, hw / 2));
+    std::string why;
+    auto c = cpu_list(n, why);
+    if (c.empty()) say("No usable processor: " + why);
+    return c;
+}
+
 static std::string describe(const GpuInfo &g) {
     char b[256];
-#if defined(BB_CPU)
-    snprintf(b, sizeof b, "CPU: %s, %d thread%s, %s", g.name.c_str(), g.sms, g.sms == 1 ? "" : "s", g.detail.c_str());
-    return b;
-#elif defined(__APPLE__)
+    if (g.cpu) {
+        snprintf(b, sizeof b, "CPU: %s, %d thread%s, %s", g.name.c_str(), g.sms, g.sms == 1 ? "" : "s", g.detail.c_str());
+        return b;
+    }
+#if defined(__APPLE__)
     snprintf(b, sizeof b, "GPU %d: %s, %d cores, Apple GPU family %d, %.1f GB usable", g.index, g.name.c_str(), g.sms, g.major, g.mem / 1073741824.0);
 #else
     snprintf(b, sizeof b, "GPU %d: %s, %d SMs, compute %d.%d, %.1f GB", g.index, g.name.c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
@@ -967,22 +999,42 @@ static std::string describe(const GpuInfo &g) {
     return std::string(b) + (g.watchdog ? ", display" : ", no display");
 }
 
-int run_list() {
-    std::string why;
-    auto all = gpu_list(why);
-    if (all.empty()) { printf("No usable " DEVICE ": %s\n", why.c_str()); return 1; }
+// every card, and the processor (what --cpu would use). 1 when what was asked for is not there: the cards, or with --cpu
+// the processor
+int run_list(const Options &o) {
+    std::string why, whyCpu;
+    auto all = cards(why);
+    if (all.empty() && has_cards()) printf("No usable " GPU_KIND " GPU: %s\n", why.c_str());
+    const auto c = cpu_list(o.threads, whyCpu);
+    if (c.empty()) printf("No usable processor: %s\n", whyCpu.c_str());
     for (auto &g : all) printf("%s\n", describe(g).c_str());
-    return 0;
+    // the threads it searches with beside the cards (--cpu --gpu): one left free a card, as pick_cpu
+    int searching = 0;   // the cards that would search beside it (--gpus: those of them listed here)
+    for (auto &g : all) searching += o.gpus.empty() || std::find(o.gpus.begin(), o.gpus.end(), g.index) != o.gpus.end();
+    const int hw = cpu_threads(), beside = hw - std::min(searching, hw / 2);
+    for (auto &g : c) {
+        std::string with = has_cards() ? " (with --cpu" : "";
+        if (!o.threads && searching && beside < g.sms) with += "; " + std::to_string(beside) + " threads with --cpu --gpu";
+        printf("%s%s\n", describe(g).c_str(), (with + (has_cards() ? ")" : "")).c_str());
+    }
+    return (wants_cpu(o) ? c.empty() : all.empty()) ? 1 : 0;
+}
+
+// the first line of a run: the version, and where the settings came from
+static void say_version(const Options &o) {
+    say("bbsearch " BBSEARCH_VERSION + (o.conf.empty() ? std::string() : ", settings from " + o.conf));
+    if (!o.note.empty()) say(o.note);
 }
 
 static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
     std::string why;
     w.gpu.reset();                      // the old context goes before the new one is made
-    w.gpu.reset(new Gpu());
+    w.gpu = w.gi.cpu ? new_processor() : new_card();
     w.gpu->allow_blackwell = allowBlackwell;
     const double t0 = now_s();
+    if (!w.gi.cpu && card_fails()) { say(w.tag() + ": cannot use it: a test"); return false; }
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
-    if (now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
+    if (!w.gi.cpu && now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
     if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
     if (!w.gpu->bw_note.empty()) say(w.tag() + ": " + w.gpu->bw_note + ".");
     return true;
@@ -999,15 +1051,15 @@ static bool open_tested(const Options &o, Worker &w) {
 }
 
 int run_selftest(const Options &o, bool bench) {
-    auto gl = pick(o);
-    if (gl.empty()) return 1;
-    int bad = 0;
-    for (auto &g : gl) {
+    say_version(o);
+    int bad = 0, ncards = 0;
+    auto test = [&](const GpuInfo &g) {
         Worker w;
         w.gi = g;
         say(describe(g));
-        if (!open_tested(o, w)) { bad++; continue; }
-        if (!bench) continue;
+        if (!open_tested(o, w)) { bad++; return; }
+        ncards += !g.cpu;
+        if (!bench) return;
         U256 from;
         uint8_t rnd[16];
         os_random(rnd, 16);
@@ -1015,29 +1067,45 @@ int run_selftest(const Options &o, bool bench) {
         from.v[1] = (rnd[8] & 0x3f) | 0x40;      // a random place in #71's range
         std::vector<H160> t(BENCH_TARGETS);
         for (auto &h : t) os_random(h.data(), 20);
-        // pieces of 2^BENCH_PIECE_BITS keys (gpu.hpp), each one a search of its own (its start set up anew)
+        // runs of 2^benchBits keys (Traits), each one a search of its own (its start set up anew)
         bool st = false;
-        const uint64_t piece = 1ULL << BENCH_PIECE_BITS;
-        const std::string pieceName = std::string(SLICES ? " runs of 2^" : " pool pieces of 2^") + std::to_string(BENCH_PIECE_BITS) + " keys, ";
+        const Traits &d = w.dev();
+        const uint64_t piece = 1ULL << d.benchBits;
+        const std::string pieceName = std::string(d.slices ? " runs of 2^" : " pool pieces of 2^") + std::to_string(d.benchBits) + " keys, ";
         // below full power two whole work-and-rest cycles at least, so the rate is the cycle's average
         int pieces = 0;
         const double t0 = now_s();
         try {
-            while (!g_stop && (pieces < BENCH_MIN_PIECES || now_s() - t0 < BENCH_MIN_S || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
+            while (!g_stop && (pieces < d.benchMin || now_s() - t0 < d.benchSecs || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
                 w.gpu->search(from.add(pieces * piece), piece, t, [&](const Progress &) { return !g_stop; }, &st);
                 pieces++;
             }
-        } catch (std::exception &e) { say(w.tag() + ": " + e.what()); bad++; continue; }
+        } catch (std::exception &e) { say(w.tag() + ": " + e.what()); bad++; return; }
         const double dt = now_s() - t0;
-        if (!pieces) continue;
+        if (!pieces) return;
         say(w.tag() + ": " + fmt_rate(pieces * piece / dt) + " (" + std::to_string(pieces) + pieceName + fmt_dur(dt / pieces) +
             " each" + (g_power < 100 ? ", power " + std::to_string(g_power.load()) + "%" : std::string("")) + ")");
-    }
-    return bad ? 1 : 0;
+    };
+    bool missing = false;
+    const auto gl = pick_cards(o, &missing);
+    for (auto &g : gl) test(g);
+    const auto cl = wants_cpu(o) ? pick_cpu(o, ncards) : std::vector<GpuInfo>();
+    for (auto &g : cl) test(g);
+    if (!ncards && !wants_cpu(o)) say(TRY_CPU);
+    return bad || missing || (gl.empty() && cl.empty()) ? 1 : 0;
+}
+
+// "2 cards and the processor"
+static std::string searches_on(const std::vector<std::unique_ptr<Worker>> &ws) {
+    size_t cards = 0;
+    for (auto &w : ws) cards += !w->gi.cpu;
+    const std::string c = !cards ? "" : std::to_string(cards) + (cards == 1 ? " card" : " cards");
+    return cards == ws.size() ? c : c + (cards ? " and " : "") + "the processor";
 }
 
 int run_pool(const Options &o) {
-    // before any card: where a find is kept, and that a find can be sealed
+    say_version(o);
+    // before any device: where a find is kept, and that a find can be sealed
     std::string why;
     if (!dir_ready(o.outdir, why)) { say("--out: " + why + ". A found key is saved there: give a directory this user can write."); return 2; }
     if (!seal_selftest(o.transport_pub.empty() ? TRANSPORT_PUB : o.transport_pub, why)) { say("Finds cannot be sealed on this computer (" + why + "): not searching."); return 2; }
@@ -1055,19 +1123,27 @@ int run_pool(const Options &o) {
             });
         }
     }
-    auto gl = pick(o);
-    if (gl.empty()) { if (resend.joinable()) resend.join(); return 1; }
     std::vector<std::unique_ptr<Worker>> ws;
-    for (auto &g : gl) {
+    auto add = [&](const GpuInfo &g) {
         std::unique_ptr<Worker> w(new Worker());
         w->n = (int)ws.size();
         w->gi = g;
         w->who = who_of(o, g);
         say(describe(g));
-        if (!open_tested(o, *w)) { say(w->tag() + ": left out."); continue; }
+        if (!open_tested(o, *w)) { say(w->tag() + ": left out."); return; }
         ws.push_back(std::move(w));
+    };
+    for (auto &g : pick_cards(o)) add(g);
+    if (wants_cpu(o)) for (auto &g : pick_cpu(o, (int)ws.size())) add(g);
+    // from bbsearch.conf: what could search here too and does not, said once a start (a yes or no line ends it)
+    if (!o.conf.empty() && !ws.empty()) {
+        std::string w2;
+        if (!wants_cpu(o) && !o.no_cpu && known_devices(o.outdir).cpu)
+            say("The processor searched here before; now only the cards do. For both: cpu = yes and gpu = yes in bbsearch.conf (cpu = no: not said again).");
+        else if (!wants_cards(o) && !o.no_gpu && has_cards() && !cards(w2).empty())
+            say("There is a card here too that does not search: gpu = yes in bbsearch.conf for both (gpu = no: not said again).");
     }
-    if (ws.empty()) { say("No " DEV " passed its self-test: nothing to search with."); if (resend.joinable()) resend.join(); return 1; }
+    if (ws.empty()) { say(std::string("Nothing to search with.") + (wants_cpu(o) ? "" : std::string(" ") + TRY_CPU)); if (resend.joinable()) resend.join(); return 1; }
     // the pool's state, once, so the searcher sees what it joins
     {
         HttpResp r = http_request("GET", o.server + "/api/pool", "", 20);
@@ -1080,7 +1156,7 @@ int run_pool(const Options &o) {
                 ", of " + p.value("prize_btc", json(0)).dump() + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
-    say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + std::to_string(ws.size()) + " " DEVS ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
+    say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + searches_on(ws) + ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
     say("Power " + std::to_string(g_power.load()) + "% (--power; keys 1..5 in a terminal: 10, 25, 50, 75, 100%).");
     Requests rq(o);
     for (auto &w : ws) {
@@ -1093,11 +1169,11 @@ int run_pool(const Options &o) {
     }
     double lastLine = now_s(), lastStats = 0;
     const double started = now_s();
-    // --stats: the cards' state as JSON every 2 s (a rig's monitor reads it: HiveOS h-stats.sh)
+    // --stats: the devices' state (kind: gpu or cpu; the processor has no PCI bus) as JSON every 2 s (a rig's monitor reads it: HiveOS h-stats.sh)
     auto write_stats = [&] {
         nlohmann::json gs = nlohmann::json::array();
         for (auto &w : ws)
-            gs.push_back({{"index", w->gi.index}, {"bus", w->gi.pci_bus}, {"name", w->gi.name}, {"rate", w->dead ? 0.0 : (double)w->rate},
+            gs.push_back({{"kind", w->dev().find}, {"index", w->gi.index}, {"bus", w->gi.cpu ? json() : json(w->gi.pci_bus)}, {"name", w->gi.name}, {"rate", w->dead ? 0.0 : (double)w->rate},
                           {"credited", (uint64_t)w->credited}, {"refused", (uint64_t)w->failed}, {"running", !w->dead}});
         nlohmann::json j = {{"version", BBSEARCH_VERSION}, {"uptime", (int64_t)(now_s() - started)}, {"power", g_power.load()},
                             {"stopping", (bool)g_stop}, {"found", (bool)g_found}, {"gpus", gs}};

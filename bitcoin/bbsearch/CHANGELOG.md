@@ -1,7 +1,40 @@
 # bbsearch: changes
 
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
-Linux and Windows) and Apple silicon Macs, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
+Linux and Windows), Apple silicon Macs and processors, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
+
+## 0.3.5 (2026-12-22)
+
+One program for the cards and the processor, in place of `bbsearch` and `bbsearch-cpu`:
+- `--cpu` searches on the processor, `--cpu --gpu` on it and the cards together, `--cpu --gpus 0,2` on it and these
+  cards; without either the cards search, as before. `--threads` sets the processor's threads (default every logical
+  processor, less one a card that searches too). In `bbsearch.conf`: `cpu = yes`, `gpu = yes`, `threads = 8`.
+- The processor search on ARM64 is ~2.8 times faster on a Raspberry Pi 500 (5.4 -> 15.2 M keys/s), ~1.5 times on a Mac
+  with an M5 Pro (88 -> 130 M keys/s, from the SHA-2 instructions; its field stays the 52-bit one): the field runs four
+  values at once in NEON with a fifth beside them in the 64-bit multiplier, where that is the fastest (timed at the
+  start; `BBSEARCH_FIELD=52`, `neon` or `mix` forces one), and SHA-256 uses the ARMv8 SHA-2 instructions where the
+  processor has them (a Pi 5, a Graviton, Apple silicon; not a Pi 4), nine keys a pass where that is the faster (the
+  ninth's RIPEMD-160 in the general registers; a Pi 5 gains, an Apple M1 does not); `BBSEARCH_HASH=sha2-wide`, `sha2`
+  or `plain` forces one. New test: `make cpu-walk-test`.
+- `bbsearch-cpu` is no longer released: use `bbsearch --cpu`. Its `bbsearch.conf` goes on working in the same folder:
+  where only the processor searched, it alone does, with a card in the machine too (`gpu = yes` adds the cards); a
+  `threads` line of a file both programs shared has both search. The processor keeps its name in the pool, which still
+  lists it as `bbsearch-cpu <version>`, model CPU, a device of its own beside the cards.
+- Where no card is usable (none, too old, or its driver is) the first start offers the processor; any other start for
+  the cards ends as before, now saying how to use the processor.
+- `bbsearch.conf`: `cpu = no` and `gpu = no` keep one of them off; a remark after a value (`threads = 8  (...)`) is no
+  longer taken as part of it, and a file saved with a byte order mark (Notepad) is read. `gpus = all` is the default,
+  not a choice of the cards: a folder where only the processor searched keeps it. A build without cards (Linux ARM64)
+  skips the `gpu` and `gpus` lines of a file copied from a rig. Where the first start chose the processor because the
+  card did not open, it writes `gpu = no` too (`gpu = yes` tries the card again), so later starts do not advise it.
+- Linux on ARM64 is now `bbsearch-<version>-linux-arm64.tar.gz` (the program `bbsearch`): the processor only, no option
+  needed.
+- The first line printed is the version, and the settings file if one was read. `--list` shows the processor too, on a
+  line after the cards' (with the threads it keeps beside them); its exit code still says whether there is a card (with `--cpu`: a usable processor).
+- `--stats` has each device's `kind` (`gpu` or `cpu`; the processor's `bus` is null). On HiveOS the processor's speed is
+  in the rig's total, the rows are the cards'.
+- The cards' search is the same as 0.3.4 (same kernels), and so is the processor's on x86. The host code is now built at
+  -O3 (0.3.4: -O2), the Windows program with mingw-w64 GCC 14 (0.3.4: GCC 10), as `bbsearch-cpu` was.
 
 ## 0.3.4 (2026-12-21)
 
