@@ -56,6 +56,7 @@ static ppa_client_handle_t s_ppa; static uint8_t *s_small; static size_t s_small
 bool camcsi_present(void) { return s_present; }
 static void ctl_started(void);   // the camera settings into the devices (below)
 static void cam_recheck(void);   // the sensor looked for again (below)
+static void cam_lost(const char *why);   // a frame that did not come: the sensor still there? (below)
 
 static void cam_close(void) {
     if (s_fd >= 0) {
@@ -70,6 +71,7 @@ static void cam_close(void) {
 static const char *cam_open(void) {
     if (s_fd >= 0) return NULL;
     s_fd = open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY);
+    if (s_fd >= 0) { struct timeval to = { .tv_sec = 1 }; ioctl(s_fd, VIDIOC_S_DQBUF_TIMEOUT, &to); }   // a camera pulled out mid-stream: no frame, no wait for ever
     if (s_fd < 0) return "open";
     struct v4l2_format f = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE };
     if (ioctl(s_fd, VIDIOC_G_FMT, &f)) { cam_close(); return "gfmt"; }
@@ -320,6 +322,7 @@ static void snapshot(const creq_t *r) {
     if (why) {
         ESP_LOGW(TAG, "snapshot %d: %s", r->n, why);
         if (s_fd < 0 || strcmp(why, "busy")) cam_close();   // a stream that failed is started again on the next ask
+        cam_lost(why);
         char b[48]; link_send(b, snprintf(b, sizeof b, "@3B CX %d %s\n", r->n, why));
     } else {
         const int64_t t1 = esp_timer_get_time();
@@ -355,7 +358,7 @@ static void cam_task(void *arg) {
         uint32_t len = 0, w = 0, h = 0;
         const char *why = cam_grab(div, q, 1, &len, &w, &h);
         bool ok = !why;
-        if (why) { char b[48]; link_send(b, snprintf(b, sizeof b, "@3B CX %d %s\n", n, why)); ESP_LOGW(TAG, "stream %d: %s", n, why); cam_close(); }
+        if (why) { char b[48]; link_send(b, snprintf(b, sizeof b, "@3B CX %d %s\n", n, why)); ESP_LOGW(TAG, "stream %d: %s", n, why); cam_close(); cam_lost(why); }
         else if ((ok = cam_send(n, s_out, len, w, h))) { frames++; bytes += len; }
         s_last = esp_timer_get_time();
         if (!ok) { portENTER_CRITICAL(&s_st_mux); if (s_st.n == n) s_st.until = 0; portEXIT_CRITICAL(&s_st_mux); continue; }
@@ -439,6 +442,14 @@ static void cam_recheck(void) {
         misses = 0; s_present = false; cam_close(); esp_video_deinit();
         ESP_LOGW(TAG, "the camera is gone from the CSI connector");
     } else cam_probe(true);
+}
+// a grab that got no frame (DQBUF timed out after 1 s, or none came in 120 tries): the sensor asked for its chip id at
+// once, so one pulled out mid-stream is let go within a few seconds (the stream ends, the head's page drops its button)
+static void cam_lost(const char *why) {
+    if (!s_present || (strcmp(why, "dqbuf") && strcmp(why, "noframe"))) return;
+    if (cam_alive() || cam_alive()) return;   // twice, as the look every 30 s: one I2C hiccup does not drop a camera
+    s_present = false; cam_close(); esp_video_deinit();
+    ESP_LOGW(TAG, "the camera is gone from the CSI connector (no frame: %s)", why);
 }
 
 void camcsi_start(void) {
