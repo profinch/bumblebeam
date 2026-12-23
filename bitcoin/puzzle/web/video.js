@@ -44,7 +44,7 @@
         // the handle leaves from the lower right corner, along it
         '<g transform="translate(' + vx + ' ' + vy + ') rotate(60)"><rect x="-1" y="-4" width="12" height="8" rx="2" fill="#b8650a"/><rect x="10" y="-6.5" width="34" height="13" rx="6.5" style="fill:var(--accent)"/><rect x="14" y="-6.5" width="3" height="13" fill="rgba(0,0,0,.18)"/><rect x="20" y="-6.5" width="3" height="13" fill="rgba(0,0,0,.18)"/><rect x="26" y="-6.5" width="3" height="13" fill="rgba(0,0,0,.18)"/></g>' +
       '</g></svg>';
-    var pill = '<span class="vc-pill-wrap"><span class="vc-pill"><span class="o"><svg viewBox="0 0 13 15" aria-hidden="true"><path d="M0 0v15l13-7.5z"/></svg></span><span class="l">How it works</span><span class="d">2:23</span></span></span>';
+    var pill = '<span class="vc-pill-wrap"><span class="vc-pill"><span class="o"><svg viewBox="0 0 13 15" aria-hidden="true"><path d="M0 0v15l13-7.5z"/></svg></span><span class="l">How it works</span><span class="d">2:35</span></span></span>';
     return art + pill;
   }
 
@@ -182,7 +182,7 @@
 
   // the cover in place of the link to YouTube
   box.textContent = '';
-  box.insertAdjacentHTML('beforeend', '<button class="vid-cover" type="button" aria-label="How it works (2:23): play the video, ' + TITLE.replace(/[&"<>]/g, '') + '">' + coverHtml() + '</button>');
+  box.insertAdjacentHTML('beforeend', '<button class="vid-cover" type="button" aria-label="How it works (2:35): play the video, ' + TITLE.replace(/[&"<>]/g, '') + '">' + coverHtml() + '</button>');
   var btn = box.querySelector('.vid-cover');
   btn.addEventListener('click', play);
   animate(btn);
