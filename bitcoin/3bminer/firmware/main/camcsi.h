@@ -14,8 +14,12 @@ bool camcsi_present(void);       // a sensor answered at start
 // "@3B C <n> [size] [quality]" from the head (link.c's reader): queued for the camera task, which answers with
 // "@3B CH/CD/CE <n>" or "@3B CX <n> <why>"
 void camcsi_request(const char *args);
+// "@3B S <n> <div> <quality> <fps>" from the head: frames one after another as "@3B CH/CD/CE <n>" at most fps a second,
+// for 5 s from the last such line (the head repeats it while its viewer watches); fps 0 stops it
+void camcsi_stream(const char *args);
 #else
 static inline void camcsi_start(void) {}
 static inline bool camcsi_present(void) { return false; }
 static inline void camcsi_request(const char *args) { (void)args; }
+static inline void camcsi_stream(const char *args) { (void)args; }
 #endif

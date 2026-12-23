@@ -49,6 +49,9 @@ typedef struct {
     // header's length, CRC and size, and how it ended (0 under way, 1 whole, -1 failed: why in cam_why)
     int cam_n; uint8_t *cam; size_t cam_got, cam_cap, cam_len; uint32_t cam_crc, cam_w, cam_h; int cam_end; char cam_why[24];
     int64_t cam_heard; SemaphoreHandle_t cam_done;
+    // a stream from its camera (/api/head/stream, "@3B S"): on while a viewer watches; frames assemble in cam (as a
+    // snapshot) and the whole one is swapped into frm: the latest frame, its number, size and time
+    bool st_on; int st_id, st_div, st_q, st_fps; uint8_t *frm; size_t frm_len; uint32_t frm_seq, frm_w, frm_h; int64_t frm_at, st_sent; unsigned st_bad;
 } port_t;
 static port_t P[PORTS];
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
@@ -115,10 +118,35 @@ static int b64dec(char *s) {
 }
 // a snapshot's line ("@3B C<k> <n> ..."), taken only for the request being fetched; called from the USB driver's task
 static void cam_fail(port_t *p, const char *why) { if (p->cam_end) return; snprintf(p->cam_why, sizeof p->cam_why, "%s", why); p->cam_end = -1; xSemaphoreGive(p->cam_done); }
+// a stream's frame line: a whole frame swapped into frm (the viewer's wait woken); a damaged one dropped, the next CH
+// starts afresh. CX ends the stream (why in cam_why)
+static void st_line(port_t *p, char k, char *e) {
+    p->cam_heard = esp_timer_get_time();
+    if (k == 'H') {
+        unsigned long len = 0, crc = 0, w = 0, h = 0;
+        if (sscanf(e, " %lu %lx %lu %lu", &len, &crc, &w, &h) < 4 || len == 0 || len > p->cam_cap) { p->cam_len = 0; p->st_bad++; return; }
+        p->cam_len = len; p->cam_crc = crc; p->cam_w = w; p->cam_h = h; p->cam_got = 0;
+    } else if (k == 'D') {
+        if (!p->cam_len) return;   // the rest of a frame already dropped
+        char *d = e + (*e == ' ');
+        const int m = b64dec(d);
+        if (m < 0 || p->cam_got + m > p->cam_len) { p->cam_len = 0; p->st_bad++; return; }
+        memcpy(p->cam + p->cam_got, d, m); p->cam_got += m;
+    } else if (k == 'E') {
+        if (!p->cam_len) return;
+        if (p->cam_got != p->cam_len || esp_rom_crc32_le(0, p->cam, p->cam_len) != p->cam_crc) { p->cam_len = 0; p->st_bad++; return; }
+        uint8_t *t = p->frm; p->frm = p->cam; p->cam = t;
+        p->frm_len = p->cam_len; p->frm_w = p->cam_w; p->frm_h = p->cam_h; p->frm_seq++; p->frm_at = esp_timer_get_time();
+        p->cam_len = 0; xSemaphoreGive(p->cam_done);
+    } else if (k == 'X') {
+        snprintf(p->cam_why, sizeof p->cam_why, "%s", e + (*e == ' ')); p->cam_end = -1; xSemaphoreGive(p->cam_done);
+    }
+}
 static void cam_line(port_t *p, char k, char *a) {
     char *e; const long n = strtol(a, &e, 10);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (!p->cam || n != p->cam_n || p->cam_end || e == a) { xSemaphoreGive(s_lock); return; }
+    if (p->st_on) { st_line(p, k, e); xSemaphoreGive(s_lock); return; }
     p->cam_heard = esp_timer_get_time();
     if (k == 'H') {
         unsigned long len = 0, crc = 0, w = 0, h = 0;
@@ -481,18 +509,32 @@ out:
     return n;
 }
 
+static SemaphoreHandle_t s_cam_one;   // one snapshot fetch or stream start at a time
+static int seq;                       // the number of each snapshot or stream asked for
 // a camera snapshot from the board on hub_port ("@3B C", the board's camcsi.c): the JPEG into buf (at most cap bytes),
 // its width and height in *w, *h; the bytes, or -1 with why in msg ("no board", "nocam", "busy", "timeout", ...).
 // div 1, 2 or 4 scales it down on the board, q is the JPEG quality. One fetch at a time
 int head_board_camera(int hub_port, int div, int q, uint8_t *buf, size_t cap, int *w, int *h, char *msg, size_t msgn) {
-    static SemaphoreHandle_t one; if (!one) one = xSemaphoreCreateMutex();
-    static int seq;
-    if (xSemaphoreTake(one, pdMS_TO_TICKS(15000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return -1; }
+    if (!s_cam_one) s_cam_one = xSemaphoreCreateMutex();
+    if (xSemaphoreTake(s_cam_one, pdMS_TO_TICKS(15000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return -1; }
     port_t *p = NULL; int n = -1;
     for (int i = 0; i < PORTS; i++) if (P[i].open && P[i].hub_port == hub_port) { p = &P[i]; break; }
     if (!p) { snprintf(msg, msgn, "no board open on port %d", hub_port); goto out; }
     if (!p->cam_done) p->cam_done = xSemaphoreCreateBinary();
     if (!p->cam_done) { snprintf(msg, msgn, "no memory"); goto out; }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (p->st_on) {   // a stream is running: its next frame (its size and quality, not the ones asked for)
+        const uint32_t from = p->frm_seq; xSemaphoreGive(s_lock);
+        for (int i = 0; i < 40; i++) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            if (!p->st_on) { xSemaphoreGive(s_lock); snprintf(msg, msgn, "busy"); goto out; }
+            if (p->frm_seq != from && p->frm_len <= cap) { memcpy(buf, p->frm, p->frm_len); n = (int)p->frm_len; *w = (int)p->frm_w; *h = (int)p->frm_h; msg[0] = 0; xSemaphoreGive(s_lock); goto out; }
+            xSemaphoreGive(s_lock);
+        }
+        snprintf(msg, msgn, "timeout (the stream sent no frame)"); goto out;
+    }
+    xSemaphoreGive(s_lock);
     xSemaphoreTake(p->cam_done, 0);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     p->cam_n = ++seq; p->cam = buf; p->cam_cap = cap; p->cam_got = p->cam_len = 0; p->cam_end = 0; p->cam_why[0] = 0; p->cam_heard = esp_timer_get_time();
@@ -517,9 +559,77 @@ int head_board_camera(int hub_port, int div, int q, uint8_t *buf, size_t cap, in
     }
     xSemaphoreTake(s_lock, portMAX_DELAY); p->cam = NULL; xSemaphoreGive(s_lock);
 out:
-    xSemaphoreGive(one);
+    xSemaphoreGive(s_cam_one);
     return n;
 }
+
+// ---------------------------------------------------------------- a camera stream (/api/head/stream; the board's camcsi.c)
+// One viewer a port. begin: "@3B S <id> <div> <q> <fps>" and two frame buffers; frame: the next whole frame copied out
+// (the line repeated every 2 s, so the board keeps sending); end: "@3B S <id> 0 0 0" and the buffers freed. The board
+// itself stops 5 s after the last line, so a head that went away leaves nothing running
+#define ST_CAP (1024 * 1024)
+int head_stream_begin(int hub_port, int div, int q, int fps, char *msg, size_t msgn) {
+    if (!s_cam_one) s_cam_one = xSemaphoreCreateMutex();
+    if (xSemaphoreTake(s_cam_one, pdMS_TO_TICKS(15000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return -1; }   // not during a snapshot fetch
+    int i = -1;
+    for (int k = 0; k < PORTS; k++) if (P[k].open && P[k].hub_port == hub_port) { i = k; break; }
+    port_t *p = i >= 0 ? &P[i] : NULL;
+    if (!p) snprintf(msg, msgn, "no board open on port %d", hub_port);
+    else if (p->st_on) { snprintf(msg, msgn, "busy"); i = -1; }
+    else {
+        uint8_t *a = heap_caps_malloc(ST_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), *b = heap_caps_malloc(ST_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!p->cam_done) p->cam_done = xSemaphoreCreateBinary();
+        if (!a || !b || !p->cam_done) { free(a); free(b); snprintf(msg, msgn, "no memory"); i = -1; }
+        else {
+            xSemaphoreTake(p->cam_done, 0);
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            p->st_on = true; p->st_id = p->cam_n = ++seq; p->cam = a; p->frm = b; p->cam_cap = ST_CAP; p->cam_len = p->cam_got = p->frm_len = 0;
+            p->frm_seq = 0; p->cam_end = 0; p->cam_why[0] = 0; p->st_bad = 0; p->cam_heard = p->st_sent = esp_timer_get_time();
+            xSemaphoreGive(s_lock);
+            char l[48]; const int k = snprintf(l, sizeof l, "@3B S %d %d %d %d\n", p->st_id, div, q, fps);
+            if (!port_write(p, l, k)) { snprintf(msg, msgn, "write failed"); head_stream_end(i); i = -1; }
+            else { p->st_div = div; p->st_q = q; p->st_fps = fps; }
+        }
+    }
+    xSemaphoreGive(s_cam_one);
+    return i;
+}
+// the next frame after *seq into buf (at most cap): its bytes (and *seq, *w, *h), 0 when none came within wait_ms, -1 when
+// the stream ended (why in msg: the board's CX, no frame for 5 s, the board gone)
+int head_stream_frame(int slot, uint32_t *seq, uint8_t *buf, size_t cap, int *w, int *h, int wait_ms, char *msg, size_t msgn) {
+    port_t *p = &P[slot];
+    const int64_t until = esp_timer_get_time() + wait_ms * 1000LL;
+    for (;;) {
+        const int64_t now = esp_timer_get_time();
+        if (now - p->st_sent > 2000000LL) {   // keep the board sending
+            char l[48]; const int k = snprintf(l, sizeof l, "@3B S %d %d %d %d\n", p->st_id, p->st_div, p->st_q, p->st_fps);
+            p->st_sent = now; port_write(p, l, k);
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        int n = 0;
+        if (!p->open) { snprintf(msg, msgn, "the board is gone"); n = -1; }
+        else if (p->cam_end < 0) { snprintf(msg, msgn, "%s", p->cam_why[0] ? p->cam_why : "ended"); n = -1; }
+        else if (p->frm_seq != *seq && p->frm_len) {
+            if (p->frm_len > cap) n = -1, snprintf(msg, msgn, "frame too large");
+            else { memcpy(buf, p->frm, p->frm_len); n = (int)p->frm_len; *seq = p->frm_seq; *w = (int)p->frm_w; *h = (int)p->frm_h; }
+        } else if (now - p->cam_heard > 5000000LL) { snprintf(msg, msgn, "timeout (no frame for 5 s)"); n = -1; }
+        xSemaphoreGive(s_lock);
+        if (n || now >= until) return n;
+        xSemaphoreTake(p->cam_done, pdMS_TO_TICKS(100));
+    }
+}
+void head_stream_end(int slot) {
+    port_t *p = &P[slot];
+    if (!p->st_on) return;
+    char l[48]; const int k = snprintf(l, sizeof l, "@3B S %d 0 0 0\n", p->st_id);
+    if (p->open) port_write(p, l, k);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    uint8_t *a = p->cam, *b = p->frm;
+    p->st_on = false; p->cam = p->frm = NULL; p->frm_len = p->cam_len = 0; p->cam_end = -1;
+    xSemaphoreGive(s_lock);
+    free(a); free(b);
+}
+unsigned head_stream_bad(int slot) { return P[slot].st_bad; }
 
 // ---------------------------------------------------------------- a firmware push to a board on the hub (link.c receives it)
 static SemaphoreHandle_t s_upd_lock;   // one push at a time

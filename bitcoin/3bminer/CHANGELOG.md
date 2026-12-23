@@ -13,6 +13,13 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   ~205 KB, ~1.5 s for the first snapshot (the exposure settles 0.8 s), ~0.5-0.7 s for the next ones; half ~59 KB /
   ~0.3 s, quarter ~18 KB / ~0.15 s. Search speed unchanged with the camera idle (150.1 K keys/s); back-to-back
   snapshots for 75 s cost it 8% (138 K). A board without a camera logs that once and runs as before.
+- **Live video from that camera**: `GET :81/api/head/stream?port=N[&size=full|half|quarter][&q=70][&fps=5]` on the
+  head (port 80 redirects there), MJPEG for a browser, and a *live* button beside *snapshot*. The head asks the board
+  for a stream (`@3B S`, repeated every 2 s; the board stops 5 s after the last one, so a viewer or head that goes
+  leaves nothing running), takes each whole frame as it comes (a damaged one is dropped) and serves it from its own
+  server on port 81, each stream in a task of its own: the page, the API and the boards' pool traffic go on beside
+  it. One viewer a port; a snapshot meanwhile is the stream's next frame. Default half size at up to 5 fps
+  (~1.4 Mbit/s); the link carries at most ~3.2 fps at full size, ~7.5 half, ~10 quarter.
 - The link's bulk data from a board on USB Serial/JTAG (the snapshot) goes into the FIFO 64 bytes at a time with the
   sending task asleep until the host takes each packet (the FIFO-empty interrupt), so the search keeps its core. The
   console's own write spins byte by byte and drops what it cannot place within 50 ms: through it a stream of snapshots
