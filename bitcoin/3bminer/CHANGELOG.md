@@ -18,6 +18,10 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   too little for the 3 KB stack of the task that sends the log. On a board whose stacks may live in PSRAM (`s3-mini`,
   `tdisplay-s3`, `esp32cam`) that task is now made once, at the first fetch, with its stack in PSRAM; a board that
   still finds no memory says so in the log it sends, and the head names an empty answer.
+- `tdisplay-s3`: internal RAM with Wi-Fi up went from ~4 KB free (a 6 KB task could no longer start; a restart after an
+  update could fail with "low memory") to ~110 KB: Wi-Fi's and lwIP's allocations prefer PSRAM, their static data and the
+  big cold buffers (stratum's receive buffer and notify, the puzzle's targets and check keys) live there. The hashers'
+  tables, scratch and stacks stay internal: the same keys/s.
 
 ## 1.3.7 (2026-12-22)
 - **New board `s3-mini`**: a small ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM in the chip,

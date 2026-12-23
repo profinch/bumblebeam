@@ -16,6 +16,7 @@
 #include "esp_timer.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "nvs.h"
@@ -65,7 +66,7 @@ static struct {
     volatile uint64_t walked[2];      // keys walked by each core, all slices
 } J;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static uint32_t s_checks[PZ_MAX_TARGETS][8]; static volatile int s_nchecks;
+static EXT_RAM_BSS_ATTR uint32_t s_checks[PZ_MAX_TARGETS][8]; static volatile int s_nchecks;   // touched on a hit only: PSRAM where the board allows it
 static uint32_t s_hit[8]; static volatile bool s_hit_set;
 static char s_url[64], s_who[33], s_addr[96], s_pub[131];
 static volatile int s_quit, s_quit_done;   // a restart coming: the slice in progress goes back to the pool first
@@ -790,7 +791,7 @@ static void net_task(void *arg) {
     // is reported while the next is searched. Without the room for tgn, or when the early ask fails, the next slice is
     // asked for after the slice as before
     static lease_t L, N;
-    static uint8_t tg[PZ_MAX_TARGETS][20];
+    static EXT_RAM_BSS_ATTR uint8_t tg[PZ_MAX_TARGETS][20];   // copied into the tables once a slice: PSRAM where the board allows it
     uint8_t (*tgn)[20] = heap_caps_malloc(sizeof tg, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!tgn && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > sizeof tg + 48 * 1024) tgn = malloc(sizeof tg);
     int nt = 0, ntn = 0; bool have_next = false;

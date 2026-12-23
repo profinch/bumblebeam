@@ -19,3 +19,11 @@ CONFIG_MBEDTLS_HARDWARE_MPI=y
 # TLS (the pools, the puzzle pool, the explorers) in PSRAM: puzzle mode keeps ~22 KB of internal RAM for its tables,
 # and a handshake's 5-16 KB pieces would not fit beside the screen's buffers
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Internal RAM with Wi-Fi up (it was ~4 KB free, and a 6 KB task could no longer start): Wi-Fi's and lwIP's own allocations
+# (packets in flight, sockets, the driver's TX cache) prefer PSRAM, and the big cold buffers marked EXT_RAM_BSS_ATTR (stratum's
+# receive buffer and notify, the puzzle's targets and check keys) are placed there. The hashers' tables, scratch and stacks
+# stay internal. The RX BA window and the OOSEQ limit keep their values from before (PSRAM would raise their defaults)
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+CONFIG_ESP_WIFI_RX_BA_WIN=6
+CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=4

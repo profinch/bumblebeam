@@ -15,6 +15,7 @@
 #include "freertos/queue.h"
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "cJSON.h"
@@ -29,7 +30,7 @@ static const char *TAG = "stratum";
 stratum_stats_t g_stratum;
 static job_t s_job; static session_t s_sess; static SemaphoreHandle_t s_lock; static QueueHandle_t s_cands;
 static int s_sock = -1; static esp_tls_t *s_tls;   // the connection: a plain socket, or (stratum+tls) a TLS session over it
- static uint32_t s_id = 10; static char s_rx[12288]; static int s_rxlen = 0;
+ static uint32_t s_id = 10; static EXT_RAM_BSS_ATTR char s_rx[12288]; static int s_rxlen = 0;   // EXT_RAM_BSS_ATTR: in PSRAM where the board allows it (not hot)
 static uint32_t s_pending_submit_ids[64]; static double s_pending_diff[64]; static int s_npend = 0;   // each submit with the pool difficulty it was sent at
 static uint8_t s_spk[ADDR_SCRIPT_MAX]; static int s_spklen = 0;   // the output script that pays the configured address
 // recent jobs: a non-clean notify keeps the older ones acceptable to the pool. A clean one (or a new session) marks them
@@ -102,7 +103,7 @@ void stratum_submit_candidate(const candidate_t *c) { if (xQueueSend(s_cands, c,
 static bool hexword(const char *h, int n, uint32_t *v) { if ((int)strlen(h) != n) return false; uint8_t b[4]; if (hex2bin(h, b, 4) != n / 2) return false; *v = 0; for (int i = 0; i < n / 2; i++) *v = *v << 8 | b[i]; return true; }
 // a job id goes back into submits as it is: printable, no quotes or backslashes
 static bool plain_id(const char *s) { if (!*s) return false; for (; *s; s++) if (*s == '"' || *s == '\\' || (unsigned char)*s < 32) return false; return true; }
-static job_t s_nj;   // the notify being parsed (~3.9 KB: off the task stack)
+static EXT_RAM_BSS_ATTR job_t s_nj;   // the notify being parsed (~3.9 KB: off the task stack, in PSRAM where the board allows it)
 static void handle_notify(cJSON *p) {
     job_t *j = &s_nj; memset(j, 0, sizeof *j); const char *why = NULL;
     if (!cJSON_IsArray(p) || cJSON_GetArraySize(p) < 9) why = "short";
@@ -128,7 +129,7 @@ static void handle_notify(cJSON *p) {
     { int ex = j->nbits >> 24; double mant = j->nbits & 0xffffff; if (mant > 0) g_stratum.net_diff = 65535.0 * ldexp(1.0, 208) / (mant * ldexp(1.0, 8 * (ex - 3))); }   // network difficulty from nbits
     // solo: the coinbase's outputs pay (nearly) all of the reward to the configured address; the extranonces sit inside the
     // input script, so zeros of their length do for parsing
-    if (s_spklen) { static uint8_t cb[sizeof j->coinb1 + 24 + sizeof j->coinb2]; size_t n = 0; memcpy(cb, j->coinb1, j->coinb1_len); n += j->coinb1_len;
+    if (s_spklen) { static EXT_RAM_BSS_ATTR uint8_t cb[sizeof j->coinb1 + 24 + sizeof j->coinb2]; size_t n = 0; memcpy(cb, j->coinb1, j->coinb1_len); n += j->coinb1_len;
         int en = s_sess.en1_len + s_sess.en2_size; memset(cb + n, 0, en); n += en; memcpy(cb + n, j->coinb2, j->coinb2_len); n += j->coinb2_len;
         int pc = addr_coinbase_share(cb, n, s_spk, s_spklen); g_stratum.solo = pc < 0 ? -1 : pc >= 95; }
     if (s_next_diff > 0) { stratum_set_pool_diff(s_next_diff); s_next_diff = 0; }
