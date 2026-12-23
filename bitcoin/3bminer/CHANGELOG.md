@@ -21,7 +21,9 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
 - `tdisplay-s3`: internal RAM with Wi-Fi up went from ~4 KB free (a 6 KB task could no longer start; a restart after an
   update could fail with "low memory") to ~110 KB: Wi-Fi's and lwIP's allocations prefer PSRAM, their static data and the
   big cold buffers (stratum's receive buffer and notify, the puzzle's targets and check keys) live there. The hashers'
-  tables, scratch and stacks stay internal: the same keys/s.
+  tables, scratch and stacks stay internal: the same keys/s. The same on the `s3-mini` (~11 KB free, dips to ~4 KB, ->
+  ~113 KB) and the `esp32cam` (its static data only: on its own Wi-Fi 1.3.7 restarted "out of memory" right after it got
+  an address, 1.3.8 no longer got through the AP's authentication; now ~52 KB free, camera and stream as before).
 
 ## 1.3.7 (2026-12-22)
 - **New board `s3-mini`**: a small ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM in the chip,
