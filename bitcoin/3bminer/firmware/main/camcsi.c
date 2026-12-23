@@ -12,11 +12,15 @@
 #include "freertos/queue.h"
 #include "esp_video_init.h"
 #include "esp_video_device.h"
+#include "esp_video_ioctl.h"
+#include "esp_cam_sensor.h"
 #include "linux/videodev2.h"
 #include "driver/jpeg_encode.h"
 #include "driver/ppa.h"
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
+#include "nvs.h"
+#include <ctype.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -46,6 +50,8 @@ static jpeg_encoder_handle_t s_jpeg; static uint8_t *s_out; static size_t s_outc
 static ppa_client_handle_t s_ppa; static uint8_t *s_small; static size_t s_smallcap;
 
 bool camcsi_present(void) { return s_present; }
+static void ctl_started(void);   // the camera settings into the devices (below)
+static void cam_recheck(void);   // the sensor looked for again (below)
 
 static void cam_close(void) {
     if (s_fd >= 0) {
@@ -84,9 +90,158 @@ static const char *cam_open(void) {
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (ioctl(s_fd, VIDIOC_STREAMON, &type)) { cam_close(); return "streamon"; }
     s_started = esp_timer_get_time();
+    ctl_started();   // the camera settings into the devices
     ESP_LOGI(TAG, "stream on: %lux%lu", (unsigned long)s_w, (unsigned long)s_h);
     return NULL;
 }
+// ---------------------------------------------------------------- the camera's settings ("@3B K", /api/head/camera/control)
+// The controls are those the devices report (VIDIOC_QUERY_EXT_CTRL, NEXT_CTRL), integers and switches only: the sensor's
+// on the CSI device (flips, exposure, AE target...) and the ISP's colour on the ISP device (brightness, contrast,
+// saturation, hue); "auto_exposure" turns Espressif's AE/AGC off for a manual exposure. Plus the stream's own size,
+// fps and quality. Kept in RAM and put into the devices each time the stream starts (and at once while it runs), saved
+// in NVS ("camera"/"set", as text var=val;...) on "save", dropped on "reset"
+#define NCTL 20
+#if CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER
+// esp_video_isp_pipeline.h's (its header needs esp_ipa's, private to esp_video): 0 AE/AGC off, 1 on
+esp_err_t esp_video_isp_pipeline_set_agc_status(int status);
+#endif
+typedef struct { char var[24], name[32]; uint32_t id; uint8_t dev, kind; int32_t min, max, step, def, val; } ctl_t;   // dev 0 CSI, 1 ISP, 2 AGC; kind 0 int, 1 bool
+static ctl_t s_ctl[NCTL]; static int s_nctl;
+static int s_def_div = 2, s_def_q = 70, s_def_fps = 5; static bool s_isp_seen;
+static void ctl_var(char *d, size_t n, const char *name) {
+    size_t k = 0; bool us = false;
+    for (const char *c = name; *c && k + 1 < n; c++) {
+        if (isalnum((unsigned char)*c)) { if (us && k) d[k++] = '_'; us = false; if (k + 1 < n) d[k++] = (char)tolower((unsigned char)*c); }
+        else us = true;
+    }
+    d[k] = 0;
+}
+static void ctl_scan(int fd, uint8_t dev) {
+    struct v4l2_query_ext_ctrl q = { .id = V4L2_CTRL_FLAG_NEXT_CTRL };
+    for (int guard = 0; guard < 64 && s_nctl < NCTL && ioctl(fd, VIDIOC_QUERY_EXT_CTRL, &q) == 0; guard++) {
+        const bool simple = (q.type == V4L2_CTRL_TYPE_INTEGER || q.type == V4L2_CTRL_TYPE_BOOLEAN) && !(q.flags & (V4L2_CTRL_FLAG_READ_ONLY | V4L2_CTRL_FLAG_DISABLED))
+                            && (q.nr_of_dims == 0 || (q.nr_of_dims == 1 && q.elems <= 4));   // the ISP reports a plain value as one element of its size
+        // the sensor's exposure in its own units is left out: the same register as the absolute one (in 100 us)
+        if (simple && q.id != V4L2_CID_CAMERA_GROUP && q.id != V4L2_CID_CAMERA_STATS && q.id != V4L2_CID_JPEG_COMPRESSION_QUALITY && q.id != V4L2_CID_EXPOSURE) {
+            ctl_t *c = &s_ctl[s_nctl++];
+            snprintf(c->name, sizeof c->name, "%s", q.name); ctl_var(c->var, sizeof c->var, q.name);
+            c->id = q.id; c->dev = dev; c->kind = q.type == V4L2_CTRL_TYPE_BOOLEAN || (q.minimum == 0 && q.maximum == 1);   // a 0/1 integer is a switch
+            c->min = (int32_t)q.minimum; c->max = (int32_t)q.maximum; c->step = q.step ? (int32_t)q.step : 1; c->def = c->val = (int32_t)q.default_value;
+        }
+        q.id |= V4L2_CTRL_FLAG_NEXT_CTRL;
+    }
+}
+static void ctl_init(void) {
+    s_nctl = 0; s_isp_seen = false;
+    int fd = open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY); if (fd >= 0) { ctl_scan(fd, 0); close(fd); }
+    fd = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDONLY); if (fd >= 0) { ctl_scan(fd, 1); close(fd); }
+#if CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER
+    if (s_nctl < NCTL) { ctl_t *c = &s_ctl[s_nctl++]; snprintf(c->name, sizeof c->name, "Auto Exposure"); snprintf(c->var, sizeof c->var, "auto_exposure"); c->dev = 2; c->kind = 1; c->min = 0; c->max = 1; c->step = 1; c->def = c->val = 1; }
+#endif
+}
+static ctl_t *ctl_find(const char *var) { for (int i = 0; i < s_nctl; i++) if (!strcmp(s_ctl[i].var, var)) return &s_ctl[i]; return NULL; }
+// one control into its device: on the open stream's fd (CSI), a short-lived fd (ISP), or the AE controller
+static bool ctl_put(const ctl_t *c) {
+    if (c->dev == 2) {
+#if CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER
+        return esp_video_isp_pipeline_set_agc_status(c->val ? 1 : 0) == ESP_OK;
+#else
+        return false;
+#endif
+    }
+    const int fd = c->dev == 0 ? s_fd : open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDONLY);
+    if (fd < 0) return false;
+    struct v4l2_ext_control x = { .id = c->id, .value = c->val };
+    struct v4l2_ext_controls xs = { .ctrl_class = V4L2_CTRL_ID2CLASS(c->id), .count = 1, .controls = &x };
+    const bool ok = ioctl(fd, VIDIOC_S_EXT_CTRLS, &xs) == 0;
+    if (c->dev == 1) close(fd);
+    return ok;
+}
+// the settings changed from their defaults into the devices (the stream just started); AE first, so a manual exposure holds
+static void ctl_apply(void) {
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < s_nctl; i++) { const ctl_t *c = &s_ctl[i]; if ((c->dev == 2) == !pass && c->val != c->def && !ctl_put(c)) ESP_LOGW(TAG, "%s=%ld not taken", c->var, (long)c->val); }
+}
+static void ctl_text(char *b, size_t n) {   // the saved form: var=val;...
+    size_t k = snprintf(b, n, "size=%d;fps=%d;quality=%d", s_def_div, s_def_fps, s_def_q);
+    for (int i = 0; i < s_nctl && k < n; i++) if (s_ctl[i].val != s_ctl[i].def) k += snprintf(b + k, n - k, ";%s=%ld", s_ctl[i].var, (long)s_ctl[i].val);
+}
+static const char *ctl_set(const char *var, long v, bool now);
+static void ctl_load(void) {
+    nvs_handle_t h; char t[400]; size_t n = sizeof t;
+    if (nvs_open("camera", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_str(h, "set", t, &n) == ESP_OK)
+        for (char *save = NULL, *it = strtok_r(t, ";", &save); it; it = strtok_r(NULL, ";", &save)) { char *eq = strchr(it, '='); if (eq) { *eq = 0; ctl_set(it, strtol(eq + 1, NULL, 10), false); } }
+    nvs_close(h);
+}
+static bool ctl_save(bool drop) {
+    nvs_handle_t h; char t[400]; bool ok = false;
+    if (nvs_open("camera", NVS_READWRITE, &h) != ESP_OK) return false;
+    if (drop) ok = nvs_erase_key(h, "set") == ESP_OK || true;
+    else { ctl_text(t, sizeof t); ok = nvs_set_str(h, "set", t) == ESP_OK; }
+    ok = ok && nvs_commit(h) == ESP_OK; nvs_close(h);
+    return ok;
+}
+// the stream just started: the ISP device reports its controls only now (read once, the saved values again), and the
+// settings that differ from the defaults go into the devices
+static void ctl_started(void) {
+    if (!s_isp_seen) {
+        s_isp_seen = true; bool any = false;
+        for (int i = 0; i < s_nctl; i++) any |= s_ctl[i].dev == 1;
+        if (!any) { const int fd = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDONLY); if (fd >= 0) { ctl_scan(fd, 1); close(fd); ctl_load(); } }
+    }
+    ctl_apply();
+}
+// a setting by name; now: into the device at once when the stream runs. NULL, or why it was refused
+static const char *ctl_set(const char *var, long v, bool now) {
+    if (!strcmp(var, "size")) { if (v != 1 && v != 2 && v != 4) return "size: 1, 2 or 4"; s_def_div = (int)v; return NULL; }
+    if (!strcmp(var, "fps")) { if (v < 1 || v > 30) return "fps: 1-30"; s_def_fps = (int)v; return NULL; }
+    if (!strcmp(var, "quality")) { if (v < 1 || v > 100) return "quality: 1-100"; s_def_q = (int)v; return NULL; }
+    ctl_t *c = ctl_find(var); if (!c) return "no such control";
+    if (v < c->min || v > c->max) return "out of range";
+    c->val = (int32_t)v;
+    if (now && s_fd >= 0 && !ctl_put(c)) return "the device refused it";
+    return NULL;
+}
+// the settings as JSON: the controls with their ranges, defaults and values, and the stream's
+static void ctl_json(char *b, size_t n, const char *err) {
+    size_t k = snprintf(b, n, "{%s%s%s\"stream\":{\"size\":%d,\"fps\":%d,\"quality\":%d},\"streaming\":%s,\"controls\":[", err ? "\"error\":\"" : "", err ? err : "", err ? "\"," : "",
+                        s_def_div, s_def_fps, s_def_q, s_fd >= 0 ? "true" : "false");
+    for (int i = 0; i < s_nctl && k + 160 < n; i++) {
+        const ctl_t *c = &s_ctl[i];
+        k += snprintf(b + k, n - k, "%s{\"var\":\"%s\",\"name\":\"%s\",\"type\":\"%s\",\"min\":%ld,\"max\":%ld,\"step\":%ld,\"def\":%ld,\"val\":%ld}", i ? "," : "", c->var, c->name,
+                      c->kind ? "bool" : "int", (long)c->min, (long)c->max, (long)c->step, (long)c->def, (long)c->val);
+    }
+    snprintf(b + k, n - k, "]}");
+}
+// "@3B K <n> [<var> <val>]" taken by the camera task (it owns the devices): "save", "reset" and "get" besides the controls
+static portMUX_TYPE s_k_mux = portMUX_INITIALIZER_UNLOCKED;
+static char s_kreq[64]; static volatile bool s_kpend;
+static void ctl_serve(void) {
+    char a[64];
+    portENTER_CRITICAL(&s_k_mux); const bool pend = s_kpend; if (pend) { memcpy(a, s_kreq, sizeof a); s_kpend = false; } portEXIT_CRITICAL(&s_k_mux);
+    if (!pend) return;
+    int n = -1, k = 0; char var[24] = ""; long v = 0;
+    if (sscanf(a, "%d %n", &n, &k) < 1 || n < 0) return;
+    const int got = sscanf(a + k, "%23s %ld", var, &v);
+    const char *err = NULL;
+    if (got >= 1 && strcmp(var, "get")) {
+        if (!strcmp(var, "save")) err = ctl_save(false) ? NULL : "not saved";
+        else if (!strcmp(var, "reset")) { for (int i = 0; i < s_nctl; i++) { s_ctl[i].val = s_ctl[i].def; if (s_fd >= 0) ctl_put(&s_ctl[i]); } s_def_div = 2; s_def_q = 70; s_def_fps = 5; err = ctl_save(true) ? NULL : "not reset"; }
+        else if (got < 2) err = "value?";
+        else { err = ctl_set(var, v, true); if (!err) ESP_LOGI(TAG, "%s = %ld", var, v); }
+    }
+    char *b = malloc(2400); if (!b) return;
+    int m = snprintf(b, 40, "@3B KR %d ", n);
+    ctl_json(b + m, 2400 - m - 2, err); m += strlen(b + m); b[m++] = '\n';
+    link_send(b, m); free(b);
+}
+void camcsi_control(const char *a) {
+    if (!s_present) { int n = -1; if (sscanf(a, "%d", &n) == 1) { char b[64]; link_send(b, snprintf(b, sizeof b, "@3B KR %d {\"error\":\"nocam\"}\n", n)); } return; }
+    portENTER_CRITICAL(&s_k_mux); snprintf(s_kreq, sizeof s_kreq, "%s", a); s_kpend = true; portEXIT_CRITICAL(&s_k_mux);
+    if (s_q) { const creq_t wake = { .n = -1 }; xQueueSend(s_q, &wake, 0); }
+}
+
 // a frame scaled down by div (2 or 4) with the PPA, into s_small
 static const char *cam_scale(const uint8_t *src, uint32_t w, uint32_t h, int div) {
     const uint32_t ow = w / div, oh = h / div; const size_t need = (size_t)ow * oh * 2;
@@ -174,9 +329,10 @@ static void cam_task(void *arg) {
     (void)arg;
     int cur = -1; unsigned frames = 0; uint64_t bytes = 0; int64_t since = 0;
     for (;;) {
+        ctl_serve();
         portENTER_CRITICAL(&s_st_mux); const int n = s_st.n, div = s_st.div, q = s_st.q, fps = s_st.fps; const int64_t until = s_st.until; portEXIT_CRITICAL(&s_st_mux);
         const int64_t now = esp_timer_get_time();
-        const bool on = n >= 0 && now < until && !g_ota_busy;
+        const bool on = n >= 0 && now < until && !g_ota_busy && s_present;
         if (cur >= 0 && (!on || n != cur)) {   // the stream that ran ends (its viewer went, or a new one replaces it)
             const double s = (now - since) / 1e6;
             ESP_LOGI(TAG, "stream %d ended: %u frames in %.0f s (%.1f fps, %.0f kbit/s)", cur, frames, s, s > 0 ? frames / s : 0, s > 0 ? bytes * 8 / 1000.0 / s : 0);
@@ -184,7 +340,8 @@ static void cam_task(void *arg) {
         }
         creq_t r;
         if (!on) {
-            if (xQueueReceive(s_q, &r, s_fd >= 0 ? pdMS_TO_TICKS(1000) : portMAX_DELAY) == pdTRUE) { if (r.n >= 0) snapshot(&r); continue; }
+            if (xQueueReceive(s_q, &r, s_fd >= 0 ? pdMS_TO_TICKS(1000) : pdMS_TO_TICKS(30000)) == pdTRUE) { if (r.n >= 0 && s_present) snapshot(&r); continue; }
+            if (s_fd < 0) { cam_recheck(); continue; }
             // idle, or a firmware update begun (its flash writes are not to run beside the CSI and ISP DMA)
             if (s_fd >= 0 && (esp_timer_get_time() - s_last > IDLE_US || g_ota_busy)) { cam_close(); ESP_LOGI(TAG, "stream off (%s)", g_ota_busy ? "update" : "idle"); }
             continue;
@@ -216,9 +373,10 @@ void camcsi_stream(const char *a) {
     int n = -1, div = 2, q = 70, fps = 0;
     if (sscanf(a, "%d %d %d %d", &n, &div, &q, &fps) < 1 || n < 0) return;
     if (!s_present) { char b[40]; link_send(b, snprintf(b, sizeof b, "@3B CX %d nocam\n", n)); return; }
-    if (div != 1 && div != 4) div = 2;
-    if (q < 1 || q > 100) q = 70;
+    if (div != 1 && div != 2 && div != 4) div = s_def_div;   // 0: the saved settings (/api/head/camera/control)
+    if (q < 1 || q > 100) q = s_def_q;
     if (fps > 30) fps = 30;
+    if (fps < 0) fps = s_def_fps;
     portENTER_CRITICAL(&s_st_mux);
     if (fps <= 0) { if (s_st.n == n) s_st.until = 0; }   // "@3B S <n> 0 0 0": stop
     else { s_st.n = n; s_st.div = div; s_st.q = q; s_st.fps = fps; s_st.until = esp_timer_get_time() + STREAM_HOLD_US; }
@@ -236,24 +394,53 @@ static void sccb_unstick(void) {
     gpio_reset_pin(CAM_SCL); gpio_reset_pin(CAM_SDA);
 }
 
-void camcsi_start(void) {
+// the sensor looked for: esp_video brought up (its I2C bus and video device, small; nothing streams until asked), or let
+// go again when nothing answers. quiet: no line for "none" (the look every 30 s)
+static bool cam_probe(bool quiet) {
     static const esp_video_init_csi_config_t csi = {
         .sccb_config = { .init_sccb = true, .i2c_config = { .port = 0, .scl_pin = CAM_SCL, .sda_pin = CAM_SDA }, .freq = CAM_SCCB_HZ },
         .reset_pin = -1, .pwdn_pin = -1,
     };
     const esp_video_init_config_t cfg = { .csi = &csi };
-    // the sensor looked for once: its I2C bus and the video device stay registered (small), nothing streams until asked
     esp_log_level_t lv = esp_log_level_get("sc2336"); esp_log_level_set("sc2336", ESP_LOG_NONE); esp_log_level_set("esp_video_init", ESP_LOG_NONE); esp_log_level_set("sccb_i2c", ESP_LOG_NONE);
     esp_err_t e = esp_video_init(&cfg);
     if (e != ESP_OK) { esp_video_deinit(); sccb_unstick(); vTaskDelay(pdMS_TO_TICKS(200)); e = esp_video_init(&cfg); }   // a second look, the bus cleared first
     esp_log_level_set("sc2336", lv); esp_log_level_set("esp_video_init", lv); esp_log_level_set("sccb_i2c", lv);   // no sensor is no error: one line below says so
-    if (e != ESP_OK) { ESP_LOGI(TAG, "no camera on the CSI connector (%s)", esp_err_to_name(e)); esp_video_deinit(); return; }
-    int fd = open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY);
-    if (fd < 0) { ESP_LOGI(TAG, "no camera on the CSI connector"); esp_video_deinit(); return; }
+    int fd = e == ESP_OK ? open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY) : -1;
+    if (fd < 0) { if (!quiet) ESP_LOGI(TAG, "no camera on the CSI connector"); esp_video_deinit(); return false; }
     struct v4l2_capability cap = { 0 }; struct v4l2_format f = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE };
     ioctl(fd, VIDIOC_QUERYCAP, &cap); ioctl(fd, VIDIOC_G_FMT, &f); close(fd);
-    s_q = xQueueCreate(2, sizeof(creq_t));
-    if (!s_q || xTaskCreatePinnedToCore(cam_task, "camera", 6144, NULL, 3, NULL, APP_CORE) != pdPASS) { ESP_LOGE(TAG, "no memory for the camera task"); return; }
+    ctl_init(); ctl_load();
     s_present = true;
-    ESP_LOGI(TAG, "camera %s, %lux%lu: snapshots through the head", (const char *)cap.card, (unsigned long)f.fmt.pix.width, (unsigned long)f.fmt.pix.height);
+    ESP_LOGI(TAG, "camera %s, %lux%lu, %d controls: snapshots and video through the head", (const char *)cap.card, (unsigned long)f.fmt.pix.width, (unsigned long)f.fmt.pix.height, s_nctl);
+    return true;
+}
+// the sensor still there (its chip id read over I2C)? Asked every 30 s while the camera is idle: one unplugged is let go,
+// so the head's page offers it no more
+static bool cam_alive(void) {
+    int fd = open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY); if (fd < 0) return false;
+    esp_cam_sensor_id_t id = { 0 };
+    struct v4l2_ext_control c = { .id = ESP_CAM_SENSOR_IOC_G_CHIP_ID, .p_u8 = (uint8_t *)&id, .size = sizeof id };
+    struct v4l2_ext_controls cs = { .ctrl_class = V4L2_CTRL_CLASS_ESP_CAM_IOCTL, .count = 1, .controls = &c };
+    esp_log_level_t lv = esp_log_level_get("sccb_i2c"); esp_log_level_set("sccb_i2c", ESP_LOG_NONE);
+    const bool ok = ioctl(fd, VIDIOC_G_EXT_CTRLS, &cs) == 0 && id.pid;
+    esp_log_level_set("sccb_i2c", lv); close(fd);
+    return ok;
+}
+static void cam_recheck(void) {
+    static int misses;
+    if (s_present) {
+        if (cam_alive()) { misses = 0; return; }
+        if (++misses < 2) return;
+        misses = 0; s_present = false; cam_close(); esp_video_deinit();
+        ESP_LOGW(TAG, "the camera is gone from the CSI connector");
+    } else cam_probe(true);
+}
+
+void camcsi_start(void) {
+    // looked for once now (a line either way), then again every 30 s while idle: one plugged in later is found, one
+    // pulled out is let go
+    cam_probe(false);
+    s_q = xQueueCreate(2, sizeof(creq_t));
+    if (!s_q || xTaskCreatePinnedToCore(cam_task, "camera", 6144, NULL, 3, NULL, APP_CORE) != pdPASS) { ESP_LOGE(TAG, "no memory for the camera task"); s_present = false; }
 }

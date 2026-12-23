@@ -17,6 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
+#include <ctype.h>
 #include <stdio.h>
 static const char *TAG = "web";
 #include "version.h"
@@ -333,12 +334,12 @@ static void stream_task(void *arg) {
 }
 static esp_err_t h_head_stream(httpd_req_t *r) {
     if (!web_get_allowed(r)) return ESP_OK;
-    char q[80] = "", v[12]; int port = -1, div = 2, qual = 70, fps = 5;
+    char q[80] = "", v[12]; int port = -1, div = 0, qual = 0, fps = -1;   // not given: the board's saved settings (size, quality, fps)
     if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK) {
         if (httpd_query_key_value(q, "port", v, sizeof v) == ESP_OK) port = atoi(v);
-        if (httpd_query_key_value(q, "size", v, sizeof v) == ESP_OK) div = !strcmp(v, "full") ? 1 : !strcmp(v, "quarter") ? 4 : 2;
-        if (httpd_query_key_value(q, "q", v, sizeof v) == ESP_OK) { qual = atoi(v); if (qual < 1 || qual > 100) qual = 70; }
-        if (httpd_query_key_value(q, "fps", v, sizeof v) == ESP_OK) { fps = atoi(v); if (fps < 1 || fps > 30) fps = 5; }
+        if (httpd_query_key_value(q, "size", v, sizeof v) == ESP_OK) div = !strcmp(v, "full") ? 1 : !strcmp(v, "quarter") ? 4 : !strcmp(v, "half") ? 2 : 0;
+        if (httpd_query_key_value(q, "q", v, sizeof v) == ESP_OK) { qual = atoi(v); if (qual < 1 || qual > 100) qual = 0; }
+        if (httpd_query_key_value(q, "fps", v, sizeof v) == ESP_OK) { fps = atoi(v); if (fps < 1 || fps > 30) fps = -1; }
     }
     if (port < 1) return bad(r, "400 Bad Request", "{\"error\":\"port?\"}");
     char msg[48] = "";
@@ -355,6 +356,28 @@ static esp_err_t h_head_stream(httpd_req_t *r) {
         free(j); head_stream_end(slot); httpd_resp_set_status(a, "500 Internal Server Error"); httpd_resp_send(a, "{\"error\":\"no memory\"}", -1); httpd_req_async_handler_complete(a);
     }
     return ESP_OK;
+}
+// GET /api/head/camera/control?port=N[&var=<name>&val=<n>]: the camera settings of the board on hub port N, as JSON
+// (its controls as the board's devices report them, with ranges, defaults and values; the stream's size, fps and
+// quality). var=save keeps them on the board, var=reset goes back to the defaults; no var reads them
+static esp_err_t h_head_cam_control(httpd_req_t *r) {
+    if (!web_get_allowed(r)) return ESP_OK;
+    char q[96] = "", v[8], var[24] = "", val[12] = "", cmd[48]; int port = -1;
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK) {
+        if (httpd_query_key_value(q, "port", v, sizeof v) == ESP_OK) port = atoi(v);
+        httpd_query_key_value(q, "var", var, sizeof var); httpd_query_key_value(q, "val", val, sizeof val);
+    }
+    if (port < 1) return bad(r, "400 Bad Request", "{\"error\":\"port?\"}");
+    for (char *c = var; *c; c++) if (!(isalnum((unsigned char)*c) || *c == '_')) return bad(r, "400 Bad Request", "{\"error\":\"var?\"}");
+    if (!var[0]) snprintf(cmd, sizeof cmd, "get");
+    else if (!strcmp(var, "save") || !strcmp(var, "reset")) snprintf(cmd, sizeof cmd, "%s", var);
+    else { char *e; const long n = strtol(val, &e, 10); if (!val[0] || *e) return bad(r, "400 Bad Request", "{\"error\":\"val: a whole number\"}"); snprintf(cmd, sizeof cmd, "%s %ld", var, n); }
+    char *out = malloc(2560), msg[64] = ""; if (!out) return httpd_resp_send_500(r);
+    g_web_long++; const bool ok = head_board_control(port, cmd, out, 2560, msg, sizeof msg); g_web_long--;
+    esp_err_t e;
+    if (ok) { if (strstr(out, "\"error\":\"nocam\"")) httpd_resp_set_status(r, "404 Not Found"); else if (!strncmp(out, "{\"error\"", 9)) httpd_resp_set_status(r, "400 Bad Request"); e = web_json(r, out); }
+    else { char j[112], safe[64]; net_plain(safe, sizeof safe, msg); snprintf(j, sizeof j, "{\"error\":\"%s\"}", safe); e = bad(r, !strncmp(msg, "no board", 8) ? "404 Not Found" : !strcmp(msg, "busy") ? "503 Service Unavailable" : "504 Gateway Timeout", j); }
+    free(out); return e;
 }
 // GET /api/head/stream on the page's server: to the stream server on port 81
 static esp_err_t h_head_stream_moved(httpd_req_t *r) {
@@ -578,7 +601,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 41 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 43 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -598,6 +621,8 @@ void web_start(void) {
     { const httpd_uri_t hu = { .uri = "/api/head/log", .method = HTTP_GET, .handler = h_head_log }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/camera", .method = HTTP_GET, .handler = h_head_camera }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/stream", .method = HTTP_GET, .handler = h_head_stream_moved }; web_register(s, &hu); }
+    { const httpd_uri_t hu = { .uri = "/api/head/camera/control", .method = HTTP_GET, .handler = h_head_cam_control }; web_register(s, &hu); }
+    { const httpd_uri_t hu = { .uri = "/cameras", .method = HTTP_GET, .handler = h_root }; web_register(s, &hu); }   // the page's Cameras tab
     head_stream_server();
 #endif
     camera_register_http(s);

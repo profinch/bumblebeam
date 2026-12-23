@@ -17,9 +17,13 @@ void camcsi_request(const char *args);
 // "@3B S <n> <div> <quality> <fps>" from the head: frames one after another as "@3B CH/CD/CE <n>" at most fps a second,
 // for 5 s from the last such line (the head repeats it while its viewer watches); fps 0 stops it
 void camcsi_stream(const char *args);
+// "@3B K <n> [<var> <val>|save|reset|get]" from the head: the camera's settings changed, saved or read; the board
+// answers "@3B KR <n> <JSON>" (its controls with ranges and values, and the stream's size, fps and quality)
+void camcsi_control(const char *args);
 #else
 static inline void camcsi_start(void) {}
 static inline bool camcsi_present(void) { return false; }
 static inline void camcsi_request(const char *args) { (void)args; }
 static inline void camcsi_stream(const char *args) { (void)args; }
+static inline void camcsi_control(const char *args) { (void)args; }
 #endif

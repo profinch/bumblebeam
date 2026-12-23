@@ -15,7 +15,9 @@
 //   board -> head  @3B CH <n> <bytes> <crc32 hex> <w> <h>    the JPEG's header, then "@3B CD <n> <base64>" lines in order and
 //                                                            "@3B CE <n>"; or "@3B CX <n> <why>" (nocam, busy, or what failed)
 //   head -> board  @3B S <n> <div> <quality> <fps>           a stream: frames as CH/CD/CE <n> one after another, for 5 s from
-//                                                            the last such line (repeated by the head); fps 0 stops it
+//                                                            the last such line (repeated by the head); fps 0 stops it,
+//                                                            div 0, quality 0 or fps -1: the board's saved settings
+//   head -> board  @3B K <n> [<var> <val>|save|reset|get]    the camera's settings; the board answers "@3B KR <n> <JSON>"
 // The board's search, leases, pings, reports and seals stay its own: the head only carries the requests (paths
 // /api/pool/... only), so a find goes over USB sealed to the pool, as it goes over Wi-Fi
 #include <stdbool.h>

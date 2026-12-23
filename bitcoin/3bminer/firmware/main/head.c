@@ -51,6 +51,7 @@ typedef struct {
     int64_t cam_heard; SemaphoreHandle_t cam_done;
     // a stream from its camera (/api/head/stream, "@3B S"): on while a viewer watches; frames assemble in cam (as a
     // snapshot) and the whole one is swapped into frm: the latest frame, its number, size and time
+    int kr_n; char *kr; size_t kr_cap; SemaphoreHandle_t kr_done;   // a camera settings answer ("@3B KR") while /api/head/camera/control waits
     bool st_on; int st_id, st_div, st_q, st_fps; uint8_t *frm; size_t frm_len; uint32_t frm_seq, frm_w, frm_h; int64_t frm_at, st_sent; unsigned st_bad;
 } port_t;
 static port_t P[PORTS];
@@ -190,6 +191,11 @@ static void on_line(int i, char *l) {
         const bool end = p->dump && l[1] == 'E';
         xSemaphoreGive(s_lock);
         if (end && p->dump_done) xSemaphoreGive(p->dump_done);
+    } else if (l[0] == 'K' && l[1] == 'R' && l[2] == ' ') {   // a camera settings answer: "KR <n> <JSON>"
+        char *e; const long n = strtol(l + 3, &e, 10);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (p->kr && n == p->kr_n && e != l + 3) { snprintf(p->kr, p->kr_cap, "%s", e + (*e == ' ')); p->kr = NULL; xSemaphoreGive(p->kr_done); }
+        xSemaphoreGive(s_lock);
     } else if (l[0] == 'C' && l[1] && l[2] == ' ') {   // a camera snapshot: "CH" header, "CD" data lines, "CE" end, "CX" failed
         cam_line(p, l[1], l + 3);
     } else if (l[0] == 'O' && l[1] == ' ') {   // a reply to a firmware push: "O <key> <value>"
@@ -561,6 +567,25 @@ int head_board_camera(int hub_port, int div, int q, uint8_t *buf, size_t cap, in
 out:
     xSemaphoreGive(s_cam_one);
     return n;
+}
+
+// the camera's settings on the board on hub_port ("@3B K <n> <cmd>": "get", "save", "reset" or "<var> <val>"): its JSON
+// answer into out; false with why in msg (no board, no answer within 4 s: a board before this knows no "K")
+bool head_board_control(int hub_port, const char *cmd, char *out, size_t cap, char *msg, size_t msgn) {
+    port_t *p = NULL;
+    for (int i = 0; i < PORTS; i++) if (P[i].open && P[i].hub_port == hub_port) { p = &P[i]; break; }
+    if (!p) { snprintf(msg, msgn, "no board open on port %d", hub_port); return false; }
+    static SemaphoreHandle_t one; if (!one) one = xSemaphoreCreateMutex();
+    if (!p->kr_done) p->kr_done = xSemaphoreCreateBinary();
+    if (!one || !p->kr_done || xSemaphoreTake(one, pdMS_TO_TICKS(5000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return false; }
+    xSemaphoreTake(p->kr_done, 0);
+    xSemaphoreTake(s_lock, portMAX_DELAY); p->kr_n = ++seq; p->kr = out; p->kr_cap = cap; out[0] = 0; xSemaphoreGive(s_lock);
+    char l[96]; const int k = snprintf(l, sizeof l, "@3B K %d %s\n", p->kr_n, cmd);
+    bool ok = port_write(p, l, k) && xSemaphoreTake(p->kr_done, pdMS_TO_TICKS(4000)) == pdTRUE;
+    xSemaphoreTake(s_lock, portMAX_DELAY); p->kr = NULL; xSemaphoreGive(s_lock);
+    if (!ok) snprintf(msg, msgn, "no answer (firmware without camera settings?)");
+    xSemaphoreGive(one);
+    return ok;
 }
 
 // ---------------------------------------------------------------- a camera stream (/api/head/stream; the board's camcsi.c)

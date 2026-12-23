@@ -4,8 +4,8 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
 
 ## 1.3.8 (unreleased)
 - **Camera on the `wt0132-p4`, through the head**: an SC2336 module (1920x1080, MIPI-CSI) in the board's CSI connector
-  gives JPEG snapshots at `GET /api/head/camera?port=N[&size=half|quarter][&q=80]` on the head, and a *snapshot*
-  button on the Head card for a board whose hello says `"cam":true`. The board finds the sensor once at start
+  gives JPEG snapshots at `GET /api/head/camera?port=N[&size=half|quarter][&q=80]` on the head (a board whose hello says
+  `"cam":true`). The board finds the sensor at start (and again every 30 s while idle)
   (esp_video 2.6 with esp_cam_sensor's SC2336 driver; GPIO7/8 SCCB), and only when asked streams it through the ISP
   with Espressif's auto exposure and white balance, encodes a frame with the P4's JPEG engine (the PPA scales it for
   half and quarter) and sends it over the link as base64 lines with its length and CRC-32 (`@3B C`, `CH`/`CD`/`CE`/`CX`,
@@ -14,12 +14,20 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   ~0.3 s, quarter ~18 KB / ~0.15 s. Search speed unchanged with the camera idle (150.1 K keys/s); back-to-back
   snapshots for 75 s cost it 8% (138 K). A board without a camera logs that once and runs as before.
 - **Live video from that camera**: `GET :81/api/head/stream?port=N[&size=full|half|quarter][&q=70][&fps=5]` on the
-  head (port 80 redirects there), MJPEG for a browser, and a *live* button beside *snapshot*. The head asks the board
+  head (port 80 redirects there), MJPEG for a browser, on the board's camera page. The head asks the board
   for a stream (`@3B S`, repeated every 2 s; the board stops 5 s after the last one, so a viewer or head that goes
   leaves nothing running), takes each whole frame as it comes (a damaged one is dropped) and serves it from its own
   server on port 81, each stream in a task of its own: the page, the API and the boards' pool traffic go on beside
   it. One viewer a port; a snapshot meanwhile is the stream's next frame. Default half size at up to 5 fps
   (~1.4 Mbit/s); the link carries at most ~3.2 fps at full size, ~7.5 half, ~10 quarter.
+- **The Head card reworked**: each board's row keeps its status (port, board, firmware, keys/s, requests, failed,
+  last) and opens on a click to its details (USB, Wi-Fi, last log line) and all its actions: *Log*, *Update*, *Wi-Fi
+  10 min*, *Reattach USB*, and *Camera* for a board whose camera was found (no button otherwise). *Camera* opens that
+  board's camera page (`/cameras?port=N`): live view, snapshot and settings.
+- **Camera settings** (`GET /api/head/camera/control?port=N[&var=..&val=..]`, `@3B K`): the controls the camera's
+  devices report (sensor flips, exposure, AE target; ISP brightness, contrast, saturation, hue), auto exposure on or
+  off, and the stream's size, fps and quality; saved in the board's NVS on *Save*, put into the camera each time it
+  starts. The board looks for its camera again every 30 s while idle, so one plugged in or pulled out later shows.
 - The link's bulk data from a board on USB Serial/JTAG (the snapshot) goes into the FIFO 64 bytes at a time with the
   sending task asleep until the host takes each packet (the FIFO-empty interrupt), so the search keeps its core. The
   console's own write spins byte by byte and drops what it cannot place within 50 ms: through it a stream of snapshots

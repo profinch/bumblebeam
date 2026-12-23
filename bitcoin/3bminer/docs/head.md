@@ -29,6 +29,8 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | board -> head | `@3B CH <n> <bytes> <crc32> <w> <h>` | the snapshot's header: its length, CRC-32 (hex, zlib's) and size; then `@3B CD <n> <base64>` lines of 3 KB in order and `@3B CE <n>` |
 | board -> head | `@3B CX <n> <why>` | no snapshot: `nocam` (no camera found at start, or a board without one), `busy` (one under way, or an update), or the step that failed |
 | head -> board | `@3B S <n> <div> <quality> <fps>` | a stream (1.3.8): frames as `CH`/`CD`/`CE <n>` one after another, at most fps a second, for 5 s from the last such line (the head repeats it every 2 s while its viewer watches); fps 0 stops it |
+| head -> board | `@3B K <n> [<var> <val>\|save\|reset\|get]` | the camera's settings (1.3.8): changed, saved in the board's NVS, back to the defaults, or read |
+| board -> head | `@3B KR <n> <JSON>` | the answer: the controls the camera's devices report (var, name, type, min, max, step, default, value) and the stream's size, fps and quality |
 | board -> head | `@3B O <U\|B\|E> <ok or why>` | its answer to U and E, and to a B only when it stops on it. U: `busy` (a Wi-Fi upload under way, or the restart after one), `pending` (its own image not kept yet), `range`, `beginfail`; B: `syntax`, `gap` (a line lost), `b64`, `size`, `notimage`, `writefail`, `timeout` (no piece for 30 s); E: `noupd`, `marker` (built for another board), `short`, `endfail` (the image check failed), `bootfail` |
 
 The board reads its USB Serial/JTAG FIFO directly, without the driver (with the driver installed, the log would block
@@ -128,15 +130,28 @@ keyboard, an FTDI chip) gets one log line and is left alone until it leaves the 
   port N (1.3.8; a `wt0132-p4` with an SC2336 module in its CSI connector), `X-Snapshot: <w>x<h>, <ms>` in the
   headers. LAN pages only, one at a time; ends 4 s after the board last sent anything or after 20 s in all. Errors as
   JSON: 404 no board / no camera on it, 503 busy, 504 no answer (a board from before 1.3.8 knows no `C`), 502 a frame
-  that came in damaged (length or CRC). The Head card shows a *snapshot* button for a board that says `"cam":true`
-  in its hello answer. During a stream the snapshot is the stream's next frame (its size and quality).
+  that came in damaged (length or CRC). The board's *Camera* page has it. During a stream the snapshot is the stream's next frame (its size and quality).
 - `GET :81/api/head/stream?port=N[&size=full|half|quarter][&q=70][&fps=5]`: live MJPEG (`multipart/x-mixed-replace`,
   each part with `X-Frame: <n> <w>x<h>`) from that camera, viewable in a browser; `/api/head/stream` on port 80
   redirects there. Its own server on port 81 and each stream in a task of its own (an async request), so a stream
   holds neither the page and API nor the boards' relay. One viewer a port (a second one: 503); the stream ends when
   the viewer goes, the board 5 s later at the latest. Defaults: half size (960x540), quality 70, at most 5 fps
   (~35 KB a frame, ~1.4 Mbit/s). Measured with `fps=30`: full ~3.2 fps (~3.3 Mbit/s, the USB link's limit),
-  half ~7.5 fps, quarter ~10 fps. The Head card's *live* button opens it.
+  half ~7.5 fps, quarter ~10 fps. Without `size`, `q` or `fps` the board's saved settings apply (below), and a
+  change to them reaches a running stream within 2 s.
+- `GET /api/head/camera/control?port=N[&var=<name>&val=<n>]`: that camera's settings as JSON. The controls are the
+  ones its devices report (`VIDIOC_QUERY_EXT_CTRL` on the CSI device for the sensor: flips, exposure, AE target; on
+  the ISP device: brightness, contrast, saturation, hue), integers and switches only, plus `auto_exposure` (Espressif's
+  AE/AGC; off for a manual exposure) and the stream's `size` (1, 2, 4), `fps` and `quality`. `var=save` keeps them in
+  the board's NVS (they come back at its next start), `var=reset` goes back to the defaults. The board puts them into
+  the devices each time its camera starts. 404 without a camera, 400 for a value out of range.
+- The board looks for its camera at start and again every 30 s while it is idle: one plugged in later is found, one
+  pulled out is let go (two missed chip-id reads), and its hello's `"cam"` follows.
+- The page (Dashboard, Head card): a row a board with its status (port, board, firmware, keys/s, requests, failed,
+  last); a click opens it: USB, Wi-Fi and the last log line, and its actions: *Log*, *Update*, *Wi-Fi 10 min* (a board
+  with a radio, off for the head), *Reattach USB*, and *Camera* only for a board whose camera was found. *Camera*
+  opens `/cameras?port=N`: that board's live view, a snapshot, and its settings; a camera that goes away ends the
+  view with a word.
 
 The P4 builds with **ESP-IDF 5.5.7** (external hubs came in 5.5): `firmware/boards/p4-mini/idf` names it, and
 `tools/build.sh p4-mini` uses `~/esp/esp-idf-v5.5.7`, builds from a copy of `firmware/` in `build/p4-mini-src` and keeps
