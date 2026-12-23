@@ -4,6 +4,7 @@
 #include "wifi.h"
 #include "version.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -55,9 +56,15 @@ typedef struct {
     // snapshot) and the whole one is swapped into frm: the latest frame, its number, size and time
     int kr_n; char *kr; size_t kr_cap; SemaphoreHandle_t kr_done;   // a camera settings answer ("@3B KR") while /api/head/camera/control waits
     bool st_on; int st_id, st_div, st_q, st_fps; uint8_t *frm; size_t frm_len; uint32_t frm_seq, frm_w, frm_h; int64_t frm_at, st_sent; unsigned st_bad;
+    // the silence watch (watch_silent), by slot: kept while the same device comes back to it (a reattach), afresh for another
+    bool was_board, wb_new;         // it answered the hello: now, or before on this hub port (NVS "wb<port>" = vid:pid); wb_new: to be written (usb_task)
+    uint8_t r_step; int64_t r_at, r_next_ok, r_ok_since; int r_wait_s;   // step 0 quiet, 1 reattach asked, 2 reset done
 } port_t;
 static port_t P[PORTS];
-static bool s_was_board[16];   // a hub port whose device answered the hello since this head started (a board, not just any device)
+static volatile int64_t s_hello_since;   // since when hellos go out without a break (0: not now, the head's Wi-Fi down): the silence watch counts from it
+// a hub port's last device that answered the hello, kept over a restart of the head: vid << 16 | pid, 0 none
+static uint32_t wb_get(int port) { nvs_handle_t h; uint32_t v = 0; char k[8]; snprintf(k, sizeof k, "wb%d", port); if (nvs_open("head", NVS_READONLY, &h) == ESP_OK) { nvs_get_u32(h, k, &v); nvs_close(h); } return v; }
+static void wb_put(int port, uint32_t v) { nvs_handle_t h; char k[8]; snprintf(k, sizeof k, "wb%d", port); if (nvs_open("head", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u32(h, k, v); nvs_commit(h); nvs_close(h); } }
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
 typedef struct { int port; int n; char path[48]; char *body; int64_t at; } job_t;
 static QueueHandle_t s_jobs, s_new;
@@ -185,7 +192,7 @@ static void on_line(int i, char *l) {
         const bool ok = cJSON_IsObject(j); cJSON_Delete(j);
         if (!ok) return;
         xSemaphoreTake(s_lock, portMAX_DELAY); memcpy(p->info, l + 2, n + 1); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
-        s_was_board[p->hub_port & 15] = true;
+        if (!p->was_board) { p->was_board = true; p->wb_new = true; }   // written to NVS by usb_task (not in the USB driver's task)
     } else if (l[0] == 'L' && (l[1] == ' ' || l[1] == 'E')) {   // the board's log ring, line by line, "LE <lines>" at its end
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (p->dump && l[1] == ' ') {
@@ -380,6 +387,12 @@ static void open_board(const newdev_t *d) {
         cdc_acm_line_coding_t lc = { .dwDTERate = 115200, .bCharFormat = 0, .bParityType = 0, .bDataBits = 8 };
         cdc_acm_host_line_coding_set(h, &lc);
     }
+    const bool same = p->vid == d->vid && p->pid == d->pid && p->hub_port == d->hub_port;   // the slot's last device back (a reattach)
+    // a reattach asked (step 1) carries over only for the board coming back from it (within 30 s): a board plugged in
+    // later, even of the same kind, starts afresh with its 90 s grace
+    if (same && p->r_step == 1 && esp_timer_get_time() - p->r_at > 30 * 1000000LL) p->r_step = 0;
+    if (!same) { p->r_step = 0; p->r_at = p->r_next_ok = p->r_ok_since = 0; p->r_wait_s = 600; p->was_board = false; }
+    if (!p->was_board) p->was_board = wb_get(d->hub_port) == ((uint32_t)d->vid << 16 | d->pid);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     p->h = h; p->addr = d->addr; p->hub_port = d->hub_port; p->vid = d->vid; p->pid = d->pid; p->info[0] = 0; p->log[0] = 0; p->open = true;
     p->open_us = esp_timer_get_time(); p->rx_us = 0;
@@ -527,7 +540,7 @@ static int seq;                       // the number of each snapshot or stream a
 // its width and height in *w, *h; the bytes, or -1 with why in msg ("no board", "nocam", "busy", "timeout", ...).
 // div 1, 2 or 4 scales it down on the board, q is the JPEG quality. One fetch at a time
 int head_board_camera(int hub_port, int div, int q, uint8_t *buf, size_t cap, int *w, int *h, char *msg, size_t msgn) {
-    if (!s_cam_one) s_cam_one = xSemaphoreCreateMutex();
+    if (!s_cam_one) { snprintf(msg, msgn, "busy"); return -1; }
     if (xSemaphoreTake(s_cam_one, pdMS_TO_TICKS(15000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return -1; }
     port_t *p = NULL; int n = -1;
     for (int i = 0; i < PORTS; i++) if (P[i].open && P[i].hub_port == hub_port) { p = &P[i]; break; }
@@ -600,7 +613,7 @@ bool head_board_control(int hub_port, const char *cmd, char *out, size_t cap, ch
 // itself stops 5 s after the last line, so a head that went away leaves nothing running
 #define ST_CAP (1024 * 1024)
 int head_stream_begin(int hub_port, int div, int q, int fps, char *msg, size_t msgn) {
-    if (!s_cam_one) s_cam_one = xSemaphoreCreateMutex();
+    if (!s_cam_one) { snprintf(msg, msgn, "busy"); return -1; }
     if (xSemaphoreTake(s_cam_one, pdMS_TO_TICKS(15000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return -1; }   // not during a snapshot fetch
     int i = -1;
     for (int k = 0; k < PORTS; k++) if (P[k].open && P[k].hub_port == hub_port) { i = k; break; }
@@ -754,40 +767,43 @@ bool head_board_reset(int hub_port, char *msg, size_t msgn) {
 // from it, or 90 s since it last sent anything. Then, once each: "@3B X" (it leaves the bus and comes back: a board
 // whose USB is stuck but whose firmware runs); 60 s later, nothing from it since, a reset into its app; after that a
 // reset at most every 10 min for that port, the wait doubling to 1 h, and back to 10 min once it has been heard for an
-// hour. Never during an update, a log dump or a camera fetch or stream, and only on an Espressif USB Serial/JTAG (a chip
-// by its descriptor) or on a bridge whose board answered the hello since this head started. Looked at every 5 s
+// hour. Counted only while hellos go out (s_hello_since: the head's Wi-Fi up), never during an update, a log dump or a
+// camera fetch or stream, and only for a device that answered the hello on its hub port (was_board, kept in NVS over a
+// restart of the head). Looked at every 5 s
 #define QUIET_US (90 * 1000000LL)
 #define REATTACH_WAIT_US (60 * 1000000LL)
-static struct { uint8_t step; int64_t at, next_ok, ok_since; int wait_s; } R[16];   // by hub port; step 0 quiet, 1 reattach asked, 2 reset done
 static void watch_silent(void) {
     static int64_t last; const int64_t now = esp_timer_get_time();
     if (now - last < 5000000) return;
     last = now;
+    // no hellos (the head's Wi-Fi down): a board then has nothing to answer and may well say nothing; not counted as silence
+    const int64_t hs = s_hello_since;
     for (int i = 0; i < PORTS; i++) {
         port_t *p = &P[i];
         if (!p->open || p->gone) continue;
-        const int hp = p->hub_port & 15; typeof(R[0]) *r = &R[hp];
-        if (!r->wait_s) r->wait_s = 600;
-        const int64_t heard = p->rx_us, quiet_from = heard ? heard : p->open_us;
-        const bool talks = heard && now - heard < QUIET_US && (r->step != 1 || heard > r->at);
+        if (p->wb_new) { p->wb_new = false; const uint32_t id = (uint32_t)p->vid << 16 | p->pid; if (wb_get(p->hub_port) != id) wb_put(p->hub_port, id); }
+        if (!hs) { if (p->r_step == 1) p->r_step = 0; continue; }
+        if (!p->r_wait_s) p->r_wait_s = 600;
+        const int64_t heard = p->rx_us, q0 = heard ? heard : p->open_us, quiet_from = q0 > hs ? q0 : hs;
+        const bool talks = heard && now - heard < QUIET_US && (p->r_step != 1 || heard > p->r_at);
         if (talks) {
-            if (r->step) { ESP_LOGI(TAG, "port %u: the board is heard again", p->hub_port); r->step = 0; r->ok_since = now; }
-            if (r->ok_since && now - r->ok_since > 3600 * 1000000LL && r->wait_s != 600) { r->wait_s = 600; r->ok_since = 0; }
+            if (p->r_step) { ESP_LOGI(TAG, "port %u: the board is heard again", p->hub_port); p->r_step = 0; p->r_ok_since = now; }
+            if (p->r_ok_since && now - p->r_ok_since > 3600 * 1000000LL && p->r_wait_s != 600) { p->r_wait_s = 600; p->r_ok_since = 0; }
             continue;
         }
-        if (r->step != 1 && now - quiet_from < QUIET_US) continue;   // not quiet for long enough yet (a port just opened)
+        if (p->r_step != 1 && now - quiet_from < QUIET_US) continue;   // not quiet for long enough yet (a port just opened)
         if (p->upd || p->dump || p->cam || p->st_on) continue;   // busy: never touched then
-        if (p->vid != 0x303a && !s_was_board[hp]) continue;      // not known to be a board
-        if (r->step == 0) {
+        if (!p->was_board) continue;   // never answered a hello on this port: not known to be a board (any device may be quiet)
+        if (p->r_step == 0) {
             ESP_LOGW(TAG, "port %u: nothing from the board for %lld s: asking it to leave the USB bus and come back", p->hub_port, (long long)((now - quiet_from) / 1000000));
-            port_write(p, "@3B X\n", 6); r->step = 1; r->at = now;
-        } else if (r->step == 1 && now - r->at >= REATTACH_WAIT_US && heard <= r->at) {
-            if (now < r->next_ok) continue;   // a reset not long ago: wait
+            port_write(p, "@3B X\n", 6); p->r_step = 1; p->r_at = now;
+        } else if (p->r_step == 1 && now - p->r_at >= REATTACH_WAIT_US && heard <= p->r_at) {
+            if (now < p->r_next_ok) continue;   // a reset not long ago: wait
             char m[64]; const bool ok = board_reset(p, m, sizeof m);
-            ESP_LOGW(TAG, "port %u: still nothing 60 s after the reattach: board reset (%s); the next one no sooner than %d min", p->hub_port, ok ? "done" : m, r->wait_s / 60);
-            r->next_ok = now + r->wait_s * 1000000LL; r->wait_s = r->wait_s * 2 > 3600 ? 3600 : r->wait_s * 2;
-            r->step = 2; r->at = now; r->ok_since = 0;
-        } else if (r->step == 2 && now - r->at >= QUIET_US) r->step = 0;   // silent again after the reset: a new round (its reset waits for next_ok)
+            ESP_LOGW(TAG, "port %u: still nothing 60 s after the reattach: board reset (%s); the next one no sooner than %d min", p->hub_port, ok ? "done" : m, p->r_wait_s / 60);
+            p->r_next_ok = now + p->r_wait_s * 1000000LL; p->r_wait_s = p->r_wait_s * 2 > 3600 ? 3600 : p->r_wait_s * 2;
+            p->r_step = 2; p->r_at = now; p->r_ok_since = 0;
+        } else if (p->r_step == 2 && now - p->r_at >= QUIET_US) p->r_step = 0;   // silent again after the reset: a new round (its reset waits for next_ok)
     }
 }
 
@@ -823,6 +839,7 @@ static void usb_task(void *arg) {
         while (xQueueReceive(s_new, &d, 0) == pdTRUE) open_board(&d);
         // the hello only while this head reaches the pool: without it the boards' link goes down within 30 s and they use
         // their own Wi-Fi (a head that said hello would hold them on a dead path)
+        if (!wifi_connected()) s_hello_since = 0; else if (!s_hello_since) s_hello_since = esp_timer_get_time();
         if (esp_timer_get_time() - hello > HELLO_S * 1000000LL && wifi_connected()) {
             hello = esp_timer_get_time();
             char b[64]; int n = snprintf(b, sizeof b, "@3B H %lld %s\n", (long long)time(NULL), wifi_hostname());
@@ -832,6 +849,7 @@ static void usb_task(void *arg) {
 }
 
 void head_start(void) {
+    s_cam_one = xSemaphoreCreateMutex();   // made here, not at first use from two servers' tasks
     s_lock = xSemaphoreCreateMutex(); s_jobs = xQueueCreate(16, sizeof(job_t)); s_new = xQueueCreate(8, sizeof(newdev_t));
     // Full Speed only (esp-usb's fsls_only: HCFG.FSLSSupp, kept through every port reset and recovery): the hub then
     // connects at Full Speed and passes the boards on without a transaction translator, which the host library lacks.

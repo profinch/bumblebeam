@@ -354,9 +354,18 @@ static void rx_task(void *arg) {
                     else if (line[0] == 'B' && line[1] == ' ') ota_block(line + 2);
                     else if (line[0] == 'E' && (line[1] == ' ' || line[1] == 0)) ota_end();
                     else if (line[0] == 'L' && line[1] == 0) dump_log();
+#if CONFIG_BOARD_HAS_CSI_CAMERA
                     else if (line[0] == 'C' && line[1] == ' ') camcsi_request(line + 2);   // a snapshot (camcsi.h); "@3B CX <n> nocam" without a camera
                     else if (line[0] == 'S' && line[1] == ' ') camcsi_stream(line + 2);   // a stream of frames (camcsi.h)
                     else if (line[0] == 'K' && line[1] == ' ') camcsi_control(line + 2);   // the camera's settings (camcsi.h)
+#else
+                    // no camera in this build: said at once, so the head answers 404 now, not 504 after its wait
+                    else if ((line[0] == 'C' || line[0] == 'S' || line[0] == 'K') && line[1] == ' ') {
+                        const int n = atoi(line + 2); char b[64];
+                        if (line[0] == 'K') link_send(b, snprintf(b, sizeof b, "@3B KR %d {\"error\":\"nocam\"}\n", n));
+                        else link_send(b, snprintf(b, sizeof b, "@3B CX %d nocam\n", n));
+                    }
+#endif
                     else if (line[0] == 'X' && line[1] == 0) { ESP_LOGW(TAG, "usb: reattach asked by the head"); usb_reattach(); }
                     else if (line[0] == 'A' && (line[1] == ' ' || line[1] == 0)) { if (s_ota_on) { ota_drop(); ESP_LOGW(TAG, "link update dropped by the head"); } }
                 }

@@ -31,7 +31,9 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
 - **Board reset from the head**: `POST /api/head/reset?port=N` and *Reset board* in the board's row: esptool's hard
   reset over the modem lines (USB Serial/JTAG, CP210x, CH34x/CH343), into the app, never the download mode. And the
   head watches for silence: a board it has not heard for 90 s gets a reattach (`@3B X`), 60 s later a reset, then at
-  most one reset every 10 min to 1 h for that port; never during an update, log dump or camera use. Found on a
+  most one reset every 10 min to 1 h for that port; never during an update, log dump or camera use, never while the
+  head's Wi-Fi is down (no hellos then, nothing to answer), and only a device of a kind (vid:pid) that answered the hello on that
+  port (kept in the head's NVS over its restarts). Found on a
   `wt0132-p4` that took the head's lines but sent nothing, not even its log, through a hub power cycle.
 - The `wt0132-p4` camera's reset is GPIO0 (esp_video pulses it and leaves it high): after a chip reset the pad came up
   low and the sensor stayed silent until the next software restart that happened to find it high.

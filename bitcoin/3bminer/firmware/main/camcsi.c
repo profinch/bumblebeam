@@ -213,10 +213,13 @@ static const char *ctl_set(const char *var, long v, bool now) {
 static void ctl_json(char *b, size_t n, const char *err) {
     size_t k = snprintf(b, n, "{%s%s%s\"stream\":{\"size\":%d,\"fps\":%d,\"quality\":%d},\"streaming\":%s,\"controls\":[", err ? "\"error\":\"" : "", err ? err : "", err ? "\"," : "",
                         s_def_div, s_def_fps, s_def_q, s_fd >= 0 ? "true" : "false");
-    for (int i = 0; i < s_nctl && k + 160 < n; i++) {
+    if (k >= n - 3) k = n - 3;
+    for (int i = 0; i < s_nctl; i++) {   // an entry that does not fit whole is left out, room kept for the "]}"
         const ctl_t *c = &s_ctl[i];
-        k += snprintf(b + k, n - k, "%s{\"var\":\"%s\",\"name\":\"%s\",\"type\":\"%s\",\"min\":%ld,\"max\":%ld,\"step\":%ld,\"def\":%ld,\"val\":%ld}", i ? "," : "", c->var, c->name,
+        const size_t at = k;
+        k += snprintf(b + k, n - 3 - k, "%s{\"var\":\"%s\",\"name\":\"%s\",\"type\":\"%s\",\"min\":%ld,\"max\":%ld,\"step\":%ld,\"def\":%ld,\"val\":%ld}", i ? "," : "", c->var, c->name,
                       c->kind ? "bool" : "int", (long)c->min, (long)c->max, (long)c->step, (long)c->def, (long)c->val);
+        if (k >= n - 3) { k = at; break; }
     }
     snprintf(b + k, n - k, "]}");
 }
