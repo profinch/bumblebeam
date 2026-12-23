@@ -121,6 +121,18 @@ keyboard, an FTDI chip) gets one log line and is left alone until it leaves the 
   of ours). Back in ~5 s, the boards with it. Not a firmware fault: without the restart the head's Wi-Fi would stay
   dead. Feed the P4 and its hub from a 5 V supply of 2-3 A, not a computer's port (0.5-0.9 A), or give boards with
   Wi-Fi their own power; the no-radio `wt0132-p4` boards on the same hub did not do it.
+- `POST /api/head/reset?port=N` (1.3.8): the board on hub port N reset into its app, with the modem lines as esptool's
+  hard reset (RTS on with DTR off for 0.2 s, then both off, so IO0 is not held low and it boots its firmware, not the
+  download mode). USB Serial/JTAG boards (S3, C3, C6, P4) get the CDC SET_CONTROL_LINE_STATE request on interface 0
+  and reset in the peripheral's own logic, so a hung firmware is reset too; a CP210x gets SET_MHS, CH34x/CH343 the CDC
+  driver's call (their auto-reset transistors pull EN). Refused while an update is pushed to it. The board's row has
+  *Reset board*.
+- Silence watch (1.3.8): a port that is open but whose board has sent nothing for 90 s (since it was opened, or since
+  it last sent anything) gets, once each and logged: `@3B X` (a reattach); 60 s later, still nothing since, a reset;
+  then at most one reset every 10 min for that port, the wait doubling to 1 h, back to 10 min after an hour heard.
+  Never during an update, a log dump or a camera fetch or stream, and only for an Espressif USB Serial/JTAG device or a
+  bridge whose board answered the hello since the head started. Seen 2026-12-23: a `wt0132-p4` that still took the
+  head's lines (a reattach worked) but sent nothing at all, not even its log, through a hub power cycle.
 - `POST /api/head/cycle`: the hub's power off for 1 s and on (a restart of the hub, and the test for the paths above).
 - `POST /api/head/wifi?port=N[&s=600]`: the board on hub port N turns its Wi-Fi on for s seconds (10 min by default);
   with `&x=1` it leaves the USB bus and comes back instead (`@3B X`).

@@ -45,6 +45,8 @@ typedef struct {
     SemaphoreHandle_t ota;          // the board's "@3B O" reply during a firmware push (head_board_update)
     char ota_key; char ota_val[16];
     char *dump; size_t dump_n, dump_cap; SemaphoreHandle_t dump_done;   // the board's log ring while /api/head/log fetches it ("@3B L")
+    int64_t open_us, rx_us;         // when it was opened, when it last sent anything (0: nothing since): the silence watch
+    volatile bool upd;              // a firmware push to it under way (head_board_update)
     // a camera snapshot while /api/head/camera fetches it ("@3B C"): the request's number, the JPEG as it comes in, its
     // header's length, CRC and size, and how it ended (0 under way, 1 whole, -1 failed: why in cam_why)
     int cam_n; uint8_t *cam; size_t cam_got, cam_cap, cam_len; uint32_t cam_crc, cam_w, cam_h; int cam_end; char cam_why[24];
@@ -55,6 +57,7 @@ typedef struct {
     bool st_on; int st_id, st_div, st_q, st_fps; uint8_t *frm; size_t frm_len; uint32_t frm_seq, frm_w, frm_h; int64_t frm_at, st_sent; unsigned st_bad;
 } port_t;
 static port_t P[PORTS];
+static bool s_was_board[16];   // a hub port whose device answered the hello since this head started (a board, not just any device)
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
 typedef struct { int port; int n; char path[48]; char *body; int64_t at; } job_t;
 static QueueHandle_t s_jobs, s_new;
@@ -182,6 +185,7 @@ static void on_line(int i, char *l) {
         const bool ok = cJSON_IsObject(j); cJSON_Delete(j);
         if (!ok) return;
         xSemaphoreTake(s_lock, portMAX_DELAY); memcpy(p->info, l + 2, n + 1); p->info_us = esp_timer_get_time(); xSemaphoreGive(s_lock);
+        s_was_board[p->hub_port & 15] = true;
     } else if (l[0] == 'L' && (l[1] == ' ' || l[1] == 'E')) {   // the board's log ring, line by line, "LE <lines>" at its end
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (p->dump && l[1] == ' ') {
@@ -213,6 +217,7 @@ static void on_line(int i, char *l) {
 }
 static bool on_rx(const uint8_t *d, size_t n, void *arg) {
     const int i = (int)(intptr_t)arg; port_t *p = &P[i];
+    if (n) p->rx_us = esp_timer_get_time();
     for (size_t k = 0; k < n; k++) {
         const char c = d[k];
         if (c == '\n' || c == '\r') {
@@ -377,6 +382,7 @@ static void open_board(const newdev_t *d) {
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     p->h = h; p->addr = d->addr; p->hub_port = d->hub_port; p->vid = d->vid; p->pid = d->pid; p->info[0] = 0; p->log[0] = 0; p->open = true;
+    p->open_us = esp_timer_get_time(); p->rx_us = 0;
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "port %u: %s %04x:%04x open", d->hub_port, kind(d->vid, d->pid), d->vid, d->pid);
     {   // every address on the bus: the hub's own changing after a drop = the hub itself re-attached
@@ -689,6 +695,7 @@ bool head_board_update(int hub_port, const uint8_t *img, int len, char *msg, siz
     if (!s_upd_lock) s_upd_lock = xSemaphoreCreateMutex();
     if (!s_upd_lock || xSemaphoreTake(s_upd_lock, 0) != pdTRUE) { snprintf(msg, msgn, "another update is running"); return false; }
     bool ok = false, sent_u = false; char v[16]; char k;
+    p->upd = true;
     const int CH = 12288; char *b = malloc(24 + ((CH + 2) / 3) * 4 + 2);
     if (!b) { snprintf(msg, msgn, "no memory"); goto out; }
     while (xSemaphoreTake(p->ota, 0) == pdTRUE) {}   // a stale reply out of the way
@@ -710,8 +717,80 @@ bool head_board_update(int hub_port, const uint8_t *img, int len, char *msg, siz
     else { snprintf(msg, msgn, "%s: %s", k == 'B' ? "board error" : "end failed", k ? v : "no answer"); if (k) sent_u = false; }
 out:
     if (!ok && sent_u && p->open) port_write(p, "@3B A\n", 6);   // the board's update dropped now, not after its 30 s
-    free(b); xSemaphoreGive(s_upd_lock); return ok;
+    p->upd = false; free(b); xSemaphoreGive(s_upd_lock); return ok;
 }
+// ---------------------------------------------------------------- a board reset from the head
+// The modem lines as esptool drives them for a hard reset into the app: RTS on with DTR off holds the chip in reset (the
+// USB Serial/JTAG of an S3, C3, C6 or P4 does it in its own logic, so a board whose firmware hangs is reset too; on a
+// CP210x or CH34x board the auto-reset transistors pull EN low), then both off: EN back up with IO0 not held low, so
+// it boots its app, not the download mode. USB Serial/JTAG takes the CDC request on its interface 0 (the head opens its
+// data interface only), a CP210x its vendor request SET_MHS, the rest the CDC driver's call
+static esp_err_t lines(port_t *p, bool dtr, bool rts) {
+    if (p->vid == 0x303a) return cdc_acm_host_send_custom_request(p->h, 0x21, 0x22, (dtr ? 1 : 0) | (rts ? 2 : 0), 0, 0, NULL);
+    if (p->vid == 0x10c4) return cdc_acm_host_send_custom_request(p->h, 0x41, 0x07, (dtr ? 1 : 0) | (rts ? 2 : 0) | 0x0300, 0, 0, NULL);
+    return cdc_acm_host_set_control_line_state(p->h, dtr, rts);
+}
+static bool board_reset(port_t *p, char *msg, size_t msgn) {
+    xSemaphoreTake(p->tx, portMAX_DELAY);   // not in the middle of a write to it
+    esp_err_t e = lines(p, false, false);
+    if (e == ESP_OK) { vTaskDelay(pdMS_TO_TICKS(20)); e = lines(p, false, true); }
+    if (e == ESP_OK) { vTaskDelay(pdMS_TO_TICKS(200)); lines(p, false, false); }   // the release may find the chip already off the bus: it boots its app either way
+    xSemaphoreGive(p->tx);
+    if (e != ESP_OK) snprintf(msg, msgn, "the reset request failed: %s", esp_err_to_name(e));
+    else snprintf(msg, msgn, "reset");
+    return e == ESP_OK;
+}
+// POST /api/head/reset?port=N: the board there reset into its app (not during an update pushed to it)
+bool head_board_reset(int hub_port, char *msg, size_t msgn) {
+    port_t *p = NULL;
+    for (int i = 0; i < PORTS; i++) if (P[i].open && P[i].hub_port == hub_port) { p = &P[i]; break; }
+    if (!p) { snprintf(msg, msgn, "no board open on port %d", hub_port); return false; }
+    if (p->upd) { snprintf(msg, msgn, "an update is being pushed to it"); return false; }
+    const bool ok = board_reset(p, msg, msgn);
+    ESP_LOGW(TAG, "port %u: board reset asked from the page: %s", p->hub_port, msg);
+    return ok;
+}
+// A board that says nothing at all (no log, no answer) while its port is open: 90 s since it was opened with nothing
+// from it, or 90 s since it last sent anything. Then, once each: "@3B X" (it leaves the bus and comes back: a board
+// whose USB is stuck but whose firmware runs); 60 s later, nothing from it since, a reset into its app; after that a
+// reset at most every 10 min for that port, the wait doubling to 1 h, and back to 10 min once it has been heard for an
+// hour. Never during an update, a log dump or a camera fetch or stream, and only on an Espressif USB Serial/JTAG (a chip
+// by its descriptor) or on a bridge whose board answered the hello since this head started. Looked at every 5 s
+#define QUIET_US (90 * 1000000LL)
+#define REATTACH_WAIT_US (60 * 1000000LL)
+static struct { uint8_t step; int64_t at, next_ok, ok_since; int wait_s; } R[16];   // by hub port; step 0 quiet, 1 reattach asked, 2 reset done
+static void watch_silent(void) {
+    static int64_t last; const int64_t now = esp_timer_get_time();
+    if (now - last < 5000000) return;
+    last = now;
+    for (int i = 0; i < PORTS; i++) {
+        port_t *p = &P[i];
+        if (!p->open || p->gone) continue;
+        const int hp = p->hub_port & 15; typeof(R[0]) *r = &R[hp];
+        if (!r->wait_s) r->wait_s = 600;
+        const int64_t heard = p->rx_us, quiet_from = heard ? heard : p->open_us;
+        const bool talks = heard && now - heard < QUIET_US && (r->step != 1 || heard > r->at);
+        if (talks) {
+            if (r->step) { ESP_LOGI(TAG, "port %u: the board is heard again", p->hub_port); r->step = 0; r->ok_since = now; }
+            if (r->ok_since && now - r->ok_since > 3600 * 1000000LL && r->wait_s != 600) { r->wait_s = 600; r->ok_since = 0; }
+            continue;
+        }
+        if (r->step != 1 && now - quiet_from < QUIET_US) continue;   // not quiet for long enough yet (a port just opened)
+        if (p->upd || p->dump || p->cam || p->st_on) continue;   // busy: never touched then
+        if (p->vid != 0x303a && !s_was_board[hp]) continue;      // not known to be a board
+        if (r->step == 0) {
+            ESP_LOGW(TAG, "port %u: nothing from the board for %lld s: asking it to leave the USB bus and come back", p->hub_port, (long long)((now - quiet_from) / 1000000));
+            port_write(p, "@3B X\n", 6); r->step = 1; r->at = now;
+        } else if (r->step == 1 && now - r->at >= REATTACH_WAIT_US && heard <= r->at) {
+            if (now < r->next_ok) continue;   // a reset not long ago: wait
+            char m[64]; const bool ok = board_reset(p, m, sizeof m);
+            ESP_LOGW(TAG, "port %u: still nothing 60 s after the reattach: board reset (%s); the next one no sooner than %d min", p->hub_port, ok ? "done" : m, r->wait_s / 60);
+            r->next_ok = now + r->wait_s * 1000000LL; r->wait_s = r->wait_s * 2 > 3600 ? 3600 : r->wait_s * 2;
+            r->step = 2; r->at = now; r->ok_since = 0;
+        } else if (r->step == 2 && now - r->at >= QUIET_US) r->step = 0;   // silent again after the reset: a new round (its reset waits for next_ok)
+    }
+}
+
 // the root port's power off for 1 s, then on: the hub and every board behind it go away mid-transfer and come back, as
 // when the hub loses power (a restart of the hub from the page; the test for the gone-hub paths). In usb_task's loop
 static volatile bool s_cycle;
@@ -731,6 +810,7 @@ static void usb_task(void *arg) {
         usb_host_client_handle_events(s_client, pdMS_TO_TICKS(200));
         close_gone();
         if (s_cycle) hub_cycle();
+        watch_silent();
         {   // the addresses on the bus whenever they change (the hub is one of them), looked at every 2 s
             static int64_t seen; static char was[80];
             if (esp_timer_get_time() - seen > 2000000) {

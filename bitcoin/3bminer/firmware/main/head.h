@@ -23,6 +23,7 @@ unsigned head_stream_bad(int slot);
 bool head_board_control(int hub_port, const char *cmd, char *out, size_t cap, char *msg, size_t msgn);   // GET /api/head/camera/control: the camera's settings ("@3B K")   // frames that came in damaged and were dropped
 int head_board_camera(int hub_port, int div, int q, uint8_t *buf, size_t cap, int *w, int *h, char *msg, size_t msgn);   // GET /api/head/camera?port=N: a JPEG from the board's camera ("@3B C"); bytes, or -1 with msg
 bool head_board_update(int hub_port, const uint8_t *img, int len, char *msg, size_t msgn);   // POST /api/head/update?port=N: push a firmware image to the board ("@3B U/B/E"); msg gets the outcome
+bool head_board_reset(int hub_port, char *msg, size_t msgn);   // POST /api/head/reset?port=N: the board reset into its app (DTR/RTS as esptool does)
 void head_hub_cycle(void);              // POST /api/head/cycle: the hub's power off for 1 s and on (a hub that lost power)
 #else
 static inline void head_start(void) {}

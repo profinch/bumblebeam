@@ -28,6 +28,13 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   devices report (sensor flips, exposure, AE target; ISP brightness, contrast, saturation, hue), auto exposure on or
   off, and the stream's size, fps and quality; saved in the board's NVS on *Save*, put into the camera each time it
   starts. The board looks for its camera again every 30 s while idle, so one plugged in or pulled out later shows.
+- **Board reset from the head**: `POST /api/head/reset?port=N` and *Reset board* in the board's row: esptool's hard
+  reset over the modem lines (USB Serial/JTAG, CP210x, CH34x/CH343), into the app, never the download mode. And the
+  head watches for silence: a board it has not heard for 90 s gets a reattach (`@3B X`), 60 s later a reset, then at
+  most one reset every 10 min to 1 h for that port; never during an update, log dump or camera use. Found on a
+  `wt0132-p4` that took the head's lines but sent nothing, not even its log, through a hub power cycle.
+- The `wt0132-p4` camera's reset is GPIO0 (esp_video pulses it and leaves it high): after a chip reset the pad came up
+  low and the sensor stayed silent until the next software restart that happened to find it high.
 - The link's bulk data from a board on USB Serial/JTAG (the snapshot) goes into the FIFO 64 bytes at a time with the
   sending task asleep until the host takes each packet (the FIFO-empty interrupt), so the search keeps its core. The
   console's own write spins byte by byte and drops what it cannot place within 50 ms: through it a stream of snapshots

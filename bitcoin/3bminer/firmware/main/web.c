@@ -419,6 +419,17 @@ static esp_err_t h_head_update(httpd_req_t *r) {
     if (!ok) httpd_resp_set_status(r, "409 Conflict");
     return web_json(r, b);
 }
+// POST /api/head/reset?port=N: the board on hub port N reset into its app (the modem lines, as esptool's hard reset)
+static esp_err_t h_head_reset(httpd_req_t *r) {
+    if (!web_post_allowed(r)) return ESP_OK;
+    char q[32] = "", v[8]; int port = -1;
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "port", v, sizeof v) == ESP_OK) port = atoi(v);
+    if (port < 1) return bad(r, "400 Bad Request", "{\"error\":\"port?\"}");
+    char msg[64] = "", safe[64], j[112];
+    const bool ok = head_board_reset(port, msg, sizeof msg); net_plain(safe, sizeof safe, msg);
+    snprintf(j, sizeof j, "{\"%s\":\"%s\"}", ok ? "status" : "error", ok ? "ok" : safe);
+    return ok ? web_json(r, j) : bad(r, !strncmp(msg, "no board", 8) ? "404 Not Found" : "409 Conflict", j);
+}
 static esp_err_t h_head_cycle(httpd_req_t *r) { if (!web_post_allowed(r)) return ESP_OK; head_hub_cycle(); return web_json(r, "{\"status\":\"ok\"}"); }
 static esp_err_t h_head(httpd_req_t *r) { if (!web_get_allowed(r)) return ESP_OK; const size_t n = 6144; char *b = malloc(n); if (!b) return httpd_resp_send_500(r); head_json(b, n); esp_err_t e = web_json(r, b); free(b); return e; }
 #endif
@@ -601,7 +612,7 @@ static esp_err_t h_root(httpd_req_t *r) {
     httpd_resp_set_type(r, "text/html"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); return httpd_resp_send(r, (const char *)www_gz_start, www_gz_end - www_gz_start); }
 static esp_err_t h_favicon(httpd_req_t *r) { httpd_resp_set_type(r, "image/svg+xml"); httpd_resp_set_hdr(r, "Content-Encoding", "gzip"); httpd_resp_set_hdr(r, "Cache-Control", "max-age=86400"); return httpd_resp_send(r, (const char *)fav_gz_start, fav_gz_end - fav_gz_start); }
 void web_start(void) {
-    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 43 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
+    httpd_config_t c = HTTPD_DEFAULT_CONFIG(); c.core_id = APP_CORE; c.max_uri_handlers = 44 + camera_http_handler_count(); c.stack_size = 8192; c.lru_purge_enable = true; c.max_open_sockets = 5;   // 29: the board's routes and the screen's three; 5 + 3 httpd internal + stratum stays well under LWIP_MAX_SOCKETS=16
     httpd_handle_t s; if (httpd_start(&s, &c) != ESP_OK) { ESP_LOGE(TAG, "httpd start failed"); return; }
     httpd_uri_t u[] = {
         { .uri = "/", .method = HTTP_GET, .handler = h_root }, { .uri = "/swarm", .method = HTTP_GET, .handler = h_root }, { .uri = "/settings", .method = HTTP_GET, .handler = h_root }, { .uri = "/firmware", .method = HTTP_GET, .handler = h_root }, { .uri = "/favicon.svg", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/favicon.ico", .method = HTTP_GET, .handler = h_favicon }, { .uri = "/probe", .method = HTTP_GET, .handler = h_probe }, { .uri = "/alive", .method = HTTP_GET, .handler = h_alive },
@@ -616,6 +627,7 @@ void web_start(void) {
 #if CONFIG_PZ_HEAD
     { const httpd_uri_t hu = { .uri = "/api/head", .method = HTTP_GET, .handler = h_head }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/cycle", .method = HTTP_POST, .handler = h_head_cycle }; web_register(s, &hu); }
+    { const httpd_uri_t hu = { .uri = "/api/head/reset", .method = HTTP_POST, .handler = h_head_reset }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/wifi", .method = HTTP_POST, .handler = h_head_wifi }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/update", .method = HTTP_POST, .handler = h_head_update }; web_register(s, &hu); }
     { const httpd_uri_t hu = { .uri = "/api/head/log", .method = HTTP_GET, .handler = h_head_log }; web_register(s, &hu); }

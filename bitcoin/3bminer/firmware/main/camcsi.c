@@ -31,9 +31,13 @@
 static const char *TAG = "camera";
 
 // The camera connector's SCCB (I2C) lines on the Wireless-Tag carrier: GPIO7 SDA, GPIO8 SCL (the pins of Espressif's P4
-// boards too). The module has its own 24 MHz clock, and the sensor answers with no reset or power-down line driven from here
+// boards too); the module has its own 24 MHz clock. GPIO0 is the sensor's reset (low holds it): after a chip reset (power,
+// the head's reset over USB) the pad comes up low and the sensor never answers, while a software restart keeps it as it
+// was (found on the board: a sensor silent after a USB reset answered as soon as GPIO0 was pulled up). esp_video pulses
+// it low and leaves it high before it looks for the sensor
 #define CAM_SDA 7
 #define CAM_SCL 8
+#define CAM_RST 0
 #define CAM_SCCB_HZ 100000
 #define NBUF 2
 #define SETTLE_US (800 * 1000)     // after the stream starts: auto exposure and white balance settle before the first frame is taken
@@ -399,7 +403,7 @@ static void sccb_unstick(void) {
 static bool cam_probe(bool quiet) {
     static const esp_video_init_csi_config_t csi = {
         .sccb_config = { .init_sccb = true, .i2c_config = { .port = 0, .scl_pin = CAM_SCL, .sda_pin = CAM_SDA }, .freq = CAM_SCCB_HZ },
-        .reset_pin = -1, .pwdn_pin = -1,
+        .reset_pin = CAM_RST, .pwdn_pin = -1,
     };
     const esp_video_init_config_t cfg = { .csi = &csi };
     esp_log_level_t lv = esp_log_level_get("sc2336"); esp_log_level_set("sc2336", ESP_LOG_NONE); esp_log_level_set("esp_video_init", ESP_LOG_NONE); esp_log_level_set("sccb_i2c", ESP_LOG_NONE);
