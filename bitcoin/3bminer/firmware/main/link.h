@@ -11,6 +11,9 @@
 //   head -> board  @3B U/B/E/A, board -> head @3B O           a firmware image through the head (docs/head.md)
 //   head -> board  @3B L                                     send the log ring: "@3B L <line>" each, then "@3B LE <lines>"
 //   head -> board  @3B X                                     leave the USB bus for 0.5 s and come back (asked only)
+//   head -> board  @3B C <n> [div] [quality]                 a camera snapshot (camcsi.h), scaled down by div (1, 2, 4), JPEG quality 1-100
+//   board -> head  @3B CH <n> <bytes> <crc32 hex> <w> <h>    the JPEG's header, then "@3B CD <n> <base64>" lines in order and
+//                                                            "@3B CE <n>"; or "@3B CX <n> <why>" (nocam, busy, or what failed)
 // The board's search, leases, pings, reports and seals stay its own: the head only carries the requests (paths
 // /api/pool/... only), so a find goes over USB sealed to the pool, as it goes over Wi-Fi
 #include <stdbool.h>
@@ -21,3 +24,5 @@ bool link_use(void);                // the puzzle's requests go through the head
 // POST through the head; the answer's body in *body (malloc'd, NUL-ended, at most cap; the caller frees). The HTTP status, 0 = no answer
 int link_post(const char *path, const char *json, char **body, int cap);
 size_t link_json(char *b, size_t n);   // the "link" block of /api/puzzle: up, head, requests, failures
+void link_send(const char *s, size_t n);   // one whole line out to the head (it must end in "\n")
+bool link_send_bulk(const char *s, size_t n);   // as link_send, the task asleep while the host drains the port (big data); false when the host took nothing for 500 ms

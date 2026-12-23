@@ -13,7 +13,7 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | Direction | Line | What |
 |---|---|---|
 | head -> board | `@3B H <unix time> <head name>` | hello, every 10 s: the link counts as up for 30 s; a board without a clock takes the time |
-| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..[,"radio":false]}` | who answered the hello; its Wi-Fi: connected, its address, the radio off for the head, seconds left of an asked-for Wi-Fi; `"radio":false` only from a board with no radio at all (`wt0132-p4`) |
+| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..[,"radio":false][,"cam":true]}` | who answered the hello; its Wi-Fi: connected, its address, the radio off for the head, seconds left of an asked-for Wi-Fi; `"radio":false` only from a board with no radio at all (`wt0132-p4`); `"cam":true` from a board whose camera answered at start (1.3.8) |
 | board -> head | `@3B P <n> <path> <JSON body>` | POST `<path>` on the pool (the head carries `/api/pool/...` only) |
 | head -> board | `@3B R <n> <HTTP status> <body>` | the answer on one line (newlines become spaces), status 0 = none |
 | head -> board | `@3B W <seconds>` | Wi-Fi on for that long (at most an hour, 0 ends it): the Head card's *Wi-Fi 10 min* |
@@ -25,6 +25,9 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | board -> head | `@3B L <line>` | one line of the ring (at most ~250 characters, control characters blanked) |
 | board -> head | `@3B LE <lines>` | the end of the ring, and how many lines it had |
 | head -> board | `@3B X` | leave the USB bus for 0.5 s and come back (1.3.7; a test of the head's reopen path, never sent by itself) |
+| head -> board | `@3B C <n> [div] [quality]` | a camera snapshot (1.3.8, a board with a CSI camera: `firmware/main/camcsi.c`): scaled down by div (1, 2 or 4) on the board's PPA, JPEG quality 1-100 (80) |
+| board -> head | `@3B CH <n> <bytes> <crc32> <w> <h>` | the snapshot's header: its length, CRC-32 (hex, zlib's) and size; then `@3B CD <n> <base64>` lines of 3 KB in order and `@3B CE <n>` |
+| board -> head | `@3B CX <n> <why>` | no snapshot: `nocam` (no camera found at start, or a board without one), `busy` (one under way, or an update), or the step that failed |
 | board -> head | `@3B O <U\|B\|E> <ok or why>` | its answer to U and E, and to a B only when it stops on it. U: `busy` (a Wi-Fi upload under way, or the restart after one), `pending` (its own image not kept yet), `range`, `beginfail`; B: `syntax`, `gap` (a line lost), `b64`, `size`, `notimage`, `writefail`, `timeout` (no piece for 30 s); E: `noupd`, `marker` (built for another board), `short`, `endfail` (the image check failed), `bootfail` |
 
 The board reads its USB Serial/JTAG FIFO directly, without the driver (with the driver installed, the log would block
@@ -120,6 +123,12 @@ keyboard, an FTDI chip) gets one log line and is left alone until it leaves the 
   with `&x=1` it leaves the USB bus and comes back instead (`@3B X`).
 - `GET /api/head/log?port=N`: the log ring of the board on hub port N, as text (LAN pages only; at most 48 KB, the
   fetch ends 3 s after the last line or after 30 s in all). The Head card's *log* button opens it.
+- `GET /api/head/camera?port=N[&size=full|half|quarter][&q=80]`: a JPEG snapshot from the camera of the board on hub
+  port N (1.3.8; a `wt0132-p4` with an SC2336 module in its CSI connector), `X-Snapshot: <w>x<h>, <ms>` in the
+  headers. LAN pages only, one at a time; ends 4 s after the board last sent anything or after 20 s in all. Errors as
+  JSON: 404 no board / no camera on it, 503 busy, 504 no answer (a board from before 1.3.8 knows no `C`), 502 a frame
+  that came in damaged (length or CRC). The Head card shows a *snapshot* button for a board that says `"cam":true`
+  in its hello answer.
 
 The P4 builds with **ESP-IDF 5.5.7** (external hubs came in 5.5): `firmware/boards/p4-mini/idf` names it, and
 `tools/build.sh p4-mini` uses `~/esp/esp-idf-v5.5.7`, builds from a copy of `firmware/` in `build/p4-mini-src` and keeps

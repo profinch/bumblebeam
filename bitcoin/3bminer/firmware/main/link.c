@@ -11,6 +11,7 @@
 #include "esp_ota_ops.h"
 #include "esp_app_format.h"
 #include "puzzle.h"   // puzzle_before_restart
+#include "camcsi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -21,6 +22,8 @@
 #include <time.h>
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #include "hal/usb_serial_jtag_ll.h"
+#include "esp_intr_alloc.h"
+#include "soc/interrupts.h"
 #else
 #include "driver/uart.h"
 #endif
@@ -54,6 +57,47 @@ bool link_use(void) { return link_up() && (g_cfg.pzlink >= 1 || !wifi_connected(
 // log line lands inside it
 static void send_line(const char *s, size_t n) { fwrite(s, 1, n, stdout); fflush(stdout); }
 static void send_str(const char *s) { send_line(s, strlen(s)); }
+void link_send(const char *s, size_t n) { send_line(s, n); }
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+// Bulk data out (a camera snapshot: hundreds of KB): written to the USB Serial/JTAG FIFO here, 64 bytes at a time, the
+// task asleep until the host has taken the last packet (the FIFO-empty interrupt), so the search on this core runs
+// meanwhile. The console's own write spins on the FIFO byte by byte (the core lost to the search for the whole send) and
+// drops what it cannot place within 50 ms (a cut line). stdout is held for the line, so no log line lands inside it.
+// False when the host took nothing for 500 ms (the line is then cut: the head drops it)
+static SemaphoreHandle_t s_tx_sem; static intr_handle_t s_tx_intr;
+static void tx_isr(void *arg) {
+    (void)arg;
+    usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY); usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    BaseType_t w = pdFALSE; xSemaphoreGiveFromISR(s_tx_sem, &w); if (w) portYIELD_FROM_ISR();
+}
+bool link_send_bulk(const char *s, size_t n) {
+    if (!s_tx_sem) {
+        s_tx_sem = xSemaphoreCreateBinary();
+        if (!s_tx_sem || esp_intr_alloc(ETS_USB_SERIAL_JTAG_INTR_SOURCE, 0, tx_isr, NULL, &s_tx_intr) != ESP_OK) { ESP_LOGW(TAG, "no FIFO interrupt: bulk sends go through the console"); s_tx_intr = NULL; }
+    }
+    if (!s_tx_intr) { send_line(s, n); return true; }
+    bool ok = true;
+    flockfile(stdout); fflush(stdout);
+    // to its end, and then until the FIFO takes data again: the console's write drops a byte at once when the FIFO is full
+    // and its own last write was over 50 ms ago (as it is after a bulk send), so the next log line would lose its start
+    for (size_t o = 0; o < n || !usb_serial_jtag_ll_txfifo_writable();) {
+        if (!usb_serial_jtag_ll_txfifo_writable()) {
+            xSemaphoreTake(s_tx_sem, 0);
+            usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY); usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+            const bool got = usb_serial_jtag_ll_txfifo_writable() || xSemaphoreTake(s_tx_sem, pdMS_TO_TICKS(500)) == pdTRUE;
+            usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+            if (!got) { ok = false; break; }
+            continue;
+        }
+        o += usb_serial_jtag_ll_write_txfifo((const uint8_t *)s + o, n - o);
+        usb_serial_jtag_ll_txfifo_flush();
+    }
+    funlockfile(stdout);
+    return ok;
+}
+#else
+bool link_send_bulk(const char *s, size_t n) { send_line(s, n); return true; }
+#endif
 // a string into JSON as it is: no quote, backslash or control character
 static void jsafe(char *d, size_t n, const char *s) { size_t k = 0; for (; *s && k + 1 < n; s++) d[k++] = *s == '"' ? '\'' : (*s == '\\' || (unsigned char)*s < 32) ? ' ' : *s; d[k] = 0; }
 
@@ -78,9 +122,10 @@ static void hello(const char *a) {
     jsafe(s_head, sizeof s_head, name); s_hello_s = now_s();
     char nm[48]; jsafe(nm, sizeof nm, g_cfg.name[0] ? g_cfg.name : g_cfg.worker);
     const int32_t hold = (s_hold_until > s_backoff_until ? s_hold_until : s_backoff_until) - now_s();
-    char b[240]; int n = snprintf(b, sizeof b, "@3B I {\"board\":\"%s\",\"name\":\"%s\",\"ver\":\"%s\",\"wifi\":%s,\"ip\":\"%s\",\"off\":%s,\"hold\":%lld%s}\n", CONFIG_BOARD_ID,
+    char b[240]; int n = snprintf(b, sizeof b, "@3B I {\"board\":\"%s\",\"name\":\"%s\",\"ver\":\"%s\",\"wifi\":%s,\"ip\":\"%s\",\"off\":%s,\"hold\":%lld%s%s}\n", CONFIG_BOARD_ID,
                                   nm, FW_VERSION, wifi_connected() ? "true" : "false", wifi_connected() ? wifi_ip() : "", wifi_paused() ? "true" : "false", hold > 0 ? (long long)hold : 0LL,
-                                  CONFIG_BOARD_NO_RADIO_ON ? ",\"radio\":false" : "");   // no Wi-Fi at all: the head's card offers no button
+                                  CONFIG_BOARD_NO_RADIO_ON ? ",\"radio\":false" : "",   // no Wi-Fi at all: the head's card offers no button
+                                  camcsi_present() ? ",\"cam\":true" : "");   // a camera: the head's card offers a snapshot
     send_line(b, n);
 }
 // "@3B W <s>": Wi-Fi on for s seconds (at most an hour; 0 ends it)
@@ -309,6 +354,7 @@ static void rx_task(void *arg) {
                     else if (line[0] == 'B' && line[1] == ' ') ota_block(line + 2);
                     else if (line[0] == 'E' && (line[1] == ' ' || line[1] == 0)) ota_end();
                     else if (line[0] == 'L' && line[1] == 0) dump_log();
+                    else if (line[0] == 'C' && line[1] == ' ') camcsi_request(line + 2);   // a snapshot (camcsi.h); "@3B CX <n> nocam" without a camera
                     else if (line[0] == 'X' && line[1] == 0) { ESP_LOGW(TAG, "usb: reattach asked by the head"); usb_reattach(); }
                     else if (line[0] == 'A' && (line[1] == ' ' || line[1] == 0)) { if (s_ota_on) { ota_drop(); ESP_LOGW(TAG, "link update dropped by the head"); } }
                 }

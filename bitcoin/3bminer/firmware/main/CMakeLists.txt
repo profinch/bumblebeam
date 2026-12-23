@@ -20,6 +20,12 @@ endif()
 if(NOT IDF_TARGET STREQUAL "esp32s31")
     list(APPEND reqs espressif__esp32-camera)   # the S31 builds with ESP-IDF 6.1 (boards/weact-s31/idf) and no camera component
 endif()
+if(CONFIG_BOARD_HAS_CSI_CAMERA)
+    list(APPEND srcs "camcsi.c")   # the CSI camera's snapshots through the head (camcsi.h); esp_video from the board's idf_component.yml
+endif()
+if(IDF_TARGET STREQUAL "esp32p4")
+    list(APPEND reqs esp_driver_jpeg esp_driver_ppa)   # camcsi.c's JPEG engine and scaler (requirements cannot follow sdkconfig: by target)
+endif()
 if(CONFIG_PZ_HEAD)
     list(APPEND srcs "head.c")   # head mode: the boards on the P4's USB hub (Kconfig PZ_HEAD, ESP-IDF 5.5)
     list(APPEND reqs usb hal)

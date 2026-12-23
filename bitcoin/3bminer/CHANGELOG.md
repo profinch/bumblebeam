@@ -3,6 +3,20 @@
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
 ## 1.3.8 (unreleased)
+- **Camera on the `wt0132-p4`, through the head**: an SC2336 module (1920x1080, MIPI-CSI) in the board's CSI connector
+  gives JPEG snapshots at `GET /api/head/camera?port=N[&size=half|quarter][&q=80]` on the head, and a *snapshot*
+  button on the Head card for a board whose hello says `"cam":true`. The board finds the sensor once at start
+  (esp_video 2.6 with esp_cam_sensor's SC2336 driver; GPIO7/8 SCCB), and only when asked streams it through the ISP
+  with Espressif's auto exposure and white balance, encodes a frame with the P4's JPEG engine (the PPA scales it for
+  half and quarter) and sends it over the link as base64 lines with its length and CRC-32 (`@3B C`, `CH`/`CD`/`CE`/`CX`,
+  docs/head.md); the stream and its buffers go 5 s after the last snapshot. Measured: 1920x1080 at quality 80 is
+  ~205 KB, ~1.5 s for the first snapshot (the exposure settles 0.8 s), ~0.5-0.7 s for the next ones; half ~59 KB /
+  ~0.3 s, quarter ~18 KB / ~0.15 s. Search speed unchanged with the camera idle (150.1 K keys/s); back-to-back
+  snapshots for 75 s cost it 8% (138 K). A board without a camera logs that once and runs as before.
+- The link's bulk data from a board on USB Serial/JTAG (the snapshot) goes into the FIFO 64 bytes at a time with the
+  sending task asleep until the host takes each packet (the FIFO-empty interrupt), so the search keeps its core. The
+  console's own write spins byte by byte and drops what it cannot place within 50 ms: through it a stream of snapshots
+  cost the search a third and ~1 in 10 came in damaged.
 - **The seal's random numbers on a board with a radio, behind a head**: with its Wi-Fi off there (`pzlink` 2) the chip's
   RNG is not true random, and its noise source may not be switched on beside the ADC (the T-Display S3's battery) or,
   on the ESP32, I2S (the ESP32-CAM's camera). The board now keeps 32 bytes the RNG gave just before each radio-off, and a

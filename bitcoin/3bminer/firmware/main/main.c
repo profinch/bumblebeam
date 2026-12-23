@@ -7,6 +7,7 @@
 #include "miner.h"
 #include "web.h"
 #include "camera.h"
+#include "camcsi.h"
 #include "version.h"
 #include "history.h"
 #include "puzzle.h"
@@ -70,6 +71,7 @@ void app_main(void) {
 #ifdef CONFIG_BOARD_HAS_CAMERA
     camera_start();   // core 1 (main task affinity): its grab task and ISR stay off the mining core
 #endif
+    camcsi_start();   // a CSI camera looked for once (camcsi.h), before the link answers the head's hello with it
 #if CONFIG_PUZZLE
     const bool pz = g_cfg.mining && g_cfg.work == 1;
     if (pz) { link_start(); puzzle_start(); }   // puzzle mode: both cores search keys, no stratum; the pool through Wi-Fi or a head on USB (link.h)

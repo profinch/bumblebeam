@@ -2,3 +2,6 @@
 # P4) and no USB host (it is a board behind a head, not a head)
 dependencies:
   espressif/esp32-camera: "^2.1.8"
+  # the MIPI-CSI camera (camcsi.c): esp_video: the SC2336 driver (esp_cam_sensor), CSI, ISP and its image algorithms
+  # (esp_ipa); the H.264 and USB UVC components it brings are built but never linked in
+  espressif/esp_video: "^2.6.0"

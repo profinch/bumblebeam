@@ -25,3 +25,9 @@ CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 # lean image (docs/boards.md): no network stack, HTTP or TLS is linked in (puzzle.c's requests go over the link only).
 # mbedTLS is left whole on purpose: the find's seal is a rare path no normal run exercises
+# the CSI camera (camcsi.c): an SC2336 module, 1920x1080 RAW10 over two lanes, the ISP with Espressif's image algorithms
+# (auto exposure, white balance, colour) tuned for it (esp_ipa's JSON for P4 v3.x)
+CONFIG_CAMERA_SC2336=y
+CONFIG_CAMERA_SC2336_MIPI_RAW10_1920X1080_30FPS=y
+CONFIG_CAMERA_SC2336_MIPI_DEFAULT_FMT_RAW10_1920X1080_30FPS=y
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y

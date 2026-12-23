@@ -40,6 +40,7 @@ config BOARD_WT0132_P4
     bool "Wireless-Tag WT0132P4-A1 core board (ESP32-P4 v3.x, 16 MB flash, 32 MB PSRAM, no radio: behind a head only, WS2812 on GPIO51)"
     depends on IDF_TARGET_ESP32P4
     select BOARD_NO_RADIO
+    select BOARD_HAS_CSI_CAMERA
 endchoice
 config BOARD_NO_RADIO   # no Wi-Fi at all: the puzzle's pool only through a head on USB (link.h), settings and updates over USB
     bool
@@ -47,6 +48,8 @@ config BOARD_NO_RADIO   # no Wi-Fi at all: the puzzle's pool only through a head
 config BOARD_HAS_DISPLAY   # a screen (display.c); its backlight is the find-me light, shares do not blink it
     bool
 config BOARD_HAS_CAMERA
+    bool
+config BOARD_HAS_CSI_CAMERA   # a MIPI-CSI connector: an SC2336 module there gives snapshots through the head (camcsi.c)
     bool
 config BOARD_ID
     string

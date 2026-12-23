@@ -8,6 +8,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "esp_rom_crc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -44,6 +45,10 @@ typedef struct {
     SemaphoreHandle_t ota;          // the board's "@3B O" reply during a firmware push (head_board_update)
     char ota_key; char ota_val[16];
     char *dump; size_t dump_n, dump_cap; SemaphoreHandle_t dump_done;   // the board's log ring while /api/head/log fetches it ("@3B L")
+    // a camera snapshot while /api/head/camera fetches it ("@3B C"): the request's number, the JPEG as it comes in, its
+    // header's length, CRC and size, and how it ended (0 under way, 1 whole, -1 failed: why in cam_why)
+    int cam_n; uint8_t *cam; size_t cam_got, cam_cap, cam_len; uint32_t cam_crc, cam_w, cam_h; int cam_end; char cam_why[24];
+    int64_t cam_heard; SemaphoreHandle_t cam_done;
 } port_t;
 static port_t P[PORTS];
 static SemaphoreHandle_t s_lock;    // P's fields read by /api/head while the USB tasks write them
@@ -96,6 +101,45 @@ static bool port_write(port_t *p, const char *s, size_t n) {
 
 // ---------------------------------------------------------------- from a board
 
+// base64 decoded in place (3 bytes out for every 4 characters in); the bytes, or -1 on a bad character
+static int b64dec(char *s) {
+    static int8_t T[256]; static bool init;
+    if (!init) { static const char AL[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; for (int i = 0; i < 256; i++) T[i] = -1; for (int i = 0; i < 64; i++) T[(uint8_t)AL[i]] = i; init = true; }
+    uint8_t *o = (uint8_t *)s; int acc = 0, bits = 0, k = 0;
+    for (const char *c = s; *c && *c != '='; c++) {
+        const int8_t v = T[(uint8_t)*c]; if (v < 0) return -1;
+        acc = (acc << 6 | v) & 0xFFFFFF; bits += 6;
+        if (bits >= 8) { bits -= 8; o[k++] = (acc >> bits) & 0xFF; }
+    }
+    return k;
+}
+// a snapshot's line ("@3B C<k> <n> ..."), taken only for the request being fetched; called from the USB driver's task
+static void cam_fail(port_t *p, const char *why) { if (p->cam_end) return; snprintf(p->cam_why, sizeof p->cam_why, "%s", why); p->cam_end = -1; xSemaphoreGive(p->cam_done); }
+static void cam_line(port_t *p, char k, char *a) {
+    char *e; const long n = strtol(a, &e, 10);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!p->cam || n != p->cam_n || p->cam_end || e == a) { xSemaphoreGive(s_lock); return; }
+    p->cam_heard = esp_timer_get_time();
+    if (k == 'H') {
+        unsigned long len = 0, crc = 0, w = 0, h = 0;
+        if (sscanf(e, " %lu %lx %lu %lu", &len, &crc, &w, &h) < 4) cam_fail(p, "bad header");
+        else if (len == 0 || len > p->cam_cap) cam_fail(p, "too large");
+        else { p->cam_len = len; p->cam_crc = crc; p->cam_w = w; p->cam_h = h; p->cam_got = 0; }
+    } else if (k == 'D') {
+        char *d = e + (*e == ' ');
+        const int m = b64dec(d);
+        if (!p->cam_len) cam_fail(p, "data before header");
+        else if (m < 0 || p->cam_got + m > p->cam_len) cam_fail(p, m < 0 ? "bad data" : "too much data");
+        else { memcpy(p->cam + p->cam_got, d, m); p->cam_got += m; }
+    } else if (k == 'E') {
+        if (!p->cam_len || p->cam_got != p->cam_len) cam_fail(p, "short");
+        else if (esp_rom_crc32_le(0, p->cam, p->cam_len) != p->cam_crc) cam_fail(p, "checksum");
+        else { p->cam_end = 1; xSemaphoreGive(p->cam_done); }
+    } else if (k == 'X') {
+        char why[24]; snprintf(why, sizeof why, "%s", e + (*e == ' ')); cam_fail(p, why);
+    }
+    xSemaphoreGive(s_lock);
+}
 static void on_line(int i, char *l) {
     port_t *p = &P[i];
     if (!p->ours) {   // the board's log: printable lines only (a UART board's boot ROM, or a reset, sends bytes at another speed)
@@ -118,6 +162,8 @@ static void on_line(int i, char *l) {
         const bool end = p->dump && l[1] == 'E';
         xSemaphoreGive(s_lock);
         if (end && p->dump_done) xSemaphoreGive(p->dump_done);
+    } else if (l[0] == 'C' && l[1] && l[2] == ' ') {   // a camera snapshot: "CH" header, "CD" data lines, "CE" end, "CX" failed
+        cam_line(p, l[1], l + 3);
     } else if (l[0] == 'O' && l[1] == ' ') {   // a reply to a firmware push: "O <key> <value>"
         xSemaphoreTake(s_lock, portMAX_DELAY); p->ota_key = l[2]; snprintf(p->ota_val, sizeof p->ota_val, "%s", l[3] == ' ' ? l + 4 : ""); xSemaphoreGive(s_lock);
         if (p->ota) xSemaphoreGive(p->ota);
@@ -430,6 +476,46 @@ int head_board_log(int hub_port, char *buf, size_t cap, char *msg, size_t msgn) 
         else msg[0] = 0;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY); p->dump = NULL; xSemaphoreGive(s_lock);
+out:
+    xSemaphoreGive(one);
+    return n;
+}
+
+// a camera snapshot from the board on hub_port ("@3B C", the board's camcsi.c): the JPEG into buf (at most cap bytes),
+// its width and height in *w, *h; the bytes, or -1 with why in msg ("no board", "nocam", "busy", "timeout", ...).
+// div 1, 2 or 4 scales it down on the board, q is the JPEG quality. One fetch at a time
+int head_board_camera(int hub_port, int div, int q, uint8_t *buf, size_t cap, int *w, int *h, char *msg, size_t msgn) {
+    static SemaphoreHandle_t one; if (!one) one = xSemaphoreCreateMutex();
+    static int seq;
+    if (xSemaphoreTake(one, pdMS_TO_TICKS(15000)) != pdTRUE) { snprintf(msg, msgn, "busy"); return -1; }
+    port_t *p = NULL; int n = -1;
+    for (int i = 0; i < PORTS; i++) if (P[i].open && P[i].hub_port == hub_port) { p = &P[i]; break; }
+    if (!p) { snprintf(msg, msgn, "no board open on port %d", hub_port); goto out; }
+    if (!p->cam_done) p->cam_done = xSemaphoreCreateBinary();
+    if (!p->cam_done) { snprintf(msg, msgn, "no memory"); goto out; }
+    xSemaphoreTake(p->cam_done, 0);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    p->cam_n = ++seq; p->cam = buf; p->cam_cap = cap; p->cam_got = p->cam_len = 0; p->cam_end = 0; p->cam_why[0] = 0; p->cam_heard = esp_timer_get_time();
+    xSemaphoreGive(s_lock);
+    char b[40]; const int k = snprintf(b, sizeof b, "@3B C %d %d %d\n", p->cam_n, div, q);
+    if (!port_write(p, b, k)) snprintf(msg, msgn, "write failed");
+    else {
+        // its end, or 4 s with nothing from it (a board without a camera answers at once; an older one never: it knows no "C"),
+        // or 20 s in all
+        const int64_t t0 = esp_timer_get_time(); bool done = false;
+        while (!(done = xSemaphoreTake(p->cam_done, pdMS_TO_TICKS(250)) == pdTRUE)) {
+            int64_t heard; xSemaphoreTake(s_lock, portMAX_DELAY); heard = p->cam_heard; xSemaphoreGive(s_lock);
+            const int64_t now = esp_timer_get_time();
+            if (now - heard > 4000000LL || now - t0 > 20000000LL) break;
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (done && p->cam_end > 0) { n = (int)p->cam_len; *w = (int)p->cam_w; *h = (int)p->cam_h; msg[0] = 0; }
+        else if (done) snprintf(msg, msgn, "%s", p->cam_why);
+        else snprintf(msg, msgn, p->cam_got ? "timeout (cut short)" : "timeout (no answer: firmware without a camera?)");
+        p->cam_end = -1;   // late lines for it are dropped
+        xSemaphoreGive(s_lock);
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY); p->cam = NULL; xSemaphoreGive(s_lock);
 out:
     xSemaphoreGive(one);
     return n;

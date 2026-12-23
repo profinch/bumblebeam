@@ -14,6 +14,7 @@ void head_start(void);
 size_t head_json(char *b, size_t n);   // /api/head: the hub's ports and the boards on them
 bool head_board_wifi(int hub_port, int seconds);   // POST /api/head/wifi?port=N: that board's Wi-Fi on for a while ("@3B W"), false if no board is open there
 int head_board_log(int hub_port, char *buf, size_t cap, char *msg, size_t msgn);   // GET /api/head/log?port=N: the board's log ring ("@3B L"); bytes, or -1 with msg
+int head_board_camera(int hub_port, int div, int q, uint8_t *buf, size_t cap, int *w, int *h, char *msg, size_t msgn);   // GET /api/head/camera?port=N: a JPEG from the board's camera ("@3B C"); bytes, or -1 with msg
 bool head_board_update(int hub_port, const uint8_t *img, int len, char *msg, size_t msgn);   // POST /api/head/update?port=N: push a firmware image to the board ("@3B U/B/E"); msg gets the outcome
 void head_hub_cycle(void);              // POST /api/head/cycle: the hub's power off for 1 s and on (a hub that lost power)
 #else
