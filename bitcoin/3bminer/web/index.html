@@ -285,8 +285,8 @@ h2.swh2{margin:18px 0 8px;font-size:13px}
 
 <section class=view id=v-cameras>
 <div class=cvl><div>
-<div class=p><div class=cvh><div class=k id=cm-t>Camera</div><span class=sm id=cm-info></span></div><div class=cvv id=cm-view><span>no camera picked: open one from its board on the Dashboard's Head card</span></div>
-<div class=row><button class=btn id=cm-live>Stop live</button><a class=btn id=cm-snap target=_blank rel=noopener href=# title="A full-size JPEG (1920x1080) from this camera">Snapshot</a><a class=btn id=cm-back href="/" title="Back to the dashboard and its Head card">Back to the head</a><span class="msg fd" id=cm-vm></span></div></div>
+<div class=p><div class=cvh><div class=k id=cm-t>Camera</div><span class=sm id=cm-info style="visibility:hidden">live</span></div><div class=cvv id=cm-view><span>no camera picked: open one from its board on the Dashboard's Head card</span></div>
+<div class=row><button class=btn id=cm-live style="min-width:calc(9ch + 30px)">Stop live</button><a class=btn id=cm-snap target=_blank rel=noopener href=# title="A full-size JPEG (1920x1080) from this camera">Snapshot</a><a class=btn id=cm-back href="/" title="Back to the dashboard and its Head card">Back to the head</a><span class="msg fd" id=cm-vm></span></div></div>
 </div><div>
 <div class=p><div class=cvh><div class=k>Settings</div><span class=sm id=cm-sp></span></div>
 <div id=cm-set hidden><div class=cvg id=cm-gs></div><div class=k style="margin-top:12px"><span class=tipped title="The controls this board's camera reports (its sensor and its ISP), with their ranges: nothing here is fixed in the page.">Picture</span></div><div class=cvg id=cm-gp></div>
@@ -377,7 +377,8 @@ const ddsync=()=>document.querySelectorAll('select').forEach(s=>s._dd&&s._dd.syn
 const TT={dash:'Dashboard',swarm:'Swarm',settings:'Settings',firmware:'Firmware',camera:'Camera',cameras:'Camera'};
 // sections: /swarm on the board (the firmware serves this page there too), #/swarm when opened from a file
 const view=()=>LOCAL?(location.hash.replace(/^#\/?/,'')||'dash'):(location.pathname.replace(/^\//,'')||'dash');
-const go=v=>{if(LOCAL)history.pushState(null,'',location.pathname+location.search+(v=='dash'?'':'#/'+v));else history.pushState(null,'',(v=='dash'?'/':'/'+v)+location.search)};
+const go=v=>{const q=new URLSearchParams(location.search);if(v!='cameras')q.delete('port');const s=q.toString()?'?'+q:'';   // the camera's port stays on the camera page only
+if(LOCAL)history.pushState(null,'',location.pathname+s+(v=='dash'?'':'#/'+v));else history.pushState(null,'',(v=='dash'?'/':'/'+v)+s)};
 // leaving Settings with changes not saved: asked first, and the form is read from the board again, so what it shows is what the board has
 async function leaveCfg(){if(!cfgDirty)return true;if(!await ask('Settings not saved','Your changes are not saved on the board. Leave and drop them?',{ok:'Drop changes',danger:true}))return false;cfgDirty=0;loadCfg();return true}
 document.addEventListener('click',async e=>{const a=e.target.closest('#nav a');if(!a||e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();const v=a.dataset.v;
@@ -747,7 +748,8 @@ if(p&&p.board)txt('cm-t','Camera, port '+CMS+' \u00b7 '+(p.board.name||p.board.b
 if(!has&&!CMgone){CMgone=1;cmLive(0);$('cm-set').hidden=true;$('cm-view').innerHTML='<span>'+(p?'the camera on port '+CMS+' is gone (unplugged, or not answering)':'no board on port '+CMS+' now')+'</span>';txt('cm-sp','')}
 else if(has&&CMgone){CMgone=0;cmLive(1);cmLoad()}}).catch(()=>{})}
 function cmLive(on){CMlive=on;const v=$('cm-view');v.querySelectorAll('img').forEach(i=>i.src='');   // an img let go closes its stream
-v.innerHTML=on?'<img alt="live" src="'+CMSV+CMS+'&_='+Date.now()+'">':'<span>live view stopped</span>';txt('cm-live',on?'Stop live':'Live');txt('cm-info',on?'live':'');
+v.innerHTML=on?'<img alt="live" src="'+CMSV+CMS+'&_='+Date.now()+'">':'<span>live view stopped</span>';txt('cm-live',on?'Stop live':'Live');$('cm-info').style.visibility=on?'':'hidden';   // kept in the layout either way: the view does not move
+
 if(on){const i=v.querySelector('img');i.onerror=()=>{if(CMlive&&!CMgone)v.innerHTML='<span>no live view: someone else is watching this camera (one viewer a board), or it does not answer</span>'}}}
 $('cm-live').onclick=()=>{if(!CMgone)cmLive(!CMlive)};
 // settings: the stream's own (size, fps, quality) and the board's controls, each sent as it changes
