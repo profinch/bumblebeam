@@ -5,6 +5,8 @@
 //  2. A proof task for one of A's blocks is put in the pool's database; B (another payout address and network) earns
 //     the credit a prover needs, then at its next start asks with bprx_proof, gets the task, searches the block again
 //     and reports the picks' paths: the pool takes them, and they equal the pool's own tree of that block.
+//  3. A proof task for the block that holds #40's key: B finds the key while searching it, and the find, sent with
+//     the proof task's lease ("bp-..."), takes the pool's normal find path (the pool resolves the id to the prover).
 // Needs a card (proof tasks are a card's) and the test build: make test-linux (or BIN=path).
 // Run: PUZZLE_TESTS=/path/to/bprx-pool/bitcoin/puzzle/tests node tests/bprx-e2e.js
 'use strict';
@@ -40,10 +42,10 @@ function run(server, addr, out, secs) {
 // a proxy to the API that gives its requests the network `ip` (x-real-ip, as nginx would) and keeps the leases
 // answered and the reports sent
 function proxy(apiPort, ip) {
-  const rec = { leases: [], reports: [], answers: [] };
+  const rec = { leases: [], reports: [], answers: [], found: [] };
   return new Promise((r) => {
     const s = http.createServer((q, w) => {
-      const k = (q.url.match(/^\/api\/pool\/(lease|report)$/) || [])[1];
+      const k = (q.url.match(/^\/api\/pool\/(lease|report|found)$/) || [])[1];
       const b = [];
       q.on('data', (d) => b.push(d));
       q.on('end', () => {
@@ -58,6 +60,7 @@ function proxy(apiPort, ip) {
             const ab = Buffer.concat(out);
             if (k === 'lease' && a.statusCode === 200) { try { const j = JSON.parse(ab); (j.leases || [j]).forEach((x) => rec.leases.push(x)); } catch (_) { } }
             if (k === 'report') { try { rec.answers.push([a.statusCode, JSON.parse(ab)]); } catch (_) { } }
+            if (k === 'found') rec.found.push(a.statusCode);
             w.writeHead(a.statusCode, a.headers); w.end(ab);
           });
         });
@@ -153,7 +156,21 @@ async function poolLeaves(L) {
     const row = db.prepare("SELECT status, answers FROM bprx_proofs WHERE id = 'e2e-1'").get();
     ok(row && row.status === 'answered' && JSON.parse(row.answers).length === 1, 'the pool took the answer', row);
     ok(/proof task answered/.test(rb2.log), 'B: says the proof task was answered');
+
+    // ---- 3. a find in a proof task: the block of chunks that holds #40's key
+    const KEY40 = 0xe9ae4933d6n, base = 1n << BigInt(PUZ - 1), h = proofTree.h;
+    const j0f = ((KEY40 - base) >> BigInt(16 + h)) << BigInt(h);
+    db.prepare("INSERT INTO bprx_proofs (id, puzzle, w, seed, j0, h, node, picks, owner_addr, owner_who, owner_net, status, made) VALUES (?, ?, 0, 'e2e', ?, ?, ?, ?, ?, 'a', '10.1.0.1', 'open', ?)")
+      .run('e2e-2', PUZ, String(j0f), h, Buffer.alloc(32, 7), JSON.stringify(['1']), FINDER, Math.floor(Date.now() / 1000));
+    const nb3 = pb.rec.leases.length;
+    const rb3 = await run(pb.base, B_ADDR, outB, 40);
+    const task3 = pb.rec.leases.slice(nb3).find((x) => x.kind === 'proof');
+    ok(task3 && BigInt(task3.from) <= KEY40 && KEY40 <= BigInt(task3.to), 'B: gets the proof task of the block with the key');
+    ok(pb.rec.found.length >= 1 && pb.rec.found[0] === 200, 'B: the find, sent with the proof task\'s lease, is taken (HTTP ' + pb.rec.found.join(',') + ')');
+    ok(/The pool has the find/.test(rb3.log), 'B: says the pool has the find');
+    ok(!/refused the find/.test(rb3.log), 'B: no refusal of the find');
     db.close();
+    if (fail) console.log('--- B3:\n' + rb3.log.slice(-3000));
     if (fail) { console.log('--- A:\n' + ra.log.slice(-3000)); console.log('--- B1:\n' + rb1.log.slice(-2000)); console.log('--- B2:\n' + rb2.log.slice(-3000)); }
   } finally {
     pa.s.close(); pb.s.close();
