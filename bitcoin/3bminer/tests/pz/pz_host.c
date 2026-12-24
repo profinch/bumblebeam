@@ -23,7 +23,7 @@ int main(void) {
     pz_tables_init(&T);
     char cmd[8], a[80];
     volatile int stop = 0; volatile uint32_t done = 0;
-    pz_walk_t w = { &T, on_hit, NULL, &stop, &done, scratch, NULL };
+    pz_walk_t w = { &T, on_hit, NULL, &stop, &done, scratch, NULL, NULL };
     while (scanf("%7s", cmd) == 1) {
         if (cmd[0] == 'h') {
             uint32_t k[8]; scanf("%79s", a); hexkey(a, k);

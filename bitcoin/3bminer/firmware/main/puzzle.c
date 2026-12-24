@@ -132,7 +132,7 @@ static ge_t *s_tbl[2];
 static void worker(void *arg) {
     const int core = (int)(intptr_t)arg;
     fe_t *scratch = s_scratch[core];   // allocated by net_task before the workers start
-    pz_walk_t w = { T, on_hit, NULL, &J.stop, &J.in_block[core], scratch, s_tbl[core] };
+    pz_walk_t w = { T, on_hit, NULL, &J.stop, &J.in_block[core], scratch, s_tbl[core], NULL };   // bp: set per block
     for (;;) {
         uint32_t from[8], cnt = 0;
         portENTER_CRITICAL(&s_mux);
@@ -536,7 +536,7 @@ static bool selftest(void) {
     say(PZ_SELFTEST, "checking the engine");
     fe_t *scratch = malloc(PZ_SCRATCH_FE * sizeof(fe_t)); if (!scratch) return false;
     volatile int stop = 0; volatile uint32_t done = 0; st_hit_t h;
-    pz_walk_t w = { T, st_on_hit, &h, &stop, &done, scratch, NULL };
+    pz_walk_t w = { T, st_on_hit, &h, &stop, &done, scratch, NULL, NULL };
     bool ok = true; const int64_t t0 = esp_timer_get_time();
     // two groups from before the key, the key in the second, so the walk crosses a group's end (the jump) before it:
     // #20 K/2 below that group's centre (the P - Q side), #66 K/2 above it (the P + Q side)

@@ -25,7 +25,7 @@ static void no_hit(void *a, const uint32_t k[8], int t) { (void)a; (void)k; (voi
 
 static void worker(void *arg) {
     const int core = (int)(intptr_t)arg;
-    pz_walk_t w = { T, no_hit, NULL, &s_stop, &s_in_block[core], s_scratch[core], s_tbl[core] };
+    pz_walk_t w = { T, no_hit, NULL, &s_stop, &s_in_block[core], s_scratch[core], s_tbl[core], NULL };
     for (;;) {
         uint32_t from[8], cnt = 0;
         portENTER_CRITICAL(&s_mux);
@@ -72,7 +72,7 @@ static bool guard(void) {
     bool ok = true;
     for (int v = 0; v < 2; v++) {
         volatile int stop = 0; volatile uint32_t done = 0;
-        pz_walk_t w = { T, guard_hit, NULL, &stop, &done, s_scratch[v], v ? s_tbl[1] : NULL };
+        pz_walk_t w = { T, guard_hit, NULL, &stop, &done, s_scratch[v], v ? s_tbl[1] : NULL, NULL };
         memset(&s_g, 0, sizeof s_g);
         const uint32_t got = pz_walk_copy(&w, BASE, GUARD_CNT, v < PZ_COPIES ? v : 0);
         const bool good = got == GUARD_CNT && s_g.n == NGUARD && !s_g.bad;
