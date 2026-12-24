@@ -650,7 +650,7 @@ static int ask_lease(lease_t *L, uint8_t (*h)[20], int *nt, bool quiet) {
       if (!bad && cJSON_IsObject(bx) && cJSON_IsNumber(v) && v->valueint == 1 && cJSON_IsNumber(bn) && bn->valueint == L->puzzle
           && cJSON_IsString(og) && strlen(og->valuestring) == 64 && strspn(og->valuestring, "0123456789abcdefABCDEF") == 64
           && cJSON_IsString(pf) && strlen(pf->valuestring) == 3 && strspn(pf->valuestring, "0123456789abcdefABCDEF") == 3
-          && cJSON_IsNumber(nb) && nb->valueint >= 16 && nb->valueint <= 25 && cJSON_IsNumber(nn) && nn->valueint >= 1 && nn->valueint <= 64
+          && cJSON_IsNumber(nb) && nb->valueint >= 16 && nb->valueint <= 26 && cJSON_IsNumber(nn) && nn->valueint >= 1 && nn->valueint <= 64
           && ((uint64_t)nn->valueint << nb->valueint) == L->count && (L->from[0] & 0xFFFF) == 0) {
           for (int i = 0; i < 32; i++) sscanf(og->valuestring + 2 * i, "%2hhx", &L->origin[i]);
           L->prefix = (uint16_t)strtoul(pf->valuestring, NULL, 16);
@@ -717,8 +717,9 @@ static char *report_build(const lease_t *L, double secs) {
     k += sprintf(b + k, "],\"rate\":%.0f,\"gpu\":\"%s\"", L->count / (secs > 0.001 ? secs : 0.001), GPU_NAME);
     // BPRX: a node per block, from the slice's counts (the leaves of one block at a time in scratch: 8 KB for 2^24 keys)
     if (bp) {
-        uint8_t *sc = heap_caps_malloc(32u << (L->node_bits - 16), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!sc) sc = malloc(32u << (L->node_bits - 16));
+        const size_t scn = 32u << (L->node_bits - 16);
+        uint8_t *sc = heap_caps_malloc(scn, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!sc && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > scn + 48 * 1024) sc = malloc(scn);
         if (sc) { k += (int)pz_bprx_json(&s_bp, L->origin, L->puzzle, L->from, L->node_bits, L->nodes, sc, b + k, bpn); heap_caps_free(sc); }
         else ESP_LOGW(TAG, "no memory for the BPRX leaves: the report goes without its nodes");
     }
@@ -864,11 +865,13 @@ static void net_task(void *arg) {
         // here: a hit always ends in halt()
         workers_idle();
         pz_targets_set(T, (const uint8_t (*)[20])tg, nt);
+        // the BPRX counts ready before the slice is published: a worker polls J and takes its first block the moment
+        // J.next is reset (the critical section below publishes s_bp to it too)
+        bprx_start(&L);
         portENTER_CRITICAL(&s_mux);
         memcpy(J.from, L.from, 32); J.count = L.count; J.next = 0; J.done = 0;
         s_nchecks = 0; J.stop = 0;
         portEXIT_CRITICAL(&s_mux);
-        bprx_start(&L);   // the workers are idle: the counts set before they take a block
         g_pz.puzzle = L.puzzle; g_pz.slice_no++; g_pz.count = L.count; g_pz.done = 0; g_pz.checks = 0;
         g_pz.lease_us = esp_timer_get_time();
         say(PZ_SEARCH, "searching a slice of puzzle #%d", L.puzzle);
