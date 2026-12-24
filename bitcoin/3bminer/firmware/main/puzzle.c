@@ -5,6 +5,7 @@
 #include "puzzle.h"
 #include "esp_task_wdt.h"
 #include "pz_engine.h"
+#include "pz_bprx.h"
 #include "pz_puzzles.h"
 #include "config.h"
 #include "wifi.h"
@@ -68,6 +69,8 @@ static struct {
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static EXT_RAM_BSS_ATTR uint32_t s_checks[PZ_MAX_TARGETS][8]; static volatile int s_nchecks;   // touched on a hit only: PSRAM where the board allows it
 static uint32_t s_hit[8]; static volatile bool s_hit_set;
+// BPRX: the fingerprints of the slice being searched (bprx_start below)
+static pz_bprx_t s_bp; static uint32_t s_bp_cap; static volatile bool s_bp_on;
 static char s_url[64], s_who[33], s_addr[96], s_pub[131];
 static volatile int s_quit, s_quit_done;   // a restart coming: the slice in progress goes back to the pool first
 
@@ -134,6 +137,7 @@ static void worker(void *arg) {
         uint32_t from[8], cnt = 0;
         portENTER_CRITICAL(&s_mux);
         if (!J.stop && J.next < J.count) {
+            w.bp = s_bp_on ? &s_bp : NULL;
             const uint32_t off = J.next, left = J.count - off;
             cnt = left > (4u << BLOCK_BITS) ? 1u << BLOCK_BITS : left > (1u << TAIL_BITS) ? 1u << TAIL_BITS : left;
             J.next = off + cnt; J.busy++;
@@ -555,7 +559,8 @@ static bool selftest(void) {
 // ---------------------------------------------------------------- the pool loop
 
 // heard_us: the pool's last answer about it (the lease, a ping): it takes a lease back after SILENT_S without a ping
-typedef struct { char id[40]; int puzzle; uint32_t from[8], count; int64_t expires, heard_us; } lease_t;
+// bp: the lease asks for BPRX fingerprints (its `bprx`: BPRX-CLIENTS.md): origin, prefix, `nodes` blocks of 2^node_bits keys
+typedef struct { char id[40]; int puzzle; uint32_t from[8], count; int64_t expires, heard_us; bool bp; uint8_t origin[32]; uint16_t prefix; uint8_t node_bits, nodes; } lease_t;
 #define SILENT_S 300                  // the pool's SILENT (api/pool.js): a lease silent this long goes back at its next sweep
 
 // tries: 3 (5 s apart) as a rule, 1 on the way to a restart (each try may wait up to 20 s for an answer)
@@ -636,6 +641,21 @@ static int ask_lease(lease_t *L, uint8_t (*h)[20], int *nt, bool quiet) {
         if (!bad) *nt = n;
     }
     L->puzzle = cJSON_IsNumber(pz) ? pz->valueint : 0;
+    // BPRX: asked for only when the lease's `bprx` is one this board knows, for this puzzle, and its blocks are the
+    // lease's keys exactly, on chunk boundaries; anything else: searched as always, no nodes sent
+    L->bp = false;
+    { cJSON *bx = cJSON_GetObjectItem(j, "bprx");
+      cJSON *v = cJSON_GetObjectItem(bx, "v"), *bn = cJSON_GetObjectItem(bx, "N"), *og = cJSON_GetObjectItem(bx, "origin"), *pf = cJSON_GetObjectItem(bx, "prefix"),
+            *nb = cJSON_GetObjectItem(bx, "node_bits"), *nn = cJSON_GetObjectItem(bx, "nodes");
+      if (!bad && cJSON_IsObject(bx) && cJSON_IsNumber(v) && v->valueint == 1 && cJSON_IsNumber(bn) && bn->valueint == L->puzzle
+          && cJSON_IsString(og) && strlen(og->valuestring) == 64 && strspn(og->valuestring, "0123456789abcdefABCDEF") == 64
+          && cJSON_IsString(pf) && strlen(pf->valuestring) == 3 && strspn(pf->valuestring, "0123456789abcdefABCDEF") == 3
+          && cJSON_IsNumber(nb) && nb->valueint >= 16 && nb->valueint <= 25 && cJSON_IsNumber(nn) && nn->valueint >= 1 && nn->valueint <= 64
+          && ((uint64_t)nn->valueint << nb->valueint) == L->count && (L->from[0] & 0xFFFF) == 0) {
+          for (int i = 0; i < 32; i++) sscanf(og->valuestring + 2 * i, "%2hhx", &L->origin[i]);
+          L->prefix = (uint16_t)strtoul(pf->valuestring, NULL, 16);
+          L->node_bits = (uint8_t)nb->valueint; L->nodes = (uint8_t)nn->valueint; L->bp = true;
+      } }
     L->expires = cJSON_IsNumber(ex) ? (int64_t)ex->valuedouble : 0;
     L->heard_us = esp_timer_get_time();
     cJSON_Delete(j);
@@ -663,13 +683,46 @@ static void ping(lease_t *L, bool *gone) {
 // sent while the next slice is searched. One try at a time; a failed try is tried again from the search loop (5 s,
 // 10 s, .. 80 s apart) until the slice's deadline
 static struct { bool on; lease_t L; char *body; int tries; int64_t next_us; } R;
+
+// BPRX: the fingerprints of the slice being searched (one slice at a time; the report is built before the next starts).
+// The counts in PSRAM where there is some (6 KB a slice of 2^24 keys); none to be had: the slice is searched without
+static bool bprx_start(const lease_t *L) {
+    s_bp_on = false;
+    if (!L->bp) return false;
+    const uint32_t nc = L->count >> 16;
+    if (nc > s_bp_cap) {
+        heap_caps_free(s_bp.n); heap_caps_free(s_bp.x); s_bp.n = NULL; s_bp.x = NULL; s_bp_cap = 0;
+        const size_t need = nc * (sizeof *s_bp.n + sizeof *s_bp.x);
+        s_bp.n = heap_caps_malloc(nc * sizeof *s_bp.n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); s_bp.x = heap_caps_malloc(nc * sizeof *s_bp.x, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if ((!s_bp.n || !s_bp.x) && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > need + 48 * 1024) {
+            if (!s_bp.n) s_bp.n = malloc(nc * sizeof *s_bp.n);
+            if (!s_bp.x) s_bp.x = malloc(nc * sizeof *s_bp.x);
+        }
+        if (!s_bp.n || !s_bp.x) { heap_caps_free(s_bp.n); heap_caps_free(s_bp.x); s_bp.n = NULL; s_bp.x = NULL; ESP_LOGW(TAG, "no memory for the BPRX counts: this slice without them"); return false; }
+        s_bp_cap = nc;
+    }
+    memset(s_bp.n, 0, nc * sizeof *s_bp.n); memset(s_bp.x, 0, nc * sizeof *s_bp.x);
+    s_bp.prefix = L->prefix; s_bp.base_lo = L->from[0]; s_bp.nchunks = nc;
+    s_bp_on = true;
+    return true;
+}
 static char *report_build(const lease_t *L, double secs) {
     portENTER_CRITICAL(&s_mux); const int n = s_nchecks; portEXIT_CRITICAL(&s_mux);
-    char *b = malloc(160 + 70 * n + sizeof GPU_NAME);
+    const bool bp = L->bp && s_bp_on;
+    const size_t bpn = bp ? 24 + (size_t)L->nodes * 67 : 0;
+    char *b = malloc(160 + 70 * n + sizeof GPU_NAME + bpn);
     if (!b) return NULL;
     int k = sprintf(b, "{\"lease\":\"%s\",\"keys\":[", L->id);
     for (int i = 0; i < n; i++) { if (i) b[k++] = ','; b[k++] = '"'; sc_to_hex(s_checks[i], b + k); k += strlen(b + k); b[k++] = '"'; }
-    sprintf(b + k, "],\"rate\":%.0f,\"gpu\":\"%s\"}", L->count / (secs > 0.001 ? secs : 0.001), GPU_NAME);
+    k += sprintf(b + k, "],\"rate\":%.0f,\"gpu\":\"%s\"", L->count / (secs > 0.001 ? secs : 0.001), GPU_NAME);
+    // BPRX: a node per block, from the slice's counts (the leaves of one block at a time in scratch: 8 KB for 2^24 keys)
+    if (bp) {
+        uint8_t *sc = heap_caps_malloc(32u << (L->node_bits - 16), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!sc) sc = malloc(32u << (L->node_bits - 16));
+        if (sc) { k += (int)pz_bprx_json(&s_bp, L->origin, L->puzzle, L->from, L->node_bits, L->nodes, sc, b + k, bpn); heap_caps_free(sc); }
+        else ESP_LOGW(TAG, "no memory for the BPRX leaves: the report goes without its nodes");
+    }
+    b[k++] = '}'; b[k] = 0;
     return b;
 }
 static void report_set(const lease_t *L, char *body) { R.L = *L; R.body = body; R.tries = 0; R.next_us = 0; R.on = true; }
@@ -815,6 +868,7 @@ static void net_task(void *arg) {
         memcpy(J.from, L.from, 32); J.count = L.count; J.next = 0; J.done = 0;
         s_nchecks = 0; J.stop = 0;
         portEXIT_CRITICAL(&s_mux);
+        bprx_start(&L);   // the workers are idle: the counts set before they take a block
         g_pz.puzzle = L.puzzle; g_pz.slice_no++; g_pz.count = L.count; g_pz.done = 0; g_pz.checks = 0;
         g_pz.lease_us = esp_timer_get_time();
         say(PZ_SEARCH, "searching a slice of puzzle #%d", L.puzzle);

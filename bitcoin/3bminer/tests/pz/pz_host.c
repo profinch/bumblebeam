@@ -2,11 +2,14 @@
 //   h <key hex>                      -> hash160 of kG (compressed)
 //   w <from hex> <count> <n> <h160>*n -> every hit "k <key hex> <target index>", then "done <walked>"
 //   b <count>                        -> keys/s of a walk (no targets)
+//   f <from hex> <count> <prefix hex> <origin hex> <N> <node bits> -> BPRX: "c <chunk> <n> <xor hex>" per chunk, then
+//                                       the report's bprx JSON, then "done <walked>"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "pz_engine.h"
+#include "pz_bprx.h"
 static pz_tables_t T;
 static fe_t scratch[PZ_SCRATCH_FE];
 static void hexkey(const char *s, uint32_t k[8]) {
@@ -31,6 +34,18 @@ int main(void) {
             for (int i = 0; i < n; i++) { char hx[48]; scanf("%47s", hx); for (int j = 0; j < 20; j++) sscanf(hx + 2 * j, "%2hhx", &tg[i][j]); }
             pz_targets_set(&T, (const uint8_t (*)[20])tg, n);
             uint32_t r = pz_walk(&w, f, cnt); printf("done %u\n", r);
+        } else if (cmd[0] == 'f') {
+            uint32_t f[8], cnt; unsigned pre; int N, nb; char og[80];
+            scanf("%79s %u %x %79s %d %d", a, &cnt, &pre, og, &N, &nb); hexkey(a, f);
+            uint8_t origin[32]; for (int i = 0; i < 32; i++) sscanf(og + 2 * i, "%2hhx", &origin[i]);
+            static uint16_t cn[1024]; static uint32_t cx[1024][5]; static uint8_t scratch_l[32 * 1024]; static char js[1024 * 70 + 64];
+            memset(cn, 0, sizeof cn); memset(cx, 0, sizeof cx);
+            pz_bprx_t bp = { (uint16_t)pre, f[0], cnt >> 16, cn, cx };
+            pz_targets_set(&T, NULL, 0);
+            w.bp = &bp; uint32_t r = pz_walk(&w, f, cnt); w.bp = NULL;
+            for (uint32_t i = 0; i < bp.nchunks; i++) { printf("c %u %u ", i, cn[i]); for (int k = 0; k < 5; k++) for (int y = 0; y < 4; y++) printf("%02x", (cx[i][k] >> (8 * y)) & 0xFF); printf("\n"); }
+            size_t n = pz_bprx_json(&bp, origin, N, f, nb, (int)(cnt >> nb), scratch_l, js, sizeof js);
+            printf("j %s\ndone %u\n", n ? js : "(none)", r);
         } else if (cmd[0] == 'b') {
             uint32_t cnt; scanf("%u", &cnt); uint32_t f[8] = { 0x12345678, 0x9abcdef0, 0x40 };
             pz_targets_set(&T, NULL, 0);

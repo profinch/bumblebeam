@@ -416,6 +416,12 @@ static void sc_add(uint32_t r[8], const uint32_t a[8], uint32_t v) { uint64_t c 
 static void sc_sub(uint32_t r[8], const uint32_t a[8], uint32_t v) { int64_t c = -(int64_t)v; for (int i = 0; i < 8; i++) { c += a[i]; r[i] = (uint32_t)c; c >>= 32; } }
 
 static inline HOT void hits(const pz_walk_t *w, const uint32_t h[5], const uint32_t c[8], int off) {
+    pz_bprx_t *bp = w->bp;
+    // BPRX: the hash's first 12 bits (its bytes are h's in memory order: byte 0 is h[0]'s low byte)
+    if (bp && (((h[0] & 0xFF) << 4) | ((h[0] >> 12) & 0xF)) == bp->prefix) {
+        const uint32_t idx = (c[0] + (uint32_t)off - bp->base_lo) >> 16;   // a slice is under 2^32 keys: the low words do
+        if (idx < bp->nchunks) { bp->n[idx]++; for (int i = 0; i < 5; i++) bp->x[idx][i] ^= h[i]; }
+    }
     const unsigned b = h[0] & 0xFFFF;
     if (!(w->t->bitmap[b >> 3] >> (b & 7) & 1)) return;
     for (int i = 0; i < w->t->ntargets; i++)

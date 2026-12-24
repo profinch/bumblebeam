@@ -3,6 +3,12 @@
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
 ## 1.3.8 (unreleased)
+- **BPRX fingerprints** (bitcoin/puzzle/BPRX-CLIENTS.md): when a slice's lease carries `bprx` (a pool in BPRX shadow
+  mode), the engine also counts, for each chunk of 2^16 keys, the keys whose hash160 starts with the lease's 12-bit
+  prefix and XORs their hash160s (one masked compare a key, the counts 22 bytes a chunk: 6 KB a slice, in PSRAM where
+  there is some), and the report carries the slice's Merkle node over the chunks' leaves (`"bprx":{"nodes":[..]}`).
+  Credit does not depend on it; a lease without `bprx` (today's pool), or one this board does not take, is searched
+  and reported exactly as before. Checked on the host against the protocol's test vector (pz_bprx.c, tests/pz).
 - **Camera on the `wt0132-p4`, through the head**: an SC2336 module (1920x1080, MIPI-CSI) in the board's CSI connector
   gives JPEG snapshots at `GET /api/head/camera?port=N[&size=half|quarter][&q=80]` on the head (a board whose hello says
   `"cam":true`). The board finds the sensor at start (and again every 30 s while idle)

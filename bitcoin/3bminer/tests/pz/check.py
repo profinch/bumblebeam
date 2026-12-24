@@ -28,7 +28,7 @@ K = int(sys.argv[1]) if len(sys.argv) > 1 else 128
 DD = 0 if 'nodd' in sys.argv[2:] else 1          # nodd: the x differences computed twice (the S3's walk)
 exe = os.path.join(HERE, f'pz_host_{K}' + ('' if DD else '_nodd'))
 subprocess.check_call(['gcc', '-O2', f'-DPZ_K={K}', f'-DPZ_KEEP_DD={DD}', '-I', MAIN, '-o', exe, os.path.join(HERE, 'pz_host.c'),
-                       os.path.join(MAIN, 'pz_field.c'), os.path.join(MAIN, 'pz_engine.c'), os.path.join(MAIN, 'sha256.c')])
+                       os.path.join(MAIN, 'pz_field.c'), os.path.join(MAIN, 'pz_engine.c'), os.path.join(MAIN, 'pz_bprx.c'), os.path.join(MAIN, 'sha256.c')])
 p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def ask(line, until):
     p.stdin.write(line + '\n'); p.stdin.flush(); out = []
@@ -54,6 +54,16 @@ for cnt in [1, 2, K, K + 1, K + 2, G2 - 1, G2, G2 + 1, 2 * G2, 2 * G2 + K, 3 * G
         if hits != want or out[-1] != 'done %d' % cnt:
             bad += 1; print('walk %d from %x: hits %s want %s, %s' % (cnt, base, hits[:8], want[:8], out[-1]))
 print('walks checked')
+# BPRX fingerprints (bitcoin/puzzle/BPRX-CLIENTS.md's test vector): puzzle #26, origin 00..1f (prefix baa), chunks 0..3
+out = ask('f 2000000 262144 baa %s 26 18' % ''.join('%02x' % i for i in range(32)), 'done')
+want = ['c 0 11 baaca7881eb93ac5d974653f7fd659fc1363d3a3', 'c 1 22 0002ee43579541027eb4eff07a50e1dd2caf4024',
+        'c 2 18 0009e83e739954bf027e1acf56a05a462df00d3d', 'c 3 20 000a6091ec7910514335f20ce8eb69cb539b624d',
+        'j ,"bprx":{"nodes":["620df16fc25e6b88817c55a2f80b26b6164c7148a8656a6653d522d95720434e"]}', 'done 262144']
+if out != want: bad += 1; print('BPRX vector: %s' % out)
+# and two blocks of 2^17 keys (nodes 2): each its own node (the first is the vector's node of chunks 0 and 1)
+out2 = ask('f 2000000 262144 baa %s 26 17' % ''.join('%02x' % i for i in range(32)), 'done')
+if out2[:4] != want[:4] or not out2[4].startswith('j ,"bprx":{"nodes":["e9197d6e0d6d090a686d1c8c90450c22453381123e6951015d716de4b8010f3c","') or out2[4].count('"') != 8: bad += 1; print('BPRX two blocks: %s' % out2[4:])
+print('BPRX fingerprints checked')
 # the safegcd inverse on its own (fe_inv falls back to the addition chain when its check fails, which would hide a bug)
 inv = os.path.join(HERE, 'inv_host')
 subprocess.check_call(['gcc', '-O2', '-I', MAIN, '-o', inv, os.path.join(HERE, 'inv_host.c')])

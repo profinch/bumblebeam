@@ -40,6 +40,16 @@ typedef struct {
 } pz_tables_t;
 // scalars: eight 32-bit words, least significant first
 typedef void (*pz_hit_fn)(void *arg, const uint32_t key[8], int target);
+// BPRX fingerprints (bitcoin/puzzle/BPRX-CLIENTS.md): for each chunk of 2^16 keys from the slice's first key, the
+// count and XOR of the hash160s whose first 12 bits are `prefix`. Chunks never straddle two walks (blocks are 2^16
+// aligned), so the two cores never touch one chunk
+typedef struct {
+    uint16_t prefix;                  // 12 bits
+    uint32_t base_lo;                 // the low word of the slice's first key
+    uint32_t nchunks;
+    uint16_t *n;                      // per chunk: candidates (a chunk holds 16 on average)
+    uint32_t (*x)[5];                 // per chunk: their hash160s XORed, as the hash's bytes
+} pz_bprx_t;
 typedef struct {
     const pz_tables_t *t;
     pz_hit_fn hit; void *arg;
@@ -47,6 +57,7 @@ typedef struct {
     volatile uint32_t *done;          // keys walked so far (written after each group)
     fe_t *scratch;                    // PZ_SCRATCH_FE field elements
     const ge_t *tbl;                  // NULL, or a copy of t->tbl and t->jump (PZ_K + 1 points) for this walk alone
+    pz_bprx_t *bp;                    // NULL, or the slice's BPRX fingerprints to count into
 } pz_walk_t;
 void pz_tables_init(pz_tables_t *t);                                      // iG and the jump (~0.1 s on a board)
 void pz_targets_set(pz_tables_t *t, const uint8_t (*h160)[20], int n);
