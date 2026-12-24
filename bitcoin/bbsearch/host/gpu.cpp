@@ -244,11 +244,15 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
     }
     std::sort(es.begin(), es.end(), [](const E &a, const E &b) { return a.w0 < b.w0; });
     if (n > tcap) {
-        if (dW0) { drv->MemFree(dW0); drv->MemFree(dRest); drv->MemFree(dIndex); }
-        tcap = std::max<size_t>(n, 256);
-        ck(drv->MemAlloc(&dW0, tcap * 4), "targets");
-        ck(drv->MemAlloc(&dRest, tcap * 16), "targets");
-        ck(drv->MemAlloc(&dIndex, tcap * 4), "targets");
+        // freed and zeroed first, the size kept only once all three are allocated (a failed allocation leaves no stale
+        // pointer for the next search or the destructor)
+        for (CUdeviceptr *p : {&dW0, &dRest, &dIndex}) { if (*p) drv->MemFree(*p); *p = 0; }
+        tcap = 0;
+        const size_t cap = std::max<size_t>(n, 256);
+        ck(drv->MemAlloc(&dW0, cap * 4), "targets");
+        ck(drv->MemAlloc(&dRest, cap * 16), "targets");
+        ck(drv->MemAlloc(&dIndex, cap * 4), "targets");
+        tcap = cap;
     }
     std::vector<uint32_t> w0(std::max<uint32_t>(n, 1)), rest(4 * std::max<uint32_t>(n, 1)), idx(std::max<uint32_t>(n, 1));
     for (uint32_t i = 0; i < n; i++) {

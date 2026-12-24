@@ -496,17 +496,17 @@ private:
         Worker *w = j.w;
         // credited: the pool's own { ok: true } (a proxy's 200 {} is no answer)
         const bool credited = a.ok() && a.body.value("ok", false) == true;
-        if (!credited && a.ok()) {
-            if (srv_now() + 5 < j.deadline) { j.tries++; j.next_at = now_s() + std::min(120.0, 5.0 * (1 << std::min(5, j.tries))); return true; }
-            w->failed++;
-            say(w->tag() + ": report: no answer from the pool before its deadline.");
-            return false;
-        }
         if (j.proof) {
             // a proof task's answer is no piece: taken or not, it counts in no total
             if (credited) say(w->tag() + ": proof task answered.");
             else if (!a.refused() && srv_now() + 5 < j.deadline) { j.tries++; j.next_at = now_s() + std::min(120.0, 5.0 * (1 << std::min(5, j.tries))); return true; }
             else say(w->tag() + ": proof task not taken: " + (a.error.empty() ? std::string("no answer before its end") : a.error) + ".");
+            return false;
+        }
+        if (!credited && a.ok()) {
+            if (srv_now() + 5 < j.deadline) { j.tries++; j.next_at = now_s() + std::min(120.0, 5.0 * (1 << std::min(5, j.tries))); return true; }
+            w->failed++;
+            say(w->tag() + ": report: no answer from the pool before its deadline.");
             return false;
         }
         if (credited || (a.refused() && a.status == 409 && a.error.size() >= 8 && a.error.compare(a.error.size() - 8, 8, " is done") == 0)) {
