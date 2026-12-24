@@ -41,6 +41,7 @@ The API described for people: https://puzzle.bumblebeam.org/api; as JSON: https:
 - [Puzzle #71](https://puzzle.bumblebeam.org/puzzle/71): one page for each puzzle, /puzzle/1 to /puzzle/160: its address, prize, key range, public key, how it was solved, every transaction
 - [How it works](https://puzzle.bumblebeam.org/learn): from a key to an address; brute force, baby-step giant-step and Pollard's kangaroo; an odds calculator
 - [The pool](https://puzzle.bumblebeam.org/pool), [its rules](https://puzzle.bumblebeam.org/rules) and [the proof of its finds](https://puzzle.bumblebeam.org/proof)
+- [How pools prove what they searched (BPRX)](https://puzzle.bumblebeam.org/bprx): sharing searched key ranges between pools, with random checks of sealed chunk fingerprints
 - [Search in the browser](https://puzzle.bumblebeam.org/play) and [the benchmark](https://puzzle.bumblebeam.org/bench)
 - [Send a sealed find](https://puzzle.bumblebeam.org/send): a finder's saved .bbfind file, posted to the pool's server from any device
 - [The API and the MCP server](https://puzzle.bumblebeam.org/api)

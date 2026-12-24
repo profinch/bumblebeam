@@ -995,3 +995,17 @@ html[data-merged] main > :not(.page-head):not(.s-addr-row):not(#s-merged):not(#c
 #mg .tile.key-info.mg-info { margin-top: 24px; } /* room for the "i" on its top edge, as the invite's */
 #mg .actions-row { margin-top: 14px; }
 #mg-out[hidden] { display: none; }
+
+/* /bprx: the plain-words page on proving searched ranges; its figures are inline SVG */
+.bprx ol { margin: 0 0 10px; padding-left: 22px; }
+.bx-fig { margin: 14px 0; }
+.bx-fig svg { width: 100%; max-width: 640px; height: auto; display: block; }
+.bx-fig figcaption { font-size: var(--fs-s); color: var(--muted); margin-top: 6px; }
+.bx-fig .ch { fill: var(--panel-bg); stroke: var(--border-strong); stroke-width: 1; }
+.bx-fig .ch.pick { stroke: var(--accent); stroke-width: 2.5; }
+.bx-fig .ch.fake { fill: rgba(var(--accent-rgb), .06); stroke-dasharray: 4 3; }
+.bx-fig .ch.pick.fake { stroke: var(--color-red); }
+.bx-fig .sp { fill: var(--accent); }
+.bx-fig .mk { font: 700 18px var(--font-sans); }
+.bx-fig .mk.ok { fill: var(--color-green); }
+.bx-fig .mk.bad { fill: var(--color-red); }
