@@ -27,7 +27,7 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | head -> board | `@3B X` | leave the USB bus for 0.5 s and come back (1.3.7; a test of the head's reopen path, never sent by itself) |
 | head -> board | `@3B C <n> [div] [quality]` | a camera snapshot (1.4.0, a board with a CSI camera: `firmware/main/camcsi.c`): scaled down by div (1, 2 or 4) on the board's PPA, JPEG quality 1-100 (80) |
 | board -> head | `@3B CH <n> <bytes> <crc32> <w> <h>` | the snapshot's header: its length, CRC-32 (hex, zlib's) and size; then `@3B CD <n> <base64>` lines of 3 KB in order and `@3B CE <n>` |
-| board -> head | `@3B CX <n> <why>` | no snapshot: `nocam` (no camera found at start, or a board without one), `busy` (one under way, or an update), or the step that failed |
+| board -> head | `@3B CX <n> <why>` | no snapshot: `nocam` (no camera found, even after a look on this request, or a board without one), `busy` (one under way, or an update), or the step that failed |
 | head -> board | `@3B S <n> <div> <quality> <fps>` | a stream (1.4.0): frames as `CH`/`CD`/`CE <n>` one after another, at most fps a second, for 5 s from the last such line (the head repeats it every 2 s while its viewer watches); fps 0 stops it |
 | head -> board | `@3B K <n> [<var> <val>\|save\|reset\|get]` | the camera's settings (1.4.0): changed, saved in the board's NVS, back to the defaults, or read |
 | board -> head | `@3B KR <n> <JSON>` | the answer: the controls the camera's devices report (var, name, type, min, max, step, default, value) and the stream's size, fps and quality |
@@ -161,8 +161,12 @@ keyboard, an FTDI chip) gets one log line and is left alone until it leaves the 
   AE/AGC; off for a manual exposure) and the stream's `size` (1, 2, 4), `fps` and `quality`. `var=save` keeps them in
   the board's NVS (they come back at its next start), `var=reset` goes back to the defaults. The board puts them into
   the devices each time its camera starts. 404 without a camera, 400 for a value out of range.
-- The board looks for its camera at start and again every 30 s while it is idle: one plugged in later is found, one
-  pulled out is let go (two missed chip-id reads), and its hello's `"cam"` follows.
+- The board looks for its camera at start, and after that only when asked: a snapshot, a stream or the settings
+  asked while it knows none make it look first (at most every 10 s), then answer `nocam` only if there is still none.
+  One pulled out is let go on its next use, when the stream will not start or a frame does not come (two missed chip-id
+  reads). Nothing is looked for while idle: a MIPI-CSI cable is plugged in with the power off. Its hello's `"cam"`
+  follows. The page shows *Camera* only for a board whose hello says `"cam":true`, so a camera found by a look on
+  request is one asked for through the API (`/api/head/camera`, `/api/head/camera/control`); a restart finds it too.
 - The page (Dashboard, Head card): a row a board with its status (port, board, firmware, keys/s, requests, failed,
   last); a click opens it: USB, Wi-Fi and the last log line, and its actions: *Log*, *Update*, *Wi-Fi 10 min* (a board
   with a radio, off for the head), *Reattach USB*, and *Camera* only for a board whose camera was found. *Camera*

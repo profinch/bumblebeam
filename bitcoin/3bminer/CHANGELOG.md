@@ -11,7 +11,7 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   and reported exactly as before. Checked on the host against the protocol's test vector (pz_bprx.c, tests/pz).
 - **Camera on the `wt0132-p4`, through the head**: an SC2336 module (1920x1080, MIPI-CSI) in the board's CSI connector
   gives JPEG snapshots at `GET /api/head/camera?port=N[&size=half|quarter][&q=80]` on the head (a board whose hello says
-  `"cam":true`). The board finds the sensor at start (and again every 30 s while idle)
+  `"cam":true`). The board finds the sensor at start (and again when the head asks for it, at most every 10 s)
   (esp_video 2.6 with esp_cam_sensor's SC2336 driver; GPIO7/8 SCCB), and only when asked streams it through the ISP
   with Espressif's auto exposure and white balance, encodes a frame with the P4's JPEG engine (the PPA scales it for
   half and quarter) and sends it over the link as base64 lines with its length and CRC-32 (`@3B C`, `CH`/`CD`/`CE`/`CX`,
@@ -33,7 +33,10 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
 - **Camera settings** (`GET /api/head/camera/control?port=N[&var=..&val=..]`, `@3B K`): the controls the camera's
   devices report (sensor flips, exposure, AE target; ISP brightness, contrast, saturation, hue), auto exposure on or
   off, and the stream's size, fps and quality; saved in the board's NVS on *Save*, put into the camera each time it
-  starts. The board looks for its camera again every 30 s while idle, so one plugged in or pulled out later shows.
+  starts. The board looks for its camera at start and after that only on demand: a snapshot, a stream or the settings
+  asked while none is known make it look first (at most every 10 s), and it says "nocam" only if there is still none;
+  one pulled out is let go on its next use (the stream will not start or a frame does not come). No look while idle (a MIPI-CSI cable is plugged in with the
+  power off, and a driver bring-up with a sensor reset around the clock was work for nothing).
 - **Board reset from the head**: `POST /api/head/reset?port=N` and *Reset board* in the board's row: esptool's hard
   reset over the modem lines (USB Serial/JTAG, CP210x, CH34x/CH343), into the app, never the download mode. And the
   head watches for silence: a board it has not heard for 90 s gets a reattach (`@3B X`), 60 s later a reset, then at

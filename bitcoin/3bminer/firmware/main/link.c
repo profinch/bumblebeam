@@ -355,7 +355,7 @@ static void rx_task(void *arg) {
                     else if (line[0] == 'E' && (line[1] == ' ' || line[1] == 0)) ota_end();
                     else if (line[0] == 'L' && line[1] == 0) dump_log();
 #if CONFIG_BOARD_HAS_CSI_CAMERA
-                    else if (line[0] == 'C' && line[1] == ' ') camcsi_request(line + 2);   // a snapshot (camcsi.h); "@3B CX <n> nocam" without a camera
+                    else if (line[0] == 'C' && line[1] == ' ') camcsi_request(line + 2);   // a snapshot (camcsi.h); "@3B CX <n> nocam" when a look finds no camera
                     else if (line[0] == 'S' && line[1] == ' ') camcsi_stream(line + 2);   // a stream of frames (camcsi.h)
                     else if (line[0] == 'K' && line[1] == ' ') camcsi_control(line + 2);   // the camera's settings (camcsi.h)
 #else

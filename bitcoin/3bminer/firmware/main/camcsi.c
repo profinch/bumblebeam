@@ -43,8 +43,12 @@ static const char *TAG = "camera";
 #define SETTLE_US (800 * 1000)     // after the stream starts: auto exposure and white balance settle before the first frame is taken
 #define IDLE_US (5 * 1000000LL)    // the stream (and its buffers) closed this long after the last snapshot
 #define CHUNK 3072                 // image bytes a "@3B CD" line (4096 base64 characters)
+#define LOOK_US (10 * 1000000LL)   // a camera looked for on demand at most this often (a page asking again and again)
 
-typedef struct { int n, div, q; } creq_t;
+// what the camera task is asked: a wake only, a snapshot, a stream or the settings (the last three carry the head's
+// request number, to say "nocam" when no camera is found even after a look)
+enum { OP_WAKE, OP_SNAP, OP_STREAM, OP_CTL };
+typedef struct { int n, div, q, op; } creq_t;
 static bool s_present;
 static QueueHandle_t s_q;
 // the open stream: its device, mapped frame buffers, the JPEG engine and the scaled copy; all let go after IDLE_US
@@ -55,7 +59,7 @@ static ppa_client_handle_t s_ppa; static uint8_t *s_small; static size_t s_small
 
 bool camcsi_present(void) { return s_present; }
 static void ctl_started(void);   // the camera settings into the devices (below)
-static void cam_recheck(void);   // the sensor looked for again (below)
+static bool cam_probe(bool quiet);   // the sensor looked for (below)
 static void cam_lost(const char *why);   // a frame that did not come: the sensor still there? (below)
 
 static void cam_close(void) {
@@ -227,6 +231,7 @@ static void ctl_json(char *b, size_t n, const char *err) {
 static portMUX_TYPE s_k_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_kreq[64]; static volatile bool s_kpend;
 static void ctl_serve(void) {
+    if (!s_present) return;   // kept for after the look (cam_serve), or answered "nocam" there
     char a[64];
     portENTER_CRITICAL(&s_k_mux); const bool pend = s_kpend; if (pend) { memcpy(a, s_kreq, sizeof a); s_kpend = false; } portEXIT_CRITICAL(&s_k_mux);
     if (!pend) return;
@@ -246,9 +251,14 @@ static void ctl_serve(void) {
     link_send(b, m); free(b);
 }
 void camcsi_control(const char *a) {
-    if (!s_present) { int n = -1; if (sscanf(a, "%d", &n) == 1) { char b[64]; link_send(b, snprintf(b, sizeof b, "@3B KR %d {\"error\":\"nocam\"}\n", n)); } return; }
+    int n = -1; if (sscanf(a, "%d", &n) < 1 || n < 0) return;
     portENTER_CRITICAL(&s_k_mux); snprintf(s_kreq, sizeof s_kreq, "%s", a); s_kpend = true; portEXIT_CRITICAL(&s_k_mux);
-    if (s_q) { const creq_t wake = { .n = -1 }; xQueueSend(s_q, &wake, 0); }
+    const creq_t r = { .n = n, .op = OP_CTL };   // the task serves it, or without a camera looks for one first
+    if (!s_q || xQueueSend(s_q, &r, 0) != pdTRUE) {
+        if (s_present) return;   // the queue full: the task is awake and serves it on its next round
+        portENTER_CRITICAL(&s_k_mux); s_kpend = false; portEXIT_CRITICAL(&s_k_mux);
+        char b[64]; link_send(b, snprintf(b, sizeof b, "@3B KR %d {\"error\":\"%s\"}\n", n, s_q ? "busy" : "nocam"));
+    }
 }
 
 // a frame scaled down by div (2 or 4) with the PPA, into s_small
@@ -335,6 +345,30 @@ static void snapshot(const creq_t *r) {
     }
     s_last = esp_timer_get_time();
 }
+// the camera looked for on demand: the head asked for a snapshot, a stream or the settings while none was known (none at
+// start; a MIPI-CSI cable is not plugged in with the power on, so there is no look while idle). At most once in LOOK_US
+static void cam_wanted(void) {
+    static int64_t last; static bool looked;
+    const int64_t now = esp_timer_get_time();
+    if (looked && now - last < LOOK_US) return;
+    looked = true; last = now;
+    cam_probe(false);
+}
+// a request taken from the queue: without a camera one is looked for first, "nocam" only if still none
+static void cam_serve(const creq_t *r) {
+    if (r->op == OP_WAKE) return;
+    if (!s_present && !g_ota_busy) cam_wanted();   // not beside an update's flash writes
+    if (s_present) { if (r->op == OP_SNAP) snapshot(r); return; }   // a stream or the settings: the loop's next round
+    const char *why = g_ota_busy ? "busy" : "nocam";
+    char b[64];
+    if (r->op == OP_CTL) {
+        portENTER_CRITICAL(&s_k_mux); s_kpend = false; portEXIT_CRITICAL(&s_k_mux);
+        link_send(b, snprintf(b, sizeof b, "@3B KR %d {\"error\":\"%s\"}\n", r->n, why));
+        return;
+    }
+    if (r->op == OP_STREAM) { portENTER_CRITICAL(&s_st_mux); if (s_st.n == r->n) s_st.until = 0; portEXIT_CRITICAL(&s_st_mux); }
+    link_send(b, snprintf(b, sizeof b, "@3B CX %d %s\n", r->n, why));
+}
 static void cam_task(void *arg) {
     (void)arg;
     int cur = -1; unsigned frames = 0; uint64_t bytes = 0; int64_t since = 0;
@@ -350,14 +384,14 @@ static void cam_task(void *arg) {
         }
         creq_t r;
         if (!on) {
-            if (xQueueReceive(s_q, &r, s_fd >= 0 ? pdMS_TO_TICKS(1000) : pdMS_TO_TICKS(30000)) == pdTRUE) { if (r.n >= 0 && s_present) snapshot(&r); continue; }
-            if (s_fd < 0) { cam_recheck(); continue; }
+            // the stream closed: asleep until asked (no look for the camera while idle); open: woken each second to close it
+            if (xQueueReceive(s_q, &r, s_fd >= 0 ? pdMS_TO_TICKS(1000) : portMAX_DELAY) == pdTRUE) { cam_serve(&r); continue; }
             // idle, or a firmware update begun (its flash writes are not to run beside the CSI and ISP DMA)
             if (s_fd >= 0 && (esp_timer_get_time() - s_last > IDLE_US || g_ota_busy)) { cam_close(); ESP_LOGI(TAG, "stream off (%s)", g_ota_busy ? "update" : "idle"); }
             continue;
         }
         if (cur < 0) { cur = n; frames = 0; bytes = 0; since = now; ESP_LOGI(TAG, "stream %d to the head: 1/%d size, q%d, at most %d fps", n, div, q, fps); }
-        if (xQueueReceive(s_q, &r, 0) == pdTRUE && r.n >= 0) snapshot(&r);   // a snapshot asked meanwhile (a head of its own makes them from the stream)
+        if (xQueueReceive(s_q, &r, 0) == pdTRUE) cam_serve(&r);   // a snapshot asked meanwhile (a head of its own makes them from the stream)
         uint32_t len = 0, w = 0, h = 0;
         const char *why = cam_grab(div, q, 1, &len, &w, &h);
         bool ok = !why;
@@ -372,17 +406,15 @@ static void cam_task(void *arg) {
 }
 
 void camcsi_request(const char *a) {
-    creq_t r = { .n = -1, .div = 1, .q = 80 };
+    creq_t r = { .n = -1, .div = 1, .q = 80, .op = OP_SNAP };
     if (sscanf(a, "%d %d %d", &r.n, &r.div, &r.q) < 1 || r.n < 0) return;
     if (r.div != 2 && r.div != 4) r.div = 1;
     if (r.q < 1 || r.q > 100) r.q = 80;
-    const char *why = !s_present ? "nocam" : !s_q || xQueueSend(s_q, &r, 0) != pdTRUE ? "busy" : NULL;
-    if (why) { char b[40]; link_send(b, snprintf(b, sizeof b, "@3B CX %d %s\n", r.n, why)); }
+    if (!s_q || xQueueSend(s_q, &r, 0) != pdTRUE) { char b[40]; link_send(b, snprintf(b, sizeof b, "@3B CX %d %s\n", r.n, s_q ? "busy" : "nocam")); }   // without a camera the task looks first
 }
 void camcsi_stream(const char *a) {
     int n = -1, div = 2, q = 70, fps = 0;
     if (sscanf(a, "%d %d %d %d", &n, &div, &q, &fps) < 1 || n < 0) return;
-    if (!s_present) { char b[40]; link_send(b, snprintf(b, sizeof b, "@3B CX %d nocam\n", n)); return; }
     if (div != 1 && div != 2 && div != 4) div = s_def_div;   // 0: the saved settings (/api/head/camera/control)
     if (q < 1 || q > 100) q = s_def_q;
     if (fps > 30) fps = 30;
@@ -391,7 +423,13 @@ void camcsi_stream(const char *a) {
     if (fps <= 0) { if (s_st.n == n) s_st.until = 0; }   // "@3B S <n> 0 0 0": stop
     else { s_st.n = n; s_st.div = div; s_st.q = q; s_st.fps = fps; s_st.until = esp_timer_get_time() + STREAM_HOLD_US; }
     portEXIT_CRITICAL(&s_st_mux);
-    if (fps > 0 && s_q) { const creq_t wake = { .n = -1 }; xQueueSend(s_q, &wake, 0); }   // the task out of its wait
+    if (fps > 0) {   // the task out of its wait (without a camera it looks for one, and says "nocam" if none)
+        const creq_t r = { .n = n, .op = OP_STREAM };
+        if ((!s_q || xQueueSend(s_q, &r, 0) != pdTRUE) && !s_present) {
+            portENTER_CRITICAL(&s_st_mux); if (s_st.n == n) s_st.until = 0; portEXIT_CRITICAL(&s_st_mux);
+            char b[40]; link_send(b, snprintf(b, sizeof b, "@3B CX %d %s\n", n, s_q ? "busy" : "nocam"));
+        }
+    }
 }
 
 // SDA held low by a sensor caught in the middle of a transfer (a module plugged in while the board runs: the first look
@@ -405,7 +443,7 @@ static void sccb_unstick(void) {
 }
 
 // the sensor looked for: esp_video brought up (its I2C bus and video device, small; nothing streams until asked), or let
-// go again when nothing answers. quiet: no line for "none" (the look every 30 s)
+// go again when nothing answers. quiet: no line for "none"
 static bool cam_probe(bool quiet) {
     static const esp_video_init_csi_config_t csi = {
         .sccb_config = { .init_sccb = true, .i2c_config = { .port = 0, .scl_pin = CAM_SCL, .sda_pin = CAM_SDA }, .freq = CAM_SCCB_HZ },
@@ -425,8 +463,7 @@ static bool cam_probe(bool quiet) {
     ESP_LOGI(TAG, "camera %s, %lux%lu, %d controls: snapshots and video through the head", (const char *)cap.card, (unsigned long)f.fmt.pix.width, (unsigned long)f.fmt.pix.height, s_nctl);
     return true;
 }
-// the sensor still there (its chip id read over I2C)? Asked every 30 s while the camera is idle: one unplugged is let go,
-// so the head's page offers it no more
+// the sensor still there (its chip id read over I2C)? Asked only when a frame did not come (cam_lost), not while idle
 static bool cam_alive(void) {
     int fd = open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY); if (fd < 0) return false;
     esp_cam_sensor_id_t id = { 0 };
@@ -437,28 +474,31 @@ static bool cam_alive(void) {
     esp_log_level_set("sccb_i2c", lv); close(fd);
     return ok;
 }
-static void cam_recheck(void) {
-    static int misses;
-    if (s_present) {
-        if (cam_alive()) { misses = 0; return; }
-        if (++misses < 2) return;
-        misses = 0; s_present = false; cam_close(); esp_video_deinit();
-        ESP_LOGW(TAG, "the camera is gone from the CSI connector");
-    } else cam_probe(true);
-}
-// a grab that got no frame (DQBUF timed out after 1 s, or none came in 120 tries): the sensor asked for its chip id at
-// once, so one pulled out mid-stream is let go within a few seconds (the stream ends, the head's page drops its button)
+// a grab that got no frame (DQBUF timed out after 1 s, or none came in 120 tries), or a stream the devices would not
+// start (open, format, buffers, STREAMON: the sensor's registers are written over SCCB): the sensor asked for its chip id
+// at once, so one pulled out (mid-stream, or while idle, there being no look then) is let go on the next use (the stream
+// ends, the head's page drops its button). Not for the board's own lacks (memory, the JPEG engine, the PPA, an update)
 static void cam_lost(const char *why) {
-    if (!s_present || (strcmp(why, "dqbuf") && strcmp(why, "noframe"))) return;
-    if (cam_alive() || cam_alive()) return;   // twice, as the look every 30 s: one I2C hiccup does not drop a camera
+    static const char *const dev[] = { "dqbuf", "noframe", "open", "gfmt", "sfmt", "reqbufs", "querybuf", "qbuf", "streamon" };
+    bool d = false; for (size_t i = 0; i < sizeof dev / sizeof *dev; i++) d = d || !strcmp(why, dev[i]);
+    if (!s_present || !d) return;
+    if (cam_alive() || cam_alive()) return;   // twice: one I2C hiccup does not drop a camera
     s_present = false; cam_close(); esp_video_deinit();
-    ESP_LOGW(TAG, "the camera is gone from the CSI connector (no frame: %s)", why);
+    ESP_LOGW(TAG, "the camera is gone from the CSI connector (%s)", why);
+    // a settings line still waiting (its queue item was lost to a full queue) is answered now, not run on a camera found later
+    char a[64]; portENTER_CRITICAL(&s_k_mux); const bool pend = s_kpend; if (pend) { memcpy(a, s_kreq, sizeof a); s_kpend = false; } portEXIT_CRITICAL(&s_k_mux);
+    int n = -1; if (pend && sscanf(a, "%d", &n) == 1 && n >= 0) { char b[64]; link_send(b, snprintf(b, sizeof b, "@3B KR %d {\"error\":\"nocam\"}\n", n)); }
 }
 
 void camcsi_start(void) {
-    // looked for once now (a line either way), then again every 30 s while idle: one plugged in later is found, one
-    // pulled out is let go
+    // looked for once now (a line either way); after that only when the head asks for the camera while none is known
+    // (cam_wanted), and one pulled out is let go when a frame does not come (cam_lost). No look while idle: a MIPI-CSI
+    // cable is plugged in with the power off, and a driver bring-up with a reset pulse around the clock is work for nothing
     cam_probe(false);
     s_q = xQueueCreate(2, sizeof(creq_t));
-    if (!s_q || xTaskCreatePinnedToCore(cam_task, "camera", 6144, NULL, 3, NULL, APP_CORE) != pdPASS) { ESP_LOGE(TAG, "no memory for the camera task"); s_present = false; }
+    if (!s_q || xTaskCreatePinnedToCore(cam_task, "camera", 6144, NULL, 3, NULL, APP_CORE) != pdPASS) {
+        ESP_LOGE(TAG, "no memory for the camera task");
+        if (s_q) { vQueueDelete(s_q); s_q = NULL; }   // no queue: every request answered "nocam" at once
+        if (s_present) { s_present = false; esp_video_deinit(); }
+    }
 }
