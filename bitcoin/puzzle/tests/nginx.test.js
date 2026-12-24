@@ -250,7 +250,7 @@ console.log('the pages with live numbers: default.conf, serve.js, api/pages.js a
   const { ssrOf } = require('./serve.js');
   const ssr = mapOf(WEB, 'uri', 'puzzle_ssr'), page = mapOf(WEB, 'uri', 'puzzle_page');
   const LIVE = ['/', '/pool', '/bench', '/proof', '/rules', '/puzzle/1', '/puzzle/71', '/puzzle/160'];
-  const STATIC = ['/play', '/learn', '/send', '/verify', '/donate', '/api', '/pools', '/rules.html', '/x/rules', '/pool/bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'];
+  const STATIC = ['/play', '/learn', '/send', '/verify', '/donate', '/api', '/bprx', '/pools', '/rules.html', '/x/rules', '/pool/bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'];
   for (const u of LIVE.concat(STATIC)) {
     const s = ssrOf(u);
     eq(ssr(u), s ? s[0] : '', u + ': $puzzle_ssr is serve.js\'s');

@@ -95,7 +95,13 @@ function createShadow(o) {
   let lastSweep = 0;
   function proofLease(body, who, addr, net) {
     const t = now();
-    if (t - lastSweep >= 60) { lastSweep = t; perMin.clear(); db.prepare("UPDATE bprx_proofs SET status = 'open', lease_id = NULL, lease_who = NULL, lease_addr = NULL, lease_net = NULL WHERE status = 'leased' AND expires < ?").run(t - 600); }
+    if (t - lastSweep >= 60) {
+      lastSweep = t; perMin.clear();
+      db.prepare("UPDATE bprx_proofs SET status = 'open', lease_id = NULL, lease_who = NULL, lease_addr = NULL, lease_net = NULL WHERE status = 'leased' AND expires < ?").run(t - 600);
+      // proof leases older than the pool keeps given-back pieces (POOL_KEEP_DAYS) go, as such leases do (a find sent
+      // for one after that is a support case, as for any pruned lease)
+      db.prepare('DELETE FROM bprx_proof_leases WHERE issued < ?').run(t - (o.keepDays || 30) * 86400);
+    }
     const k = net || '-', c = perMin.get(k) || 0;
     if (c >= PROOF_PER_MIN) return null;
     perMin.set(k, c + 1);
@@ -324,13 +330,16 @@ function createShadow(o) {
   function leaseRowOf(id) {
     const r = typeof id === 'string' && id.startsWith('bp-') && db.prepare('SELECT * FROM bprx_proof_leases WHERE lease_id = ?').get(id);
     if (!r) return undefined;
+    const odd = (why) => { console.error('bprx-shadow: proof lease ' + id.slice(0, 11) + '…: ' + why + ': not a lease row'); return undefined; };
     const pieceChunks = o.chunkSize(r.puzzle) >> 16n, sliceChunks = o.sliceSize >> 16n, j0 = BigInt(r.j0), size = 1n << BigInt(r.h);
     const row = { id: r.lease_id, puzzle: r.puzzle, chunk: (j0 / pieceChunks).toString(), sub: null, subn: null, addr: r.addr, who: r.who, client: r.net,
       status: 'open', issued: r.issued, expires: r.expires, issued_ms: r.issued * 1000, bprx_proof: 1 };
     if (size < pieceChunks) {   // a slice (or a run of them) of its piece
-      if (sliceChunks < 1n || size % sliceChunks) return undefined;
+      if (sliceChunks < 1n || size % sliceChunks) return odd('its block is not whole slices (the slice size changed?)');
       row.sub = Number((j0 % pieceChunks) / sliceChunks); const n = Number(size / sliceChunks); row.subn = n > 1 ? n : null;
-    } else if (size !== pieceChunks) return undefined;
+    } else if (size !== pieceChunks) return odd('its block is not a piece (the piece size changed?)');
+    // a prover banned for a path against a proven one: as a failed report's lease (its find refused, the key kept)
+    if (r.addr && db.prepare('SELECT 1 FROM bprx_banned WHERE addr = ?').get(r.addr)) row.status = 'failed';
     return row;
   }
 

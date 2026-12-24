@@ -2086,7 +2086,7 @@ function createPool(o) {
   checksSweep();
   // BPRX shadow mode: the module, and a look every 10 minutes for a window to build (or proofs to collect)
   SHADOW = require('./bprx-shadow.js').createShadow({
-    db, dbPath: path.join(o.dataDir, 'pool.db'), dataDir: o.dataDir, envNum, loadKey, now, chunkSize, sliceSize: SLICE_SIZE, stopped: () => stopped,
+    db, dbPath: path.join(o.dataDir, 'pool.db'), dataDir: o.dataDir, envNum, loadKey, now, chunkSize, sliceSize: SLICE_SIZE, stopped: () => stopped, keepDays: KEEP_DAYS,
     // the target, and any puzzle with a window still open (a switch to the next puzzle leaves the last one's to finish)
     puzzles: () => { const t = target(); const ps = new Set(t ? [t] : []); for (const r of db.prepare("SELECT DISTINCT puzzle FROM bprx_windows WHERE status IN ('commit', 'proving', 'record')").all()) ps.add(r.puzzle); return [...ps]; },
     scan: o.bprxScan,

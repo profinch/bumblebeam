@@ -245,6 +245,25 @@ function leafOf(origin, j) {
   eq(db.prepare("SELECT GROUP_CONCAT(k || '/' || h || '/' || hex(node), ' ') AS g FROM (SELECT * FROM bprx_nodes WHERE lease = 'run1' ORDER BY k)").get().g, ['0/0/' + '11'.repeat(32), '1/0/' + '22'.repeat(32), '2/0/' + '33'.repeat(32)].join(' ').toUpperCase(), 'a run of slices: a node per slice, in order, at height 0');
   pool.bprx.credited({ id: 'run2', puzzle: PUZ }, { bprx: { nodes: ['11'.repeat(32)] } }, 1n << 23n, 1n << 16n, 3, clock);
   eq(db.prepare("SELECT COUNT(*) AS n FROM bprx_nodes WHERE lease = 'run2'").get().n, 0, 'a wrong count of nodes: none kept');
+
+  // ---- last (a find pauses the pool): #24's key found while searching a proof task is a find of its prover
+  {
+    const key = 0xdc2a04n, pl = db.prepare('SELECT * FROM bprx_proof_leases ORDER BY issued LIMIT 1').get();
+    const work0 = JSON.stringify(db.prepare('SELECT addr, chunks, keys FROM puzzle_players WHERE puzzle = ? ORDER BY addr').all(PUZ));
+    const send = (lease, addr) => { const salt = crypto.randomBytes(32).toString('hex'); return pool.finds.found({ lease, key: '0x' + key.toString(16), salt, payout: addr, commitment: K.commitment(key, addr, salt) }, null); };
+    const salt = crypto.randomBytes(32).toString('hex'), body = { lease: pl.lease_id, key: '0x' + key.toString(16), salt, payout: pl.addr, commitment: K.commitment(key, pl.addr, salt) };
+    const r1 = await pool.finds.found(body, null);
+    eq(r1[0], 200, 'a find sent with a proof lease id: taken (' + JSON.stringify(r1[1]).slice(0, 120) + ')');
+    const f = db.prepare('SELECT * FROM finds').get();
+    ok(f && f.lease === pl.lease_id && f.payout === pl.addr, 'the find: the prover\'s, under its proof lease');
+    const r2 = await pool.finds.found(body, null);
+    ok(r2[0] === 200 && r2[1].already, 'sent again: already taken');
+    const other = db.prepare('SELECT * FROM bprx_proof_leases WHERE addr <> ? LIMIT 1').get(pl.addr);
+    if (other) { const r3 = await send(other.lease_id, other.addr); ok(r3[0] >= 400, 'another prover\'s proof lease with the same key: refused (' + r3[0] + ')'); }
+    eq(JSON.stringify(db.prepare('SELECT addr, chunks, keys FROM puzzle_players WHERE puzzle = ? ORDER BY addr').all(PUZ)), work0, 'no work credited for it (the block stays its first searcher\'s)');
+    db.prepare('INSERT INTO bprx_banned (addr, at, why) VALUES (?, 0, ?)').run(pl.addr, 'test');
+    eq(pool.bprx.leaseRowOf(pl.lease_id).status, 'failed', 'a banned prover\'s proof lease: as a failed report\'s');
+  }
   pool.stop();
   done();
 })().catch((e) => { console.error(e); process.exit(1); });
