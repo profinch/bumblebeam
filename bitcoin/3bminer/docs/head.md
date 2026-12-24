@@ -13,7 +13,7 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | Direction | Line | What |
 |---|---|---|
 | head -> board | `@3B H <unix time> <head name>` | hello, every 10 s: the link counts as up for 30 s; a board without a clock takes the time |
-| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..[,"radio":false][,"cam":true]}` | who answered the hello; its Wi-Fi: connected, its address, the radio off for the head, seconds left of an asked-for Wi-Fi; `"radio":false` only from a board with no radio at all (`wt0132-p4`); `"cam":true` from a board whose camera answered at start (1.3.8) |
+| board -> head | `@3B I {"board":..,"name":..,"ver":..,"wifi":..,"ip":..,"off":..,"hold":..[,"radio":false][,"cam":true]}` | who answered the hello; its Wi-Fi: connected, its address, the radio off for the head, seconds left of an asked-for Wi-Fi; `"radio":false` only from a board with no radio at all (`wt0132-p4`); `"cam":true` from a board whose camera answered at start (1.4.0) |
 | board -> head | `@3B P <n> <path> <JSON body>` | POST `<path>` on the pool (the head carries `/api/pool/...` only) |
 | head -> board | `@3B R <n> <HTTP status> <body>` | the answer on one line (newlines become spaces), status 0 = none |
 | head -> board | `@3B W <seconds>` | Wi-Fi on for that long (at most an hour, 0 ends it): the Head card's *Wi-Fi 10 min* |
@@ -25,11 +25,11 @@ USB-UART bridge (CP2102, CH343) at 115200. Lines starting with `@3B ` among the 
 | board -> head | `@3B L <line>` | one line of the ring (at most ~250 characters, control characters blanked) |
 | board -> head | `@3B LE <lines>` | the end of the ring, and how many lines it had |
 | head -> board | `@3B X` | leave the USB bus for 0.5 s and come back (1.3.7; a test of the head's reopen path, never sent by itself) |
-| head -> board | `@3B C <n> [div] [quality]` | a camera snapshot (1.3.8, a board with a CSI camera: `firmware/main/camcsi.c`): scaled down by div (1, 2 or 4) on the board's PPA, JPEG quality 1-100 (80) |
+| head -> board | `@3B C <n> [div] [quality]` | a camera snapshot (1.4.0, a board with a CSI camera: `firmware/main/camcsi.c`): scaled down by div (1, 2 or 4) on the board's PPA, JPEG quality 1-100 (80) |
 | board -> head | `@3B CH <n> <bytes> <crc32> <w> <h>` | the snapshot's header: its length, CRC-32 (hex, zlib's) and size; then `@3B CD <n> <base64>` lines of 3 KB in order and `@3B CE <n>` |
 | board -> head | `@3B CX <n> <why>` | no snapshot: `nocam` (no camera found at start, or a board without one), `busy` (one under way, or an update), or the step that failed |
-| head -> board | `@3B S <n> <div> <quality> <fps>` | a stream (1.3.8): frames as `CH`/`CD`/`CE <n>` one after another, at most fps a second, for 5 s from the last such line (the head repeats it every 2 s while its viewer watches); fps 0 stops it |
-| head -> board | `@3B K <n> [<var> <val>\|save\|reset\|get]` | the camera's settings (1.3.8): changed, saved in the board's NVS, back to the defaults, or read |
+| head -> board | `@3B S <n> <div> <quality> <fps>` | a stream (1.4.0): frames as `CH`/`CD`/`CE <n>` one after another, at most fps a second, for 5 s from the last such line (the head repeats it every 2 s while its viewer watches); fps 0 stops it |
+| head -> board | `@3B K <n> [<var> <val>\|save\|reset\|get]` | the camera's settings (1.4.0): changed, saved in the board's NVS, back to the defaults, or read |
 | board -> head | `@3B KR <n> <JSON>` | the answer: the controls the camera's devices report (var, name, type, min, max, step, default, value) and the stream's size, fps and quality |
 | board -> head | `@3B O <U\|B\|E> <ok or why>` | its answer to U and E, and to a B only when it stops on it. U: `busy` (a Wi-Fi upload under way, or the restart after one), `pending` (its own image not kept yet), `range`, `beginfail`; B: `syntax`, `gap` (a line lost), `b64`, `size`, `notimage`, `writefail`, `timeout` (no piece for 30 s); E: `noupd`, `marker` (built for another board), `short`, `endfail` (the image check failed), `bootfail` |
 
@@ -51,7 +51,7 @@ neither stalls the search nor flaps the radio. Not turned off: a new image not y
 board with no network saved (it keeps its set-up network), a board in the middle of an upload, and the P4 head itself.
 A board always starts with Wi-Fi on. While the radio is off the head's hello keeps the board's clock (no NTP then).
 The chip's RNG is not true random with the radio off, so a find's seal then draws from HMAC-SHA256 keyed by 32 bytes the
-RNG gave just before the radio went off (from 1.3.8).
+RNG gave just before the radio went off (from 1.4.0).
 While it is off the board's page is not reachable: the head's Head card shows each board's Wi-Fi (off, or its address
 as a link) with a *Wi-Fi 10 min* button (`POST /api/head/wifi?port=N[&s=600]` on the head), which is also the way to
 update it. Tested 2026-12-19 with four boards: all off ~40 s after start, 0 failed requests, back on for exactly the
@@ -91,7 +91,7 @@ CP2102 or CH343 bridge (the devkits, the WROVER). **Boards behind a CH340 do not
 ESP32-CAM-MB, and any devkit sold with a CH340. The CH34x driver opens only the first such device on the bus, not one
 at a given USB address, so a second CH340 board would be left out. Such boards stay on their own Wi-Fi.
 A device that cannot be a board by its descriptors (none of those chips and no CDC serial interface: a memory stick, a
-keyboard, an FTDI chip) gets one log line and is left alone until it leaves the bus (from 1.3.8).
+keyboard, an FTDI chip) gets one log line and is left alone until it leaves the bus (from 1.4.0).
 - Every 10 s the head sends a hello to each board, only while the head itself is on Wi-Fi: a head that lost its network
   stops saying hello, and within 30 s the boards use their own Wi-Fi. A request older than 25 s (the board gives up
   after 30 s) is answered 0 without being sent, so a slow pool does not leave the relay working through dead requests.
@@ -121,13 +121,13 @@ keyboard, an FTDI chip) gets one log line and is left alone until it leaves the 
   of ours). Back in ~5 s, the boards with it. Not a firmware fault: without the restart the head's Wi-Fi would stay
   dead. Feed the P4 and its hub from a 5 V supply of 2-3 A, not a computer's port (0.5-0.9 A), or give boards with
   Wi-Fi their own power; the no-radio `wt0132-p4` boards on the same hub did not do it.
-- `POST /api/head/reset?port=N` (1.3.8): the board on hub port N reset into its app, with the modem lines as esptool's
+- `POST /api/head/reset?port=N` (1.4.0): the board on hub port N reset into its app, with the modem lines as esptool's
   hard reset (RTS on with DTR off for 0.2 s, then both off, so IO0 is not held low and it boots its firmware, not the
   download mode). USB Serial/JTAG boards (S3, C3, C6, P4) get the CDC SET_CONTROL_LINE_STATE request on interface 0
   and reset in the peripheral's own logic, so a hung firmware is reset too; a CP210x gets SET_MHS, CH34x/CH343 the CDC
   driver's call (their auto-reset transistors pull EN). Refused while an update is pushed to it. The board's row has
   *Reset board*.
-- Silence watch (1.3.8): a port that is open but whose board has sent nothing for 90 s (since it was opened, or since
+- Silence watch (1.4.0): a port that is open but whose board has sent nothing for 90 s (since it was opened, or since
   it last sent anything) gets, once each and logged: `@3B X` (a reattach); 60 s later, still nothing since, a reset;
   then at most one reset every 10 min for that port, the wait doubling to 1 h, back to 10 min after an hour heard.
   Silence counts only while the head sends its hellos (its Wi-Fi up): with none a board has nothing to answer. Never
@@ -143,9 +143,9 @@ keyboard, an FTDI chip) gets one log line and is left alone until it leaves the 
 - `GET /api/head/log?port=N`: the log ring of the board on hub port N, as text (LAN pages only; at most 48 KB, the
   fetch ends 3 s after the last line or after 30 s in all). The Head card's *log* button opens it.
 - `GET /api/head/camera?port=N[&size=full|half|quarter][&q=80]`: a JPEG snapshot from the camera of the board on hub
-  port N (1.3.8; a `wt0132-p4` with an SC2336 module in its CSI connector), `X-Snapshot: <w>x<h>, <ms>` in the
+  port N (1.4.0; a `wt0132-p4` with an SC2336 module in its CSI connector), `X-Snapshot: <w>x<h>, <ms>` in the
   headers. LAN pages only, one at a time; ends 4 s after the board last sent anything or after 20 s in all. Errors as
-  JSON: 404 no board / no camera on it, 503 busy, 504 no answer (a board from before 1.3.8 knows no `C`), 502 a frame
+  JSON: 404 no board / no camera on it, 503 busy, 504 no answer (a board from before 1.4.0 knows no `C`), 502 a frame
   that came in damaged (length or CRC). The board's *Camera* page has it. During a stream the snapshot is the stream's next frame (its size and quality).
 - `GET :81/api/head/stream?port=N[&size=full|half|quarter][&q=70][&fps=5]`: live MJPEG (`multipart/x-mixed-replace`,
   each part with `X-Frame: <n> <w>x<h>`) from that camera, viewable in a browser; `/api/head/stream` on port 80

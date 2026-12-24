@@ -2,7 +2,7 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.3.8 (unreleased)
+## 1.4.0 (unreleased)
 - **BPRX fingerprints** (bitcoin/puzzle/BPRX-CLIENTS.md): when a slice's lease carries `bprx` (a pool in BPRX shadow
   mode), the engine also counts, for each chunk of 2^16 keys, the keys whose hash160 starts with the lease's 12-bit
   prefix and XORs their hash160s (one masked compare a key, the counts 22 bytes a chunk: 6 KB a slice, in PSRAM where
@@ -67,7 +67,7 @@ What changed per version. Which image ran where and what it measured: [HISTORY.m
   big cold buffers (stratum's receive buffer and notify, the puzzle's targets and check keys) live there. The hashers'
   tables, scratch and stacks stay internal: the same keys/s. The same on the `s3-mini` (~11 KB free, dips to ~4 KB, ->
   ~113 KB) and the `esp32cam` (its static data only: on its own Wi-Fi 1.3.7 restarted "out of memory" right after it got
-  an address, 1.3.8 no longer got through the AP's authentication; now ~52 KB free, camera and stream as before).
+  an address, and an early build of this version no longer got through the AP's authentication; now ~52 KB free, camera and stream as before).
 
 ## 1.3.7 (2026-12-22)
 - **New board `s3-mini`**: a small ESP32-S3 board with no screen (ESP32-S3FH4R2: 4 MB flash, 2 MB PSRAM in the chip,
