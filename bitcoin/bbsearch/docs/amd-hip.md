@@ -22,12 +22,15 @@ The same kernels and host code as the CUDA build, over AMD's HIP runtime. Users 
 ## Measured (Salad, pool pieces of 2^33 keys, 2026-12-24, ROCm 7.2)
 | Card              | G keys/s | vs RTX 3090 (2.2) |
 |-------------------|----------|-------------------|
-| RX 7900 XTX gfx1100 | 2.71   | +23%              |
-| RX 9070 XT gfx1201  | 2.06   | -6%               |
+| RX 7900 XTX gfx1100 | 2.78   | +26%              |
+| RX 9070 XT gfx1201  | 2.07   | -6%               |
 
 Steps that got there on the 7900 XTX: baseline C port 2.43 -> dedicated square (`BB_SQR`) 2.62
--> masked-fold add/sub (`BB_FAST_SUB`) 2.71. Grid 32-64 blocks/SM, BATCH 960 all near-optimal;
-`amdgpu_waves_per_eu` above the natural 7-10 only spills.
+-> masked-fold add/sub (`BB_FAST_SUB`) 2.70 -> hashes for RDNA 2.78 (RIPEMD F2/F4 in xor form, one
+`v_bfi_b32` each; `SHA_K` as `static const`, so every K is an immediate instead of 64 scalar
+registers spilled to vector lanes: A/B on one host 2.69 -> 2.78, and 1.97 -> 2.07 on a 9070 XT).
+Grid 32 blocks/SM and BATCH 960 near-optimal (grid 64: +0.7% on the XTX but -10% on the 9070 XT).
+The 9070 XT varies 1.83-2.07 across rented hosts (power limits); compare only A/B on one host.
 
 ## Where the time goes (7900 XTX, BB_EXP breakdown)
 - EC / field only (no hashes): 3.71 G/s
@@ -35,7 +38,9 @@ Steps that got there on the 7900 XTX: baseline C port 2.43 -> dedicated square (
 - + RIPEMD-160 (full):          2.71 G/s
 
 So the field arithmetic is ~73% of the cost on AMD, the opposite of NVIDIA (hashes dominate there).
-The walk spends it in local-memory scratch (the BATCH prefix products, ~30 KB/lane).
+The walk is bound by instructions at 196 VGPRs / 7 waves per SIMD, not by memory: sub-batching the
+inversion cut the scratch of the prefix products 10x (30800 -> 3152 bytes/lane) and only got slower
+(2.65 -> 2.46, the extra inversions are pure ALU) while the VGPRs and occupancy did not move.
 
 ## Tried and rejected: 9x29-bit limbs
 A micro-benchmark of the field in 9 limbs of 29 bits (products summed in 64 bits, no per-product
@@ -43,13 +48,19 @@ carry) measured **+16% on fe_mul** in isolation (27.2 vs 23.5 G mul/s on a 7900 
 like the biggest lever, so the whole field was reimplemented in 9x29 (validated against exact
 integers: add/sub/mul/sqr on 400k edge+random values, 0 mismatches) and wired through the walk.
 
-**It is ~11% slower end to end** (2.39 vs 2.70 G keys/s), not faster. The walk is bound by the
-local-memory (scratch) traffic of the `pre[BATCH]` prefix-product array, not by multiply ALU
-throughput, so the isolated-mul win never appears. In 9x29 each element is 12% larger and the
-slowdown tracks that growth exactly (scratch 34576 vs 30800 bytes/lane). Storing `pre[]` packed
-back to 8 words equalized the scratch but the pack/unpack cost left it at 2.34. Across BATCH 480,
-640, 960, 1440 every 9x29 variant lost. Conclusion: for this memory-bound kernel the 8x32 field is
-the right representation on AMD; the 9x29 code was removed.
+**It is ~11% slower end to end** (2.39 vs 2.70 G keys/s), not faster: in the walk the 9x29 forms
+are more instructions in total (81 products per multiply, the conversions at the edges), and the
+walk is instruction-bound, so the better-scheduled isolated multiply never shows. Storing `pre[]`
+packed back to 8 words left it at 2.34. Every 9x29 variant lost; the code was removed.
 
-The real ceiling here is the scratch traffic of the batch-inversion prefix products. A genuine win
-would come from reducing that (a different inversion batching), not from the field element layout.
+## Also tried, no gain
+- Sub-batched inversion (S = 480 .. 96): slower at every size (see above).
+- Compiler flags: `-mcumode` 2.32, `-mllvm -amdgpu-sched-strategy=max-ilp` 2.61 (247 VGPRs, 5
+  waves), `-amdgpu-enable-delay-alu=0` 1.89, memory-clause limits neutral: the default `-O3` wins.
+- wave64: the self-test hangs. BATCH 1440+ on gfx1100 hung on one host (scratch past ~32 KB/lane?),
+  passed to 1200 on another; 960 is the default and the fastest anyway.
+- RIPEMD lines interleaved by hand: no gain, the scheduler already interleaves them.
+
+What is left is at the op-count floor for this algorithm: the hashes (~2440 vector ops a key) and
+the 8x32 field at 196 VGPRs. A further gain would need fewer instructions in the elliptic-curve part
+at the same register count.
