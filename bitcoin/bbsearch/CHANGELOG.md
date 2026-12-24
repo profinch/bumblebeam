@@ -11,7 +11,8 @@ AMD cards, and BPRX fingerprints:
   Radeon driver on Windows (Adrenalin 24 or newer brings `amdhip64`); without it the program goes on with the NVIDIA
   cards and the processor and says the AMD runtime is missing. The same kernels as NVIDIA's, built for AMD with
   hipcc (no PTX: the field's carry chains in plain C there). Measured: RX 7900 XTX 2.78 G keys/s (an RTX 3090 does
-  2.2-2.3), RX 9070 XT 2.07. Every AMD card runs the same self-test as an NVIDIA card first. GCN and CDNA cards (Vega,
+  2.2-2.3), RX 9070 XT 2.07 (Linux, ROCm 7.2); on Windows a Radeon PRO V620 (RDNA2, half of one in an Azure VM, its
+  driver's `amdhip64_6.dll`) 0.79. Every AMD card runs the same self-test as an NVIDIA card first. GCN and CDNA cards (Vega,
   Instinct) are not supported.
 - **BPRX fingerprints** (the pool's proof of what was searched, while it runs it in shadow mode): a piece's lease may
   ask for them; the card or the processor then counts, per chunk of 2^16 keys, the keys whose hash160 begins with the

@@ -24,6 +24,7 @@ The same kernels and host code as the CUDA build, over AMD's HIP runtime. Users 
 |-------------------|----------|-------------------|
 | RX 7900 XTX gfx1100 | 2.78   | +26%              |
 | RX 9070 XT gfx1201  | 2.07   | -6%               |
+| Radeon PRO V620 gfx1030, half (Windows, Azure) | 0.79 | |
 
 Steps that got there on the 7900 XTX: baseline C port 2.43 -> dedicated square (`BB_SQR`) 2.62
 -> masked-fold add/sub (`BB_FAST_SUB`) 2.70 -> hashes for RDNA 2.78 (RIPEMD F2/F4 in xor form, one

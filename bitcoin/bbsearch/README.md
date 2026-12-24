@@ -155,7 +155,8 @@ core 0.39 G keys/s, 4 ~20% less. Measured (v0.3.0, pieces of 2^33): M5 Pro ~0.39
 the curve is ~73% of a key's cost (the hashes dominate on NVIDIA), and the walk is bound by instructions at 196 VGPRs /
 7 waves a SIMD: the hashes use one `v_bfi_b32` per select and `SHA_K` as immediates (+3%), the field the masked-fold
 add/sub and a dedicated square. Measured (pieces of 2^33, BPRX counted): RX 7900 XTX 2.77-2.79 G keys/s, RX 9070 XT
-~2.07. What was tried and why it stays so: [docs/amd-hip.md](docs/amd-hip.md).
+~2.07 (Linux, ROCm 7.2); Windows Server 2022 with a Radeon PRO V620 (RDNA2; half of the card, an Azure NGads V620 VM,
+the driver's `amdhip64_6.dll`) 0.79, its self-tests, the BPRX cross-check and `tests/bprx-e2e.js` passing. What was tried and why it stays so: [docs/amd-hip.md](docs/amd-hip.md).
 
 Deadlines are kept in the pool's clock (the Date header of its answers), so a computer whose clock is off still
 finishes in time. Each card keeps its name in the pool (`bbsearch-state.json` in `--out`, by PCI address), as a
