@@ -34,7 +34,7 @@
 #if defined(_WIN32)
 #define GRID_DEFAULT "4"
 #define GRID_HEADLESS_S "32"
-#define NEEDS_LINE "Cards need only the NVIDIA driver, the processor nothing"
+#define NEEDS_LINE "Cards need only their driver (an AMD card: one with HIP, Adrenalin 24 or newer), the processor nothing"
 #elif defined(__APPLE__)
 #define GRID_DEFAULT "8"
 #define GRID_HEADLESS_S "8"
@@ -42,7 +42,7 @@
 #else
 #define GRID_DEFAULT "8"
 #define GRID_HEADLESS_S "32"
-#define NEEDS_LINE "Needs libcurl; cards the NVIDIA driver, the processor nothing more"
+#define NEEDS_LINE "Needs libcurl; NVIDIA cards their driver, AMD cards ROCm's HIP runtime, the processor nothing more"
 #endif
 
 static void usage() {
@@ -69,6 +69,7 @@ static void usage() {
         "                  directory); a find the pool has not answered is sent again at the next start\n"
         "  --stats FILE    each device's speed and credited pieces as JSON every 2 s (for a rig's monitor, e.g. HiveOS)\n"
         "  --server URL    the pool (default https://puzzle.bumblebeam.org)\n"
+        "  --no-proofs     never take the pool's BPRX proof tasks (a block searched again for a check, no credit)\n"
         "  --list          list the cards and the processor, and exit\n"
         "  --selftest      test what searches (planted keys must be found exactly) and exit\n"
         "  --bench         self-test and measure the speed, then exit\n"
@@ -241,6 +242,7 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
                 }
             }
         }
+        else if (a == "--no-proofs") o.no_proofs = true;
         else if (a == "--list") o.list = true;
         else if (a == "--selftest") o.selftest_only = true;
         else if (a == "--bench") o.bench = true;

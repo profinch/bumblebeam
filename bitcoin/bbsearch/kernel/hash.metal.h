@@ -149,10 +149,10 @@ static inline void sha256_pub(uint32_t prefix, const thread uint32_t *xw, thread
 }
 
 #define F1(x, y, z) ((x) ^ (y) ^ (z))
-#define F2(x, y, z) (((x) & (y)) | (~(x) & (z)))
 #define F3(x, y, z) (((x) | ~(y)) ^ (z))
-#define F4(x, y, z) (((x) & (z)) | ((y) & ~(z)))
 #define F5(x, y, z) ((x) ^ ((y) | ~(z)))
+#define F2(x, y, z) (((x) & (y)) | (~(x) & (z)))
+#define F4(x, y, z) (((x) & (z)) | ((y) & ~(z)))
 
 // RIPEMD-160 of the 32-byte SHA-256 digest H (big-endian words): out[0..4] are the hash160's words in little-endian
 // byte order (out[0] holds bytes 0..3)

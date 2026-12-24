@@ -7,10 +7,10 @@ __device__ __forceinline__ uint32_t ROR(uint32_t v, int n) { return __funnelshif
 __device__ __forceinline__ uint32_t ROL(uint32_t v, int n) { return __funnelshift_l(v, v, n); }
 // a + b on the FMA pipe (IMAD a*1+b), the ALU pipe being the busy one; the 1 comes from constant memory so
 // ptxas cannot fold it back into an IADD3. Up to Hopper (+2% on an RTX 3090); from Blackwell (compute 10.0) on
-// a plain add is faster (+2% on an RTX 5090, 2026-12-13)
+// a plain add is faster (+2% on an RTX 5090, 2026-12-13); AMD has no such split: a plain add
 __device__ __constant__ uint32_t HASH_ONE = 1;
 __device__ __forceinline__ uint32_t IMADD(uint32_t a, uint32_t b) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#if defined(__HIP_PLATFORM_AMD__) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000)
     return a + b;
 #else
     uint32_t r;
@@ -19,7 +19,13 @@ __device__ __forceinline__ uint32_t IMADD(uint32_t a, uint32_t b) {
 #endif
 }
 
+// AMD: const, so every K is an immediate of its add (a mutable global is loaded into 64 scalar registers,
+// which the walk then spills to vector-register lanes)
+#if defined(__HIP_PLATFORM_AMD__)
+static const uint32_t SHA_K[64] = {
+#else
 __device__ __constant__ uint32_t SHA_K[64] = {
+#endif
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
     0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
     0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
@@ -69,10 +75,17 @@ __device__ __forceinline__ void sha256_pub(uint32_t prefix, const uint32_t xw[8]
 }
 
 #define F1(x, y, z) ((x) ^ (y) ^ (z))
-#define F2(x, y, z) (((x) & (y)) | (~(x) & (z)))
 #define F3(x, y, z) (((x) | ~(y)) ^ (z))
-#define F4(x, y, z) (((x) & (z)) | ((y) & ~(z)))
 #define F5(x, y, z) ((x) ^ ((y) | ~(z)))
+#if defined(__HIP_PLATFORM_AMD__)
+// AMD: the select in its xor form is one v_bfi_b32; the and/or form the compiler turns into a sum of two disjoint
+// terms (an and, a bfi and one more add in about 60 rounds): +1.5% on an RX 7900 XTX
+#define F2(x, y, z) ((z) ^ ((x) & ((y) ^ (z))))
+#define F4(x, y, z) ((y) ^ ((z) & ((x) ^ (y))))
+#else
+#define F2(x, y, z) (((x) & (y)) | (~(x) & (z)))
+#define F4(x, y, z) (((x) & (z)) | ((y) & ~(z)))
+#endif
 
 // RIPEMD-160 of the 32-byte SHA-256 digest H (big-endian words): out[0..4] are the hash160's words in little-endian
 // byte order (out[0] holds bytes 0..3)

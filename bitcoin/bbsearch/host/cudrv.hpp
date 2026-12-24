@@ -1,5 +1,6 @@
 // The few CUDA driver API calls bbsearch needs, loaded at run time from the NVIDIA driver itself (libcuda.so.1 /
-// nvcuda.dll): no CUDA toolkit or runtime on the user's machine.
+// nvcuda.dll): no CUDA toolkit or runtime on the user's machine. AMD cards use the same table, filled from AMD's HIP
+// runtime (hipdrv.cpp).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -38,6 +39,7 @@ struct CuDriver {
     CUresult (*CtxDestroy)(CUcontext);
     CUresult (*CtxSetCurrent)(CUcontext);
     CUresult (*ModuleLoadDataEx)(CUmodule *, const void *, unsigned, void *, void **);
+    CUresult (*ModuleUnload)(CUmodule);
     CUresult (*ModuleGetFunction)(CUfunction *, CUmodule, const char *);
     CUresult (*ModuleGetGlobal)(CUdeviceptr *, size_t *, CUmodule, const char *);
     CUresult (*MemAlloc)(CUdeviceptr *, size_t);
@@ -60,7 +62,12 @@ struct CuDriver {
     CUresult (*GetErrorString)(CUresult, const char **);
 };
 
-// loads the driver once; false with the reason when there is no NVIDIA driver
+// NVIDIA: loads the driver once (cudrv.cpp); false with the reason when there is none
 bool cu_load(std::string &why);
 extern CuDriver cu;
 std::string cu_err(CUresult r);
+// AMD: the same table filled from AMD's HIP runtime (hipdrv.cpp); false with the reason when there is none
+bool hip_load(std::string &why);
+extern CuDriver hipd;
+// a driver's words for an error ("CUDA error 700" or its own string); api names the runtime when it has none
+std::string drv_err(const CuDriver &d, CUresult r, const char *api);

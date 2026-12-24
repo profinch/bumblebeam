@@ -76,3 +76,40 @@ bool Gpu::selftest(std::string &report) {
         return false;
     }
 }
+
+// BPRX known answer (BPRX-CLIENTS.md section 5): puzzle #26 from its base, chunks 0..3 (2^18 keys), prefix baa,
+// origin 00 01 .. 1f: counts 11, 22, 18, 20 and the block's node. A device that fails it never sends fingerprints.
+bool Gpu::bprx_selftest(std::string &report) {
+    if (!can_bprx()) { report = "this device does not count BPRX candidates"; return false; }
+    try {
+        bprx::Spec s;
+        s.on = true;
+        s.N = 26;
+        for (int i = 0; i < 32; i++) s.origin[i] = (uint8_t)i;
+        s.prefix = 0xbaa;
+        s.nodeBits = 18;
+        s.nodes = 1;
+        bprx::Acc acc;
+        acc.prefix = s.prefix;
+        std::vector<H160> targets(1);
+        os_random(targets[0].data(), 20);
+        bool stopped = false;
+        const double keep = ipl;            // the launch length learnt so far is the pieces', not this small range's
+        bprx = &acc;
+        try { search(U256::from_u64(1ULL << 25), 1ULL << 18, targets, nullptr, &stopped); } catch (...) { bprx = nullptr; ipl = keep; throw; }
+        bprx = nullptr;
+        ipl = keep;
+        if (acc.chunks() != 4) { report = "BPRX: " + std::to_string(acc.chunks()) + " chunks counted, not 4"; return false; }
+        const uint32_t want[4] = {11, 22, 18, 20};
+        for (int j = 0; j < 4; j++)
+            if (acc.w[6 * j] != want[j]) { report = "BPRX: chunk " + std::to_string(j) + " has " + std::to_string(acc.w[6 * j]) + " candidates, not " + std::to_string(want[j]); return false; }
+        const std::vector<bprx::Hash> nd = bprx::nodes(s, acc);
+        if (bprx::hex(nd[0]) != "620df16fc25e6b88817c55a2f80b26b6164c7148a8656a6653d522d95720434e") { report = "BPRX: the block's node differs from the known answer"; return false; }
+        report = "BPRX fingerprints match the known answer";
+        return true;
+    } catch (std::exception &e) {
+        bprx = nullptr;
+        report = std::string("BPRX: ") + e.what();
+        return false;
+    }
+}

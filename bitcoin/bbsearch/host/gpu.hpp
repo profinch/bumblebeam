@@ -7,11 +7,12 @@
 #include <string>
 #include <vector>
 #include "secp.hpp"
+#include "bprx.hpp"
 
 #if defined(__APPLE__)
 #define GPU_KIND "Apple"
 #else
-#define GPU_KIND "NVIDIA"
+#define GPU_KIND "NVIDIA or AMD"
 #endif
 
 // What differs between a card and the processor for the pool client. dev: it, in messages; fault: what may help when it
@@ -37,6 +38,8 @@ constexpr int BENCH_TARGETS = 256;                    // as the pool runs it
 // memory it may use (unified with the CPU's), pci_* = 0. The processor (cpu): sms = its threads, detail = its field and
 // hash code, the rest 0.
 struct GpuInfo { int index; std::string name; int sms, major, minor; size_t mem; int pci_domain, pci_bus, pci_device; bool watchdog; std::string detail; bool cpu;
+    int vendor = 0, ord = 0;      // a card: 0 NVIDIA (CUDA), 1 AMD (HIP); ord its number in its own driver
+   
     const Traits &traits() const { return cpu ? PROCESSOR : CARD; } };
 std::vector<GpuInfo> gpu_list(std::string &why);                  // the cards; empty with the reason
 std::vector<GpuInfo> cards(std::string &why);                     // gpu_list; a test build may hide them (BB_TEST_CARD=none)
@@ -87,6 +90,12 @@ public:
                                       const std::function<void(const Found &)> &onFound = nullptr) = 0;
     // planted keys at the edges of threads, iterations and the range's end must be found exactly (and nothing else)
     bool selftest(std::string &report);
+    // BPRX: set before search() to have the search count the candidates of acc->prefix per chunk of 2^16 keys from its
+    // first key into acc->w (sized and zeroed by search). Back ends that cannot count leave it alone:
+    // can_bprx() false. bprx_selftest: the spec's known answer (#26, chunks 0..3) through this device's search
+    bprx::Acc *bprx = nullptr;
+    virtual bool can_bprx() const { return false; }
+    bool bprx_selftest(std::string &report);
     const GpuInfo &info() const { return gi; }
     uint64_t keys_per_iter() const { return (uint64_t)threads * (2 * B + 1); }
     double last_rate = 0;

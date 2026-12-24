@@ -75,10 +75,10 @@ def main():
     o.append('__device__ __forceinline__ uint32_t ROL(uint32_t v, int n) { return __funnelshift_l(v, v, n); }')
     o.append('// a + b on the FMA pipe (IMAD a*1+b), the ALU pipe being the busy one; the 1 comes from constant memory so')
     o.append('// ptxas cannot fold it back into an IADD3. Up to Hopper (+2% on an RTX 3090); from Blackwell (compute 10.0) on')
-    o.append('// a plain add is faster (+2% on an RTX 5090, 2026-12-13)')
+    o.append('// a plain add is faster (+2% on an RTX 5090, 2026-12-13); AMD has no such split: a plain add')
     o.append('__device__ __constant__ uint32_t HASH_ONE = 1;')
     o.append('__device__ __forceinline__ uint32_t IMADD(uint32_t a, uint32_t b) {')
-    o.append('#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000')
+    o.append('#if defined(__HIP_PLATFORM_AMD__) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000)')
     o.append('    return a + b;')
     o.append('#else')
     o.append('    uint32_t r;')
@@ -115,6 +115,9 @@ def metal_main(o):
           .replace('const uint32_t H[8], uint32_t out[5])', 'const thread uint32_t *H, thread uint32_t *out)'))
     import re
     t = re.sub(r'__byte_perm\((H\[\d\]), 0, 0x0123\)', r'BSWAP(\1)', t)
+    a0 = t.index('#if defined(__HIP_PLATFORM_AMD__)')
+    a1 = t.index('#else', a0)
+    t = t[:a0] + t[a1 + 6:].replace('#endif\n', '', 1)
     assert '__' not in t.replace('__METAL', ''), 'CUDA left in the Metal hash code'
     print(t)
 
@@ -188,7 +191,15 @@ def sha256_unrolled():
 
 
 def body(o):
+    if not METAL:
+        o.append('// AMD: const, so every K is an immediate of its add (a mutable global is loaded into 64 scalar registers,')
+        o.append('// which the walk then spills to vector-register lanes)')
+        o.append('#if defined(__HIP_PLATFORM_AMD__)')
+        o.append('static const uint32_t SHA_K[64] = {')
+        o.append('#else')
     o.append('__device__ __constant__ uint32_t SHA_K[64] = {')
+    if not METAL:
+        o.append('#endif')
     K = SHA_K
     for i in range(0, 64, 8):
         o.append('    ' + ', '.join('0x%08xu' % k for k in K[i:i + 8]) + ',')
@@ -247,10 +258,17 @@ __device__ __forceinline__ void sha256_pub(uint32_t prefix, const uint32_t xw[8]
 }
 
 #define F1(x, y, z) ((x) ^ (y) ^ (z))
-#define F2(x, y, z) (((x) & (y)) | (~(x) & (z)))
 #define F3(x, y, z) (((x) | ~(y)) ^ (z))
-#define F4(x, y, z) (((x) & (z)) | ((y) & ~(z)))
 #define F5(x, y, z) ((x) ^ ((y) | ~(z)))
+#if defined(__HIP_PLATFORM_AMD__)
+// AMD: the select in its xor form is one v_bfi_b32; the and/or form the compiler turns into a sum of two disjoint
+// terms (an and, a bfi and one more add in about 60 rounds): +1.5% on an RX 7900 XTX
+#define F2(x, y, z) ((z) ^ ((x) & ((y) ^ (z))))
+#define F4(x, y, z) ((y) ^ ((z) & ((x) ^ (y))))
+#else
+#define F2(x, y, z) (((x) & (y)) | (~(x) & (z)))
+#define F4(x, y, z) (((x) & (z)) | ((y) & ~(z)))
+#endif
 
 // RIPEMD-160 of the 32-byte SHA-256 digest H (big-endian words): out[0..4] are the hash160's words in little-endian
 // byte order (out[0] holds bytes 0..3)

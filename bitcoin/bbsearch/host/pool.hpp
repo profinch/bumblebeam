@@ -24,6 +24,7 @@ struct Options {
     std::string worker;               // this machine's name on the searcher's page (its cards grouped under it); empty: none
     std::string transport_pub;        // test builds only (BB_TEST): another server key than the pool's
     bool selftest_only = false, bench = false, list = false;
+    bool no_proofs = false;           // --no-proofs: no BPRX proof tasks asked for
 };
 
 extern std::atomic<bool> g_stop;      // Ctrl-C: the pieces in progress are finished, then the program ends

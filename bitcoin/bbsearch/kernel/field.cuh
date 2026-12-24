@@ -8,10 +8,57 @@
 
 struct fe { uint32_t w[8]; };
 
+// AMD (HIP, hipcc): no PTX. The carry chains are plain C on 64-bit sums (the compiler makes them v_add_co / v_addc_co
+// and v_mad_u64_u32), the masked-fold add and sub of the PTX build are not used. The dedicated square (BB_SQR, its C
+// form below) is +1.2% on an RX 7900 XTX and takes the walk from 197 to 142 VGPRs (2026-12-24)
+#if defined(__HIP_PLATFORM_AMD__)
+#define BB_AMD 1
 #ifndef BB_FAST_SUB
 #define BB_FAST_SUB 1
 #endif
-#if BB_FAST_SUB
+#else
+#define BB_AMD 0
+#endif
+
+#ifndef BB_FAST_SUB
+#define BB_FAST_SUB 1
+#endif
+#if BB_FAST_SUB && BB_AMD
+// AMD: the masked fold of the PTX build in C: one carry (borrow) chain, C added (taken off) once if it carried
+// (borrowed), a second carry on a rare branch
+__device__ __forceinline__ void fe_add(fe &r, const fe &a, const fe &b) {
+    uint32_t cy = 0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) { uint64_t t = (uint64_t)a.w[i] + b.w[i] + cy; r.w[i] = (uint32_t)t; cy = (uint32_t)(t >> 32); }
+    const uint32_t m0 = (0u - cy) & 977u, m1 = cy;
+    uint64_t t = (uint64_t)r.w[0] + m0; r.w[0] = (uint32_t)t; uint32_t c2 = (uint32_t)(t >> 32);
+    t = (uint64_t)r.w[1] + m1 + c2; r.w[1] = (uint32_t)t; c2 = (uint32_t)(t >> 32);
+#pragma unroll
+    for (int i = 2; i < 8; i++) { t = (uint64_t)r.w[i] + c2; r.w[i] = (uint32_t)t; c2 = (uint32_t)(t >> 32); }
+    if (c2) {
+        uint64_t u = (uint64_t)r.w[0] + 977u; r.w[0] = (uint32_t)u; u >>= 32;
+        u += (uint64_t)r.w[1] + 1u; r.w[1] = (uint32_t)u; u >>= 32;
+#pragma unroll
+        for (int i = 2; i < 8; i++) { u += r.w[i]; r.w[i] = (uint32_t)u; u >>= 32; }
+    }
+}
+__device__ __forceinline__ void fe_sub(fe &r, const fe &a, const fe &b) {
+    uint32_t bw = 0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) { uint64_t t = (uint64_t)a.w[i] - b.w[i] - bw; r.w[i] = (uint32_t)t; bw = (uint32_t)(t >> 63); }
+    const uint32_t m0 = (0u - bw) & 977u, m1 = bw;
+    uint64_t t = (uint64_t)r.w[0] - m0; r.w[0] = (uint32_t)t; uint32_t b2 = (uint32_t)(t >> 63);
+    t = (uint64_t)r.w[1] - m1 - b2; r.w[1] = (uint32_t)t; b2 = (uint32_t)(t >> 63);
+#pragma unroll
+    for (int i = 2; i < 8; i++) { t = (uint64_t)r.w[i] - b2; r.w[i] = (uint32_t)t; b2 = (uint32_t)(t >> 63); }
+    if (b2) {
+        int64_t u = (int64_t)r.w[0] - 977; r.w[0] = (uint32_t)u; u >>= 32;
+        u += (int64_t)r.w[1] - 1; r.w[1] = (uint32_t)u; u >>= 32;
+#pragma unroll
+        for (int i = 2; i < 8; i++) { u += (int64_t)r.w[i]; r.w[i] = (uint32_t)u; u >>= 32; }
+    }
+}
+#elif BB_FAST_SUB
 // r = a + b (mod p), almost reduced: one PTX carry chain, then C added once if it carried (masked, branch-free); a
 // second carry needs a sum within C of 2^257 and is taken on a rare branch
 __device__ __forceinline__ void fe_add(fe &r, const fe &a, const fe &b) {
@@ -120,6 +167,20 @@ __device__ __forceinline__ void fe_sub(fe &r, const fe &a, const fe &b) {
 
 #endif
 
+#if BB_AMD
+// r = lo + hi * (2^32 + 977) as 10 words (r9: 0/1): hi*977 into words 0..8, hi into words 1..9, one 64-bit sum per
+// word (below 2^44: no overflow)
+__device__ __forceinline__ void reduce512(uint32_t r[10], const uint32_t t[16]) {
+    uint64_t acc = 0;
+#pragma unroll
+    for (int k = 0; k < 10; k++) {
+        if (k < 8) acc += (uint64_t)t[k] + (uint64_t)t[8 + k] * 977u;
+        if (k >= 1 && k <= 8) acc += t[7 + k];
+        r[k] = (uint32_t)acc;
+        acc >>= 32;
+    }
+}
+#else
 // One row of the schoolbook product in a PTX carry chain: t[0..8] += a * b (t8 written, not read: it is 0 before; PTX operands are distinct virtual registers, so outputs never alias inputs).
 // The low halves go into t0..t7 with their carry into t8, then the high halves into t1..t8 (no carry out: the partial
 // product so far is below 2^(32*9) times the row's weight).
@@ -180,6 +241,8 @@ __device__ __forceinline__ void reduce512(uint32_t r[10], const uint32_t t[16]) 
           "r"(t[8]), "r"(t[9]), "r"(t[10]), "r"(t[11]), "r"(t[12]), "r"(t[13]), "r"(t[14]), "r"(t[15]), "r"(977u));
 }
 
+#endif  // BB_AMD
+
 // the fold of the 33-bit top back into 256 bits: r = lo + top * C, then a last carry once more (it cannot carry again)
 __device__ __forceinline__ void fold_top(fe &r, const uint32_t q[10]) {
     const uint64_t top = ((uint64_t)q[9] << 32) | q[8];
@@ -208,6 +271,7 @@ __device__ __forceinline__ void fold_top(fe &r, const uint32_t q[10]) {
 }
 
 
+#if !BB_AMD
 // Two-accumulator product: the low halves of a_i*b go into A at word i, the high halves into B at word i+1, each in
 // its own carry chain. The chains are independent, so ptxas interleaves them (one chain alone is ~140 dependent
 // instructions, latency-bound at this occupancy); A + B is added once at the end.
@@ -240,12 +304,35 @@ __device__ __forceinline__ void hi_chain(uint32_t *t, uint32_t a, const fe &b) {
         : BB_CHAIN_OPS(t, a, b));
 }
 
+#endif  // BB_AMD
+
 #ifndef BB_MUL
 #define BB_MUL 1
 #endif
 // 512-bit schoolbook product (PTX carry chains: two instructions per 32x32 partial product), then the reduction
 // hi*2^256 = hi*C (mod p), C = 2^32 + 977. Result almost reduced.
-#if BB_MUL == 1
+#if BB_AMD
+// rows of a_i * b with a 64-bit carry: a*b + t + carry < 2^64 (v_mad_u64_u32 and an add with carry per product)
+__device__ __forceinline__ void fe_mul(fe &r, const fe &a, const fe &b) {
+    uint32_t t[16];
+#pragma unroll
+    for (int i = 0; i < 16; i++) t[i] = 0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+        uint64_t c = 0;
+#pragma unroll
+        for (int j = 0; j < 8; j++) {
+            c += (uint64_t)a.w[i] * b.w[j] + t[i + j];
+            t[i + j] = (uint32_t)c;
+            c >>= 32;
+        }
+        t[i + 8] = (uint32_t)c;
+    }
+    uint32_t q[10];
+    reduce512(q, t);
+    fold_top(r, q);
+}
+#elif BB_MUL == 1
 __device__ __forceinline__ void fe_mul(fe &r, const fe &a, const fe &b) {
     uint32_t t[16];
 #pragma unroll
@@ -287,7 +374,42 @@ __device__ __forceinline__ void fe_mul(fe &r, const fe &a, const fe &b) {
 #ifndef BB_SQR
 #define BB_SQR 1
 #endif
-#if BB_SQR
+#if BB_AMD && BB_SQR
+// AMD: the 28 cross products once (rows with a 64-bit carry, as fe_mul), doubled by funnel shifts, then the 8 squares
+// on the diagonal
+__device__ __forceinline__ void fe_sqr(fe &r, const fe &a) {
+    uint32_t t[16];
+#pragma unroll
+    for (int i = 0; i < 16; i++) t[i] = 0;
+#pragma unroll
+    for (int i = 0; i < 7; i++) {
+        uint64_t c = 0;
+#pragma unroll
+        for (int j = i + 1; j < 8; j++) {
+            c += (uint64_t)a.w[i] * a.w[j] + t[i + j];
+            t[i + j] = (uint32_t)c;
+            c >>= 32;
+        }
+        t[i + 8] = (uint32_t)c;
+    }
+#pragma unroll
+    for (int i = 15; i > 0; i--) t[i] = __funnelshift_l(t[i - 1], t[i], 1);
+    t[0] = 0;
+    uint64_t c = 0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+        c += (uint64_t)a.w[i] * a.w[i] + t[2 * i];
+        t[2 * i] = (uint32_t)c;
+        c >>= 32;
+        c += t[2 * i + 1];
+        t[2 * i + 1] = (uint32_t)c;
+        c >>= 32;
+    }
+    uint32_t q[10];
+    reduce512(q, t);
+    fold_top(r, q);
+}
+#elif BB_SQR
 // a dedicated square: the 28 cross products once (PTX carry chains, rows as in mul_row), doubled by funnel shifts,
 // then the 8 squares on the diagonal in one chain: ~94 multiply-adds and shifts where fe_mul(a, a) takes ~136.
 // +3.2% keys/s on an RTX 3090, +3.7% on an RTX 5090 (2026-12-13); tests/field_test.cu checks it against fe_mul

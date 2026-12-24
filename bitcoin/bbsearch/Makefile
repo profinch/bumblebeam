@@ -6,11 +6,14 @@
 #   make windows         ./bbsearch.exe    (x86_64-w64-mingw32 cross compiler, no other libraries)
 #   make mac             ./bbsearch-mac    (macOS on Apple silicon: Metal, CryptoKit, the system's libcurl; needs only
 #                        Xcode's command line tools: the kernels are compiled at run time, no Metal toolchain)
+#   make hipco           the AMD kernels (needs hipcc: ROCm 7.1+), a code object bundle for HIP_ARCH (tools/hipco.sh
+#                        in a container for a release; make hipco-none for a build without AMD kernels)
 #   make linux-nogpu     ./bbsearch-nogpu  (the processor only: no CUDA toolkit or fatbins needed to build it)
 #   make linux-arm64     ./bbsearch-arm64  (Linux on ARM64, the processor only: a Raspberry Pi 4/5, a Graviton server)
 #   make test-linux / test-windows   bbsearch-test(.exe): --transport-pub for a local test stack (never released)
 #   tools/release-linux.sh           the Linux release, built on Ubuntu 20.04 in a container (glibc 2.25 symbols at most)
-# The program loads the NVIDIA driver at run time: users need only the driver, never the CUDA toolkit. The Mac build
+# The program loads the NVIDIA driver and AMD's HIP runtime at run time (either may be missing): users need only the
+# driver (an AMD card on Linux: ROCm's runtime), never the CUDA toolkit or the HIP SDK. The Mac build
 # needs no CUDA: its kernels are kernel/search.metal, compiled by the system's Metal framework at the first start.
 # The host builds link the fatbins in and are redone when one is newer; they never run nvcc themselves: `make fatbin
 # fatbin-bw` (or tools/fatbin.sh) after a kernel change.
@@ -24,12 +27,12 @@ GENCODE  ?= -gencode arch=compute_61,code=sm_61 -gencode arch=compute_70,code=sm
             -gencode arch=compute_75,code=sm_75 -gencode arch=compute_80,code=sm_80 \
             -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 \
             -gencode arch=compute_90,code=sm_90 -gencode arch=compute_75,code=compute_75
-VERSION  ?= 0.3.5
+VERSION  ?= 0.4.0
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
-# COMMON: every build; HSRC: with the CUDA back end. The processor's back end (gpu_cpu.cpp, cpu/) is in every one
-COMMON = host/main.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp
-HSRC = $(COMMON) host/gpu.cpp host/cudrv.cpp host/fatbin.cpp
+# COMMON: every build; HSRC: with the card back end (NVIDIA and AMD). The processor's back end (gpu_cpu.cpp, cpu/) is in every one
+COMMON = host/main.cpp host/bprx.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp
+HSRC = $(COMMON) host/gpu.cpp host/cudrv.cpp host/hipdrv.cpp host/fatbin.cpp host/fatbin_hip.cpp
 HDRS = $(wildcard host/*.hpp host/cpu/*.hpp)
 FATBIN = kernel/build/kernel.fatbin
 # Blackwell's own module: PTX compute_100 (any compute 10.0+ card; the driver compiles it once), the code chosen for
@@ -53,6 +56,23 @@ fatbin-bw: $(KSRC)
 fatbin-none:
 	mkdir -p kernel/build
 	: > $(FATBIN_BW)
+
+# AMD: one code object per gfx target in a bundle, loaded through HIP's module API (host/hipdrv.cpp). RDNA2 (gfx1030
+# RX 6800-6950, gfx1031 RX 6700, gfx1032 RX 6600, gfx1034 RX 6500), RDNA3 (gfx1100/1101/1102 RX 7000, gfx1103 the
+# 780M), RDNA 3.5 (gfx1150/1151 the 890M and Strix Halo), RDNA4 (gfx1200/1201 RX 9000); all wave32. GCN and CDNA
+# (wave64) are not built: the walk hangs at wave64 (2026-12-24, gfx1100 with -mwavefrontsize64)
+HIPCC    ?= hipcc
+ROCM     ?= /opt/rocm
+HIP_ARCH ?= gfx1030 gfx1031 gfx1032 gfx1034 gfx1100 gfx1101 gfx1102 gfx1103 gfx1150 gfx1151 gfx1200 gfx1201
+HSACO = kernel/build/kernel.hsaco
+hipco: $(KSRC)
+	mkdir -p kernel/build
+	$(HIPCC) -x hip -O3 -std=c++17 --genco $(foreach a,$(HIP_ARCH),--offload-arch=$(a)) -DBATCH=$(BATCH) -o $(HSACO) kernel/search.cu
+$(HSACO):
+	@echo "no $@: make hipco (hipcc, ROCm 7.1+), tools/hipco.sh (docker), or make hipco-none to build without AMD kernels" >&2; exit 1
+hipco-none:
+	mkdir -p kernel/build
+	: > $(HSACO)
 
 # a missing fatbin: say how to get it (these rules never build one)
 $(FATBIN):
@@ -90,11 +110,17 @@ build/%/hash_shani.o: host/cpu/hash_shani.cpp $(HDRS)
 
 LINUX_SRC = $(HSRC) $(LINUX_NET) $(call X86_OBJ,linux)
 linux: bbsearch
-bbsearch: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
+bbsearch: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW) $(HSACO)
 	$(CXX) $(CXXFLAGS) -o $@ $(LINUX_SRC) $(LINUX_LIBS)
 test-linux: bbsearch-test
-bbsearch-test: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
+bbsearch-test: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW) $(HSACO)
 	$(CXX) $(CXXFLAGS) -DBB_TEST -o $@ $(LINUX_SRC) $(LINUX_LIBS)
+
+# the field against exact integers on an AMD card (tests/field_test.py)
+field-test-hip: tests/field_test.cu kernel/field.cuh
+	mkdir -p build
+	$(HIPCC) -x hip -O3 -std=c++17 --offload-arch=$(word 1,$(FIELD_ARCH)) -o build/field_test_hip tests/field_test.cu
+FIELD_ARCH ?= gfx1100
 
 # Linux without the CUDA back end (gpu_none.cpp): x86-64, and ARM64 (NEON hashes; ARM_CC a cross compiler, or g++ there)
 NOGPU_SRC = $(COMMON) host/gpu_none.cpp $(LINUX_NET)
@@ -110,10 +136,10 @@ bbsearch-arm64: $(NOGPU_SRC) $(HDRS)
 	$(ARM_CC) $(CXXFLAGS) -o $@ $(NOGPU_SRC) $(LINUX_LIBS)
 
 windows: bbsearch.exe
-bbsearch.exe: $(WIN_SRC) $(call X86_OBJ,win) $(HDRS) $(FATBIN) $(FATBIN_BW)
+bbsearch.exe: $(WIN_SRC) $(call X86_OBJ,win) $(HDRS) $(FATBIN) $(FATBIN_BW) $(HSACO)
 	$(MINGW) $(CXXFLAGS) -o $@ $(WIN_SRC) $(call X86_OBJ,win) $(WIN_LIBS)
 test-windows: bbsearch-test.exe
-bbsearch-test.exe: $(WIN_SRC) $(call X86_OBJ,win) $(HDRS) $(FATBIN) $(FATBIN_BW)
+bbsearch-test.exe: $(WIN_SRC) $(call X86_OBJ,win) $(HDRS) $(FATBIN) $(FATBIN_BW) $(HSACO)
 	$(MINGW) $(CXXFLAGS) -DBB_TEST -o $@ $(WIN_SRC) $(call X86_OBJ,win) $(WIN_LIBS)
 
 # macOS: the CUDA parts (gpu.cpp, cudrv.cpp, fatbin.cpp) give way to gpu_metal.mm and the Metal source; the seal is
@@ -154,12 +180,17 @@ cpu-test: $(CPU_TEST) $(HDRS) tests/cpu_ref.hpp
 	./build/cpu_test
 # the processor's search itself through the Gpu interface, every key of its ranges planted (tests/cpu_walk_test.cpp);
 # BBSEARCH_FIELD and BBSEARCH_HASH choose the code under test, WALK_SOAK the seconds of random searches
-WALK_TEST = tests/cpu_walk_test.cpp host/gpu_cpu.cpp host/gpu_common.cpp host/gpu_none.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
+WALK_TEST = tests/cpu_walk_test.cpp host/bprx.cpp host/gpu_cpu.cpp host/gpu_common.cpp host/gpu_none.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
 WALK_SOAK ?= 5
 cpu-walk-test: $(WALK_TEST) $(HDRS)
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -Ihost -o build/cpu_walk_test $(WALK_TEST) -lpthread
 	./build/cpu_walk_test 0 $(WALK_SOAK)
+# BPRX leaves, nodes and paths against the spec's test vector (#26, chunks 0..3), counted by the host's reference
+bprx-test: tests/bprx_test.cpp host/bprx.cpp host/bprx.hpp host/secp.cpp host/util.cpp
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -Ihost -o build/bprx_test tests/bprx_test.cpp host/bprx.cpp host/secp.cpp host/util.cpp -lpthread
+	./build/bprx_test
 # the BMI2/ADX field alone (a processor with both only)
 cpu-test-adx: tests/cpu_test_adx.cpp tests/cpu_ref.hpp host/cpu/field_adx.hpp host/cpu/field_common.hpp host/util.cpp
 	mkdir -p build
@@ -171,4 +202,4 @@ clean:
 	rm -f bbsearch-nogpu bbsearch-nogpu-test bbsearch-arm64
 	rm -rf build
 
-.PHONY: cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: bprx-test hipco hipco-none field-test-hip cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

@@ -1,6 +1,6 @@
 name: bbsearch
-# bbsearch, the puzzle pool's native client for NVIDIA cards, Apple silicon Macs and processors: the kernels (CUDA 11.8,
-# and Blackwell's own module with CUDA 12.8), the Linux binary (Ubuntu 20.04, glibc 2.25+), the Windows binary
+# bbsearch, the puzzle pool's native client for NVIDIA and AMD cards, Apple silicon Macs and processors: the kernels
+# (CUDA 11.8, Blackwell's own module with CUDA 12.8, and AMD's code objects with ROCm 7.2's hipcc), the Linux binary (Ubuntu 20.04, glibc 2.25+), the Windows binary
 # (mingw-w64), the HiveOS package, the macOS binary (Metal, its kernels compiled at run time; macos-latest, arm64) and
 # Linux on ARM64 (the processor only), built here on every change. A tag bbsearch-vX.Y.Z publishes the release, its
 # notes taken from bitcoin/bbsearch/CHANGELOG.md. No GPU on the runners: the cards' own tests (--selftest, the
@@ -59,8 +59,21 @@ jobs:
           name: kernel-blackwell.fatbin
           path: bitcoin/bbsearch/kernel/build/kernel-blackwell.fatbin
 
+  # AMD's kernels: one code object per gfx target (RDNA2..RDNA4), linked into the Linux and Windows programs
+  kernels-amd:
+    runs-on: ubuntu-22.04
+    container: rocm/dev-ubuntu-24.04:7.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: AMD kernels (code objects, HIP_ARCH)
+        run: make hipco && test -s kernel/build/kernel.hsaco
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel.hsaco
+          path: bitcoin/bbsearch/kernel/build/kernel.hsaco
+
   linux:
-    needs: [version, kernels, kernels-bw]
+    needs: [version, kernels, kernels-bw, kernels-amd]
     runs-on: ubuntu-22.04
     container: ubuntu:20.04
     env:
@@ -82,6 +95,10 @@ jobs:
         with:
           name: kernel-blackwell.fatbin
           path: bitcoin/bbsearch/kernel/build
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel.hsaco
+          path: bitcoin/bbsearch/kernel/build
       - name: Build
         run: make -j4 linux CXX=g++-12 VERSION=$VER
       - name: Checks
@@ -95,6 +112,8 @@ jobs:
         run: |
           ./bbsearch --cpu --list
           ./bbsearch --cpu --selftest
+          ./bbsearch --cpu --selftest 2>&1 | grep -q 'BPRX fingerprints match the known answer'
+          make bprx-test CXX=g++-12
           BBSEARCH_FIELD=52 BBSEARCH_HASH=plain ./bbsearch --cpu --selftest
           make cpu-test CXX=g++-12
           if grep -qw adx /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo; then make cpu-test-adx CXX=g++-12; fi
@@ -137,6 +156,7 @@ jobs:
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch-arm64 --list
           ./bbsearch-arm64 --selftest
+          ./bbsearch-arm64 --selftest 2>&1 | grep -q 'BPRX fingerprints match the known answer'
           # each field with each hash (a core without the SHA-2 instructions, a Pi 4, hashes eight keys: plain)
           for f in mix neon 52; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h ./bbsearch-arm64 --selftest; done; done
           make cpu-test CXX=g++-12
@@ -155,7 +175,7 @@ jobs:
 
   # mingw gcc 14 (Debian 13), as Ubuntu 22.04's gcc 10 makes the processor's search ~7% slower
   windows:
-    needs: [version, kernels, kernels-bw]
+    needs: [version, kernels, kernels-bw, kernels-amd]
     runs-on: ubuntu-22.04
     container: debian:trixie
     env:
@@ -174,6 +194,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kernel-blackwell.fatbin
+          path: bitcoin/bbsearch/kernel/build
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel.hsaco
           path: bitcoin/bbsearch/kernel/build
       - name: Build
         run: make -j4 windows VERSION=$VER
@@ -215,6 +239,7 @@ jobs:
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch.exe --cpu --list
           ./bbsearch.exe --cpu --selftest
+          ./bbsearch.exe --cpu --selftest 2>&1 | tr -d '\r' | grep -q 'BPRX fingerprints match the known answer'
           BBSEARCH_FIELD=52 ./bbsearch.exe --cpu --selftest
           for h in plain avx2 shani shani-avx2; do
             if BBSEARCH_HASH=$h ./bbsearch.exe --cpu --list | grep -q '^CPU:'; then BBSEARCH_HASH=$h ./bbsearch.exe --cpu --selftest; else echo "$h: not on this runner"; fi
@@ -240,6 +265,7 @@ jobs:
           ! grep -vE '^\s*(/usr/lib/|/System/Library/Frameworks/)' libs.txt
           ./bbsearch-mac --cpu --list
           ./bbsearch-mac --cpu --selftest
+          ./bbsearch-mac --cpu --selftest 2>&1 | grep -q 'BPRX fingerprints match the known answer'
           # each field with each hash (a core without the SHA-2 instructions, a Pi 4, hashes eight keys: plain)
           for f in mix neon 52; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h ./bbsearch-mac --cpu --selftest; done; done
           make cpu-test CXX=clang++
@@ -273,7 +299,7 @@ jobs:
         run: |
           (cd out && sha256sum *.zip *.tar.gz > SHA256SUMS && cat SHA256SUMS)
           {
-            echo "bbsearch $VER: the native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA cards (Windows, Linux; only the NVIDIA driver is needed, 450.80 or newer, GTX 10xx and later) and Apple silicon Macs (macOS 12 or newer, M1 or later)."
+            echo "bbsearch $VER: the native client of the BumbleBeam puzzle pool ([puzzle.bumblebeam.org](https://puzzle.bumblebeam.org)) for NVIDIA and AMD cards (Windows, Linux; an NVIDIA card needs only its driver, 450.80 or newer, GTX 10xx and later; an AMD card, RX 6000 and later, AMD's HIP runtime: the Radeon driver on Windows, ROCm 6 or 7 on Linux) and Apple silicon Macs (macOS 12 or newer, M1 or later)."
             echo
             echo "- Windows: \`bbsearch-$VER-windows-x86_64.zip\`. Unpack and double-click \`bbsearch.exe\`: the first start asks your Bitcoin address and the power and keeps them in \`bbsearch.conf\` next to it. Not signed yet: SmartScreen may warn, choose More info › Run anyway."
             echo "- Linux: \`bbsearch-$VER-linux-x86_64.tar.gz\` (x86-64, glibc 2.25+, libcurl). \`./bbsearch --addr <your Bitcoin address>\`, or \`./bbsearch\` alone to be asked as on Windows; \`--help\` for the rest."

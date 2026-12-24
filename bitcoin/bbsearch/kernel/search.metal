@@ -50,6 +50,7 @@ struct WalkParams {
     uint32_t iter0, iters;
     uint32_t ntargets, maxHits;
     uint32_t T;                      // threads in the grid
+    uint32_t bprxOn, bprxPrefix;     // BPRX: count the candidates of the 12-bit prefix per chunk of 2^16 keys
     uint32_t pad;
 };
 
@@ -151,6 +152,20 @@ kernel void verify(device const uint32_t *centres [[buffer(0)]], constant uint32
 
 // ---------------------------------------------------------------- walk
 
+// BPRX: a candidate (one key in 4096) into its chunk's count and XOR of the hash160s, 6 words a chunk of 2^16 keys from
+// the range's first key. Atomics, so lanes, iterations and the +-iG pairs may meet in any order; out of line, so the
+// walk's hot code stays as it was
+__attribute__((noinline)) static void bprx_add(device atomic_uint *bp, uint64_t idx, uint32_t h0, uint32_t h1, uint32_t h2,
+                                                uint32_t h3, uint32_t h4) {
+    device atomic_uint *a = bp + 6 * (size_t)(idx >> 16);
+    atomic_fetch_add_explicit(a, 1u, memory_order_relaxed);
+    atomic_fetch_xor_explicit(a + 1, h0, memory_order_relaxed);
+    atomic_fetch_xor_explicit(a + 2, h1, memory_order_relaxed);
+    atomic_fetch_xor_explicit(a + 3, h2, memory_order_relaxed);
+    atomic_fetch_xor_explicit(a + 4, h3, memory_order_relaxed);
+    atomic_fetch_xor_explicit(a + 5, h4, memory_order_relaxed);
+}
+
 // P = Q + (gx, gy) given inv = 1 / (gx - Qx)
 static inline void add_pt(thread fe &rx, thread fe &ry, const thread fe &qx, const thread fe &qy, const thread fe &gx,
                           const thread fe &gy, const thread fe &inv) {
@@ -183,6 +198,7 @@ kernel void walk(device uint32_t *centres [[buffer(0)]], constant uint32_t *tb [
                  device const uint32_t *w0 [[buffer(4)]], device const uint32_t *rest [[buffer(5)]],
                  device const uint32_t *index [[buffer(6)]], device Hit *hits [[buffer(7)]],
                  device atomic_uint *nhits [[buffer(8)]], device uint32_t *pre [[buffer(9)]],
+                 device atomic_uint *bp [[buffer(10)]],
                  uint tid [[thread_position_in_grid]], uint lid [[thread_position_in_threadgroup]],
                  uint tpg [[threads_per_threadgroup]]) {
     threadgroup uint32_t bm[2048];
@@ -258,6 +274,9 @@ kernel void walk(device uint32_t *centres [[buffer(0)]], constant uint32_t *tb [
                 sha256_pub(2u + (py.w[0] & 1u), px.w, H);
                 ripemd160_32(H, h);
 #endif
+                // BPRX: the hash160's first 12 bits (byte 0, then the high half of byte 1) against the prefix
+                if (P.bprxOn && (((h[0] & 0xffu) << 4) | ((h[0] >> 12) & 0xfu)) == P.bprxPrefix)
+                    bprx_add(bp, idx, h[0], h[1], h[2], h[3], h[4]);
                 const uint32_t b = h[0] & 0xffffu;
                 if (!((bm[b >> 5] >> (b & 31)) & 1u)) continue;
                 // rare (n / 65536 of the keys): binary search for word 0, then the equal run
