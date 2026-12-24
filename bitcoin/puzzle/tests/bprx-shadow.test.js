@@ -199,6 +199,14 @@ function leafOf(origin, j) {
     }
   }
   const proved = (await prove('h1')) + (await prove('h2')) + (await prove('h3'));
+  // a key found while searching a proof task is a find: its lease id is a lease row of the prover, the block its piece
+  {
+    const pl = db.prepare('SELECT * FROM bprx_proof_leases ORDER BY issued LIMIT 1').get();
+    const row = pool.bprx.leaseRowOf(pl.lease_id), pc = pool.piece(row), from = (1n << BigInt(PUZ - 1)) + (BigInt(pl.j0) << 16n);
+    ok(row && row.addr === pl.addr && row.status === 'open' && row.sub === null, 'a proof lease: a lease row of its prover (' + JSON.stringify(row) + ')');
+    eq(pc.from.toString(16) + '-' + pc.to.toString(16), from.toString(16) + '-' + (from + (1n << BigInt(pl.h + 16)) - 1n).toString(16), 'its piece: the block searched again');
+    ok(pool.bprx.leaseRowOf('bp-nope') === undefined && pool.bprx.leaseRowOf('0123') === undefined, 'an unknown id: no row');
+  }
   ok(proved >= open, 'the proof tasks done by other searchers (' + proved + ')');
 
   // the liar's piece: its path from two searchers agree with each other, not with its node -> its account dropped

@@ -1515,7 +1515,8 @@ function createPool(o) {
   const finds = require('./finds.js').createFinds({
     db, secp: S, tx: TX, kit: KIT, node: o.node, address: o.address, puzzleOf, payout: PAYOUT, piece, close: closePiece, now: o.now, receiptKey,
     notify: o.notify, isAddress: TX.isAddress, mergedTo: (a) => mergedTo(a), transport, vault: require('./vault.js').createVault(path.join(o.dataDir, 'vault'), vaultKey, { keyId: process.env.POOL_VAULT_KEY_ID || '', onPrev: vaultPrev }),
-    leaseRow: (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id),
+    // (a BPRX proof lease, `bp-`, as a lease row: a key found while searching one is a find like any)
+    leaseRow: (id) => db.prepare('SELECT * FROM leases WHERE id = ?').get(id) || (SHADOW.on ? SHADOW.leaseRowOf(id) : undefined),
     workShares, // the work part of a find's prize, frozen into the find's row when it is made
     solved: o.solved, // /solo: the radar's solved puzzles are refused
     unread: o.unread, // and those whose address is not read yet are asked again (503)

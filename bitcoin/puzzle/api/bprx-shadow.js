@@ -23,7 +23,7 @@ const SCAN = require('./bprx4/scan.js');
 const BUILD = require('./bprx-build.js');
 
 const hex32 = (t) => typeof t === 'string' && /^[0-9a-f]{64}$/i.test(t);
-const OFF = { on: false, leaseInfo: () => undefined, credited() {}, proofLease: () => null, proofReport: () => [404, { error: 'no such lease' }], tick: async () => null, stats: () => ({ on: false }) };
+const OFF = { on: false, leaseInfo: () => undefined, credited() {}, proofLease: () => null, proofReport: () => [404, { error: 'no such lease' }], tick: async () => null, stats: () => ({ on: false }), leaseRowOf: () => undefined };
 
 function createShadow(o) {
   const db = o.db, envNum = o.envNum;
@@ -60,7 +60,8 @@ function createShadow(o) {
       answers TEXT DEFAULT '[]', excl TEXT DEFAULT '', made INTEGER);
     CREATE INDEX IF NOT EXISTS bprx_proofs_open ON bprx_proofs (status, made);
     CREATE UNIQUE INDEX IF NOT EXISTS bprx_proofs_lease ON bprx_proofs (lease_id);
-    CREATE TABLE IF NOT EXISTS bprx_banned (addr TEXT PRIMARY KEY, at INTEGER, why TEXT);`);
+    CREATE TABLE IF NOT EXISTS bprx_banned (addr TEXT PRIMARY KEY, at INTEGER, why TEXT);
+    CREATE TABLE IF NOT EXISTS bprx_proof_leases (lease_id TEXT PRIMARY KEY, puzzle INTEGER, j0 TEXT, h INTEGER, addr TEXT, who TEXT, net TEXT, issued INTEGER, expires INTEGER);`);
 
   const info = new Map();
   function leaseInfo(puzzle, size, n) {
@@ -108,6 +109,8 @@ function createShadow(o) {
     if (!p) return null;
     const lid = 'bp-' + crypto.randomBytes(12).toString('hex');
     db.prepare("UPDATE bprx_proofs SET status = 'leased', lease_id = ?, lease_who = ?, lease_addr = ?, lease_net = ?, expires = ? WHERE id = ?").run(lid, who || null, addr, net || null, t + PROOF_TTL, p.id);
+    // every proof lease kept for good (a few thousand a week): a key found while searching one is a find (leaseRow)
+    db.prepare('INSERT INTO bprx_proof_leases (lease_id, puzzle, j0, h, addr, who, net, issued, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(lid, p.puzzle, p.j0, p.h, addr, who || null, net || null, t, t + PROOF_TTL);
     const base = 1n << BigInt(p.puzzle - 1), from = base + (BigInt(p.j0) << 16n), size = 1n << BigInt(p.h + 16);
     return {
       lease: lid, kind: 'proof', puzzle: p.puzzle, from: '0x' + from.toString(16), to: '0x' + (from + size - 1n).toString(16), keys: Number(size),
@@ -316,6 +319,21 @@ function createShadow(o) {
     go();
   }
 
+  // A proof lease as a lease row (finds.js takes a key found in its block like any find: the prover's address, the
+  // block as its piece or slice). Status 'open': its searcher searched it, whatever became of the task since
+  function leaseRowOf(id) {
+    const r = typeof id === 'string' && id.startsWith('bp-') && db.prepare('SELECT * FROM bprx_proof_leases WHERE lease_id = ?').get(id);
+    if (!r) return undefined;
+    const pieceChunks = o.chunkSize(r.puzzle) >> 16n, sliceChunks = o.sliceSize >> 16n, j0 = BigInt(r.j0), size = 1n << BigInt(r.h);
+    const row = { id: r.lease_id, puzzle: r.puzzle, chunk: (j0 / pieceChunks).toString(), sub: null, subn: null, addr: r.addr, who: r.who, client: r.net,
+      status: 'open', issued: r.issued, expires: r.expires, issued_ms: r.issued * 1000, bprx_proof: 1 };
+    if (size < pieceChunks) {   // a slice (or a run of them) of its piece
+      if (sliceChunks < 1n || size % sliceChunks) return undefined;
+      row.sub = Number((j0 % pieceChunks) / sliceChunks); const n = Number(size / sliceChunks); row.subn = n > 1 ? n : null;
+    } else if (size !== pieceChunks) return undefined;
+    return row;
+  }
+
   function stats() {
     return {
       on: true, origin: origin.toString('hex'), counts, last,
@@ -324,7 +342,7 @@ function createShadow(o) {
       windows: db.prepare('SELECT puzzle, w, seq, status, tries, fails, error FROM bprx_windows ORDER BY made DESC LIMIT 8').all(),
     };
   }
-  return { on: true, origin, leaseInfo, credited, proofLease, proofReport, tick, stats };
+  return { on: true, origin, leaseInfo, credited, proofLease, proofReport, tick, stats, leaseRowOf };
 }
 
 module.exports = { createShadow };
