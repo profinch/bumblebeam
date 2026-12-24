@@ -39,7 +39,9 @@ function createShadow(o) {
   // the pool's own chunk search: half the cores by default (it runs beside the API)
   const THREADS = envNum('POOL_BPRX_THREADS', 0, 0, 256, true) || Math.max(1, Math.floor(require('os').availableParallelism() / 2));
   const JUDGE_MAX = envNum('POOL_BPRX_JUDGE_MAX', 200000, 0, 1e9, true);   // blocks; the reference judge holds BigInt sets
-  const TRIES = 8, FAILS = 3, ANSWERS = 4, PROOF_PER_MIN = 30;
+  // a searcher takes proof tasks once it has this many keys credited (default: 16 pieces of 2^33)
+  const PROVER_KEYS = envNum('POOL_BPRX_PROVER_KEYS', 16 * 2 ** 33, 0, 1e30);
+  const TRIES = 8, FAILS = 3, ANSWERS = 6, PROOF_PER_MIN = 30;
   const now = o.now || (() => Math.floor(Date.now() / 1000));
   const dir = path.join(o.dataDir, 'bprx');
   const scan = o.scan || ((base, chunks, prefix) => SCAN.scanMany(base, chunks, prefix, THREADS));
@@ -49,7 +51,7 @@ function createShadow(o) {
   const seed = o.loadKey('POOL_BPRX_KEY', 'bprx-key', (t) => hex32(t), () => crypto.randomBytes(32).toString('hex'));
   const origin = B.L.signer(seed).pub;
 
-  db.exec(`CREATE TABLE IF NOT EXISTS bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, j0 TEXT, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));
+  db.exec(`CREATE TABLE IF NOT EXISTS bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));
     CREATE INDEX IF NOT EXISTS bprx_nodes_at ON bprx_nodes (puzzle, at);
     CREATE TABLE IF NOT EXISTS bprx_windows (puzzle INTEGER, w INTEGER, seq INTEGER, status TEXT, made INTEGER, done INTEGER, dropped TEXT, seed TEXT,
       tries INTEGER DEFAULT 0, fails INTEGER DEFAULT 0, error TEXT, PRIMARY KEY (puzzle, w));
@@ -70,7 +72,7 @@ function createShadow(o) {
 
   // a credited report: its nodes, if any and well formed, kept (l: the lease row; from: its first key; size: the keys
   // of one block; n: its blocks)
-  const putNode = db.prepare('INSERT OR REPLACE INTO bprx_nodes (lease, k, puzzle, j0, h, node, at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const putNode = db.prepare('INSERT OR REPLACE INTO bprx_nodes (lease, k, puzzle, h, node, at) VALUES (?, ?, ?, ?, ?, ?)');
   const counts = { reports: 0, withNodes: 0, badNodes: 0 };
   function credited(l, body, from, size, n, at) {
     counts.reports++;
@@ -78,13 +80,12 @@ function createShadow(o) {
     if (!x || !Array.isArray(x.nodes)) return;
     const bits = BigInt(size).toString(2).length - 1;
     if (bits < 16 || x.nodes.length !== n || !x.nodes.every(hex32)) { counts.badNodes++; return; }
-    const j0 = (from - (1n << BigInt(l.puzzle - 1))) >> 16n;
-    x.nodes.forEach((h, k) => putNode.run(l.id, k, l.puzzle, (j0 + (BigInt(k) << BigInt(bits - 16))).toString(), bits - 16, Buffer.from(h, 'hex'), at));
+    x.nodes.forEach((h, k) => putNode.run(l.id, k, l.puzzle, bits - 16, Buffer.from(h, 'hex'), at));
     counts.withNodes++;
   }
 
   // ---------- proof tasks ----------
-  // Taken only by a searcher with work credited in the last 30 days and not banned; never by the block's own searcher
+  // Taken only by a searcher with PROVER_KEYS keys credited, some in the last 30 days, and not banned; never by the block's own searcher
   // (address, browser or network) nor one who already answered for it; one open task per address, browser or network;
   // PROOF_PER_MIN a minute per network. A task gets a new lease id each time it is handed out, and only that id, before
   // its end (and 10 min of grace), is taken for an answer
@@ -99,6 +100,8 @@ function createShadow(o) {
     perMin.set(k, c + 1);
     if (!addr || db.prepare('SELECT 1 FROM bprx_banned WHERE addr = ?').get(addr)) return null;
     if (!db.prepare("SELECT 1 FROM leases WHERE addr = ? AND status = 'done' AND done_at > ? LIMIT 1").get(addr, t - 30 * 86400)) return null;
+    const pl = db.prepare('SELECT keys FROM players WHERE addr = ?').get(addr);
+    if (!pl || Number(pl.keys) < PROVER_KEYS) return null;
     if (db.prepare("SELECT 1 FROM bprx_proofs WHERE status = 'leased' AND (lease_addr = ? OR lease_who = ? OR lease_net = ?) LIMIT 1").get(addr, who || '-', net || '-')) return null;
     const p = db.prepare(`SELECT * FROM bprx_proofs WHERE status = 'open' AND COALESCE(owner_addr, '') <> ? AND COALESCE(owner_who, '') <> ? AND COALESCE(owner_net, '') <> ?
       AND instr(excl, ?) = 0 AND instr(excl, ?) = 0 AND instr(excl, ?) = 0 ORDER BY made, id LIMIT 1`).get(addr, who || '-', net || '-', tok(addr), tok(who), tok(net));
@@ -165,16 +168,15 @@ function createShadow(o) {
     }
     const rep = readReport(puzzle, row.w);
     try {
-      if (row.status === 'commit') return await doCommit(puzzle, row, rep);
-      if (row.status === 'proving') return await doProving(puzzle, row, rep);
-      if (row.status === 'record') return await doRecord(puzzle, row, rep);
+      const r = row.status === 'commit' ? await doCommit(puzzle, row, rep) : row.status === 'proving' ? await doProving(puzzle, row, rep) : row.status === 'record' ? await doRecord(puzzle, row, rep) : null;
+      if (row.fails) db.prepare('UPDATE bprx_windows SET fails = 0 WHERE puzzle = ? AND w = ?').run(puzzle, row.w);   // failures count only in a row
+      return r;
     } catch (e) {
       const fails = (row.fails || 0) + 1;
       db.prepare('UPDATE bprx_windows SET fails = ?, error = ? WHERE puzzle = ? AND w = ?').run(fails, String(e.message).slice(0, 500), puzzle, row.w);
       if (fails >= FAILS) return finish(puzzle, row.w, 'given up', Object.assign(rep, { error: 'failed ' + fails + ' times: ' + e.message }));
       throw e;
     }
-    return null;
   }
   function readReport(p, w) { try { return JSON.parse(fs.readFileSync(reportPath(p, w), 'utf8')); } catch (_) { return { puzzle: p, window: w, from: EPOCH + w * WINDOW, to: windowEnd(w), tries: [] }; } }
   function params(puzzle, row) {
@@ -190,7 +192,7 @@ function createShadow(o) {
     const tr = { try: (row.tries || 0) + 1, blocks: c.blocks, skipped: c.skipped, committed: c.committed, uncommitted: c.uncommitted, partsBytes: c.partsBytes, commitMs: Date.now() - t0, root: c.root };
     rep.tries.push(tr);
     db.prepare('UPDATE bprx_windows SET tries = tries + 1 WHERE puzzle = ? AND w = ?').run(puzzle, row.w);
-    if (c.uncommittedOnly || c.noPicks) {
+    if (c.uncommittedOnly) {
       db.prepare("UPDATE bprx_windows SET status = 'record', seed = NULL WHERE puzzle = ? AND w = ?").run(puzzle, row.w);
       writeJson(reportPath(puzzle, row.w), rep);
       return doRecord(puzzle, winRow(puzzle, row.w), rep);
@@ -200,7 +202,7 @@ function createShadow(o) {
     const ins = db.prepare("INSERT OR IGNORE INTO bprx_proofs (id, puzzle, w, seed, j0, h, node, picks, owner_addr, owner_who, owner_net, status, made) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)");
     db.exec('BEGIN');
     try {
-      for (const b of c.picked) ins.run(c.seed.slice(0, 16) + '-' + b.j0, puzzle, row.w, c.seed, String(b.j0), b.h, b.node, JSON.stringify(b.chunks.map((j) => String(j - b.j0))), b.owner.addr, b.owner.who, b.owner.net, now());
+      for (const b of c.picked) ins.run(c.seed.slice(0, 16) + '-' + b.j0, puzzle, row.w, c.seed, b.j0, b.h, b.node, JSON.stringify(b.offsets), b.owner.addr, b.owner.who, b.owner.net, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     // the pool's own leaves of the picked chunks: searched once per commitment
@@ -281,7 +283,10 @@ function createShadow(o) {
 
   async function doRecord(puzzle, row, rep) {
     const fd = feedOf(puzzle);
-    if (fd.seq >= row.seq) return finish(puzzle, row.w, 'done', rep);   // done before a restart cut it short
+    if (fd.seq >= row.seq) {   // recorded before a restart cut the step short: its claimed set put in place too
+      if (fs.existsSync(claimsPath(puzzle) + '.tmp')) fs.renameSync(claimsPath(puzzle) + '.tmp', claimsPath(puzzle));
+      return finish(puzzle, row.w, 'done', rep);
+    }
     let below = [];
     try { below = JSON.parse(fs.readFileSync(path.join(dir, `below-${puzzle}-${row.w}.json`), 'utf8')); } catch (_) { /* no commitment */ }
     const t0 = Date.now();

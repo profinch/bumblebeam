@@ -48,7 +48,8 @@ one node per block, in order (`nodes` of them). Wrong count or form: ignored (st
 
 ## 4. Proof tasks (bbsearch and the page only; never boards)
 
-A client that can do them asks its lease with `"bprx_proof": true`. It may then get, instead of a piece:
+A client that can do them asks its lease with `"bprx_proof": true` (a single lease: never in a run with `pieces`), once its
+payout address has enough work credited (`POOL_BPRX_PROVER_KEYS`, 16 pieces by default). It may then get, instead of a piece:
 
 ```
 { "lease": "bp-...", "kind": "proof", "puzzle": 71, "from": "0x..", "to": "0x..", "keys": 8589934592,

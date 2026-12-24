@@ -69,6 +69,46 @@ function leafOf(origin, j) {
     eq(f.root.toString('hex'), ref.root.toString('hex'), 'fold: the root of the reference tree');
     ok([...want].every(([d, ps]) => [...ps].every((p) => (f.got.get(d + ':' + p) || B.Z32).equals(ref.levels[d].get(BigInt(p)) || B.Z32))), 'fold: the nodes asked for');
   }
+  // ---- picks in the upper half of #71 (chunk numbers past 2^53): the commit step's equal the reference's (BigInt)
+  {
+    const BUILD = require('../api/bprx-build.js');
+    const d71 = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-bprx71-')), n = 40;
+    const j0 = new Float64Array(n), h = new Uint8Array(n).fill(17), has = new Uint8Array(n).fill(1), acct = new Uint32Array(n), node = crypto.randomBytes(32 * n);
+    for (let i = 0; i < n; i++) j0[i] = 2 ** 53 + i * 2 ** 17 * 1000;
+    fs.writeFileSync(path.join(d71, 'win-71-0.bin'), Buffer.concat([Buffer.from(j0.buffer), Buffer.from(h.buffer), Buffer.from(has.buffer), Buffer.from(acct.buffer), node]));
+    fs.writeFileSync(path.join(d71, 'win-71-0.json'), JSON.stringify({ n, accts: [{ addr: 'x', who: null, net: null }], skipped: {} }));
+    const c = BUILD.commit({ dir: d71, puzzle: 71, w: 0, origin: '11'.repeat(32), seq: 1, prev: '00'.repeat(32), time: 1, q: 5000, dropped: [], claimsFile: path.join(d71, 'none') });
+    const pairs = []; for (let i = 0; i < n; i++) { const a = BigInt(j0[i]); pairs.push([a << 16n, (a + (1n << 17n)) << 16n]); }
+    const R = B.resolveParts(B.space(71), [{ kind: 'set', set: B.S.norm(pairs), committed: true }], B.S.EMPTY);
+    const d = B.drawPicks(Buffer.from(c.seed, 'hex'), R, 5000);
+    eq(c.picks.filter((p, i) => BigInt(p) !== d.picks[i].j).length, 0, '#71 past 2^53: all 5000 picks equal the reference\'s');
+    ok(c.picked.every((b) => b.offsets.every((x) => BigInt(x) >= 0n && BigInt(x) < 1n << 17n)), '#71: every pick inside its block');
+  }
+  // ---- the freeze at #71's sizes (pieces 2^33, slices 2^24): a piece, a run of 3 slices with nodes, a slice of that
+  // run credited again, a piece already claimed, work outside the window
+  {
+    const BUILD = require('../api/bprx-build.js'), { DatabaseSync } = require('node:sqlite');
+    const df = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-bprxf-')), dbf = path.join(df, 'pool.db'), d = new DatabaseSync(dbf);
+    d.exec(`CREATE TABLE leases (id TEXT, puzzle INTEGER, chunk TEXT, sub INTEGER, subn INTEGER, addr TEXT, who TEXT, client TEXT, status TEXT, done_at INTEGER);
+      CREATE TABLE bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));`);
+    const L = d.prepare('INSERT INTO leases VALUES (?, 71, ?, ?, ?, ?, ?, ?, ?, ?)'), N = d.prepare('INSERT INTO bprx_nodes VALUES (?, ?, 71, ?, ?, 0)');
+    L.run('p5', '5', null, null, 'A', 'wa', 'na', 'done', 100); N.run('p5', 0, 17, Buffer.alloc(32, 5));
+    L.run('s7', '7', 10, 3, 'B', 'wb', 'nb', 'done', 110); for (let k = 0; k < 3; k++) N.run('s7', k, 8, Buffer.alloc(32, 70 + k));
+    L.run('s7b', '7', 11, null, 'C', 'wc', 'nc', 'done', 120);
+    L.run('p9', '9', null, null, 'A', 'wa', 'na', 'done', 130);
+    L.run('p11', '11', null, null, 'A', 'wa', 'na', 'done', 99999);
+    L.run('p12', '12', null, null, 'A', 'wa', 'na', 'redo', 140);
+    d.close();
+    const claims = path.join(df, 'claims.f64');
+    fs.writeFileSync(claims, Buffer.from(Float64Array.from([9 * 2 ** 17, 10 * 2 ** 17]).buffer));
+    const r = BUILD.freeze({ dbPath: dbf, dir: df, puzzle: 71, w: 0, epoch: 0, window: 1000, claimsFile: claims, chunkBits: 33, sliceBits: 24 });
+    const F = BUILD.loadFrozen({ dir: df, puzzle: 71, w: 0 });
+    eq(r.n, 4, 'freeze: the piece and the run\'s 3 slices');
+    eq(JSON.stringify(r.skipped), JSON.stringify({ claimed: 1, unaligned: 0, twice: 1 }), 'freeze: one already claimed, one credited twice');
+    eq([...F.j0].join(' '), [5 * 2 ** 17, 7 * 2 ** 17 + 10 * 256, 7 * 2 ** 17 + 11 * 256, 7 * 2 ** 17 + 12 * 256].join(' '), 'freeze: first chunks in order');
+    eq([...F.h].join(' ') + ' / ' + [...F.has].join(' '), '17 8 8 8 / 1 1 1 1', 'freeze: heights and nodes');
+    ok(F.node.subarray(32, 64).equals(Buffer.alloc(32, 70)) && F.node.subarray(96, 128).equals(Buffer.alloc(32, 72)), 'freeze: each slice its own node');
+  }
   // ---- the fast set encoder: bset reads back what it writes, and its size is bset's
   {
     const F = require('../api/bprx4/fastset.js'), BS = require('../api/bprx4/bset.js');
@@ -94,7 +134,7 @@ function leafOf(origin, j) {
     pool.stop();
   }
 
-  const env = Object.assign({}, base, { POOL_BPRX: '1', POOL_BPRX_EPOCH: String(clock), POOL_BPRX_WINDOW_DAYS: String(1 / 24), POOL_BPRX_DELAY_DAYS: '0', POOL_BPRX_Q: '3200' });
+  const env = Object.assign({}, base, { POOL_BPRX: '1', POOL_BPRX_EPOCH: String(clock), POOL_BPRX_WINDOW_DAYS: String(1 / 24), POOL_BPRX_DELAY_DAYS: '0', POOL_BPRX_Q: '3200', POOL_BPRX_PROVER_KEYS: String(2 ** CB) });
   const { pool, db, dir } = makePool(env);
   ok(pool.bprx.on, 'on: the module is on');
   const origin = pool.bprx.origin;
@@ -194,7 +234,7 @@ function leafOf(origin, j) {
   eq(JSON.parse(fs.readFileSync(path.join(dir, 'bprx', 'feed-' + PUZ + '.json'), 'utf8')).seq, 1, 'the feed is still at its first record');
   // a run of 3 slices of 2^16 keys: one node each, at its own chunk
   pool.bprx.credited({ id: 'run1', puzzle: PUZ, who: 'w', addr: 'a' }, { bprx: { nodes: ['11'.repeat(32), '22'.repeat(32), '33'.repeat(32)] } }, (1n << 23n) + (40n << 16n), 1n << 16n, 3, clock);
-  eq(db.prepare("SELECT GROUP_CONCAT(j0 || '/' || h, ' ') AS g FROM bprx_nodes WHERE lease = 'run1' ORDER BY k").get().g, '40/0 41/0 42/0', 'a run of slices: a node per slice, at chunks 40, 41, 42');
+  eq(db.prepare("SELECT GROUP_CONCAT(k || '/' || h || '/' || hex(node), ' ') AS g FROM (SELECT * FROM bprx_nodes WHERE lease = 'run1' ORDER BY k)").get().g, ['0/0/' + '11'.repeat(32), '1/0/' + '22'.repeat(32), '2/0/' + '33'.repeat(32)].join(' ').toUpperCase(), 'a run of slices: a node per slice, in order, at height 0');
   pool.bprx.credited({ id: 'run2', puzzle: PUZ }, { bprx: { nodes: ['11'.repeat(32)] } }, 1n << 23n, 1n << 16n, 3, clock);
   eq(db.prepare("SELECT COUNT(*) AS n FROM bprx_nodes WHERE lease = 'run2'").get().n, 0, 'a wrong count of nodes: none kept');
   pool.stop();

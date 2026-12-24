@@ -5,8 +5,10 @@
 //   commit  the parts, the tree's root (a fold over typed arrays), the seed and the picks
 //   record  the openings (the fold again for the nodes the walk needs, the paths from the proof tasks below the
 //           blocks), the signed record, the claimed set after it; judged as a follower would when not too large
-// Positions are Numbers: blocks of at least 2^8 chunks in #71 (pieces 2^17, slices 2^8), so every position at a
-// block's height and every first chunk is exact; anything that is not (a level-0 position past 2^53) is refused.
+// Positions in the fold are Numbers: blocks of at least 2^8 chunks in #71 (pieces 2^17, slices 2^8), so every position
+// at a block's height or above and every first chunk is exact (fold() refuses a block position that is not). A picked
+// chunk is a first chunk plus any offset, past 2^53 in the upper half of #71: picks are BigInt (decimal strings across
+// threads), never Numbers.
 'use strict';
 
 const fs = require('fs');
@@ -76,6 +78,20 @@ function overlaps(iv, a, b) { // iv sorted pairs; does [a, b) meet them
   while (lo < hi) { const m = (lo + hi) >> 1; if (iv[2 * m + 1] <= a) lo = m + 1; else hi = m; }
   return 2 * lo < iv.length && iv[2 * lo] < b;
 }
+// growable typed columns: no object per block (a week of slices is millions)
+class Cols {
+  constructor() { this.n = 0; this.cap = 1024; this.j0 = new Float64Array(this.cap); this.h = new Uint8Array(this.cap); this.has = new Uint8Array(this.cap); this.acct = new Uint32Array(this.cap); this.node = Buffer.alloc(32 * this.cap); }
+  push(j0, h, node, acct) {
+    if (this.n === this.cap) {
+      const c = this.cap * 2, g = (A) => { const x = new A.constructor(c); x.set(A); return x; };
+      this.j0 = g(this.j0); this.h = g(this.h); this.has = g(this.has); this.acct = g(this.acct);
+      const nb = Buffer.alloc(32 * c); this.node.copy(nb); this.node = nb; this.cap = c;
+    }
+    const i = this.n++;
+    this.j0[i] = j0; this.h[i] = h; this.acct[i] = acct; this.has[i] = node ? 1 : 0;
+    if (node) node.copy(this.node, 32 * i);
+  }
+}
 function freeze(o) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(o.dbPath, { readOnly: true });
@@ -83,23 +99,25 @@ function freeze(o) {
     const claims = loadClaims(o.claimsFile);
     const pieceChunks = 2 ** (o.chunkBits - 16), sliceChunks = 2 ** (o.sliceBits - 16);
     const t0 = o.epoch + o.w * o.window, t1 = t0 + o.window;
-    const rows = [], accts = [], acctIx = new Map();
-    let skipped = { claimed: 0, unaligned: 0, twice: 0 };
+    const cols = new Cols(), accts = [], acctIx = new Map();
+    const skipped = { claimed: 0, unaligned: 0, twice: 0 };
+    // in the order of the space (the sort is SQLite's, on disk if need be), a lease's nodes next to each other
     const q = db.prepare(`SELECT l.id, l.chunk, l.sub, l.subn, l.addr, l.who, l.client, n.k, n.h, n.node FROM leases l LEFT JOIN bprx_nodes n ON n.lease = l.id
-      WHERE l.puzzle = ? AND l.status = 'done' AND l.done_at >= ? AND l.done_at < ? ORDER BY l.id, n.k`);
-    let cur = null;
+      WHERE l.puzzle = ? AND l.status = 'done' AND l.done_at >= ? AND l.done_at < ? ORDER BY CAST(l.chunk AS INTEGER), COALESCE(l.sub, -1), l.id, n.k`);
+    let cur = null, end = -1;
     const flush = () => {
       if (!cur) return;
-      const l = cur.l, slice = l.sub != null, n = slice ? (l.subn || 1) : 1;
-      const size = slice ? sliceChunks : pieceChunks;
+      const l = cur.l, slice = l.sub != null, n = slice ? (l.subn || 1) : 1, size = slice ? sliceChunks : pieceChunks;
       const key = (l.addr || '') + '|' + (l.who || '') + '|' + (l.client || '');
       if (!acctIx.has(key)) { acctIx.set(key, accts.length); accts.push({ addr: l.addr || null, who: l.who || null, net: l.client || null }); }
       for (let k = 0; k < n; k++) {
-        const j0 = Number(l.chunk) * pieceChunks + (slice ? (l.sub + k) * sliceChunks : 0);
         if (size < 1) { skipped.unaligned++; continue; }
+        const j0 = Number(l.chunk) * pieceChunks + (slice ? (l.sub + k) * sliceChunks : 0);
         if (overlaps(claims, j0, j0 + size)) { skipped.claimed++; continue; }
-        const nd = cur.nodes.get(k);
-        rows.push({ j0, h: Math.log2(size), node: nd && nd.h === Math.log2(size) ? nd.node : null, acct: acctIx.get(key) });
+        if (j0 < end) { skipped.twice++; continue; }   // credited twice in the window (or a piece and its slices)
+        const nd = cur.nodes.get(k), h = Math.log2(size);
+        cols.push(j0, h, nd && nd.h === h ? nd.node : null, acctIx.get(key));
+        end = j0 + size;
       }
     };
     for (const r of q.iterate(o.puzzle, t0, t1)) {
@@ -107,13 +125,8 @@ function freeze(o) {
       if (r.k != null) cur.nodes.set(r.k, { h: r.h, node: Buffer.from(r.node) });
     }
     flush();
-    rows.sort((x, y) => x.j0 - y.j0);
-    const keep = [];
-    for (const r of rows) { if (keep.length && keep[keep.length - 1].j0 + 2 ** keep[keep.length - 1].h > r.j0) { skipped.twice++; continue; } keep.push(r); }
-    const n = keep.length, j0 = new Float64Array(n), h = new Uint8Array(n), has = new Uint8Array(n), acct = new Uint32Array(n), node = Buffer.alloc(32 * n);
-    keep.forEach((r, i) => { j0[i] = r.j0; h[i] = r.h; acct[i] = r.acct; if (r.node) { has[i] = 1; r.node.copy(node, 32 * i); } });
-    const base = winFile(o.dir, o.puzzle, o.w);
-    fs.writeFileSync(base + '.bin.tmp', Buffer.concat([Buffer.from(j0.buffer), Buffer.from(h.buffer), Buffer.from(has.buffer), Buffer.from(acct.buffer), node]));
+    const n = cols.n, base = winFile(o.dir, o.puzzle, o.w);
+    fs.writeFileSync(base + '.bin.tmp', Buffer.concat([Buffer.from(cols.j0.buffer, 0, 8 * n), Buffer.from(cols.h.buffer, 0, n), Buffer.from(cols.has.buffer, 0, n), Buffer.from(cols.acct.buffer, 0, 4 * n), cols.node.subarray(0, 32 * n)]));
     fs.writeFileSync(base + '.json.tmp', JSON.stringify({ n, accts, skipped }));
     fs.renameSync(base + '.bin.tmp', base + '.bin'); fs.renameSync(base + '.json.tmp', base + '.json');
     return { n, skipped };
@@ -124,9 +137,7 @@ function loadFrozen(o) {
   let at = 0;
   const take = (bytes) => { const s = b.buffer.slice(b.byteOffset + at, b.byteOffset + at + bytes); at += bytes; return s; };
   const j0 = new Float64Array(take(8 * n)), h = new Uint8Array(take(n)), has = new Uint8Array(take(n));
-  const pad = (4 - (at % 4)) % 4; // (Uint32Array needs no alignment of its own copy)
-  const acct = new Uint32Array(take(4 * n)), node = Buffer.from(take(32 * n));
-  void pad;
+  const acct = new Uint32Array(take(4 * n)), node = Buffer.from(take(32 * n));   // (each a copy: aligned)
   return { n, j0, h, has, acct, node, accts: meta.accts, skipped: meta.skipped };
 }
 
@@ -154,11 +165,13 @@ function commitOf(o, F, P) {
   // the committed part's slots: its chunks in ascending order (its blocks are disjoint and sorted)
   const cum = new Float64Array(P.com.length + 1);
   P.com.forEach((i, k) => { cum[k + 1] = cum[k] + 2 ** F.h[i]; });
-  const chunkAt = (sb) => { const s = Number(sb); let lo = 0, hi = P.com.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; } return { j: F.j0[P.com[lo]] + (s - cum[lo]), b: lo }; };
-  const part = { slots: BigInt(cum[P.com.length]), chunkAt: (s) => BigInt(chunkAt(s).j), posOf: (s) => BigInt(chunkAt(s).j) };
+  // (slots and offsets inside the window are below 2^53: Numbers; the chunk is the block's first chunk plus the offset,
+  // added in BigInt)
+  const chunkAt = (sb) => { const s = Number(sb); let lo = 0, hi = P.com.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; } return { j: BigInt(F.j0[P.com[lo]]) + BigInt(s - cum[lo]), b: lo }; };
+  const part = { slots: BigInt(cum[P.com.length]), chunkAt: (s) => chunkAt(s).j, posOf: (s) => chunkAt(s).j };
   const d = B.drawPicks(seed, [part], o.q);
-  if (!d.ok) return { rec, height, root, commitBody, seed, picks: null };
-  const picks = d.picks.map((p) => { const c = chunkAt(p.slot); return { j: c.j, b: P.com[c.b] }; });
+  if (!d.ok) throw new Error('bprx-build: fewer than q kept slots in 64q draws (a set part has none to skip: cannot happen)');
+  const picks = d.picks.map((p) => { const c = chunkAt(p.slot); return { j: c.j, b: P.com[c.b] }; });   // j: BigInt
   return { rec, height, root, commitBody, seed, picks };
 }
 function commit(o) {
@@ -166,13 +179,13 @@ function commit(o) {
   const F = loadFrozen(o), P = partsOf(o, F), C = commitOf(o, F, P);
   const blocks = new Map();
   for (const p of C.picks || []) {
-    if (!blocks.has(p.b)) { const a = F.accts[F.acct[p.b]]; blocks.set(p.b, { j0: F.j0[p.b], h: F.h[p.b], node: F.node.subarray(32 * p.b, 32 * p.b + 32).toString('hex'), owner: a, chunks: [] }); }
-    blocks.get(p.b).chunks.push(p.j);
+    if (!blocks.has(p.b)) { const a = F.accts[F.acct[p.b]]; blocks.set(p.b, { j0: BigInt(F.j0[p.b]).toString(), h: F.h[p.b], node: F.node.subarray(32 * p.b, 32 * p.b + 32).toString('hex'), owner: a, offsets: new Set() }); }
+    blocks.get(p.b).offsets.add((p.j - BigInt(F.j0[p.b])).toString());
   }
   return {
     blocks: F.n, skipped: F.skipped, committed: P.com.length, uncommitted: P.unc.length, partsBytes: P.partsBody.length,
-    root: C.root && C.root.toString('hex'), seed: C.seed && C.seed.toString('hex'), uncommittedOnly: !P.com.length, noPicks: C.picks === null,
-    picks: (C.picks || []).map((p) => p.j), picked: [...blocks.values()].map((b) => Object.assign(b, { chunks: [...new Set(b.chunks)] })),
+    root: C.root && C.root.toString('hex'), seed: C.seed && C.seed.toString('hex'), uncommittedOnly: !P.com.length,
+    picks: (C.picks || []).map((p) => p.j.toString()), picked: [...blocks.values()].map((b) => Object.assign(b, { offsets: [...b.offsets] })),
   };
 }
 
@@ -187,7 +200,7 @@ function record(o) {
   if (C.commitBody) {
     const below = new Map(o.below.map(([k, v]) => [k, Buffer.from(v, 'hex')]));
     const known = new Map([[0, new Map()]]);
-    for (const p of C.picks) { const lf = below.get('0:' + p.j); if (!lf) throw new Error('bprx-build: no leaf for pick ' + p.j); known.get(0).set(BigInt(p.j), lf); }
+    for (const p of C.picks) { const lf = below.get('0:' + p.j); if (!lf) throw new Error('bprx-build: no leaf for pick ' + p.j); known.get(0).set(p.j, lf); }
     const want = new Map();
     B.walk(C.height, new Map([[0, new Map(known.get(0))]]), (d, pos) => { if (!want.has(d)) want.set(d, []); want.get(d).push(Number(pos)); return Z32; });
     for (const [d, a] of want) want.set(d, Float64Array.from(a).sort());
