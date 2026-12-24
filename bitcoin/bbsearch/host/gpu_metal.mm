@@ -21,7 +21,7 @@ __asm__(".section __TEXT,__const\n"
 extern "C" const char bb_metal_src[];
 
 struct Hit { uint32_t iter, tid; int32_t delta; uint32_t target; };
-struct WalkParams { uint64_t limit; uint32_t iter0, iters, ntargets, maxHits, T, pad; };
+struct WalkParams { uint64_t limit; uint32_t iter0, iters, ntargets, maxHits, T, bprxOn, bprxPrefix, pad; };
 struct VerifyParams { uint64_t limit; uint32_t iters, T; };
 
 // Keys around each centre (2B+1 a window). Measured on an M5 Pro (16 cores): B = 256, 512, 1024 within 3% of each
@@ -40,6 +40,8 @@ struct Mtl {
     id<MTLComputePipelineState> init = nil, walk = nil, verify = nil;
     id<MTLBuffer> tables = nil, centres = nil, pre = nil, bitmap = nil, w0 = nil, rest = nil, index = nil;
     id<MTLBuffer> hits[2] = {nil, nil}, nhits[2] = {nil, nil}, nbad = nil;
+    id<MTLBuffer> bprx = nil;           // BPRX chunk accumulators (6 words a chunk), grown to the largest range asked
+    size_t bprxCap = 0;                 // words
     id<MTLCommandBuffer> cb[2] = {nil, nil};
     size_t tcap = 0;
 };
@@ -51,6 +53,7 @@ public:
     std::vector<Found> search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                               const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                               const std::function<void(const Found &)> &onFound) override;
+    bool can_bprx() const override { return true; }
 private:
     Mtl *m = nullptr;                   // the Metal objects
 };
@@ -204,6 +207,7 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
     if (!count) return found;
     if (from.is_zero()) throw std::runtime_error("the range starts at key 0");
     std::string bad;            // a wrong hit: thrown once the queued launch is read
+    const uint64_t nchunks = bprx ? (count + 0xffff) >> 16 : 0;      // BPRX: the search's chunks of 2^16 keys
     @autoreleasepool {
     // a launch left queued by a search that threw: finished before its buffers are used again
     for (int b = 0; b < 2; b++) if (m->cb[b]) { [m->cb[b] waitUntilCompleted]; m->cb[b] = nil; }
@@ -238,6 +242,19 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         }
     }
 
+    // BPRX: the chunks' accumulators zeroed before the first launch (the search's chunks: 2^16 keys from `from`); with
+    // none asked the kernel still needs a buffer bound, a small one it never writes
+    const size_t bpWords = std::max<size_t>(6, (size_t)nchunks * 6);
+    if (bpWords > m->bprxCap || !m->bprx) {
+        m->bprx = nil;
+        m->bprxCap = 0;                 // set only once the allocation succeeded
+        m->bprx = [m->dev newBufferWithLength:bpWords * 4 options:MTLResourceStorageModeShared];
+        if (!m->bprx) throw std::runtime_error("out of GPU memory (BPRX)");
+        m->bprxCap = bpWords;
+    }
+    if (bprx) memset(m->bprx.contents, 0, (size_t)nchunks * 24);
+    const uint32_t bpOn = bprx ? 1 : 0, bpPrefix = bprx ? bprx->prefix : 0;
+
     // the first centres: from*G + (B + t*(2B+1))*G
     uint32_t bxy[16];
     {
@@ -267,7 +284,7 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         uint32_t it = (uint32_t)std::max<double>(1, std::min<double>(ipl, (double)(itersTotal - next)));
         L[b] = {(uint32_t)next, it, now_s()};
         *(uint32_t *)m->nhits[b].contents = 0;       // its previous launch has been read
-        WalkParams p{count, (uint32_t)next, it, n, MAX_HITS, threads, 0};
+        WalkParams p{count, (uint32_t)next, it, n, MAX_HITS, threads, bpOn, bpPrefix, 0};
         id<MTLCommandBuffer> cb = [m->q commandBuffer];
         id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
         [e setComputePipelineState:m->walk];
@@ -281,6 +298,7 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         [e setBuffer:m->hits[b] offset:0 atIndex:7];
         [e setBuffer:m->nhits[b] offset:0 atIndex:8];
         [e setBuffer:m->pre offset:0 atIndex:9];
+        [e setBuffer:m->bprx offset:0 atIndex:10];
         [e dispatchThreads:MTLSizeMake(threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpb, 1, 1)];
         [e endEncoding];
         [cb commit];
@@ -310,7 +328,9 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         const double per = busy / std::max<uint32_t>(1, L[cur].iters);
         worked = power < 100 ? worked + busy : 0;
         lastBusy = busy;
-        if (per > 0) ipl = std::max(1.0, std::min(256.0, LAUNCH_S / per));
+        // learnt only from searches of a full pass at least: a short one (the BPRX self-test, a small proof task) says
+        // nothing of a full launch
+        if (per > 0 && count >= kpi) ipl = std::max(1.0, std::min(256.0, LAUNCH_S / per));
         const uint32_t nh = *(uint32_t *)m->nhits[cur].contents;
         const Hit *hh = (const Hit *)m->hits[cur].contents;
         if (nh > MAX_HITS && bad.empty()) bad = "too many hits in one launch (" + std::to_string(nh) + ")";
@@ -376,5 +396,12 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
     }
     }
     if (!bad.empty()) throw std::runtime_error(bad);
+    if (bprx) {
+        bprx->w.clear();
+        if (!(stopped && *stopped) && nchunks) {
+            bprx->w.resize((size_t)nchunks * 6);
+            memcpy(bprx->w.data(), m->bprx.contents, (size_t)nchunks * 24);
+        }
+    }
     return found;
 }

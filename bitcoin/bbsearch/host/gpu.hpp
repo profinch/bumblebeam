@@ -91,7 +91,7 @@ public:
     // planted keys at the edges of threads, iterations and the range's end must be found exactly (and nothing else)
     bool selftest(std::string &report);
     // BPRX: set before search() to have the search count the candidates of acc->prefix per chunk of 2^16 keys from its
-    // first key into acc->w (sized and zeroed by search). Back ends that cannot count (Metal) leave it alone:
+    // first key into acc->w (sized and zeroed by search). Back ends that cannot count leave it alone:
     // can_bprx() false. bprx_selftest: the spec's known answer (#26, chunks 0..3) through this device's search
     bprx::Acc *bprx = nullptr;
     virtual bool can_bprx() const { return false; }

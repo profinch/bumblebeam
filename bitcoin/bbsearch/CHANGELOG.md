@@ -17,14 +17,16 @@ AMD cards, and BPRX fingerprints:
 - **BPRX fingerprints** (the pool's proof of what was searched, while it runs it in shadow mode): a piece's lease may
   ask for them; the card or the processor then counts, per chunk of 2^16 keys, the keys whose hash160 begins with the
   lease's 12-bit prefix, and the report carries one Merkle node per block. It costs no measurable speed. Credit never
-  depends on it, and a device that fails the BPRX known answer at its start sends none. A Mac sends none yet.
+  depends on it, and a device that fails the BPRX known answer at its start sends none. On a Mac the GPU counts them
+  too (Metal, the same atomics in its walk), at no cost in speed: an M5 Pro 392-410 M keys/s with BPRX counted
+  against 360-380 for the build before it, run alternately (why it came out faster was not found).
 - **BPRX proof tasks**: a card may be given, in place of a piece, a block searched before to search again; its report
   carries the paths the pool asks for, and is not credited (it is a check of someone else's work). Only for payout
   addresses with work credited, only on single pieces, never on the processor; `--no-proofs` declines them.
 - `--bench` counts BPRX as the pool's leases ask for it (the speed shown includes it). `BB_BPRX_CROSS=bits` with
   `--bench` makes every device count the same range and compares them.
 - A card's launch length is learnt only from searches of at least one full pass (a short search left the next piece
-  one long launch).
+  one long launch), on a Mac too.
 
 ## 0.3.5 (2026-12-22)
 
