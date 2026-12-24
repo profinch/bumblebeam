@@ -1,5 +1,5 @@
-// BPRX end to end on a real card against a local stack of the BPRX pool (POOL_BPRX=1; the pool's side lives on the
-// branch bprx-pool until it is merged: PUZZLE_TESTS=<that worktree>/bitcoin/puzzle/tests). #40 in pieces of 2^20 keys.
+// BPRX end to end on a real card against a local stack of the BPRX pool (POOL_BPRX=1, from ../../puzzle/tests;
+// PUZZLE_TESTS=<dir> points at another checkout's). #40 in pieces of 2^20 keys.
 //  1. A searches pieces: every lease asks for a fingerprint, every report carries one node, the pool credits them, and
 //     the nodes equal the pool's own reference search of those chunks (api/bprx4/scan.js, plain JS).
 //  2. A proof task for one of A's blocks is put in the pool's database; B (another payout address and network) earns
@@ -8,7 +8,7 @@
 //  3. A proof task for the block that holds #40's key: B finds the key while searching it, and the find, sent with
 //     the proof task's lease ("bp-..."), takes the pool's normal find path (the pool resolves the id to the prover).
 // Needs a card (proof tasks are a card's) and the test build: make test-linux (or BIN=path).
-// Run: PUZZLE_TESTS=/path/to/bprx-pool/bitcoin/puzzle/tests node tests/bprx-e2e.js
+// Run: node tests/bprx-e2e.js (PUZZLE_TESTS=/path/to/bitcoin/puzzle/tests for another checkout)
 'use strict';
 const path = require('path');
 const T = path.resolve(process.env.PUZZLE_TESTS || path.join(__dirname, '..', '..', 'puzzle', 'tests')) + '/';

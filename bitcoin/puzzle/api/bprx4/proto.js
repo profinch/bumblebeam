@@ -1,5 +1,5 @@
 'use strict';
-// BPRX (BPRX.md draft 4.5) for the pool's shadow mode: a copy of bitcoin/bprx/v4/bprx4.js (branch bprx) without its
+// BPRX (BPRX.md draft 4.5) for the pool's shadow mode: a copy of bitcoin/bprx/v4/bprx4.js without its
 // native chunk search (the pool searches chunks with ./scan.js and passes the leaves in as opts.search). Keep the two
 // in step: tests/bprx-shadow.test.js checks Appendix B and the leaves the engines' reference gives.
 //

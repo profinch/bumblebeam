@@ -1,4 +1,4 @@
-// BPRX shadow mode (bitcoin/puzzle/BPRX.md draft 4.5, on branch bprx): the pool asks the clients that can for the
+// BPRX shadow mode (bitcoin/puzzle/BPRX.md draft 4.5): the pool asks the clients that can for the
 // fingerprint node of each block they search, keeps the nodes, builds a weekly BPRX record of its credited work (the
 // commitment, the picks, the proof job, the openings, the signature) and checks it as a follower would. Nothing is
 // published and nothing here touches crediting: a report is credited or not exactly as without this module.

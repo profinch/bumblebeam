@@ -43,7 +43,7 @@ function leafOf(origin, j) {
 (async () => {
   const base = { POOL_CHUNK_BITS: String(CB), POOL_PAYOUT_ADDRESS: POOL, POOL_SECRET: '55'.repeat(32), FOUND_CHECK_SECONDS: '3600' };
 
-  // ---- the copy of the protocol in the pool gives Appendix B (bitcoin/bprx/v4 on branch bprx), with the pool's own
+  // ---- the copy of the protocol in the pool gives Appendix B (bitcoin/bprx/v4), with the pool's own
   // chunk search
   {
     const org = Buffer.from([...Array(32).keys()]), p = B.candPrefix(org, 26);

@@ -1,0 +1,42 @@
+name: bprx
+# bitcoin/bprx: the BPRX draft 4.5 prototype. The vectors byte for byte (no native code needed), the whole suite with
+# the native chunk search built from source, and the Go implementation (written from the spec alone) against the same
+# vectors (Go from the runner's image; go.mod asks for its toolchain)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'bitcoin/bprx/**'
+      - 'bitcoin/puzzle/BPRX.md'
+      - '.github/workflows/bprx.yml'
+  pull_request:
+    paths:
+      - 'bitcoin/bprx/**'
+      - 'bitcoin/puzzle/BPRX.md'
+      - '.github/workflows/bprx.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  v4:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Vectors
+        working-directory: bitcoin/bprx/v4
+        run: node --test tests/vectors.test.js
+      - name: Native chunk search
+        run: sudo apt-get install -y libssl-dev && make -C bitcoin/bprx/v4/native
+      - name: Tests
+        working-directory: bitcoin/bprx/v4
+        run: node --test tests/v4.test.js
+      - name: Second implementation (Go, written from the spec alone) gives the same vectors
+        working-directory: bitcoin/bprx/v4/vectors/go
+        run: |
+          go version
+          go vet ./... && go test ./...
+          go run . ../cases.json "$RUNNER_TEMP/out.json"
+          node ../compare.js "$RUNNER_TEMP/out.json"

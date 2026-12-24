@@ -1,7 +1,7 @@
 # BPRX fingerprints in the pool's clients
 
 What a client of this pool (the WebGPU page, bbsearch, 3BMiner and its USB head) computes and sends for BPRX shadow
-mode (`api/bprx-shadow.js`; the protocol is BPRX.md draft 4.5 on branch `bprx`, sections 4.1, 4.2 and 4.6). The pool
+mode (`api/bprx-shadow.js`; the protocol is BPRX.md draft 4.5, sections 4.1, 4.2 and 4.6). The pool
 asks for it only while `POOL_BPRX=1`; a client that ignores it keeps working exactly as before, and a report is
 credited or refused on its check keys alone, with or without a fingerprint.
 
