@@ -1,7 +1,29 @@
 # bbsearch: changes
 
-bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA cards (one program for
-Linux and Windows), Apple silicon Macs and processors, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
+bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA and AMD cards (one
+program for Linux and Windows), Apple silicon Macs and processors, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
+
+## 0.4.0 (not released yet)
+
+AMD cards, and BPRX fingerprints:
+- **AMD Radeon cards** search beside NVIDIA's in the same program (Linux and Windows): RDNA2 (RX 6000), RDNA3 (RX 7000,
+  the 780M), RDNA 3.5 and RDNA4 (RX 9000). They need AMD's HIP runtime: ROCm 6 or 7 on Linux (`libamdhip64.so`), the
+  Radeon driver on Windows (Adrenalin 24 or newer brings `amdhip64`); without it the program goes on with the NVIDIA
+  cards and the processor and says the AMD runtime is missing. The same kernels as NVIDIA's, built for AMD with
+  hipcc (no PTX: the field's carry chains in plain C there). Measured: RX 7900 XTX 2.78 G keys/s (an RTX 3090 does
+  2.2-2.3), RX 9070 XT 2.07. Every AMD card runs the same self-test as an NVIDIA card first. GCN and CDNA cards (Vega,
+  Instinct) are not supported.
+- **BPRX fingerprints** (the pool's proof of what was searched, while it runs it in shadow mode): a piece's lease may
+  ask for them; the card or the processor then counts, per chunk of 2^16 keys, the keys whose hash160 begins with the
+  lease's 12-bit prefix, and the report carries one Merkle node per block. It costs no measurable speed. Credit never
+  depends on it, and a device that fails the BPRX known answer at its start sends none. A Mac sends none yet.
+- **BPRX proof tasks**: a card may be given, in place of a piece, a block searched before to search again; its report
+  carries the paths the pool asks for, and is not credited (it is a check of someone else's work). Only for payout
+  addresses with work credited, only on single pieces, never on the processor; `--no-proofs` declines them.
+- `--bench` counts BPRX as the pool's leases ask for it (the speed shown includes it). `BB_BPRX_CROSS=bits` with
+  `--bench` makes every device count the same range and compares them.
+- A card's launch length is learnt only from searches of at least one full pass (a short search left the next piece
+  one long launch).
 
 ## 0.3.5 (2026-12-22)
 

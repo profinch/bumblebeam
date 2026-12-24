@@ -27,7 +27,7 @@ GENCODE  ?= -gencode arch=compute_61,code=sm_61 -gencode arch=compute_70,code=sm
             -gencode arch=compute_75,code=sm_75 -gencode arch=compute_80,code=sm_80 \
             -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 \
             -gencode arch=compute_90,code=sm_90 -gencode arch=compute_75,code=compute_75
-VERSION  ?= 0.3.5
+VERSION  ?= 0.4.0
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
 # COMMON: every build; HSRC: with the card back end (NVIDIA and AMD). The processor's back end (gpu_cpu.cpp, cpu/) is in every one
