@@ -9,8 +9,8 @@ on an Apple silicon Mac's own GPU (Metal), and on the processor (`--cpu`), alone
 **The processor.** With `--cpu` it takes the small slices the pool cuts for slow devices (whole pieces once it proves it
 is fast) and uses the best field and hash code the processor has: a BMI2/ADX 4x64 secp256k1 field and SHA-256 with the
 x86 SHA extensions on a recent x86; on ARM64 a field of four values at once in NEON, a fifth beside them in the 64-bit
-multiplier, and SHA-256 with the ARMv8 SHA-2 instructions (a Raspberry Pi 5: ~15.2 M keys/s; a Pi 4 has no SHA-2
-instructions); a portable 52-bit field and SSE2/NEON hashes elsewhere, all chosen at run time. It needs no driver, so it
+multiplier, and SHA-256 with the ARMv8 SHA-2 instructions (a Raspberry Pi 5: ~15.2 M keys/s; an Azure Cobalt 200
+server, 8 cores: ~46 M keys/s; a Pi 4 has no SHA-2 instructions); a portable 52-bit field and SSE2/NEON hashes elsewhere, all chosen at run time. It needs no driver, so it
 runs on a laptop with no usable card, a server or an ARM board. On a Ryzen 9 5900X it does ~104 M keys/s across 24
 threads, on a Mac with an M5 Pro ~130 M across 15 (~11 M with one thread alone): a small part of what a card does. With
 `--cpu --gpu` both search in one program, each as a device of its own in the pool; one logical processor a card is left
@@ -67,6 +67,7 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |
 | `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
 | `--stats FILE` | each device's speed and pieces as JSON every 2 s, for a rig's monitor (`kind`: `gpu` or `cpu`; `index` counts within a kind, so the processor's is 0 as the first card's) |
+| `--no-proofs` | never take the pool's BPRX proof tasks (a block searched again as a check, no credit; only while the pool runs BPRX) |
 | `--list`, `--selftest`, `--bench` | the cards, a line each, then the processor's (exit code 1 without a card, with `--cpu` without a usable processor); the self-test of what searches; self-test and speed (cards in pool pieces of 2^33 keys, the processor in runs of 2^26) |
 
 `bbsearch.conf` takes the same options as `key = value` lines without the `--` (addr, ref, worker, cpu, gpu, gpus,
