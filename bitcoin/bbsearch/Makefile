@@ -180,7 +180,7 @@ cpu-test: $(CPU_TEST) $(HDRS) tests/cpu_ref.hpp
 	./build/cpu_test
 # the processor's search itself through the Gpu interface, every key of its ranges planted (tests/cpu_walk_test.cpp);
 # BBSEARCH_FIELD and BBSEARCH_HASH choose the code under test, WALK_SOAK the seconds of random searches
-WALK_TEST = tests/cpu_walk_test.cpp host/gpu_cpu.cpp host/gpu_common.cpp host/gpu_none.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
+WALK_TEST = tests/cpu_walk_test.cpp host/bprx.cpp host/gpu_cpu.cpp host/gpu_common.cpp host/gpu_none.cpp host/secp.cpp host/util.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp $(if $(filter x86_64,$(shell uname -m)),$(call X86_OBJ,linux))
 WALK_SOAK ?= 5
 cpu-walk-test: $(WALK_TEST) $(HDRS)
 	mkdir -p build
