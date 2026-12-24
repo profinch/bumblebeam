@@ -132,6 +132,8 @@ function createPool(o) {
   if (process.env.POOL_SECRET && !/^([0-9a-f]{2}){16,}$/i.test(process.env.POOL_SECRET)) throw new Error('POOL_SECRET must be hex, 32 characters or more');
   const secret = Buffer.from(loadKey('POOL_SECRET', 'pool-secret', (t) => Buffer.from(t, 'hex').length >= 16, random32), 'hex');
   const hmac = (...parts) => crypto.createHmac('sha256', secret).update(parts.join('|')).digest();
+  // BPRX shadow mode (bprx-shadow.js): off unless POOL_BPRX=1; never changes what is credited
+  let SHADOW = { on: false };
   // receipt signing key (finds.js); its public key must match claimkit.js RECEIPT_PUB or receipts are worthless.
   // A bad env value is passed over, not refused
   const receiptKey = BigInt('0x' + loadKey('POOL_RECEIPT_KEY', 'receipt-key', (t, env) => {
@@ -933,6 +935,8 @@ function createPool(o) {
     // name). The rule lives here: letters, digits . _ - and spaces kept, any other character a dash, at most 32; a name
     // with no letter or digit left is none. Never refused
     const wk = typeof body.worker === 'string' ? body.worker.replace(/[^A-Za-z0-9._ -]/g, '-').trim().slice(0, 32) : '';
+    // BPRX shadow mode: a client that can (bprx_proof) may get a proof task first (search a block again, paths back)
+    if (SHADOW.on && body.bprx_proof === true) { const task = SHADOW.proofLease(body, who, addr); if (task) return [200, task]; }
     const worker = /[A-Za-z0-9]/.test(wk) ? wk : null;
     // a slice only when asked for (see SLICES_ON); a browser that proved it searches a piece in SLICE_PIECE_S gets one.
     // Slice leases count under their own limit only (SLICES_PER_MIN), pieces under LEASES_PER_MIN
@@ -1010,6 +1014,8 @@ function createPool(o) {
       hold: HOLD_MAX,
       // the finder's page builds the commitment offline at the find, so it needs this now
       pool_payout: PAYOUT || null,
+      // BPRX shadow mode: the fingerprint the pool asks for (absent while off: old clients see nothing new)
+      bprx: SHADOW.on ? SHADOW.leaseInfo(puzzle, slice ? SLICE_SIZE : size, slice ? nc.n : 1) : undefined,
     }];
   }
 
@@ -1326,6 +1332,7 @@ function createPool(o) {
     return [200, { results, credited: results.reduce((a, r) => a + (r[0] === 200 ? r[1].credited : 0), 0) }];
   }
   function report(body, client, ua) {
+    if (SHADOW.on && String(body.lease || '').startsWith('bp-')) return SHADOW.proofReport(body);
     const l = db.prepare('SELECT * FROM leases WHERE id = ?').get(String(body.lease || ''));
     if (!l) return [404, { error: 'no such lease' }];
     if (l.status !== 'open') return [409, { error: 'this lease is ' + l.status }];
@@ -1378,6 +1385,7 @@ function createPool(o) {
       credit(l, 1);
       const app = appOf(ua);
       addrCount(l, td, modelOf(body, gpu, app, l.sub != null), 1, app);
+      if (SHADOW.on) try { SHADOW.credited(l, body, from, l.sub == null ? size : SLICE_SIZE, l.sub == null ? 1 : subsOf(l), td); } catch (e) { console.error('pool: bprx nodes:', e.message); }
     });
     try { countFaults(body, client, ua, gpu, subsOf(l)); } catch (e) { console.error('pool: fault counters:', e.message); }
     // a slice's report flags no pieces (a CPU or phone report names no card: it would flag every piece of its network)
@@ -2075,6 +2083,13 @@ function createPool(o) {
   }
   prune();
   checksSweep();
+  // BPRX shadow mode: the module, and a look every 10 minutes for a window to build (or proofs to collect)
+  SHADOW = require('./bprx-shadow.js').createShadow({
+    db, dataDir: o.dataDir, envNum, loadKey, piece, now,
+    puzzles: () => { const t = target(); const ps = new Set(t ? [t] : []); for (const r of db.prepare('SELECT DISTINCT puzzle FROM bprx_nodes').all()) ps.add(r.puzzle); return [...ps]; },
+    scan: o.bprxScan,
+  });
+  if (SHADOW.on) { every(600 * 1000, () => { if (!stopped) SHADOW.tick(); }); console.log('pool: BPRX shadow mode on, feed origin ' + SHADOW.origin.toString('hex')); }
   every(86400 * 1000, () => { prune(); checksSweep(); });
   every(600 * 1000, fold);
 
@@ -2285,7 +2300,7 @@ function createPool(o) {
   // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
   mergeMove();
   fold();
-  return { stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, fold, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
+  return { bprx: SHADOW, stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, fold, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
     _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }
