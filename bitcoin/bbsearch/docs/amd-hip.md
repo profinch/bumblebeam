@@ -37,9 +37,19 @@ Steps that got there on the 7900 XTX: baseline C port 2.43 -> dedicated square (
 So the field arithmetic is ~73% of the cost on AMD, the opposite of NVIDIA (hashes dominate there).
 The walk spends it in local-memory scratch (the BATCH prefix products, ~30 KB/lane).
 
-## Next lever (not done): 9x29-bit limbs
+## Tried and rejected: 9x29-bit limbs
 A micro-benchmark of the field in 9 limbs of 29 bits (products summed in 64 bits, no per-product
-carry) measured **+16% on fe_mul** (27.2 vs 23.5 G mul/s) on the 7900 XTX, square ~-8%. Since the
-batch inversion is almost all multiplies and the field dominates, carrying the whole walk in 9x29
-is the biggest remaining win. It is a full field rewrite (every fe op, the point ops, and the host
-table packing) with real correctness risk, so it is left as a separate focused change.
+carry) measured **+16% on fe_mul** in isolation (27.2 vs 23.5 G mul/s on a 7900 XTX). That looked
+like the biggest lever, so the whole field was reimplemented in 9x29 (validated against exact
+integers: add/sub/mul/sqr on 400k edge+random values, 0 mismatches) and wired through the walk.
+
+**It is ~11% slower end to end** (2.39 vs 2.70 G keys/s), not faster. The walk is bound by the
+local-memory (scratch) traffic of the `pre[BATCH]` prefix-product array, not by multiply ALU
+throughput, so the isolated-mul win never appears. In 9x29 each element is 12% larger and the
+slowdown tracks that growth exactly (scratch 34576 vs 30800 bytes/lane). Storing `pre[]` packed
+back to 8 words equalized the scratch but the pack/unpack cost left it at 2.34. Across BATCH 480,
+640, 960, 1440 every 9x29 variant lost. Conclusion: for this memory-bound kernel the 8x32 field is
+the right representation on AMD; the 9x29 code was removed.
+
+The real ceiling here is the scratch traffic of the batch-inversion prefix products. A genuine win
+would come from reducing that (a different inversion batching), not from the field element layout.
