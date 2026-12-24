@@ -45,7 +45,7 @@ int main(void) {
             pz_targets_set(&T, NULL, 0);
             // 'g': walked as the board's workers cut a slice (2^18 blocks, the last 2^20 keys in 2^16), one counter
             uint32_t r = 0; w.bp = &bp;
-            if (cmd[1] != 'g' && cmd[0] != 'g') r = pz_walk(&w, f, cnt);
+            if (cmd[0] == 'f') r = pz_walk(&w, f, cnt);
             else for (uint32_t off = 0; off < cnt; ) {
                 const uint32_t left = cnt - off, n = left > (4u << 18) ? 1u << 18 : left > (1u << 16) ? 1u << 16 : left;
                 uint32_t g[8]; uint64_t c = off; for (int i = 0; i < 8; i++) { c += f[i]; g[i] = (uint32_t)c; c >>= 32; }
