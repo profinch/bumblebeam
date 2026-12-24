@@ -22,6 +22,7 @@ public:
     std::vector<Found> search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                               const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                               const std::function<void(const Found &)> &onFound) override;
+    bool can_bprx() const override { return true; }
 private:
     void ck(CUresult r, const char *what);
     void set_global(const char *name, const void *data, size_t bytes);
@@ -31,6 +32,8 @@ private:
     CUstream st = nullptr;
     CUevent ev[2] = {nullptr, nullptr};
     CUdeviceptr dCentres = 0, dBitmap = 0, dW0 = 0, dRest = 0, dIndex = 0, dHits[2] = {0, 0}, dN[2] = {0, 0};
+    CUdeviceptr dBprx = 0;              // BPRX chunk accumulators (6 words a chunk), grown to the largest range asked
+    size_t bprxCap = 0;
     uint32_t *hHits[2] = {nullptr, nullptr}, *hN[2] = {nullptr, nullptr};
     size_t tcap = 0;
 };
@@ -226,6 +229,20 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         ck(cu.MemcpyHtoD(dIndex, idx.data(), n * 4), "targets");
     }
 
+    // BPRX: the chunks' accumulators zeroed before the first launch (the search's chunks: 2^16 keys from `from`)
+    const uint64_t nchunks = bprx ? (count + 0xffff) >> 16 : 0;
+    if (bprx) {
+        if (nchunks * 6 > bprxCap) {
+            if (dBprx) cu.MemFree(dBprx);
+            dBprx = 0;
+            bprxCap = (size_t)nchunks * 6;
+            ck(cu.MemAlloc(&dBprx, bprxCap * 4), "bprx");
+        }
+        ck(cu.MemsetD32Async(dBprx, 0, (size_t)nchunks * 6, st), "bprx");
+    }
+    CUdeviceptr bp = bprx ? dBprx : 0;
+    uint32_t bpPrefix = bprx ? bprx->prefix : 0;
+
     // the first centres: from*G + (B + t*(2B+1))*G
     Affine base = secp::mul_g(from);
     uint32_t bx[8], by[8];
@@ -250,7 +267,7 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         ck(cu.MemsetD32Async(dN[b], 0, 1, st), "memset");
         uint32_t iter0 = (uint32_t)next, iters = it;
         uint64_t limit = count;
-        void *args[] = {&dCentres, &iter0, &iters, &limit, &dBitmap, &dW0, &dRest, &dIndex, (void *)&n, &dHits[b], &dN[b], &maxHits};
+        void *args[] = {&dCentres, &iter0, &iters, &limit, &dBitmap, &dW0, &dRest, &dIndex, (void *)&n, &dHits[b], &dN[b], &maxHits, &bp, &bpPrefix};
         ck(cu.LaunchKernel(fWalk, blocks, 1, 1, tpb, 1, 1, 0, st, args, nullptr), "walk");
         ck(cu.MemcpyDtoHAsync(hN[b], dN[b], 4, st), "copy");
         ck(cu.MemcpyDtoHAsync(hHits[b], dHits[b], MAX_HITS * sizeof(Hit), st), "copy");
@@ -323,5 +340,13 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         cur ^= 1;
     }
     if (!bad.empty()) throw std::runtime_error(bad);
+    // the fingerprints only of a search run to its end (a stopped one's are incomplete: the caller sends none)
+    if (bprx) {
+        bprx->w.clear();
+        if (!(stopped && *stopped) && nchunks) {
+            bprx->w.resize((size_t)nchunks * 6);
+            ck(cu.MemcpyDtoH(bprx->w.data(), dBprx, (size_t)nchunks * 24), "bprx");
+        }
+    }
     return found;
 }

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "secp.hpp"
+#include "bprx.hpp"
 
 #if defined(__APPLE__)
 #define GPU_KIND "Apple"
@@ -89,6 +90,12 @@ public:
                                       const std::function<void(const Found &)> &onFound = nullptr) = 0;
     // planted keys at the edges of threads, iterations and the range's end must be found exactly (and nothing else)
     bool selftest(std::string &report);
+    // BPRX: set before search() to have the search count the candidates of acc->prefix per chunk of 2^16 keys from its
+    // first key into acc->w (sized and zeroed by search). Back ends that cannot count (Metal) leave it alone:
+    // can_bprx() false. bprx_selftest: the spec's known answer (#26, chunks 0..3) through this device's search
+    bprx::Acc *bprx = nullptr;
+    virtual bool can_bprx() const { return false; }
+    bool bprx_selftest(std::string &report);
     const GpuInfo &info() const { return gi; }
     uint64_t keys_per_iter() const { return (uint64_t)threads * (2 * B + 1); }
     double last_rate = 0;

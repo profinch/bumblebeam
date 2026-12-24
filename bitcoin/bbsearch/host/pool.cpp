@@ -111,7 +111,45 @@ struct Lease {
     uint64_t count = 0;
     std::vector<H160> targets;
     int64_t expires = 0, hold = 1800;
+    bprx::Spec bp;                  // the lease's "bprx", when usable (bp.on)
+    bool proof = false;             // a BPRX proof task (lease "bp-..."): the block searched again, paths reported
+    std::vector<std::string> picks; // its picks: chunk offsets in the block, as the pool wrote them
 };
+
+// a lease's "bprx" (BPRX-CLIENTS.md section 1), checked against the lease: anything off and none is sent (the lease is
+// still searched and credited on its check keys)
+static void parse_bprx(const json &j, Lease &L) {
+    L.bp = bprx::Spec();
+    try {
+        if (!j.contains("bprx") || !j["bprx"].is_object()) return;
+        const json &b = j["bprx"];
+        if (b.value("v", 0) != 1) return;
+        bprx::Spec s;
+        s.N = b.at("N").get<int>();
+        if (s.N != L.puzzle) return;
+        std::vector<uint8_t> o;
+        if (!unhex(b.at("origin").get<std::string>(), o) || o.size() != 32) return;
+        memcpy(s.origin, o.data(), 32);
+        const std::string px = b.at("prefix").get<std::string>();
+        if (px.size() != 3 || px.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return;
+        s.prefix = (uint32_t)strtoul(px.c_str(), nullptr, 16);
+        s.nodeBits = b.at("node_bits").get<int>();
+        const int64_t n = b.at("nodes").get<int64_t>();
+        if (s.nodeBits < bprx::CHUNK_BITS || s.nodeBits > 40 || n < 1 || (uint64_t)n > (L.count >> s.nodeBits)) return;
+        s.nodes = (uint32_t)n;
+        if ((uint64_t)s.nodes << s.nodeBits != L.count) return;
+        // the lease starts on a chunk boundary from the puzzle's base; its first chunk's number fits 64 bits
+        U256 base = U256::from_u64(1);
+        for (int i = 0; i < L.puzzle - 1; i++) base = base.add(base);
+        const U256 off = L.from.sub(base);
+        if ((off.v[0] & 0xffff) || off.v[2] || off.v[3] || (off.v[1] >> 16)) return;
+        s.j0 = (off.v[0] >> 16) | (off.v[1] << 48);
+        s.on = true;
+        L.bp = s;
+    } catch (std::exception &) {
+        L.bp = bprx::Spec();
+    }
+}
 
 // a lease as the server sent it, checked against the built-in puzzle list: the server is not trusted with the target
 static bool parse_lease(const json &j, Lease &L, std::string &why) {
@@ -149,6 +187,51 @@ static bool parse_lease(const json &j, Lease &L, std::string &why) {
         why = std::string("bad lease: ") + e.what();
         return false;
     }
+    parse_bprx(j, L);
+    return true;
+}
+
+// a BPRX proof task (BPRX-CLIENTS.md section 4): one block of puzzle keys searched again for its fingerprints. No check
+// keys and no targets come with it: the puzzle's own address (from the built-in list) is still searched, so a key in the
+// block is a find as anywhere else
+static bool parse_proof(const json &j, Lease &L, std::string &why) {
+    try {
+        L.id = j.at("lease").get<std::string>();
+        if (L.id.compare(0, 3, "bp-") != 0 || L.id.size() > 64) { why = "a proof task with a strange lease"; return false; }
+        L.puzzle = j.at("puzzle").get<int>();
+        if (L.puzzle < 1 || L.puzzle > 160) { why = "a proof task for an unknown puzzle"; return false; }
+        L.address = PUZZLE_ADDRESSES[L.puzzle - 1];
+        H160 want;
+        p2pkh_hash160(L.address, want);
+        if (!U256::parse_hex(j.at("from").get<std::string>(), L.from) || !U256::parse_hex(j.at("to").get<std::string>(), L.to)) { why = "a proof task with a bad range"; return false; }
+        U256 lo = U256::from_u64(1);
+        for (int i = 0; i < L.puzzle - 1; i++) lo = lo.add(lo);
+        const U256 hi = lo.add(lo).sub(U256::from_u64(1));
+        if (L.from < lo || hi < L.to || L.to < L.from) { why = "a proof task outside its puzzle's range"; return false; }
+        bool fits = false;
+        const uint64_t span = L.to.sub_u64(L.from, &fits);
+        if (!fits || span >= (1ULL << 40)) { why = "a proof task too large"; return false; }
+        L.count = span + 1;
+        L.targets.assign(1, want);
+        L.expires = j.value("expires", (int64_t)0);
+        L.hold = 0;                     // answered by its end and 10 minutes of grace, no more
+        L.proof = true;
+        parse_bprx(j, L);
+        if (!L.bp.on || L.bp.nodes != 1) { why = "a proof task without a usable bprx"; return false; }
+        const uint64_t per = 1ULL << (L.bp.nodeBits - bprx::CHUNK_BITS);
+        const json &pk = j.at("picks");
+        if (!pk.is_array() || pk.empty() || pk.size() > 4096) { why = "a proof task with bad picks"; return false; }
+        L.picks.clear();
+        for (auto &x : pk) {
+            if (!x.is_string()) { why = "a proof task with bad picks"; return false; }
+            const std::string v = x.get<std::string>();
+            if (v.empty() || v.size() > 19 || v.find_first_not_of("0123456789") != std::string::npos || strtoull(v.c_str(), nullptr, 10) >= per) { why = "a proof task with a pick outside its block"; return false; }
+            L.picks.push_back(v);
+        }
+    } catch (std::exception &e) {
+        why = std::string("bad proof task: ") + e.what();
+        return false;
+    }
     return true;
 }
 
@@ -158,6 +241,7 @@ struct LeaseResult {
     Lease L;
     std::vector<Lease> more;        // the rest of a run of pieces, searched after L
     std::string msg;
+    bool badProof = false;          // a proof task this client could not read: it asks for none again
 };
 
 // Pieces in runs: a fast card asks for as many as take it ~RUN_S (at most RUN_MAX; the pool gives at most what the
@@ -166,9 +250,11 @@ struct LeaseResult {
 static constexpr double RUN_S = 20;
 static constexpr int RUN_MAX = 16;
 
-static LeaseResult lease_once(const Options &o, const std::string &who, const Traits &dev, int pieces) {
+static LeaseResult lease_once(const Options &o, const std::string &who, const Traits &dev, int pieces, bool proof = false) {
     LeaseResult r;
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
+    // BPRX proof tasks: asked for on single leases only (never in a run), by a card that passed the BPRX self-test
+    if (proof && pieces <= 1 && !dev.slices) body["bprx_proof"] = true;
     if (dev.slices) {
         // runs of slices of 2^24 keys, as many as the pool gives (its BATCH_MAX, 64, and what this device proved it
         // searches in 15 minutes); a whole piece instead once it proved it searches one in 30 minutes
@@ -188,6 +274,15 @@ static LeaseResult lease_once(const Options &o, const std::string &who, const Tr
             if (!ls.is_array() || ls.empty() || ls.size() > (size_t)RUN_MAX) { r.msg = "an answer that is not a run of pieces (a proxy in the way?)"; return r; }
             for (auto &x : ls) got.push_back(x);
         } else got.push_back(a.body);
+        // a proof task comes alone, in place of a piece
+        if (got.size() == 1 && got[0].is_object() && got[0].value("kind", "") == "proof") {
+            Lease L;
+            std::string why;
+            if (!parse_proof(got[0], L, why)) { r.msg = why + " (no more proof tasks asked for)"; r.wait = 5; r.badProof = true; return r; }
+            r.L = L;
+            r.ok = true;
+            return r;
+        }
         for (size_t i = 0; i < got.size(); i++) {
             // an object without a lease is not a lease answer (a proxy's {}): asked again, as no answer is
             if (!got[i].is_object() || !got[i].contains("lease") || !got[i]["lease"].is_string()) { r.msg = "an answer that is not a piece (a proxy in the way?)"; r.more.clear(); return r; }
@@ -223,6 +318,8 @@ struct Job {
     int tries = 0;
     double next_at = 0;
     uint64_t keys = 0;
+    bool proof = false;                     // a BPRX proof task's answer (credited 0: not a piece)
+    std::function<void(json &)> finish;     // run by the request thread before the first send (BPRX nodes, paths)
 };
 
 struct Worker {
@@ -245,6 +342,7 @@ struct Worker {
         if (dt >= 5) rate = (keys - pace.front().second) / dt;
     }
     std::atomic<bool> fault{false}, dead{false};
+    std::atomic<bool> bprxOk{false};   // passed the BPRX self-test: counts and sends fingerprints
     std::atomic<int> solved{0};        // a report said this puzzle is solved: the pieces held of it go back
     std::atomic<int> pingEvery{5};  // s: doubled up to 60 while pings get no answer
     std::mutex m;
@@ -316,6 +414,12 @@ private:
                 }
             busy++;
             l.unlock();
+            // the heavy parts of a report (BPRX trees) here, off the device's thread
+            for (auto &x : run_)
+                if (x.finish) {
+                    try { x.finish(x.body); } catch (std::exception &e) { say("BPRX: " + std::string(e.what()) + " (the report goes without fingerprints)"); x.body.erase("bprx"); }
+                    x.finish = nullptr;
+                }
             std::vector<bool> again = run_.size() > 1 ? run_reports(run_) : std::vector<bool>{run(run_[0])};
             l.lock();
             busy--;
@@ -396,6 +500,7 @@ private:
             say(w->tag() + ": report: no answer from the pool before its deadline.");
             return false;
         }
+        if (credited && j.proof) { say(w->tag() + ": proof task answered."); return false; }
         if (credited || (a.refused() && a.status == 409 && a.error.size() >= 8 && a.error.compare(a.error.size() - 8, 8, " is done") == 0)) {
             w->credited++;
             w->credited_keys += j.keys;
@@ -740,6 +845,13 @@ static bool card_test(Worker &w) {
     std::string rep;
     const bool ok = w.gpu->selftest(rep);
     say(w.tag() + ": self-test " + (ok ? "passed: " : "FAILED: ") + rep);
+    w.bprxOk = false;
+    if (ok && w.gpu->can_bprx()) {
+        // BPRX fingerprints are sent only by a device that gets the known answer (credit never depends on them)
+        std::string b;
+        w.bprxOk = w.gpu->bprx_selftest(b);
+        say(w.tag() + ": " + (w.bprxOk ? b : b + ": this " + w.dev().dev + " sends no BPRX fingerprints") + ".");
+    }
     return ok;
 }
 
@@ -774,7 +886,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         return (int)std::max(1.0, std::min((double)RUN_MAX, std::floor(r * RUN_S / (double)pieceKeys)));
     };
     uint64_t lastCount = 0;
-    auto take = [&](LeaseResult &r) { for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
+    bool proofsOff = o.no_proofs;   // --no-proofs, or a proof task this client could not read
+    auto askProof = [&] { return !proofsOff && !w.gi.cpu && w.bprxOk.load(); };
+    auto take = [&](LeaseResult &r) { if (r.badProof) proofsOff = true; for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
     auto fault = [&](const std::string &why) {
         say(w.tag() + ": " + why);
         const double t = now_s();
@@ -814,18 +928,20 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         bool fromAhead = false;
         if (!ahead.empty()) { r.ok = true; r.L = std::move(ahead.front()); ahead.pop_front(); fromAhead = true; }
         else if (haveNext) { r = next.get(); haveNext = false; take(r); }
-        else { r = lease_once(o, w.who, w.dev(), run_of(lastCount)); take(r); }
+        else { r = lease_once(o, w.who, w.dev(), run_of(lastCount), askProof()); take(r); }
         while (!r.ok && !halted()) {
             if (r.fatal) { say(w.tag() + ": no piece: " + r.msg); g_exit = 3; g_stop = true; break; }
             say(w.tag() + ": no piece: " + r.msg + ". Trying again in " + std::to_string((int)r.wait) + " s.");
             if (!wait_s(r.wait)) break;
-            r = lease_once(o, w.who, w.dev(), run_of(lastCount));
+            r = lease_once(o, w.who, w.dev(), run_of(lastCount), askProof());
             take(r);
         }
         if (!r.ok) break;
         L = r.L;
-        lastCount = L.count;
-        if (g_found) { give_back(L); break; }
+        if (!L.proof) lastCount = L.count;
+        if (g_found) { if (!L.proof) give_back(L); break; }
+        // a proof task at a stop: dropped (it is not a piece: the pool hands it out again after its end)
+        if (g_stop && L.proof) continue;
         // a stop while this was asked for: held as the others (draining() decides)
         if (g_stop && !fromAhead) { ahead.push_front(L); continue; }
         {
@@ -851,12 +967,12 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             }
             // the next piece asked for shortly before this one ends, so the card goes straight on
             // (a run's next piece is already here: asked for when the run's last one is under way)
-            if (!haveNext && !g_stop && ahead.empty() && left < 8) { next = std::async(std::launch::async, [&o, &w, n = run_of(L.count)] { return lease_once(o, w.who, w.dev(), n); }); haveNext = true; }
+            if (!haveNext && !g_stop && ahead.empty() && left < 8) { next = std::async(std::launch::async, [&o, &w, n = run_of(L.proof ? lastCount : L.count), pr = askProof()] { return lease_once(o, w.who, w.dev(), n, pr); }); haveNext = true; }
             const double t = now_s();
             lastDone = (double)p.done;
             if (w.pace.empty()) w.rate = p.rate;            // the first seconds: the piece's own pace
             w.note_keys(t, w.keysBefore + (double)p.done);
-            if (t - lastPing >= w.pingEvery) {
+            if (!L.proof && t - lastPing >= w.pingEvery) {
                 lastPing = t;
                 Job j{Job::PING};
                 j.w = &w; j.lease = L.id; j.body = {{"lease", L.id}, {"rate", (double)(int64_t)p.rate}};
@@ -873,22 +989,29 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         auto onFound = [&](const Found &f) { if (f.target == 0) { mine = true; found_key(o, w, L, f.key); } };
         std::vector<Found> found;
         bool stopped = false;
+        // BPRX: the chunk accumulators of this lease, live before the search starts (moved into the report after it)
+        const bool counting = L.bp.on && w.bprxOk && w.gpu->can_bprx();
+        auto acc = std::make_shared<bprx::Acc>();
+        acc->prefix = L.bp.prefix;
+        w.gpu->bprx = counting ? acc.get() : nullptr;
         try {
             found = w.gpu->search(L.from, L.count, L.targets, progress, &stopped, onFound);
+            w.gpu->bprx = nullptr;
         } catch (std::exception &e) {
+            w.gpu->bprx = nullptr;
             if (g_found) { if (!mine) give_back(L); break; }
-            give_back(L);
+            if (!L.proof) give_back(L);
             if (!fault(std::string("piece failed: ") + e.what())) break;
             continue;
         }
         const double secs = now_s() - t0;
         w.keysBefore += stopped ? lastDone : (double)L.count;
-        if (g_found) { if (!mine) give_back(L); break; }     // the finder's piece is the find's: never given back
+        if (g_found) { if (!mine && !L.proof) give_back(L); break; }     // the finder's piece is the find's: never given back
         if (stopped) {
             if (gone) say(w.tag() + ": the piece is no longer ours (the pool did not hear from us for a while): the next one.");
             else if (late) say(w.tag() + ": the piece ran past its lease: given back" +
                                (lost ? std::string(" (again: is this computer's clock right? the pool's could not be read)") : std::string(".")));
-            if (!gone) give_back(L);
+            if (!gone && !L.proof) give_back(L);
             if (gone || late) {
                 // never a quick round of pieces taken and lost (each counts against the payout address)
                 const double pause = std::min(300.0, 10.0 * (1 << std::min(5, lost++)));
@@ -900,6 +1023,28 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             continue;
         }
         lost = 0;
+        const bool counted = counting && acc->chunks() == (L.count >> bprx::CHUNK_BITS);
+        if (L.proof) {
+            // a proof task: the paths of its picks, no keys, no credit (a find in it went its own way above)
+            if (!counted) { say(w.tag() + ": proof task not answered (" + std::string(counting ? "the count came out short" : "no BPRX count") + ")."); continue; }
+            Job j{Job::REPORT};
+            j.w = &w; j.lease = L.id; j.keys = 0; j.proof = true;
+            j.body = {{"lease", L.id}};
+            j.deadline = L.expires + 600;
+            const bprx::Spec sp = L.bp;
+            const std::vector<std::string> picks = L.picks;
+            j.finish = [acc, sp, picks](json &b) {
+                json paths = json::object();
+                for (const std::string &pk : picks) {
+                    json a = json::array();
+                    for (const bprx::Hash &h : bprx::path(sp, *acc, 0, strtoull(pk.c_str(), nullptr, 10))) a.push_back(bprx::hex(h));
+                    paths[pk] = a;
+                }
+                b["bprx"] = {{"paths", paths}};
+            };
+            rq.push(std::move(j));
+            continue;
+        }
         pieceSecs = secs;
         json keys = json::array();
         for (auto &f : found) keys.push_back(f.key.hex());
@@ -908,6 +1053,15 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         j.body = {{"lease", L.id}, {"keys", keys}, {"rate", (double)(int64_t)(L.count / std::max(secs, 1e-3))}};
         if (w.dev().name) j.body["gpu"] = w.gi.name;
         { std::lock_guard<std::mutex> l(w.m); j.deadline = w.curExpires + 600 + w.curHold; }
+        // BPRX: one node per block, the trees built by the request thread (a 2^33 piece is 2^17 leaves)
+        if (counted) {
+            const bprx::Spec sp = L.bp;
+            j.finish = [acc, sp](json &b) {
+                json nodes = json::array();
+                for (const bprx::Hash &h : bprx::nodes(sp, *acc)) nodes.push_back(bprx::hex(h));
+                b["bprx"] = {{"nodes", nodes}};
+            };
+        }
         rq.push(std::move(j));
     }
     // pieces asked for ahead and never searched: given back (never pinged, so they cost nothing)
@@ -1053,6 +1207,22 @@ static bool open_tested(const Options &o, Worker &w) {
 int run_selftest(const Options &o, bool bench) {
     say_version(o);
     int bad = 0, ncards = 0;
+    // BB_BPRX_CROSS=bits with --bench: every device counts the same 2^bits keys (a random chunk-aligned place in #71's
+    // range) and the counts must agree: the cards and the processor are independent implementations
+    const char *cx = getenv("BB_BPRX_CROSS");
+    const int crossBits = cx ? std::max(16, std::min(36, atoi(cx))) : 0;
+    U256 crossFrom = U256::from_u64(0);
+    uint32_t crossPrefix = 0;
+    if (crossBits) {
+        uint8_t r[12];
+        os_random(r, sizeof r);
+        memcpy(&crossFrom.v[0], r, 8);
+        crossFrom.v[0] &= ~0xffffULL;
+        crossFrom.v[1] = (r[8] & 0x3f) | 0x40;
+        crossPrefix = ((uint32_t)r[9] << 4 | (r[10] >> 4)) & 0xfff;
+    }
+    bprx::Acc crossRef;
+    std::string crossRefDev;
     auto test = [&](const GpuInfo &g) {
         Worker w;
         w.gi = g;
@@ -1074,17 +1244,51 @@ int run_selftest(const Options &o, bool bench) {
         const std::string pieceName = std::string(d.slices ? " runs of 2^" : " pool pieces of 2^") + std::to_string(d.benchBits) + " keys, ";
         // below full power two whole work-and-rest cycles at least, so the rate is the cycle's average
         int pieces = 0;
+        // with the BPRX count on, as the pool's leases ask for it (a random prefix)
+        bprx::Acc bacc;
+        uint8_t pr[2];
+        os_random(pr, 2);
+        bacc.prefix = ((uint32_t)pr[0] << 4 | (pr[1] >> 4)) & 0xfff;
         const double t0 = now_s();
         try {
             while (!g_stop && (pieces < d.benchMin || now_s() - t0 < d.benchSecs || (g_power < 100 && now_s() - t0 < 2 * POWER_CYCLE_S))) {
+                w.gpu->bprx = w.bprxOk ? &bacc : nullptr;
                 w.gpu->search(from.add(pieces * piece), piece, t, [&](const Progress &) { return !g_stop; }, &st);
+                w.gpu->bprx = nullptr;
                 pieces++;
             }
-        } catch (std::exception &e) { say(w.tag() + ": " + e.what()); bad++; return; }
+        } catch (std::exception &e) { w.gpu->bprx = nullptr; say(w.tag() + ": " + e.what()); bad++; return; }
         const double dt = now_s() - t0;
         if (!pieces) return;
         say(w.tag() + ": " + fmt_rate(pieces * piece / dt) + " (" + std::to_string(pieces) + pieceName + fmt_dur(dt / pieces) +
-            " each" + (g_power < 100 ? ", power " + std::to_string(g_power.load()) + "%" : std::string("")) + ")");
+            " each" + (g_power < 100 ? ", power " + std::to_string(g_power.load()) + "%" : std::string("")) +
+            (w.bprxOk ? ", BPRX counted" : "") + ")");
+        if (crossBits && w.bprxOk && !g_stop) {
+            bprx::Acc a;
+            a.prefix = crossPrefix;
+            const double c0 = now_s();
+            try {
+                w.gpu->bprx = &a;
+                w.gpu->search(crossFrom, 1ULL << crossBits, t, [&](const Progress &) { return !g_stop; }, &st);
+                w.gpu->bprx = nullptr;
+            } catch (std::exception &e) { w.gpu->bprx = nullptr; say(w.tag() + ": BPRX cross-check: " + e.what()); bad++; return; }
+            uint64_t cand = 0;
+            for (uint64_t i = 0; i < a.chunks(); i++) cand += a.w[6 * i];
+            if (crossRefDev.empty()) {
+                crossRef = a;
+                crossRefDev = w.tag();
+                say(w.tag() + ": BPRX cross-check: 2^" + std::to_string(crossBits) + " keys at " + crossFrom.hex() + ", prefix " +
+                    std::to_string(crossPrefix) + ": " + std::to_string(a.chunks()) + " chunks, " + std::to_string(cand) + " candidates (" + fmt_dur(now_s() - c0) + ")");
+            } else if (a.w == crossRef.w) {
+                say(w.tag() + ": BPRX cross-check: the same counts as " + crossRefDev + " (" + std::to_string(cand) + " candidates)");
+            } else {
+                uint64_t diff = 0;
+                for (uint64_t i = 0; i < std::min(a.chunks(), crossRef.chunks()); i++)
+                    if (memcmp(&a.w[6 * i], &crossRef.w[6 * i], 24)) diff++;
+                say(w.tag() + ": BPRX cross-check: DIFFERS from " + crossRefDev + " in " + std::to_string(diff) + " chunk(s)");
+                bad++;
+            }
+        }
     };
     bool missing = false;
     const auto gl = pick_cards(o, &missing);

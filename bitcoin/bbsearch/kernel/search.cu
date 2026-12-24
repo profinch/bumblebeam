@@ -106,6 +106,8 @@ struct Targets {
     const uint32_t *rest;             // words 1..4 of the target w0[i] (4 per entry)
     const uint32_t *index;            // its index in the host's list
     uint32_t n;
+    uint32_t *bprx;                   // BPRX: 6 words a chunk of 2^16 keys (count, XOR of the hash160s); null: off
+    uint32_t bprxPrefix;              // the 12 bits a candidate's hash160 begins with
 };
 
 __device__ __forceinline__ void check(const fe &x, const fe &y, uint64_t idx, uint64_t limit, uint32_t iter,
@@ -128,6 +130,15 @@ __device__ __forceinline__ void check(const fe &x, const fe &y, uint64_t idx, ui
     sha256_pub(2u + (yn.w[0] & 1u), xn.w, H);
     ripemd160_32(H, h);
 #endif
+    // BPRX: a key whose hash160 begins with the prefix (its first 12 bits: byte 0, then the high half of byte 1) goes
+    // into its chunk's count and XOR. Atomics, so lanes, iterations and the +-iG pairs may meet in any order; every key
+    // of the range is checked here exactly once
+    if (tg.bprx && (((h[0] & 0xffu) << 4) | ((h[0] >> 12) & 0xfu)) == tg.bprxPrefix) {
+        uint32_t *a = tg.bprx + 6 * (size_t)(idx >> 16);
+        atomicAdd(a, 1u);
+#pragma unroll
+        for (int k = 0; k < 5; k++) atomicXor(a + 1 + k, h[k]);
+    }
     const uint32_t b = h[0] & 0xffffu;
     if (!((bm[b >> 5] >> (b & 31)) & 1u)) return;
     // rare (n / 65536 of the keys): binary search for word 0, then the equal run
@@ -175,11 +186,12 @@ __device__ __forceinline__ void add_pt(fe &rx, fe &ry, const fe &qx, const fe &q
 // iterations iter0 .. iter0+iters-1 of a range of `limit` keys; T = gridDim.x * blockDim.x
 extern "C" __global__ void BB_WALK_BOUNDS
 walk(uint32_t *centres, uint32_t iter0, uint32_t iters, uint64_t limit, const uint32_t *bitmap, const uint32_t *w0,
-     const uint32_t *rest, const uint32_t *index, uint32_t ntargets, Hit *hits, uint32_t *nhits, uint32_t maxHits) {
+     const uint32_t *rest, const uint32_t *index, uint32_t ntargets, Hit *hits, uint32_t *nhits, uint32_t maxHits,
+     uint32_t *bprx, uint32_t bprxPrefix) {
     __shared__ uint32_t bm[2048];
     for (int i = threadIdx.x; i < 2048; i += blockDim.x) bm[i] = bitmap[i];
     __syncthreads();
-    const Targets tg = {bitmap, w0, rest, index, ntargets};
+    const Targets tg = {bitmap, w0, rest, index, ntargets, bprx, bprxPrefix};
 
     const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     const uint64_t T = (uint64_t)gridDim.x * blockDim.x;

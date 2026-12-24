@@ -30,7 +30,7 @@ VERSION  ?= 0.3.5
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
 # COMMON: every build; HSRC: with the CUDA back end. The processor's back end (gpu_cpu.cpp, cpu/) is in every one
-COMMON = host/main.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp
+COMMON = host/main.cpp host/bprx.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp
 HSRC = $(COMMON) host/gpu.cpp host/cudrv.cpp host/fatbin.cpp
 HDRS = $(wildcard host/*.hpp host/cpu/*.hpp)
 FATBIN = kernel/build/kernel.fatbin
@@ -189,6 +189,11 @@ cpu-walk-test: $(WALK_TEST) $(HDRS)
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -Ihost -o build/cpu_walk_test $(WALK_TEST) -lpthread
 	./build/cpu_walk_test 0 $(WALK_SOAK)
+# BPRX leaves, nodes and paths against the spec's test vector (#26, chunks 0..3), counted by the host's reference
+bprx-test: tests/bprx_test.cpp host/bprx.cpp host/bprx.hpp host/secp.cpp host/util.cpp
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -Ihost -o build/bprx_test tests/bprx_test.cpp host/bprx.cpp host/secp.cpp host/util.cpp -lpthread
+	./build/bprx_test
 # the BMI2/ADX field alone (a processor with both only)
 cpu-test-adx: tests/cpu_test_adx.cpp tests/cpu_ref.hpp host/cpu/field_adx.hpp host/cpu/field_common.hpp host/util.cpp
 	mkdir -p build
@@ -200,4 +205,4 @@ clean:
 	rm -f bbsearch-nogpu bbsearch-nogpu-test bbsearch-arm64 bbsearch-hip bbsearch-hip-test
 	rm -rf build
 
-.PHONY: hipco linux-hip test-linux-hip field-test-hip cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: bprx-test hipco linux-hip test-linux-hip field-test-hip cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

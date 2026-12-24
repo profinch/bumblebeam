@@ -196,6 +196,7 @@ public:
     std::vector<Found> search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                               const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                               const std::function<void(const Found &)> &onFound) override;
+    bool can_bprx() const override { return true; }
 private:
     Cpu *c = nullptr;
 };
@@ -317,6 +318,9 @@ struct Walker {
 #endif
     int cap() const { return nine() ? BUF : cpuh::LANES; }
     std::vector<Hit> hits;
+    // BPRX: the search's chunk accumulators (6 words a chunk of 2^16 keys, shared by the threads), null when off
+    std::atomic<uint32_t> *bp = nullptr;
+    uint32_t bpPrefix = 0;
 
     // n keys hashed and looked up, a hash's worth at a time (the last one filled up with zero keys)
     void hash_keys(uint32_t x[][8], uint8_t odd[], uint64_t idx[], int n) {
@@ -331,6 +335,12 @@ struct Walker {
 #endif
                 c->hash(x + o, odd + o, h);
             for (int k = 0; k < m; k++) {
+                // BPRX: a key whose hash160 begins with the prefix (its first 12 bits) into its chunk's count and XOR
+                if (bp && idx[o + k] < count && (((h[k][0] & 0xffu) << 4) | ((h[k][0] >> 12) & 0xfu)) == bpPrefix) {
+                    std::atomic<uint32_t> *a = bp + 6 * (size_t)(idx[o + k] >> 16);
+                    a[0].fetch_add(1, std::memory_order_relaxed);
+                    for (int q = 0; q < 5; q++) a[1 + q].fetch_xor(h[k][q], std::memory_order_relaxed);
+                }
                 if (!T->maybe(h[k][0]) || idx[o + k] >= count) continue;
                 const uint64_t i = idx[o + k];
                 T->each(h[k], [&](uint32_t t) { hits.push_back(Hit{i, t}); });
@@ -828,6 +838,14 @@ std::vector<Found> CpuDevice::search(const U256 &from, uint64_t count, const std
     std::vector<Hit> pending;
     std::string err;
     const int nt = (int)std::max<uint64_t>(1, std::min<uint64_t>((uint64_t)c->nthreads, units));
+    // BPRX: the accumulators exist, zeroed, before any thread starts
+    const uint64_t nchunks = bprx ? (count + 0xffff) >> 16 : 0;
+    std::unique_ptr<std::atomic<uint32_t>[]> bpAcc;
+    if (bprx) {
+        bprx->w.clear();
+        bpAcc.reset(new std::atomic<uint32_t>[nchunks * 6]);
+        for (uint64_t i = 0; i < nchunks * 6; i++) bpAcc[i].store(0, std::memory_order_relaxed);
+    }
 
     auto worker = [&]() {
         try {
@@ -835,6 +853,8 @@ std::vector<Found> CpuDevice::search(const U256 &from, uint64_t count, const std
             w.c = c;
             w.T = &T;
             w.count = count;
+            w.bp = bpAcc.get();
+            w.bpPrefix = bprx ? bprx->prefix : 0;
             double worked = 0;
             while (!stop) {
                 const uint64_t u = nextUnit.fetch_add(1);
@@ -945,5 +965,10 @@ std::vector<Found> CpuDevice::search(const U256 &from, uint64_t count, const std
     const Progress p = progress();
     if (userStop) { if (stopped) *stopped = true; }
     else if (onProgress) onProgress(p);
+    // the fingerprints only of a search run to its end (stopped, or cut short by a find: none)
+    if (bprx && !userStop && doneKeys.load() >= count) {
+        bprx->w.resize(nchunks * 6);
+        for (uint64_t i = 0; i < nchunks * 6; i++) bprx->w[i] = bpAcc[i].load(std::memory_order_relaxed);
+    }
     return found;
 }
