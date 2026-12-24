@@ -249,6 +249,8 @@ struct LeaseResult {
 // limits requests per network). A run's pieces are leases of their own: each searched, reported and given back alone
 static constexpr double RUN_S = 20;
 static constexpr int RUN_MAX = 16;
+// BPRX proof tasks: how often a card that can do them asks for one (a single lease with bprx_proof)
+static constexpr double PROOF_EVERY_S = 600;
 
 static LeaseResult lease_once(const Options &o, const std::string &who, const Traits &dev, int pieces, bool proof = false) {
     LeaseResult r;
@@ -887,7 +889,16 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     };
     uint64_t lastCount = 0;
     bool proofsOff = o.no_proofs;   // --no-proofs, or a proof task this client could not read
-    auto askProof = [&] { return !proofsOff && !w.gi.cpu && w.bprxOk.load(); };
+    // BPRX proof tasks come only on a single lease, and a fast card asks for its pieces in runs: so a card that can do
+    // them asks for one piece with bprx_proof at its first lease and then every PROOF_EVERY_S (no task: a piece as any)
+    double lastProofAsk = -1e18;
+    auto proofDue = [&] {
+        if (proofsOff || w.gi.cpu || !w.bprxOk.load() || now_s() - lastProofAsk < PROOF_EVERY_S) return false;
+        lastProofAsk = now_s();
+        return true;
+    };
+    // a lease of n pieces, or of one with bprx_proof when one is due
+    auto ask = [&](int n) { const bool pr = proofDue(); return lease_once(o, w.who, w.dev(), pr ? 1 : n, pr); };
     auto take = [&](LeaseResult &r) { if (r.badProof) proofsOff = true; for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
     auto fault = [&](const std::string &why) {
         say(w.tag() + ": " + why);
@@ -928,12 +939,12 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         bool fromAhead = false;
         if (!ahead.empty()) { r.ok = true; r.L = std::move(ahead.front()); ahead.pop_front(); fromAhead = true; }
         else if (haveNext) { r = next.get(); haveNext = false; take(r); }
-        else { r = lease_once(o, w.who, w.dev(), run_of(lastCount), askProof()); take(r); }
+        else { r = ask(run_of(lastCount)); take(r); }
         while (!r.ok && !halted()) {
             if (r.fatal) { say(w.tag() + ": no piece: " + r.msg); g_exit = 3; g_stop = true; break; }
             say(w.tag() + ": no piece: " + r.msg + ". Trying again in " + std::to_string((int)r.wait) + " s.");
             if (!wait_s(r.wait)) break;
-            r = lease_once(o, w.who, w.dev(), run_of(lastCount), askProof());
+            r = ask(run_of(lastCount));
             take(r);
         }
         if (!r.ok) break;
@@ -967,7 +978,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             }
             // the next piece asked for shortly before this one ends, so the card goes straight on
             // (a run's next piece is already here: asked for when the run's last one is under way)
-            if (!haveNext && !g_stop && ahead.empty() && left < 8) { next = std::async(std::launch::async, [&o, &w, n = run_of(L.proof ? lastCount : L.count), pr = askProof()] { return lease_once(o, w.who, w.dev(), n, pr); }); haveNext = true; }
+            if (!haveNext && !g_stop && ahead.empty() && left < 8) { const bool pr = proofDue(); next = std::async(std::launch::async, [&o, &w, n = pr ? 1 : run_of(L.proof ? lastCount : L.count), pr] { return lease_once(o, w.who, w.dev(), n, pr); }); haveNext = true; }
             const double t = now_s();
             lastDone = (double)p.done;
             if (w.pace.empty()) w.rate = p.rate;            // the first seconds: the piece's own pace
