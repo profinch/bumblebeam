@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en" data-chain="bitcoin">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Puzzle Pools Prove What They Searched (BPRX) | BumbleBeam</title>
+<meta name="description" content="BPRX in plain words: how Bitcoin puzzle pools can share which key ranges they searched, so nobody searches them twice, and why a pool that lies about it gets caught.">
+<!-- og:image is drawn by brand/src/og_puzzle.py -->
+<link rel="canonical" href="https://puzzle.bumblebeam.org/bprx">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="BumbleBeam Puzzle">
+<meta property="og:url" content="https://puzzle.bumblebeam.org/bprx">
+<meta property="og:title" content="How Puzzle Pools Prove What They Searched (BPRX)">
+<meta property="og:description" content="BPRX in plain words: how Bitcoin puzzle pools can share which key ranges they searched, so nobody searches them twice, and why a pool that lies about it gets caught.">
+<meta property="og:image" content="https://puzzle.bumblebeam.org/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#042548">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/ui/tokens.css?v=dev">
+<link rel="stylesheet" href="/ui/base.css?v=dev">
+<link rel="stylesheet" href="/ui/components.css?v=dev">
+<link rel="stylesheet" href="/puzzle.css?v=dev">
+<script src="/ui/components/bb.js?v=dev"></script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"How puzzle pools prove what they searched (BPRX)","url":"https://puzzle.bumblebeam.org/bprx","description":"BPRX in plain words: how Bitcoin puzzle pools can share which key ranges they searched, so nobody searches them twice, and why a pool that lies about it gets caught.","inLanguage":"en","publisher":{"@type":"Organization","name":"BumbleBeam","url":"https://bumblebeam.org","email":"support@bumblebeam.org"},"isPartOf":{"@type":"WebSite","name":"BumbleBeam Puzzle","url":"https://puzzle.bumblebeam.org/"}}</script>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="/" aria-label="BumbleBeam Puzzle, home"><bb-logo></bb-logo><span class="word">Bumble<b>Beam</b> <i class="sub-word">Puzzle</i></span></a>
+    <a class="btn cta-top" href="/pool" data-route="pool">Start puzzle</a>
+    <form class="search" id="search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="search-input" placeholder="Payout address" autocomplete="off" spellcheck="false" aria-label="A Bitcoin payout address, to open its keys checked, pieces, rank and invites">
+      <kbd title="Press / to search">/</kbd>
+    </form>
+    <span class="price-chip" id="btc-price" title="The price of one bitcoin in US dollars, as the price feed of a Bitcoin node reports it (it averages several big exchanges). Refreshed every few minutes.">BTC <b id="btc-price-v">loading…</b></span>
+    <nav class="main-nav" aria-label="Main">
+      <a href="/">Puzzles</a>
+      <a href="/learn">Learn</a>
+      <a href="/play">Play</a>
+      <a href="/bench">Benchmark</a>
+      <a href="/rules">Rules</a>
+      <a href="/pool">Pool</a>
+      <a href="/" id="nav-my" hidden>My stats</a>
+    </nav>
+  </div>
+</header>
+<script src="/head.js?v=dev"></script>
+<script src="/nav.js?v=dev"></script>
+<script src="/keep.js?v=dev"></script>
+
+<main>
+  <div class="page-head"><h1 class="page-title">How pools prove what they searched</h1></div>
+
+  <section class="panel about-body rules bprx">
+    <h2 class="panel-title">In one minute</h2>
+    <ul>
+      <li>Several pools search the same Bitcoin puzzle. If they told each other which keys are done, nobody would search them twice.</li>
+      <li>But a pool could lie: say "done" about keys it never searched. If the prize key is there, everyone who believed it skips it.</li>
+      <li><b>BPRX</b> is an open set of rules that makes such a lie fail. A pool proves its claim without anyone trusting it, and anyone can check the proof on an ordinary computer.</li>
+      <li>Nothing changes in how you search here. No fees, no tokens, no central server.</li>
+    </ul>
+  </section>
+
+  <section class="panel about-body rules bprx">
+    <h2 class="panel-title">1. Every chunk has a fingerprint</h2>
+    <p>The range is cut into small chunks of 65,536 keys. In every chunk about 16 keys are special: their address starts with a pattern that only 1 key in 4,096 has. Each pool has its own pattern.</p>
+    <figure class="bx-fig"><svg viewBox="0 0 610 60" role="img" aria-label="A row of chunks; each holds a few special keys, shown as dots"><rect class="ch" x="10" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="44.5" cy="27.5" r="3"/><circle class="sp" cx="19.4" cy="37.7" r="3"/><rect class="ch" x="60" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="78.2" cy="19.4" r="3"/><rect class="ch" x="110" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="124.0" cy="20.1" r="3"/><circle class="sp" cx="129.7" cy="23.8" r="3"/><circle class="sp" cx="133.4" cy="19.4" r="3"/><rect class="ch" x="160" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="171.5" cy="23.4" r="3"/><circle class="sp" cx="185.6" cy="40.7" r="3"/><circle class="sp" cx="184.2" cy="27.5" r="3"/><rect class="ch" x="210" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="219.3" cy="38.6" r="3"/><rect class="ch" x="260" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="279.7" cy="31.0" r="3"/><circle class="sp" cx="284.0" cy="31.4" r="3"/><rect class="ch" x="310" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="323.1" cy="32.0" r="3"/><circle class="sp" cx="335.9" cy="26.9" r="3"/><circle class="sp" cx="333.3" cy="19.5" r="3"/><rect class="ch" x="360" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="385.3" cy="29.9" r="3"/><rect class="ch" x="410" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="430.0" cy="25.5" r="3"/><circle class="sp" cx="434.4" cy="28.9" r="3"/><circle class="sp" cx="426.4" cy="37.1" r="3"/><rect class="ch" x="460" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="489.8" cy="20.0" r="3"/><circle class="sp" cx="476.4" cy="29.9" r="3"/><circle class="sp" cx="477.6" cy="28.8" r="3"/><rect class="ch" x="510" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="545.4" cy="20.8" r="3"/><circle class="sp" cx="529.7" cy="36.2" r="3"/><circle class="sp" cx="522.3" cy="29.7" r="3"/><rect class="ch" x="560" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="594.9" cy="19.9" r="3"/></svg><figcaption>Chunks of the range. The dots are the special keys.</figcaption></figure>
+    <p>The special keys of a chunk are its <b>fingerprint</b>. The only way to know it is to check every key of the chunk. Skip a part and you miss some of them, and the fingerprint comes out wrong.</p>
+  </section>
+
+  <section class="panel about-body rules bprx">
+    <h2 class="panel-title">2. Seal first, then roll the dice</h2>
+    <p>Once a week a pool publishes the ranges it searched and one short <b>seal</b>: 32 bytes that lock the fingerprints of all those chunks at once.</p>
+    <p>The seal is also the dice. From it, everyone works out the same 5,000 chunks to check. The pool cannot choose them: change a single fingerprint and the seal, and so the 5,000 chunks, come out completely different.</p>
+  </section>
+
+  <section class="panel about-body rules bprx">
+    <h2 class="panel-title">3. Anyone can check</h2>
+    <p>For those 5,000 chunks the pool shows their fingerprints, with a proof that they are the very ones locked in the seal. Anyone searches the 5,000 chunks again, about a minute for one processor core, and compares.</p>
+    <figure class="bx-fig"><svg viewBox="0 0 610 90" role="img" aria-label="The seal picks some chunks; anyone searches them again; a chunk the pool never searched shows up as wrong"><rect class="ch" x="10" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="44.5" cy="27.5" r="3"/><circle class="sp" cx="19.4" cy="37.7" r="3"/><rect class="ch pick" x="60" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="78.2" cy="19.4" r="3"/><text class="mk ok" x="82" y="78" text-anchor="middle">✓</text><rect class="ch" x="110" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="124.0" cy="20.1" r="3"/><circle class="sp" cx="129.7" cy="23.8" r="3"/><circle class="sp" cx="133.4" cy="19.4" r="3"/><rect class="ch" x="160" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="171.5" cy="23.4" r="3"/><circle class="sp" cx="185.6" cy="40.7" r="3"/><circle class="sp" cx="184.2" cy="27.5" r="3"/><rect class="ch pick" x="210" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="219.3" cy="38.6" r="3"/><text class="mk ok" x="232" y="78" text-anchor="middle">✓</text><rect class="ch" x="260" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="279.7" cy="31.0" r="3"/><circle class="sp" cx="284.0" cy="31.4" r="3"/><rect class="ch pick fake" x="310" y="10" width="44" height="40" rx="5"/><text class="mk bad" x="332" y="78" text-anchor="middle">✗</text><rect class="ch" x="360" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="373.1" cy="32.0" r="3"/><circle class="sp" cx="385.9" cy="26.9" r="3"/><circle class="sp" cx="383.3" cy="19.5" r="3"/><rect class="ch" x="410" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="435.3" cy="29.9" r="3"/><rect class="ch" x="460" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="480.0" cy="25.5" r="3"/><circle class="sp" cx="484.4" cy="28.9" r="3"/><circle class="sp" cx="476.4" cy="37.1" r="3"/><rect class="ch pick" x="510" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="539.8" cy="20.0" r="3"/><circle class="sp" cx="526.4" cy="29.9" r="3"/><circle class="sp" cx="527.6" cy="28.8" r="3"/><text class="mk ok" x="532" y="78" text-anchor="middle">✓</text><rect class="ch" x="560" y="10" width="44" height="40" rx="5"/><circle class="sp" cx="595.4" cy="20.8" r="3"/><circle class="sp" cx="579.7" cy="36.2" r="3"/><circle class="sp" cx="572.3" cy="29.7" r="3"/></svg><figcaption>The dice pick a few chunks. They are searched again: the one the pool skipped has no true fingerprint.</figcaption></figure>
+    <p>A pool that skipped even 3% of its chunks gets about 150 of the 5,000 wrong, and its claim is not accepted. Trying seal after seal in the hope of a lucky roll costs far more than searching for real.</p>
+  </section>
+
+  <section class="panel about-body rules bprx">
+    <h2 class="panel-title">4. Later, not never</h2>
+    <p>A pool that accepts another pool's proven claim does not drop those keys. It moves them to the end of its own queue:</p>
+    <ol>
+      <li>first, the keys nobody claims;</li>
+      <li>then, claims that were not proven;</li>
+      <li>last, claims that were.</li>
+    </ol>
+    <p>So even a lie that somehow passed would only make a key searched later, never skipped for good.</p>
+  </section>
+
+  <section class="panel about-body rules bprx">
+    <h2 class="panel-title">What it means for you</h2>
+    <p>Nothing you need to do. Pieces, their order, check keys and payouts stay exactly as they are. Your device will also count the special keys of the chunks it searches, a tiny extra next to the search itself, and send a 32-byte code with each piece.</p>
+    <p>Each pool publishes its own signed files and checks the others itself. There is no coordinator to trust or to pay.</p>
+  </section>
+
+  <section class="panel about-body rules bprx">
+    <h2 class="panel-title">Where it stands</h2>
+    <p>The rules are written and tested: two programs written apart, in different languages, produce the same records byte for byte. Our pool is ready for it. Next, the search page of this site, <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/bbsearch" target="_blank" rel="noopener">bbsearch</a> and <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/3bminer" target="_blank" rel="noopener">3BMiner</a> get new versions. Then we start publishing our own record each week and invite other pools to do the same.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <a href="https://explorer.bumblebeam.org" target="_blank" rel="noopener">Explorer</a>
+  <a href="https://pool.bumblebeam.org" target="_blank" rel="noopener">Beam pool</a>
+  <a href="/api">API</a>
+  <a href="mailto:support@bumblebeam.org">Support</a>
+  <a href="/donate">Donate</a>
+  <span class="pill-status" id="foot-status"><i></i><span id="foot-status-text">connecting…</span></span>
+  <bb-socials only="telegram x youtube instagram substack github"></bb-socials>
+  <p class="foot-copy"><span class="fp">© 2026 <a href="https://bumblebeam.org" target="_blank" rel="noopener">BumbleBeam</a></span><span class="fd d1"> · </span><span class="fp">a community search for the <a href="https://bitcoin.org" target="_blank" rel="noopener">Bitcoin (BTC)</a> puzzle</span><span class="fd d2"> · </span><span class="fp">open source under Apache-2.0 on <a href="https://github.com/profinch/bumblebeam/tree/main/bitcoin/puzzle" target="_blank" rel="noopener">GitHub</a>, <a href="/verify" id="foot-ver" title="The release of the site you are running. Open it to check every file of this site against the public source code on GitHub.">verify the release</a></span></p>
+</footer>
+
+<script src="/ui/components/tips.js?v=dev"></script>
+<script src="/ui/components/keys.js?v=dev"></script>
+</body>
+</html>

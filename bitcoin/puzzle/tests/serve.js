@@ -70,7 +70,7 @@ function serve(port, apiPort, host) {
     if (u.startsWith('/ui/')) f = path.join(ROOT, u);
     else if (u.startsWith('/_tpl/') || u.startsWith('/_raw/')) f = path.join(WEB, u.slice(5));
     else if (u === '/') f = path.join(WEB, 'index.html');
-    else if (/^\/(pool|play|learn|bench|rules|proof|send|verify|donate|api)$/.test(u)) f = path.join(WEB, u + '.html');
+    else if (/^\/(pool|play|learn|bench|rules|proof|send|verify|donate|api|bprx)$/.test(u)) f = path.join(WEB, u + '.html');
     else if (/^\/pool\/[A-Za-z0-9]{25,90}$/.test(u)) f = path.join(WEB, 'searcher.html');
     else f = path.join(WEB, u);
     if (!f.startsWith(ROOT)) { s.writeHead(403); s.end(); return; }
