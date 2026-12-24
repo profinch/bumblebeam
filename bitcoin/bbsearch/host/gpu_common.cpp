@@ -94,9 +94,11 @@ bool Gpu::bprx_selftest(std::string &report) {
         std::vector<H160> targets(1);
         os_random(targets[0].data(), 20);
         bool stopped = false;
+        const double keep = ipl;            // the launch length learnt so far is the pieces', not this small range's
         bprx = &acc;
-        try { search(U256::from_u64(1ULL << 25), 1ULL << 18, targets, nullptr, &stopped); } catch (...) { bprx = nullptr; throw; }
+        try { search(U256::from_u64(1ULL << 25), 1ULL << 18, targets, nullptr, &stopped); } catch (...) { bprx = nullptr; ipl = keep; throw; }
         bprx = nullptr;
+        ipl = keep;
         if (acc.chunks() != 4) { report = "BPRX: " + std::to_string(acc.chunks()) + " chunks counted, not 4"; return false; }
         const uint32_t want[4] = {11, 22, 18, 20};
         for (int j = 0; j < 4; j++)

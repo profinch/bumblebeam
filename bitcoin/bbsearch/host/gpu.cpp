@@ -1,5 +1,6 @@
-// The CUDA back end (Windows, Linux): an NVIDIA card through the driver's API, loaded at run time (cudrv.cpp). The AMD
-// build (BB_HIP) is this same code over HIP (hipdrv.cpp fills the same table) with its own kernels (fatbin_hip.cpp).
+// The card back end (Windows, Linux): NVIDIA cards through the CUDA driver's API (cudrv.cpp) and AMD cards through
+// AMD's HIP runtime (hipdrv.cpp fills the same table), both loaded at run time; one code path, a driver table per card.
+// The kernels: the fatbins for NVIDIA (fatbin.cpp), the code objects for AMD (fatbin_hip.cpp).
 #include "gpu.hpp"
 #include "cudrv.hpp"
 #include <stdint.h>
@@ -10,6 +11,8 @@
 
 // the kernels' fatbins, linked in by fatbin.cpp: every card's, and Blackwell's (empty if the build had no CUDA 12.8)
 extern "C" const unsigned char bb_fatbin[], bb_fatbin_bw[], bb_fatbin_bw_end[];
+// AMD's: a bundle of code objects, one per gfx target (empty in a build without them)
+extern "C" const unsigned char bb_hsaco[], bb_hsaco_end[];
 
 namespace {
 
@@ -24,6 +27,9 @@ public:
                               const std::function<void(const Found &)> &onFound) override;
     bool can_bprx() const override { return true; }
 private:
+    const CuDriver *drv = &cu;          // the card's driver: NVIDIA's, or AMD's HIP (gi.vendor)
+    bool amd() const { return gi.vendor == 1; }
+    std::string err(CUresult r) const { return drv_err(*drv, r, amd() ? "HIP" : "CUDA"); }
     void ck(CUresult r, const char *what);
     void set_global(const char *name, const void *data, size_t bytes);
     CUcontext ctx = nullptr;
@@ -43,106 +49,124 @@ private:
 std::unique_ptr<Gpu> new_card() { return std::unique_ptr<Gpu>(new CudaGpu()); }
 bool has_cards() { return true; }
 
-std::vector<GpuInfo> gpu_list(std::string &why) {
-    std::vector<GpuInfo> out;
-    if (!cu_load(why)) return out;
+// the cards of one driver, appended (index: the card's number among all of them)
+static void list_driver(const CuDriver &cd, bool (*load)(std::string &), int vendor, const char *api, std::vector<GpuInfo> &out, std::string &why) {
+    if (!load(why)) return;
     int n = 0;
-    CUresult r = cu.DeviceGetCount(&n);
-    if (r) { why = "cuDeviceGetCount: " + cu_err(r); return out; }
+    CUresult r = cd.DeviceGetCount(&n);
+    if (r) { why = std::string(api) + " device count: " + drv_err(cd, r, api); return; }
     for (int i = 0; i < n; i++) {
         CUdevice d;
-        if (cu.DeviceGet(&d, i)) continue;
+        if (cd.DeviceGet(&d, i)) continue;
         GpuInfo g{};
         char name[256] = {0};
-        cu.DeviceGetName(name, sizeof name - 1, d);
-        g.index = i;
+        cd.DeviceGetName(name, sizeof name - 1, d);
+        g.index = (int)out.size();
+        g.vendor = vendor;
+        g.ord = i;
         g.name = name;
-        cu.DeviceGetAttribute(&g.sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, d);
-        cu.DeviceGetAttribute(&g.major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d);
-        cu.DeviceGetAttribute(&g.minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, d);
-        cu.DeviceTotalMem(&g.mem, d);
+        cd.DeviceGetAttribute(&g.sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, d);
+        cd.DeviceGetAttribute(&g.major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d);
+        cd.DeviceGetAttribute(&g.minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, d);
+        cd.DeviceTotalMem(&g.mem, d);
         int wd = 1;
-        cu.DeviceGetAttribute(&wd, CU_DEVICE_ATTRIBUTE_KERNEL_EXEC_TIMEOUT, d);
+        cd.DeviceGetAttribute(&wd, CU_DEVICE_ATTRIBUTE_KERNEL_EXEC_TIMEOUT, d);
         g.watchdog = wd != 0;
-        cu.DeviceGetAttribute(&g.pci_domain, CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID, d);
-        cu.DeviceGetAttribute(&g.pci_bus, CU_DEVICE_ATTRIBUTE_PCI_BUS_ID, d);
-        cu.DeviceGetAttribute(&g.pci_device, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, d);
+        cd.DeviceGetAttribute(&g.pci_domain, CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID, d);
+        cd.DeviceGetAttribute(&g.pci_bus, CU_DEVICE_ATTRIBUTE_PCI_BUS_ID, d);
+        cd.DeviceGetAttribute(&g.pci_device, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, d);
+        // AMD: HIP's attribute numbers checked for sense (a gfx9..gfx15 card, a sane count of compute units)
+        if (vendor == 1 && (g.major < 9 || g.major > 15 || g.sms < 1 || g.sms > 4096)) {
+            why = "AMD card " + std::to_string(i) + ": this HIP runtime reports attributes bbsearch does not know (gfx " +
+                  std::to_string(g.major) + ", " + std::to_string(g.sms) + " units): tell support@bumblebeam.org";
+            continue;
+        }
         out.push_back(g);
     }
-    if (out.empty() && why.empty()) why = "no " GPU_KIND " GPU found";
+}
+
+// NVIDIA's cards first, then AMD's; empty with both drivers' reasons
+std::vector<GpuInfo> gpu_list(std::string &why) {
+    std::vector<GpuInfo> out;
+    std::string wn, wa;
+    list_driver(cu, cu_load, 0, "CUDA", out, wn);
+    list_driver(hipd, hip_load, 1, "HIP", out, wa);
+    if (out.empty()) why = !wn.empty() && !wa.empty() ? wn + "; " + wa : !wn.empty() ? wn : !wa.empty() ? wa : "no " GPU_KIND " GPU found";
     return out;
 }
 
 void CudaGpu::ck(CUresult r, const char *what) {
-    if (r) throw std::runtime_error(std::string(what) + ": " + cu_err(r));
+    if (r) throw std::runtime_error(std::string(what) + ": " + err(r));
 }
 
 void CudaGpu::set_global(const char *name, const void *data, size_t bytes) {
     CUdeviceptr p;
     size_t sz = 0;
-    ck(cu.ModuleGetGlobal(&p, &sz, mod, name), name);
+    ck(drv->ModuleGetGlobal(&p, &sz, mod, name), name);
     if (sz != bytes) throw std::runtime_error(std::string("size of ") + name);
-    ck(cu.MemcpyHtoD(p, data, bytes), name);
+    ck(drv->MemcpyHtoD(p, data, bytes), name);
 }
 
 static void words(const U256 &v, uint32_t *w) { v.words32(w); }
 
 bool CudaGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     gi = g;
-#ifndef BB_HIP
-    if (g.major * 10 + g.minor < 61) {
+    drv = amd() ? &hipd : &cu;
+    if (!amd() && g.major * 10 + g.minor < 61) {
         why = "compute " + std::to_string(g.major) + "." + std::to_string(g.minor) + " is too old: bbsearch needs 6.1 or newer (GTX 10xx and later)";
         return false;
     }
-#endif
     try {
         CUdevice d;
-        ck(cu.DeviceGet(&d, g.index), "cuDeviceGet");
-        ck(cu.CtxCreate(&ctx, CU_CTX_SCHED_BLOCKING_SYNC, d), "cuCtxCreate");
+        ck(drv->DeviceGet(&d, g.ord), "device");
+        ck(drv->CtxCreate(&ctx, CU_CTX_SCHED_BLOCKING_SYNC, d), "cuCtxCreate");
         // Blackwell (compute 10.0+) with a driver for CUDA 12.8+: its own module first (PTX compute_100, tuned for it);
         // anything else, or that module failing to load, takes the module every card can run
-        int drv = 0;
+        int drvVer = 0;
         const size_t bwBytes = (size_t)((uintptr_t)bb_fatbin_bw_end - (uintptr_t)bb_fatbin_bw);   // 0: built without one
-        if (g.major >= 10 && bwBytes && allow_blackwell) {
-            if (cu.DriverGetVersion(&drv) || drv < 12080)
+        if (!amd() && g.major >= 10 && bwBytes && allow_blackwell) {
+            if (drv->DriverGetVersion(&drvVer) || drvVer < 12080)
                 bw_note = "the driver is older than CUDA 12.8: the common kernels (a newer driver is ~7% faster)";
-            else if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin_bw, 0, nullptr, nullptr))
-                bw_note = "the Blackwell kernels did not load (" + cu_err(r) + "): the common ones";
+            else if (CUresult r = drv->ModuleLoadDataEx(&mod, bb_fatbin_bw, 0, nullptr, nullptr))
+                bw_note = "the Blackwell kernels did not load (" + err(r) + "): the common ones";
             else
                 blackwell = true;
         }
-        if (!blackwell) {
-            if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin, 0, nullptr, nullptr)) {
+        if (amd()) {
+            if ((uintptr_t)bb_hsaco_end == (uintptr_t)bb_hsaco) throw std::runtime_error("this build has no kernels for AMD cards");
+            if (CUresult r = drv->ModuleLoadDataEx(&mod, bb_hsaco, 0, nullptr, nullptr)) {
+                if (r == 209)   // no code object for this card's gfx target
+                    throw std::runtime_error("this build has no kernels for this card (" + err(r) + "): tell support@bumblebeam.org its model");
+                ck(r, "loading the kernels");
+            }
+        } else if (!blackwell) {
+            if (CUresult r = drv->ModuleLoadDataEx(&mod, bb_fatbin, 0, nullptr, nullptr)) {
                 if (r == 209 || r == 222)   // no kernel image for this card / PTX newer than the driver
-#ifdef BB_HIP
-                    throw std::runtime_error("this build has no kernels for this card (" + cu_err(r) + "): tell support@bumblebeam.org its model");
-#else
-                    throw std::runtime_error("this build has no kernels this card and driver can run (" + cu_err(r) + "): a newer NVIDIA driver may help; else tell support@bumblebeam.org");
-#endif
+                    throw std::runtime_error("this build has no kernels this card and driver can run (" + err(r) + "): a newer NVIDIA driver may help; else tell support@bumblebeam.org");
                 ck(r, "loading the kernels");
             }
         }
-        ck(cu.ModuleGetFunction(&fInit, mod, "init"), "init");
-        ck(cu.ModuleGetFunction(&fWalk, mod, "walk"), "walk");
+        ck(drv->ModuleGetFunction(&fInit, mod, "init"), "init");
+        ck(drv->ModuleGetFunction(&fWalk, mod, "walk"), "walk");
         CUdeviceptr p;
         size_t gxBytes = 0, g2Bytes = 0;
-        ck(cu.ModuleGetGlobal(&p, &gxBytes, mod, "c_gx"), "c_gx");
-        ck(cu.ModuleGetGlobal(&p, &g2Bytes, mod, "c_g2x"), "c_g2x");
+        ck(drv->ModuleGetGlobal(&p, &gxBytes, mod, "c_gx"), "c_gx");
+        ck(drv->ModuleGetGlobal(&p, &g2Bytes, mod, "c_g2x"), "c_g2x");
         B = (uint32_t)(gxBytes / 32);
         const int G2K = (int)(g2Bytes / 32);
         if (blocksPerSm <= 0) blocksPerSm = g.watchdog ? GRID_DISPLAY : GRID_HEADLESS;
         blocks = (uint32_t)(g.sms * blocksPerSm);
         threads = blocks * tpb;
-        ck(cu.StreamCreate(&st, 0), "cuStreamCreate");
+        ck(drv->StreamCreate(&st, 0), "cuStreamCreate");
         for (int b = 0; b < 2; b++) {
-            ck(cu.EventCreate(&ev[b], CU_EVENT_BLOCKING_SYNC), "cuEventCreate");
-            ck(cu.MemAlloc(&dHits[b], MAX_HITS * sizeof(Hit)), "hits");
-            ck(cu.MemAlloc(&dN[b], 4), "hit count");
-            ck(cu.MemAllocHost((void **)&hHits[b], MAX_HITS * sizeof(Hit)), "hits (host)");
-            ck(cu.MemAllocHost((void **)&hN[b], 4), "hit count (host)");
+            ck(drv->EventCreate(&ev[b], CU_EVENT_BLOCKING_SYNC), "cuEventCreate");
+            ck(drv->MemAlloc(&dHits[b], MAX_HITS * sizeof(Hit)), "hits");
+            ck(drv->MemAlloc(&dN[b], 4), "hit count");
+            ck(drv->MemAllocHost((void **)&hHits[b], MAX_HITS * sizeof(Hit)), "hits (host)");
+            ck(drv->MemAllocHost((void **)&hN[b], 4), "hit count (host)");
         }
-        ck(cu.MemAlloc(&dCentres, (size_t)threads * 64), "centres");
-        ck(cu.MemAlloc(&dBitmap, 2048 * 4), "bitmap");
+        ck(drv->MemAlloc(&dCentres, (size_t)threads * 64), "centres");
+        ck(drv->MemAlloc(&dBitmap, 2048 * 4), "bitmap");
 
         // tables: i*G (i = 1..B), J = T*(2B+1)*G, 2^k*G
         std::vector<uint32_t> gx(8 * B), gy(8 * B);
@@ -178,18 +202,18 @@ bool CudaGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
 
 CudaGpu::~CudaGpu() {
     if (!ctx) return;
-    cu.CtxSetCurrent(ctx);
+    drv->CtxSetCurrent(ctx);
     for (int b = 0; b < 2; b++) {
-        if (hHits[b]) cu.MemFreeHost(hHits[b]);
-        if (hN[b]) cu.MemFreeHost(hN[b]);
+        if (hHits[b]) drv->MemFreeHost(hHits[b]);
+        if (hN[b]) drv->MemFreeHost(hN[b]);
     }
-    cu.CtxDestroy(ctx);
+    drv->CtxDestroy(ctx);
 }
 
 std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                                    const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                                    const std::function<void(const Found &)> &onFound) {
-    ck(cu.CtxSetCurrent(ctx), "cuCtxSetCurrent");
+    ck(drv->CtxSetCurrent(ctx), "cuCtxSetCurrent");
     if (stopped) *stopped = false;
     std::vector<Found> found;
     if (!count) return found;
@@ -210,11 +234,11 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
     }
     std::sort(es.begin(), es.end(), [](const E &a, const E &b) { return a.w0 < b.w0; });
     if (n > tcap) {
-        if (dW0) { cu.MemFree(dW0); cu.MemFree(dRest); cu.MemFree(dIndex); }
+        if (dW0) { drv->MemFree(dW0); drv->MemFree(dRest); drv->MemFree(dIndex); }
         tcap = std::max<size_t>(n, 256);
-        ck(cu.MemAlloc(&dW0, tcap * 4), "targets");
-        ck(cu.MemAlloc(&dRest, tcap * 16), "targets");
-        ck(cu.MemAlloc(&dIndex, tcap * 4), "targets");
+        ck(drv->MemAlloc(&dW0, tcap * 4), "targets");
+        ck(drv->MemAlloc(&dRest, tcap * 16), "targets");
+        ck(drv->MemAlloc(&dIndex, tcap * 4), "targets");
     }
     std::vector<uint32_t> w0(std::max<uint32_t>(n, 1)), rest(4 * std::max<uint32_t>(n, 1)), idx(std::max<uint32_t>(n, 1));
     for (uint32_t i = 0; i < n; i++) {
@@ -222,23 +246,23 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         memcpy(&rest[4 * i], es[i].rest, 16);
         idx[i] = es[i].idx;
     }
-    ck(cu.MemcpyHtoD(dBitmap, bitmap.data(), 2048 * 4), "bitmap");
+    ck(drv->MemcpyHtoD(dBitmap, bitmap.data(), 2048 * 4), "bitmap");
     if (n) {
-        ck(cu.MemcpyHtoD(dW0, w0.data(), n * 4), "targets");
-        ck(cu.MemcpyHtoD(dRest, rest.data(), n * 16), "targets");
-        ck(cu.MemcpyHtoD(dIndex, idx.data(), n * 4), "targets");
+        ck(drv->MemcpyHtoD(dW0, w0.data(), n * 4), "targets");
+        ck(drv->MemcpyHtoD(dRest, rest.data(), n * 16), "targets");
+        ck(drv->MemcpyHtoD(dIndex, idx.data(), n * 4), "targets");
     }
 
     // BPRX: the chunks' accumulators zeroed before the first launch (the search's chunks: 2^16 keys from `from`)
     const uint64_t nchunks = bprx ? (count + 0xffff) >> 16 : 0;
     if (bprx) {
         if (nchunks * 6 > bprxCap) {
-            if (dBprx) cu.MemFree(dBprx);
+            if (dBprx) drv->MemFree(dBprx);
             dBprx = 0;
             bprxCap = (size_t)nchunks * 6;
-            ck(cu.MemAlloc(&dBprx, bprxCap * 4), "bprx");
+            ck(drv->MemAlloc(&dBprx, bprxCap * 4), "bprx");
         }
-        ck(cu.MemsetD32Async(dBprx, 0, (size_t)nchunks * 6, st), "bprx");
+        ck(drv->MemsetD32Async(dBprx, 0, (size_t)nchunks * 6, st), "bprx");
     }
     CUdeviceptr bp = bprx ? dBprx : 0;
     uint32_t bpPrefix = bprx ? bprx->prefix : 0;
@@ -252,7 +276,7 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
     set_global("c_by", by, 32);
     {
         void *args[] = {&dCentres};
-        ck(cu.LaunchKernel(fInit, blocks, 1, 1, tpb, 1, 1, 0, st, args, nullptr), "init");
+        ck(drv->LaunchKernel(fInit, blocks, 1, 1, tpb, 1, 1, 0, st, args, nullptr), "init");
     }
 
     const uint64_t kpi = keys_per_iter();
@@ -264,14 +288,14 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
     auto enqueue = [&](int b) {
         uint32_t it = (uint32_t)std::max<double>(1, std::min<double>(ipl, (double)(itersTotal - next)));
         L[b] = {(uint32_t)next, it, now_s()};
-        ck(cu.MemsetD32Async(dN[b], 0, 1, st), "memset");
+        ck(drv->MemsetD32Async(dN[b], 0, 1, st), "memset");
         uint32_t iter0 = (uint32_t)next, iters = it;
         uint64_t limit = count;
         void *args[] = {&dCentres, &iter0, &iters, &limit, &dBitmap, &dW0, &dRest, &dIndex, (void *)&n, &dHits[b], &dN[b], &maxHits, &bp, &bpPrefix};
-        ck(cu.LaunchKernel(fWalk, blocks, 1, 1, tpb, 1, 1, 0, st, args, nullptr), "walk");
-        ck(cu.MemcpyDtoHAsync(hN[b], dN[b], 4, st), "copy");
-        ck(cu.MemcpyDtoHAsync(hHits[b], dHits[b], MAX_HITS * sizeof(Hit), st), "copy");
-        ck(cu.EventRecord(ev[b], st), "event");
+        ck(drv->LaunchKernel(fWalk, blocks, 1, 1, tpb, 1, 1, 0, st, args, nullptr), "walk");
+        ck(drv->MemcpyDtoHAsync(hN[b], dN[b], 4, st), "copy");
+        ck(drv->MemcpyDtoHAsync(hHits[b], dHits[b], MAX_HITS * sizeof(Hit), st), "copy");
+        ck(drv->EventRecord(ev[b], st), "event");
         next += it;
     };
 
@@ -288,7 +312,7 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         const bool restDue = power < 100 && worked + 2 * lastBusy >= POWER_CYCLE_S * power / 100;
         const bool queued = !stop && next < itersTotal && !restDue;
         if (queued) enqueue(cur ^ 1);
-        ck(cu.EventSynchronize(ev[cur]), "kernel");
+        ck(drv->EventSynchronize(ev[cur]), "kernel");
         const double tn = now_s();
         // the GPU's time on this launch: from the previous launch's end when it was queued behind it, else from its own
         // start (after a pause)
@@ -298,7 +322,10 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         tPrev = tn;
         worked = power < 100 ? worked + busy : 0;   // counted only below full power: a lowering starts a fresh cycle
         lastBusy = busy;
-        if (per > 0) ipl = std::max(1.0, std::min(256.0, 0.15 / per));
+        // learnt only from a search of a full iteration at least: in a shorter one most threads stop at once, and its
+        // time says nothing of a full launch (a BPRX self-test or a small proof task would leave the next piece one huge
+        // launch: -6% on an RTX 3090 that drives a display)
+        if (per > 0 && count >= kpi) ipl = std::max(1.0, std::min(256.0, 0.15 / per));
         const uint32_t nh = *hN[cur];
         if (nh > MAX_HITS && bad.empty()) bad = "too many hits in one launch (" + std::to_string(nh) + ")";
         for (uint32_t i = 0; i < std::min(nh, MAX_HITS); i++) {
@@ -345,7 +372,7 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         bprx->w.clear();
         if (!(stopped && *stopped) && nchunks) {
             bprx->w.resize((size_t)nchunks * 6);
-            ck(cu.MemcpyDtoH(bprx->w.data(), dBprx, (size_t)nchunks * 24), "bprx");
+            ck(drv->MemcpyDtoH(bprx->w.data(), dBprx, (size_t)nchunks * 24), "bprx");
         }
     }
     return found;

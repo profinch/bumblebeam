@@ -34,19 +34,15 @@
 #if defined(_WIN32)
 #define GRID_DEFAULT "4"
 #define GRID_HEADLESS_S "32"
-#define NEEDS_LINE "Cards need only the NVIDIA driver, the processor nothing"
+#define NEEDS_LINE "Cards need only their driver (an AMD card: one with HIP, Adrenalin 24 or newer), the processor nothing"
 #elif defined(__APPLE__)
 #define GRID_DEFAULT "8"
 #define GRID_HEADLESS_S "8"
 #define NEEDS_LINE "Needs macOS 12 or newer on an Apple silicon Mac (M1 or later)"
-#elif defined(BB_HIP)
-#define GRID_DEFAULT "8"
-#define GRID_HEADLESS_S "32"
-#define NEEDS_LINE "Needs libcurl; AMD cards ROCm's HIP runtime, the processor nothing more"
 #else
 #define GRID_DEFAULT "8"
 #define GRID_HEADLESS_S "32"
-#define NEEDS_LINE "Needs libcurl; cards the NVIDIA driver, the processor nothing more"
+#define NEEDS_LINE "Needs libcurl; NVIDIA cards their driver, AMD cards ROCm's HIP runtime, the processor nothing more"
 #endif
 
 static void usage() {

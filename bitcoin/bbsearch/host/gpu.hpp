@@ -11,10 +11,8 @@
 
 #if defined(__APPLE__)
 #define GPU_KIND "Apple"
-#elif defined(BB_HIP)
-#define GPU_KIND "AMD"
 #else
-#define GPU_KIND "NVIDIA"
+#define GPU_KIND "NVIDIA or AMD"
 #endif
 
 // What differs between a card and the processor for the pool client. dev: it, in messages; fault: what may help when it
@@ -40,6 +38,8 @@ constexpr int BENCH_TARGETS = 256;                    // as the pool runs it
 // memory it may use (unified with the CPU's), pci_* = 0. The processor (cpu): sms = its threads, detail = its field and
 // hash code, the rest 0.
 struct GpuInfo { int index; std::string name; int sms, major, minor; size_t mem; int pci_domain, pci_bus, pci_device; bool watchdog; std::string detail; bool cpu;
+    int vendor = 0, ord = 0;      // a card: 0 NVIDIA (CUDA), 1 AMD (HIP); ord its number in its own driver
+   
     const Traits &traits() const { return cpu ? PROCESSOR : CARD; } };
 std::vector<GpuInfo> gpu_list(std::string &why);                  // the cards; empty with the reason
 std::vector<GpuInfo> cards(std::string &why);                     // gpu_list; a test build may hide them (BB_TEST_CARD=none)

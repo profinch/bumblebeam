@@ -110,6 +110,14 @@ struct Targets {
     uint32_t bprxPrefix;              // the 12 bits a candidate's hash160 begins with
 };
 
+// BPRX: a candidate into its chunk's count and XOR (one key in 4096: out of line, so the walk's hot code stays as it was)
+__device__ __noinline__ void bprx_add(uint32_t *bprx, uint64_t idx, const uint32_t h[5]) {
+    uint32_t *a = bprx + 6 * (size_t)(idx >> 16);
+    atomicAdd(a, 1u);
+#pragma unroll
+    for (int k = 0; k < 5; k++) atomicXor(a + 1 + k, h[k]);
+}
+
 __device__ __forceinline__ void check(const fe &x, const fe &y, uint64_t idx, uint64_t limit, uint32_t iter,
                                       uint32_t tid, int32_t delta, const uint32_t *bm, const Targets &tg, Hit *hits,
                                       uint32_t *nhits, uint32_t maxHits) {
@@ -133,12 +141,7 @@ __device__ __forceinline__ void check(const fe &x, const fe &y, uint64_t idx, ui
     // BPRX: a key whose hash160 begins with the prefix (its first 12 bits: byte 0, then the high half of byte 1) goes
     // into its chunk's count and XOR. Atomics, so lanes, iterations and the +-iG pairs may meet in any order; every key
     // of the range is checked here exactly once
-    if (tg.bprx && (((h[0] & 0xffu) << 4) | ((h[0] >> 12) & 0xfu)) == tg.bprxPrefix) {
-        uint32_t *a = tg.bprx + 6 * (size_t)(idx >> 16);
-        atomicAdd(a, 1u);
-#pragma unroll
-        for (int k = 0; k < 5; k++) atomicXor(a + 1 + k, h[k]);
-    }
+    if (tg.bprx && (((h[0] & 0xffu) << 4) | ((h[0] >> 12) & 0xfu)) == tg.bprxPrefix) bprx_add(tg.bprx, idx, h);
     const uint32_t b = h[0] & 0xffffu;
     if (!((bm[b >> 5] >> (b & 31)) & 1u)) return;
     // rare (n / 65536 of the keys): binary search for word 0, then the equal run

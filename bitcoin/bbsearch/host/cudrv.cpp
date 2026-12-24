@@ -7,11 +7,13 @@
 
 CuDriver cu;
 
-std::string cu_err(CUresult r) {
+std::string drv_err(const CuDriver &d, CUresult r, const char *api) {
     const char *s = nullptr;
-    if (cu.GetErrorString && cu.GetErrorString(r, &s) == 0 && s) return std::string(s) + " (" + std::to_string(r) + ")";
-    return "CUDA error " + std::to_string(r);
+    if (d.GetErrorString && d.GetErrorString(r, &s) == 0 && s) return std::string(s) + " (" + std::to_string(r) + ")";
+    return std::string(api) + " error " + std::to_string(r);
 }
+
+std::string cu_err(CUresult r) { return drv_err(cu, r, "CUDA"); }
 
 bool cu_load(std::string &why) {
     static bool done = false, ok = false;
