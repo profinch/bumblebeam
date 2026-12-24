@@ -1,4 +1,5 @@
-// The CUDA back end (Windows, Linux): an NVIDIA card through the driver's API, loaded at run time (cudrv.cpp).
+// The CUDA back end (Windows, Linux): an NVIDIA card through the driver's API, loaded at run time (cudrv.cpp). The AMD
+// build (BB_HIP) is this same code over HIP (hipdrv.cpp fills the same table) with its own kernels (fatbin_hip.cpp).
 #include "gpu.hpp"
 #include "cudrv.hpp"
 #include <stdint.h>
@@ -65,7 +66,7 @@ std::vector<GpuInfo> gpu_list(std::string &why) {
         cu.DeviceGetAttribute(&g.pci_device, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, d);
         out.push_back(g);
     }
-    if (out.empty() && why.empty()) why = "no NVIDIA GPU found";
+    if (out.empty() && why.empty()) why = "no " GPU_KIND " GPU found";
     return out;
 }
 
@@ -85,10 +86,12 @@ static void words(const U256 &v, uint32_t *w) { v.words32(w); }
 
 bool CudaGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
     gi = g;
+#ifndef BB_HIP
     if (g.major * 10 + g.minor < 61) {
         why = "compute " + std::to_string(g.major) + "." + std::to_string(g.minor) + " is too old: bbsearch needs 6.1 or newer (GTX 10xx and later)";
         return false;
     }
+#endif
     try {
         CUdevice d;
         ck(cu.DeviceGet(&d, g.index), "cuDeviceGet");
@@ -108,7 +111,11 @@ bool CudaGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
         if (!blackwell) {
             if (CUresult r = cu.ModuleLoadDataEx(&mod, bb_fatbin, 0, nullptr, nullptr)) {
                 if (r == 209 || r == 222)   // no kernel image for this card / PTX newer than the driver
+#ifdef BB_HIP
+                    throw std::runtime_error("this build has no kernels for this card (" + cu_err(r) + "): tell support@bumblebeam.org its model");
+#else
                     throw std::runtime_error("this build has no kernels this card and driver can run (" + cu_err(r) + "): a newer NVIDIA driver may help; else tell support@bumblebeam.org");
+#endif
                 ck(r, "loading the kernels");
             }
         }

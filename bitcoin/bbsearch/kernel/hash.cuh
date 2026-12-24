@@ -7,10 +7,10 @@ __device__ __forceinline__ uint32_t ROR(uint32_t v, int n) { return __funnelshif
 __device__ __forceinline__ uint32_t ROL(uint32_t v, int n) { return __funnelshift_l(v, v, n); }
 // a + b on the FMA pipe (IMAD a*1+b), the ALU pipe being the busy one; the 1 comes from constant memory so
 // ptxas cannot fold it back into an IADD3. Up to Hopper (+2% on an RTX 3090); from Blackwell (compute 10.0) on
-// a plain add is faster (+2% on an RTX 5090, 2026-12-13)
+// a plain add is faster (+2% on an RTX 5090, 2026-12-13); AMD has no such split: a plain add
 __device__ __constant__ uint32_t HASH_ONE = 1;
 __device__ __forceinline__ uint32_t IMADD(uint32_t a, uint32_t b) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+#if defined(__HIP_PLATFORM_AMD__) || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000)
     return a + b;
 #else
     uint32_t r;

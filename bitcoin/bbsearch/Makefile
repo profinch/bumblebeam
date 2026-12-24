@@ -6,6 +6,8 @@
 #   make windows         ./bbsearch.exe    (x86_64-w64-mingw32 cross compiler, no other libraries)
 #   make mac             ./bbsearch-mac    (macOS on Apple silicon: Metal, CryptoKit, the system's libcurl; needs only
 #                        Xcode's command line tools: the kernels are compiled at run time, no Metal toolchain)
+#   make hipco           the AMD kernels (needs hipcc: ROCm 7.1+), a code object bundle for HIP_ARCH
+#   make linux-hip       ./bbsearch-hip    (AMD cards through HIP: users need ROCm's runtime, libamdhip64.so)
 #   make linux-nogpu     ./bbsearch-nogpu  (the processor only: no CUDA toolkit or fatbins needed to build it)
 #   make linux-arm64     ./bbsearch-arm64  (Linux on ARM64, the processor only: a Raspberry Pi 4/5, a Graviton server)
 #   make test-linux / test-windows   bbsearch-test(.exe): --transport-pub for a local test stack (never released)
@@ -54,6 +56,18 @@ fatbin-none:
 	mkdir -p kernel/build
 	: > $(FATBIN_BW)
 
+# AMD: one code object per gfx target in a bundle, loaded through HIP's module API (host/hipdrv.cpp). RDNA2 (gfx1030),
+# RDNA3 (gfx1100/1101/1102), RDNA4 (gfx1200/1201); wave32, as the kernels assume nothing about the wave size
+HIPCC    ?= hipcc
+ROCM     ?= /opt/rocm
+HIP_ARCH ?= gfx1030 gfx1100 gfx1101 gfx1102 gfx1200 gfx1201
+HSACO = kernel/build/kernel.hsaco
+hipco: $(KSRC)
+	mkdir -p kernel/build
+	$(HIPCC) -x hip -O3 -std=c++17 --genco $(foreach a,$(HIP_ARCH),--offload-arch=$(a)) -DBATCH=$(BATCH) -o $(HSACO) kernel/search.cu
+$(HSACO):
+	@echo "no $@: make hipco (hipcc, ROCm 7.1+)" >&2; exit 1
+
 # a missing fatbin: say how to get it (these rules never build one)
 $(FATBIN):
 	@echo "no $@: make fatbin (nvcc), or tools/fatbin.sh (docker) for a release" >&2; exit 1
@@ -95,6 +109,21 @@ bbsearch: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
 test-linux: bbsearch-test
 bbsearch-test: $(LINUX_SRC) $(HDRS) $(FATBIN) $(FATBIN_BW)
 	$(CXX) $(CXXFLAGS) -DBB_TEST -o $@ $(LINUX_SRC) $(LINUX_LIBS)
+
+# Linux with the AMD back end: gpu.cpp over HIP (hipdrv.cpp), HIP's headers for its types only (no HIP library linked)
+HIP_HSRC = $(COMMON) host/gpu.cpp host/hipdrv.cpp host/fatbin_hip.cpp $(LINUX_NET) $(call X86_OBJ,linux)
+HIP_FLAGS = -DBB_HIP -D__HIP_PLATFORM_AMD__ -I$(ROCM)/include
+linux-hip: bbsearch-hip
+bbsearch-hip: $(HIP_HSRC) $(HDRS) $(HSACO)
+	$(CXX) $(CXXFLAGS) $(HIP_FLAGS) -o $@ $(HIP_HSRC) $(LINUX_LIBS)
+test-linux-hip: bbsearch-hip-test
+bbsearch-hip-test: $(HIP_HSRC) $(HDRS) $(HSACO)
+	$(CXX) $(CXXFLAGS) $(HIP_FLAGS) -DBB_TEST -o $@ $(HIP_HSRC) $(LINUX_LIBS)
+# the field against exact integers on an AMD card (tests/field_test.py)
+field-test-hip: tests/field_test.cu kernel/field.cuh
+	mkdir -p build
+	$(HIPCC) -x hip -O3 -std=c++17 --offload-arch=$(word 1,$(FIELD_ARCH)) -o build/field_test_hip tests/field_test.cu
+FIELD_ARCH ?= gfx1100
 
 # Linux without the CUDA back end (gpu_none.cpp): x86-64, and ARM64 (NEON hashes; ARM_CC a cross compiler, or g++ there)
 NOGPU_SRC = $(COMMON) host/gpu_none.cpp $(LINUX_NET)
@@ -168,7 +197,7 @@ cpu-test-adx: tests/cpu_test_adx.cpp tests/cpu_ref.hpp host/cpu/field_adx.hpp ho
 
 clean:
 	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe bbsearch-mac bbsearch-mac-test
-	rm -f bbsearch-nogpu bbsearch-nogpu-test bbsearch-arm64
+	rm -f bbsearch-nogpu bbsearch-nogpu-test bbsearch-arm64 bbsearch-hip bbsearch-hip-test
 	rm -rf build
 
-.PHONY: cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean
+.PHONY: hipco linux-hip test-linux-hip field-test-hip cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

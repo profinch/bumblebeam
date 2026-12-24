@@ -1,7 +1,15 @@
 // Field arithmetic against exact integers: tests/field_test.py writes pairs, this computes norm(a+b), norm(a-b),
 // norm(a*b), norm(a) on the GPU; fe_sqr(a) and fe_sqr(b) are checked against fe_mul here (exit 1 on a difference).
 // nvcc -O3 -arch=sm_86 -o field_test tests/field_test.cu (-DBB_SQR=0: the square as fe_mul(a, a), as before 0.3.1)
+// AMD: make field-test-hip (hipcc), the same source through HIP's names
 #include <stdio.h>
+#if defined(__HIPCC__)
+#include <hip/hip_runtime.h>
+#define cudaMalloc hipMalloc
+#define cudaMemcpy hipMemcpy
+#define cudaMemcpyHostToDevice hipMemcpyHostToDevice
+#define cudaMemcpyDeviceToHost hipMemcpyDeviceToHost
+#endif
 #include <stdlib.h>
 #include <vector>
 #include "../kernel/field.cuh"

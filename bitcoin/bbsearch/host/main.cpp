@@ -39,6 +39,10 @@
 #define GRID_DEFAULT "8"
 #define GRID_HEADLESS_S "8"
 #define NEEDS_LINE "Needs macOS 12 or newer on an Apple silicon Mac (M1 or later)"
+#elif defined(BB_HIP)
+#define GRID_DEFAULT "8"
+#define GRID_HEADLESS_S "32"
+#define NEEDS_LINE "Needs libcurl; AMD cards ROCm's HIP runtime, the processor nothing more"
 #else
 #define GRID_DEFAULT "8"
 #define GRID_HEADLESS_S "32"

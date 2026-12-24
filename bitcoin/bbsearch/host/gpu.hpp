@@ -10,6 +10,8 @@
 
 #if defined(__APPLE__)
 #define GPU_KIND "Apple"
+#elif defined(BB_HIP)
+#define GPU_KIND "AMD"
 #else
 #define GPU_KIND "NVIDIA"
 #endif

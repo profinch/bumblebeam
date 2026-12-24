@@ -7,8 +7,12 @@
 // RIPEMD-160 per key: the hashes are almost the whole cost.
 //
 // Built to a fatbin (SASS for the common cards + PTX for newer ones) and loaded by the host through the CUDA driver
-// API, so the program itself needs no CUDA toolkit: the NVIDIA driver is enough.
+// API, so the program itself needs no CUDA toolkit: the NVIDIA driver is enough. The same source builds for AMD cards
+// with hipcc (make hipco: a code object per gfx target, loaded through HIP's module API; field.cuh's BB_AMD paths).
 
+#if defined(__HIPCC__)
+#include <hip/hip_runtime.h>
+#endif
 #include <stdint.h>
 #include "field.cuh"
 #include "hash.cuh"
@@ -158,8 +162,18 @@ __device__ __forceinline__ void add_pt(fe &rx, fe &ry, const fe &qx, const fe &q
 #ifndef MINB
 #define MINB 2
 #endif
+// CUDA: at least MINB blocks per SM. HIP's second argument means something else (waves per execution unit): the
+// thread count alone there
+#if defined(__HIP_PLATFORM_AMD__) && defined(BB_WAVES)
+// at least BB_WAVES waves per SIMD: the compiler keeps the VGPRs within what that leaves
+#define BB_WALK_BOUNDS __launch_bounds__(256) __attribute__((amdgpu_waves_per_eu(BB_WAVES)))
+#elif defined(__HIP_PLATFORM_AMD__)
+#define BB_WALK_BOUNDS __launch_bounds__(256)
+#else
+#define BB_WALK_BOUNDS __launch_bounds__(256, MINB)
+#endif
 // iterations iter0 .. iter0+iters-1 of a range of `limit` keys; T = gridDim.x * blockDim.x
-extern "C" __global__ void __launch_bounds__(256, MINB)
+extern "C" __global__ void BB_WALK_BOUNDS
 walk(uint32_t *centres, uint32_t iter0, uint32_t iters, uint64_t limit, const uint32_t *bitmap, const uint32_t *w0,
      const uint32_t *rest, const uint32_t *index, uint32_t ntargets, Hit *hits, uint32_t *nhits, uint32_t maxHits) {
     __shared__ uint32_t bm[2048];
