@@ -2,7 +2,7 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
-## 1.4.0 (unreleased)
+## 1.4.0 (2026-12-24)
 - **BPRX fingerprints** (bitcoin/puzzle/BPRX-CLIENTS.md): when a slice's lease carries `bprx` (a pool in BPRX shadow
   mode), the engine also counts, for each chunk of 2^16 keys, the keys whose hash160 starts with the lease's 12-bit
   prefix and XORs their hash160s (one masked compare a key, the counts 22 bytes a chunk: 6 KB a slice, in PSRAM where
