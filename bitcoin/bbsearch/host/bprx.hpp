@@ -40,6 +40,8 @@ std::vector<Hash> nodes(const Spec &s, const Acc &acc);
 // the path from the leaf of chunk `pick` (0-based in block `block`) to the block's node: the sibling at each height,
 // bottom up (nodeBits - 16 of them)
 std::vector<Hash> path(const Spec &s, const Acc &acc, uint32_t block, uint64_t pick);
+// the paths of several picks of one block, its tree built once
+std::vector<std::vector<Hash>> paths(const Spec &s, const Acc &acc, uint32_t block, const std::vector<uint64_t> &picks);
 
 std::string hex(const Hash &h);
 // unsigned LEB128, minimal, appended to out

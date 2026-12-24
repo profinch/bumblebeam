@@ -156,6 +156,7 @@ jobs:
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch-arm64 --list
           ./bbsearch-arm64 --selftest
+          ./bbsearch-arm64 --selftest 2>&1 | grep -q 'BPRX fingerprints match the known answer'
           # each field with each hash (a core without the SHA-2 instructions, a Pi 4, hashes eight keys: plain)
           for f in mix neon 52; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h ./bbsearch-arm64 --selftest; done; done
           make cpu-test CXX=g++-12
@@ -238,6 +239,7 @@ jobs:
           [ "$r" = 2 ] || { echo "expected exit 2, got $r"; exit 1; }
           ./bbsearch.exe --cpu --list
           ./bbsearch.exe --cpu --selftest
+          ./bbsearch.exe --cpu --selftest 2>&1 | tr -d '\r' | grep -q 'BPRX fingerprints match the known answer'
           BBSEARCH_FIELD=52 ./bbsearch.exe --cpu --selftest
           for h in plain avx2 shani shani-avx2; do
             if BBSEARCH_HASH=$h ./bbsearch.exe --cpu --list | grep -q '^CPU:'; then BBSEARCH_HASH=$h ./bbsearch.exe --cpu --selftest; else echo "$h: not on this runner"; fi
@@ -263,6 +265,7 @@ jobs:
           ! grep -vE '^\s*(/usr/lib/|/System/Library/Frameworks/)' libs.txt
           ./bbsearch-mac --cpu --list
           ./bbsearch-mac --cpu --selftest
+          ./bbsearch-mac --cpu --selftest 2>&1 | grep -q 'BPRX fingerprints match the known answer'
           # each field with each hash (a core without the SHA-2 instructions, a Pi 4, hashes eight keys: plain)
           for f in mix neon 52; do for h in sha2-wide sha2 plain; do BBSEARCH_FIELD=$f BBSEARCH_HASH=$h ./bbsearch-mac --cpu --selftest; done; done
           make cpu-test CXX=clang++

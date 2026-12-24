@@ -69,6 +69,10 @@ int main() {
     expect(p2.size() == 2 && bprx::hex(p2[0]) == "6b1db6fd6fe96b73049461e30ba74ededbc8bfa4327f6282d94a489c4e69ac87" &&
                bprx::hex(p2[1]) == "e9197d6e0d6d090a686d1c8c90450c22453381123e6951015d716de4b8010f3c",
            "path of pick 2");
+    {
+        const std::vector<std::vector<bprx::Hash>> ps = bprx::paths(s, acc, 0, {2, 0, 3});
+        expect(ps.size() == 3 && ps[0] == p2 && ps[1] == bprx::path(s, acc, 0, 0) && ps[2] == bprx::path(s, acc, 0, 3), "paths of several picks from one tree");
+    }
     printf("%s\n", fails ? "BPRX TEST FAILED" : "all BPRX checks passed");
     return fails ? 1 : 0;
 }

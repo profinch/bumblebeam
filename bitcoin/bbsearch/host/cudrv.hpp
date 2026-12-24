@@ -39,6 +39,7 @@ struct CuDriver {
     CUresult (*CtxDestroy)(CUcontext);
     CUresult (*CtxSetCurrent)(CUcontext);
     CUresult (*ModuleLoadDataEx)(CUmodule *, const void *, unsigned, void *, void **);
+    CUresult (*ModuleUnload)(CUmodule);
     CUresult (*ModuleGetFunction)(CUfunction *, CUmodule, const char *);
     CUresult (*ModuleGetGlobal)(CUdeviceptr *, size_t *, CUmodule, const char *);
     CUresult (*MemAlloc)(CUdeviceptr *, size_t);

@@ -44,6 +44,7 @@ bool cu_load(std::string &why) {
     GET(CtxDestroy, "cuCtxDestroy_v2");
     GET(CtxSetCurrent, "cuCtxSetCurrent");
     GET(ModuleLoadDataEx, "cuModuleLoadDataEx");
+    GET(ModuleUnload, "cuModuleUnload");
     GET(ModuleGetFunction, "cuModuleGetFunction");
     GET(ModuleGetGlobal, "cuModuleGetGlobal_v2");
     GET(MemAlloc, "cuMemAlloc_v2");

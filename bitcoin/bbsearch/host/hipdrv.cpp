@@ -43,6 +43,7 @@ struct Hip {
     hipError_t (*DeviceTotalMem)(size_t *, int);
     hipError_t (*SetDevice)(int);
     hipError_t (*ModuleLoadData)(hipModule_t *, const void *);
+    hipError_t (*ModuleUnload)(hipModule_t);
     hipError_t (*ModuleGetFunction)(hipFunction_t *, hipModule_t, const char *);
     hipError_t (*ModuleGetGlobal)(hipDeviceptr_t *, size_t *, hipModule_t, const char *);
     hipError_t (*Malloc)(void **, size_t);
@@ -97,6 +98,7 @@ CUresult w_get(CUdevice *d, int i) { return H.DeviceGet(d, i); }
 CUresult w_name(char *s, int n, CUdevice d) { return H.DeviceGetName(s, n, d); }
 CUresult w_mem(size_t *b, CUdevice d) { return H.DeviceTotalMem(b, d); }
 CUresult w_load(CUmodule *m, const void *img, unsigned, void *, void **) { return H.ModuleLoadData((hipModule_t *)m, img); }
+CUresult w_unload(CUmodule m) { return H.ModuleUnload((hipModule_t)m); }
 CUresult w_func(CUfunction *f, CUmodule m, const char *n) { return H.ModuleGetFunction((hipFunction_t *)f, (hipModule_t)m, n); }
 CUresult w_global(CUdeviceptr *p, size_t *b, CUmodule m, const char *n) {
     hipDeviceptr_t q = nullptr;
@@ -167,6 +169,7 @@ bool hip_load(std::string &why) {
     GET(DeviceTotalMem, "hipDeviceTotalMem");
     GET(SetDevice, "hipSetDevice");
     GET(ModuleLoadData, "hipModuleLoadData");
+    GET(ModuleUnload, "hipModuleUnload");
     GET(ModuleGetFunction, "hipModuleGetFunction");
     GET(ModuleGetGlobal, "hipModuleGetGlobal");
     GET(Malloc, "hipMalloc");
@@ -199,6 +202,7 @@ bool hip_load(std::string &why) {
     hipd.CtxDestroy = w_ctx_destroy;
     hipd.CtxSetCurrent = w_ctx_set;
     hipd.ModuleLoadDataEx = w_load;
+    hipd.ModuleUnload = w_unload;
     hipd.ModuleGetFunction = w_func;
     hipd.ModuleGetGlobal = w_global;
     hipd.MemAlloc = w_alloc;

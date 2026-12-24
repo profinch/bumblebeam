@@ -277,7 +277,7 @@ static LeaseResult lease_once(const Options &o, const std::string &who, const Tr
             for (auto &x : ls) got.push_back(x);
         } else got.push_back(a.body);
         // a proof task comes alone, in place of a piece
-        if (got.size() == 1 && got[0].is_object() && got[0].value("kind", "") == "proof") {
+        if (got.size() == 1 && got[0].is_object() && got[0].contains("kind") && got[0]["kind"].is_string() && got[0]["kind"].get<std::string>() == "proof") {
             Lease L;
             std::string why;
             if (!parse_proof(got[0], L, why)) { r.msg = why + " (no more proof tasks asked for)"; r.wait = 5; r.badProof = true; return r; }
@@ -380,7 +380,7 @@ public:
         for (auto &t : ths) t.join();
         std::lock_guard<std::mutex> l(m);
         size_t left = 0;
-        for (auto &j : q) if (j.kind == Job::REPORT) left++;
+        for (auto &j : q) if (j.kind == Job::REPORT && !j.proof) left++;
         if (left) say(std::to_string(left) + " report(s) not answered before exit: those pieces go back to the pool.");
     }
 private:
@@ -502,7 +502,13 @@ private:
             say(w->tag() + ": report: no answer from the pool before its deadline.");
             return false;
         }
-        if (credited && j.proof) { say(w->tag() + ": proof task answered."); return false; }
+        if (j.proof) {
+            // a proof task's answer is no piece: taken or not, it counts in no total
+            if (credited) say(w->tag() + ": proof task answered.");
+            else if (!a.refused() && srv_now() + 5 < j.deadline) { j.tries++; j.next_at = now_s() + std::min(120.0, 5.0 * (1 << std::min(5, j.tries))); return true; }
+            else say(w->tag() + ": proof task not taken: " + (a.error.empty() ? std::string("no answer before its end") : a.error) + ".");
+            return false;
+        }
         if (credited || (a.refused() && a.status == 409 && a.error.size() >= 8 && a.error.compare(a.error.size() - 8, 8, " is done") == 0)) {
             w->credited++;
             w->credited_keys += j.keys;
@@ -1010,7 +1016,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             w.gpu->bprx = nullptr;
         } catch (std::exception &e) {
             w.gpu->bprx = nullptr;
-            if (g_found) { if (!mine) give_back(L); break; }
+            if (g_found) { if (!mine && !L.proof) give_back(L); break; }
             if (!L.proof) give_back(L);
             if (!fault(std::string("piece failed: ") + e.what())) break;
             continue;
@@ -1045,11 +1051,14 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             const bprx::Spec sp = L.bp;
             const std::vector<std::string> picks = L.picks;
             j.finish = [acc, sp, picks](json &b) {
+                std::vector<uint64_t> at;
+                for (const std::string &pk : picks) at.push_back(strtoull(pk.c_str(), nullptr, 10));
+                const std::vector<std::vector<bprx::Hash>> ps = bprx::paths(sp, *acc, 0, at);   // the tree once
                 json paths = json::object();
-                for (const std::string &pk : picks) {
+                for (size_t i = 0; i < picks.size(); i++) {
                     json a = json::array();
-                    for (const bprx::Hash &h : bprx::path(sp, *acc, 0, strtoull(pk.c_str(), nullptr, 10))) a.push_back(bprx::hex(h));
-                    paths[pk] = a;
+                    for (const bprx::Hash &h : ps[i]) a.push_back(bprx::hex(h));
+                    paths[picks[i]] = a;
                 }
                 b["bprx"] = {{"paths", paths}};
             };
@@ -1126,6 +1135,7 @@ static std::vector<GpuInfo> pick_cards(const Options &o, bool *missing = nullptr
     if (!wants_cards(o)) return out;
     std::string why;
     auto all = cards(why);
+    if (!all.empty() && !why.empty()) say("Note: " + why + ".");      // a card listed but left out (the others search)
     if (all.empty()) {
         say(has_cards() ? "No usable " GPU_KIND " GPU: " + why + "." : std::string("This build has no cards: it searches on the processor only."));
         if (missing) *missing = true;
@@ -1159,7 +1169,10 @@ static std::string describe(const GpuInfo &g) {
 #if defined(__APPLE__)
     snprintf(b, sizeof b, "GPU %d: %s, %d cores, Apple GPU family %d, %.1f GB usable", g.index, g.name.c_str(), g.sms, g.major, g.mem / 1073741824.0);
 #else
-    snprintf(b, sizeof b, "GPU %d: %s, %d SMs, compute %d.%d, %.1f GB", g.index, g.name.c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
+    if (g.vendor == 1)
+        snprintf(b, sizeof b, "GPU %d: %s, %d units, gfx %d.%d, %.1f GB", g.index, g.name.c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
+    else
+        snprintf(b, sizeof b, "GPU %d: %s, %d SMs, compute %d.%d, %.1f GB", g.index, g.name.c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
 #endif
     return std::string(b) + (g.watchdog ? ", display" : ", no display");
 }
@@ -1170,6 +1183,7 @@ int run_list(const Options &o) {
     std::string why, whyCpu;
     auto all = cards(why);
     if (all.empty() && has_cards()) printf("No usable " GPU_KIND " GPU: %s\n", why.c_str());
+    else if (!all.empty() && !why.empty()) printf("Note: %s\n", why.c_str());
     const auto c = cpu_list(o.threads, whyCpu);
     if (c.empty()) printf("No usable processor: %s\n", whyCpu.c_str());
     for (auto &g : all) printf("%s\n", describe(g).c_str());

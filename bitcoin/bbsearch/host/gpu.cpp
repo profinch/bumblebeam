@@ -50,7 +50,7 @@ std::unique_ptr<Gpu> new_card() { return std::unique_ptr<Gpu>(new CudaGpu()); }
 bool has_cards() { return true; }
 
 // the cards of one driver, appended (index: the card's number among all of them)
-static void list_driver(const CuDriver &cd, bool (*load)(std::string &), int vendor, const char *api, std::vector<GpuInfo> &out, std::string &why) {
+static void list_driver(const CuDriver &cd, bool (*load)(std::string &), int vendor, const char *api, std::vector<GpuInfo> &out, std::string &why, std::string &skip) {
     if (!load(why)) return;
     int n = 0;
     CUresult r = cd.DeviceGetCount(&n);
@@ -77,8 +77,9 @@ static void list_driver(const CuDriver &cd, bool (*load)(std::string &), int ven
         cd.DeviceGetAttribute(&g.pci_device, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, d);
         // AMD: HIP's attribute numbers checked for sense (a gfx9..gfx15 card, a sane count of compute units)
         if (vendor == 1 && (g.major < 9 || g.major > 15 || g.sms < 1 || g.sms > 4096)) {
-            why = "AMD card " + std::to_string(i) + ": this HIP runtime reports attributes bbsearch does not know (gfx " +
+            why = "AMD card " + std::to_string(i) + " (" + g.name + ") left out: this HIP runtime reports attributes bbsearch does not know (gfx " +
                   std::to_string(g.major) + ", " + std::to_string(g.sms) + " units): tell support@bumblebeam.org";
+            skip = why;
             continue;
         }
         out.push_back(g);
@@ -88,10 +89,12 @@ static void list_driver(const CuDriver &cd, bool (*load)(std::string &), int ven
 // NVIDIA's cards first, then AMD's; empty with both drivers' reasons
 std::vector<GpuInfo> gpu_list(std::string &why) {
     std::vector<GpuInfo> out;
-    std::string wn, wa;
-    list_driver(cu, cu_load, 0, "CUDA", out, wn);
-    list_driver(hipd, hip_load, 1, "HIP", out, wa);
+    std::string wn, wa, skip;
+    list_driver(cu, cu_load, 0, "CUDA", out, wn, skip);
+    list_driver(hipd, hip_load, 1, "HIP", out, wa, skip);
+    // with cards: only a card listed and left out is told (a missing runtime of the other vendor is no news)
     if (out.empty()) why = !wn.empty() && !wa.empty() ? wn + "; " + wa : !wn.empty() ? wn : !wa.empty() ? wa : "no " GPU_KIND " GPU found";
+    else why = skip;
     return out;
 }
 
@@ -203,10 +206,17 @@ bool CudaGpu::open(const GpuInfo &g, int blocksPerSm, std::string &why) {
 CudaGpu::~CudaGpu() {
     if (!ctx) return;
     drv->CtxSetCurrent(ctx);
+    // everything freed one by one (HIP has no context to destroy with them all, as CUDA has)
     for (int b = 0; b < 2; b++) {
         if (hHits[b]) drv->MemFreeHost(hHits[b]);
         if (hN[b]) drv->MemFreeHost(hN[b]);
+        if (dHits[b]) drv->MemFree(dHits[b]);
+        if (dN[b]) drv->MemFree(dN[b]);
+        if (ev[b]) drv->EventDestroy(ev[b]);
     }
+    for (CUdeviceptr p : {dCentres, dBitmap, dW0, dRest, dIndex, dBprx}) if (p) drv->MemFree(p);
+    if (st) drv->StreamDestroy(st);
+    if (mod && drv->ModuleUnload) drv->ModuleUnload(mod);
     drv->CtxDestroy(ctx);
 }
 
@@ -259,8 +269,9 @@ std::vector<Found> CudaGpu::search(const U256 &from, uint64_t count, const std::
         if (nchunks * 6 > bprxCap) {
             if (dBprx) drv->MemFree(dBprx);
             dBprx = 0;
+            bprxCap = 0;                    // set only once the allocation succeeded
+            ck(drv->MemAlloc(&dBprx, (size_t)nchunks * 6 * 4), "bprx");
             bprxCap = (size_t)nchunks * 6;
-            ck(drv->MemAlloc(&dBprx, bprxCap * 4), "bprx");
         }
         ck(drv->MemsetD32Async(dBprx, 0, (size_t)nchunks * 6, st), "bprx");
     }

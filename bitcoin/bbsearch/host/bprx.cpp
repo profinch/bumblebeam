@@ -83,6 +83,19 @@ std::vector<Hash> path(const Spec &s, const Acc &acc, uint32_t block, uint64_t p
     return out;
 }
 
+std::vector<std::vector<Hash>> paths(const Spec &s, const Acc &acc, uint32_t block, const std::vector<uint64_t> &picks) {
+    const std::vector<std::vector<Hash>> lv = tree(s, acc, block);
+    std::vector<std::vector<Hash>> out;
+    for (uint64_t pick : picks) {
+        if (pick >= lv[0].size()) throw std::runtime_error("bprx: pick outside the block");
+        std::vector<Hash> p;
+        uint64_t i = pick;
+        for (size_t h = 0; h + 1 < lv.size(); h++) { p.push_back(lv[h][i ^ 1]); i >>= 1; }
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
 std::string hex(const Hash &h) {
     static const char d[] = "0123456789abcdef";
     std::string s(64, '0');
