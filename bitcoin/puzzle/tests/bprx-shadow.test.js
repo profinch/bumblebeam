@@ -57,16 +57,30 @@ function leafOf(origin, j) {
     }
     eq(B.buildTree(leaves, 9).root.toString('hex'), 'e298ea5adf745dfacb9a8922b779801ed960b4be2ea0ea3bb6632677efbbe303', 'Appendix B: part root');
   }
-  // ---- the level-by-level fold gives the reference tree's root and nodes, at mixed heights
+  // ---- the fold over typed arrays gives the reference tree's root and nodes, at mixed heights
   {
-    const { levelFold } = require('../api/bprx-shadow.js');
-    const stored = [], placed = [];
-    const put = (h, pos) => { const node = crypto.randomBytes(32); stored.push({ h, pos, node }); (placed[h] = placed[h] || new Map()).set(pos, node); };
-    put(3, 0n); put(3, 5n); put(0, 9n * 8n + 3n); put(1, 13n * 4n + 1n); put(3, 1000n); put(2, 4001n * 2n);
-    const ref = B.buildTree(placed, 20), want = new Set(['5:31', '3:5', '4:2', '1:9']);
-    const f = levelFold(stored, 20, want);
+    const BUILD = require('../api/bprx-build.js');
+    const list = [[3, 0], [3, 5], [0, 9 * 8 + 3], [1, 13 * 4 + 1], [3, 1000], [2, 4001 * 2]].map(([h, pos]) => ({ h, pos, node: crypto.randomBytes(32), j0: pos * 2 ** h })).sort((a, b) => a.j0 - b.j0);
+    const blocks = { j0: Float64Array.from(list.map((x) => x.j0)), h: Uint8Array.from(list.map((x) => x.h)), node: Buffer.concat(list.map((x) => x.node)) };
+    const placed = [];
+    for (const x of list) (placed[x.h] = placed[x.h] || new Map()).set(BigInt(x.pos), x.node);
+    const ref = B.buildTree(placed, 20), want = new Map([[5, Float64Array.from([31])], [3, Float64Array.from([5])], [4, Float64Array.from([2])], [1, Float64Array.from([9])]]);
+    const f = BUILD.fold(blocks, list.map((_, i) => i), 20, want);
     eq(f.root.toString('hex'), ref.root.toString('hex'), 'fold: the root of the reference tree');
-    ok([...want].every((k) => { const [d, p] = k.split(':'); return (f.got.get(k) || B.Z32).equals(ref.levels[+d].get(BigInt(p)) || B.Z32); }), 'fold: the nodes asked for');
+    ok([...want].every(([d, ps]) => [...ps].every((p) => (f.got.get(d + ':' + p) || B.Z32).equals(ref.levels[d].get(BigInt(p)) || B.Z32))), 'fold: the nodes asked for');
+  }
+  // ---- the fast set encoder: bset reads back what it writes, and its size is bset's
+  {
+    const F = require('../api/bprx4/fastset.js'), BS = require('../api/bprx4/bset.js');
+    let good = 0;
+    for (let t = 0; t < 60; t++) {
+      const bits = [25, 35, 70][t % 3], sh = [2, 3, 8, 17][t % 4], max = 2 ** (bits - 16), arr = [];
+      for (let i = 0; i < 1 + (t * 37) % 40; i++) { const a = Math.floor(((t * 7919 + i * 104729) % 1e9) / 1e9 * (max / 2 ** sh)) * 2 ** sh; arr.push([a, Math.min(max, a + 2 ** sh * (1 + i % 3))]); }
+      const want = BS.norm(arr.map(([a, b]) => [BigInt(a) << 16n, BigInt(b) << 16n]));
+      const enc = F.encodeChunkSet(Float64Array.from(want.map((x) => Number(x >> 16n))), bits);
+      if (String(BS.decodeSet(enc, { i: 0 }, bits)) === String(want) && enc.length <= BS.encodeSet(want, bits).length + 2) good++;
+    }
+    eq(good, 60, 'fast encoder: 60 sets read back by bset, no larger than its own encoding');
   }
 
   // ---- off: nothing new in a lease answer
@@ -177,7 +191,7 @@ function leafOf(origin, j) {
   rep = await pool.bprx.tick();
   ok(rep && /no proof/.test(rep.error || ''), 'unproven for 3 days: the window is given up (' + (rep && rep.error) + ')');
   eq(db.prepare("SELECT COUNT(*) AS n FROM bprx_proofs").get().n, 0, 'its proof tasks are gone');
-  eq(db.prepare('SELECT COUNT(DISTINCT seq) AS n FROM bprx_claimed').get().n, 1, 'only the first record claims keys');
+  eq(JSON.parse(fs.readFileSync(path.join(dir, 'bprx', 'feed-' + PUZ + '.json'), 'utf8')).seq, 1, 'the feed is still at its first record');
   // a run of 3 slices of 2^16 keys: one node each, at its own chunk
   pool.bprx.credited({ id: 'run1', puzzle: PUZ, who: 'w', addr: 'a' }, { bprx: { nodes: ['11'.repeat(32), '22'.repeat(32), '33'.repeat(32)] } }, (1n << 23n) + (40n << 16n), 1n << 16n, 3, clock);
   eq(db.prepare("SELECT GROUP_CONCAT(j0 || '/' || h, ' ') AS g FROM bprx_nodes WHERE lease = 'run1' ORDER BY k").get().g, '40/0 41/0 42/0', 'a run of slices: a node per slice, at chunks 40, 41, 42');

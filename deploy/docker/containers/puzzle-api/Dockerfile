@@ -4,7 +4,7 @@
 #   docker build -f deploy/docker/containers/puzzle-api/Dockerfile .
 # pinned by digest (a tag can be moved): node:22-alpine as of 2026-11-26; bump it on purpose
 FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
-COPY bitcoin/puzzle/api/server.js bitcoin/puzzle/api/pool.js bitcoin/puzzle/api/finds.js bitcoin/puzzle/api/vault.js bitcoin/puzzle/api/pages.js bitcoin/puzzle/api/limits.js bitcoin/puzzle/api/ringers.js bitcoin/puzzle/api/faults.js bitcoin/puzzle/api/report.js bitcoin/puzzle/api/slices.js bitcoin/puzzle/api/db.js bitcoin/puzzle/api/dash.js bitcoin/puzzle/api/mcp.js bitcoin/puzzle/api/msgsig.js bitcoin/puzzle/api/bprx-shadow.js bitcoin/puzzle/api/knock-notes.json /app/
+COPY bitcoin/puzzle/api/server.js bitcoin/puzzle/api/pool.js bitcoin/puzzle/api/finds.js bitcoin/puzzle/api/vault.js bitcoin/puzzle/api/pages.js bitcoin/puzzle/api/limits.js bitcoin/puzzle/api/ringers.js bitcoin/puzzle/api/faults.js bitcoin/puzzle/api/report.js bitcoin/puzzle/api/slices.js bitcoin/puzzle/api/db.js bitcoin/puzzle/api/dash.js bitcoin/puzzle/api/mcp.js bitcoin/puzzle/api/msgsig.js bitcoin/puzzle/api/bprx-shadow.js bitcoin/puzzle/api/bprx-build.js bitcoin/puzzle/api/knock-notes.json /app/
 # BPRX shadow mode (off unless POOL_BPRX=1): the protocol and the pool's chunk search
 COPY bitcoin/puzzle/api/bprx4/ /app/bprx4/
 # the browser engine's reference and address checks, the 160 puzzle addresses, the claim's split and checks, the

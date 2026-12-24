@@ -936,7 +936,7 @@ function createPool(o) {
     // with no letter or digit left is none. Never refused
     const wk = typeof body.worker === 'string' ? body.worker.replace(/[^A-Za-z0-9._ -]/g, '-').trim().slice(0, 32) : '';
     // BPRX shadow mode: a client that can (bprx_proof) may get a proof task first (search a block again, paths back)
-    if (SHADOW.on && body.bprx_proof === true) { const task = SHADOW.proofLease(body, who, addr); if (task) return [200, task]; }
+    if (SHADOW.on && body.bprx_proof === true) { const task = SHADOW.proofLease(body, who, addr, client); if (task) return [200, task]; }
     const worker = /[A-Za-z0-9]/.test(wk) ? wk : null;
     // a slice only when asked for (see SLICES_ON); a browser that proved it searches a piece in SLICE_PIECE_S gets one.
     // Slice leases count under their own limit only (SLICES_PER_MIN), pieces under LEASES_PER_MIN
@@ -2085,7 +2085,7 @@ function createPool(o) {
   checksSweep();
   // BPRX shadow mode: the module, and a look every 10 minutes for a window to build (or proofs to collect)
   SHADOW = require('./bprx-shadow.js').createShadow({
-    db, dataDir: o.dataDir, envNum, loadKey, piece, now,
+    db, dbPath: path.join(o.dataDir, 'pool.db'), dataDir: o.dataDir, envNum, loadKey, now, chunkSize, sliceSize: SLICE_SIZE, stopped: () => stopped,
     puzzles: () => { const t = target(); const ps = new Set(t ? [t] : []); for (const r of db.prepare('SELECT DISTINCT puzzle FROM bprx_nodes').all()) ps.add(r.puzzle); return [...ps]; },
     scan: o.bprxScan,
   });
