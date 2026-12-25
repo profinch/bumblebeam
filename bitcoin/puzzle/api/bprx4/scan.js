@@ -37,7 +37,7 @@ async function scanMany(base, chunks, prefix, threads) {
   const nt = Math.max(1, Math.min(threads || require('os').availableParallelism(), chunks.length));
   const parts = Array.from({ length: nt }, (_, i) => chunks.filter((_, k) => k % nt === i).map(String));
   await Promise.all(parts.map((list) => new Promise((resolve, reject) => {
-    const w = new Worker(__filename, { workerData: { base: base.toString(), prefix, list } });
+    const w = new Worker(__filename, { workerData: { base: base.toString(), prefix, list }, resourceLimits: { maxOldGenerationSizeMb: 96 } });   // ~25 MB used
     w.on('message', (rows) => { for (const [j, n, x] of rows) out.set(BigInt(j), { n, x: Buffer.from(x, 'hex') }); resolve(); });
     w.on('error', reject);
     w.on('exit', (code) => { if (code) reject(new Error('chunk search worker exited with ' + code)); });

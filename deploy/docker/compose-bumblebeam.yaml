@@ -141,6 +141,12 @@ services:
       POOL_EARLY_BIRD: ${PUZZLE_POOL_EARLY_BIRD:-}
       POOL_EARLY_BIRD_PIECES: ${PUZZLE_POOL_EARLY_BIRD_PIECES:-}
       POOL_BBSEARCH_MIN: ${PUZZLE_POOL_BBSEARCH_MIN:-}       # the oldest bbsearch taken (e.g. 0.3.3); empty: any
+      # BPRX shadow mode (bitcoin/puzzle/BPRX-CLIENTS.md): 1 = on; nothing published, credit untouched
+      POOL_BPRX: ${PUZZLE_POOL_BPRX:-}
+      POOL_BPRX_THREADS: ${PUZZLE_POOL_BPRX_THREADS:-}
+      POOL_BPRX_WORKER_MB: ${PUZZLE_POOL_BPRX_WORKER_MB:-}
+      POOL_BPRX_PROVER_KEYS: ${PUZZLE_POOL_BPRX_PROVER_KEYS:-}
+      POOL_BPRX_AGREE: ${PUZZLE_POOL_BPRX_AGREE:-}
       # the dash stats (GET /dash/stats; POST /dash/knocks/approve: the owner's decision on a knock note; bearer token)
       # on a listener of their own; an empty token = off
       DASH_PORT: 8095
@@ -170,7 +176,9 @@ services:
       - /tmp                                # SQLite's temporary files, if it ever needs them (memory: a VACUUM's copy goes to /data instead)
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 1g
+    # 1.5 GB: the pool (~100-300 MB) and, in BPRX shadow mode, the weekly window's build worker beside it (a week of #71
+    # at 3.2M blocks: ~260 MB to freeze, ~520 MB to commit, measured 2026-12-25 on a copy of pool.db)
+    mem_limit: 1536m
     pids_limit: 256
     logging:
       driver: json-file

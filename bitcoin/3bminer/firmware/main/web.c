@@ -375,7 +375,7 @@ static esp_err_t h_head_cam_control(httpd_req_t *r) {
     char *out = malloc(2560), msg[64] = ""; if (!out) return httpd_resp_send_500(r);
     g_web_long++; const bool ok = head_board_control(port, cmd, out, 2560, msg, sizeof msg); g_web_long--;
     esp_err_t e;
-    if (ok) { if (strstr(out, "\"error\":\"nocam\"")) httpd_resp_set_status(r, "404 Not Found"); else if (!strncmp(out, "{\"error\"", 9)) httpd_resp_set_status(r, "400 Bad Request"); e = web_json(r, out); }
+    if (ok) { if (strstr(out, "\"error\":\"nocam\"")) httpd_resp_set_status(r, "404 Not Found"); else if (!strncmp(out, "{\"error\"", 8)) httpd_resp_set_status(r, "400 Bad Request"); e = web_json(r, out); }
     else { char j[112], safe[64]; net_plain(safe, sizeof safe, msg); snprintf(j, sizeof j, "{\"error\":\"%s\"}", safe); e = bad(r, !strncmp(msg, "no board", 8) ? "404 Not Found" : !strcmp(msg, "busy") ? "503 Service Unavailable" : "504 Gateway Timeout", j); }
     free(out); return e;
 }

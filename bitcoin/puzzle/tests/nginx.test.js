@@ -200,11 +200,11 @@ console.log('a find: the host waits longer than puzzle-web and the API');
   eq(pick('/api/pool/live').t, 3600, '/api/pool/live: an hour as before');
 }
 
-console.log('deploy: the pool\'s per-network limits, slices and Early bird can be set in the server\'s .env');
+console.log('deploy: the pool\'s per-network limits, slices, Early bird and BPRX shadow mode can be set in the server\'s .env');
 {
   const D = path.join(__dirname, '..', '..', '..', 'deploy', 'docker');
   const compose = fs.readFileSync(path.join(D, 'compose-bumblebeam.yaml'), 'utf8'), env = fs.readFileSync(path.join(D, '.env.example'), 'utf8');
-  for (const v of ['POOL_MAX_OPEN', 'POOL_MAX_OPEN_CAP', 'POOL_LEASES_PER_MINUTE', 'POOL_MAX_BACK_ADDR', 'POOL_MAX_BACK_NET', 'POOL_SHUFFLE_WAIT_MS', 'POOL_KEEP_DAYS', 'POOL_DB_VACUUM_MB', 'POOL_SLICES', 'POOL_EARLY_BIRD', 'POOL_EARLY_BIRD_PIECES']) {
+  for (const v of ['POOL_MAX_OPEN', 'POOL_MAX_OPEN_CAP', 'POOL_LEASES_PER_MINUTE', 'POOL_MAX_BACK_ADDR', 'POOL_MAX_BACK_NET', 'POOL_SHUFFLE_WAIT_MS', 'POOL_KEEP_DAYS', 'POOL_DB_VACUUM_MB', 'POOL_SLICES', 'POOL_EARLY_BIRD', 'POOL_EARLY_BIRD_PIECES', 'POOL_BPRX', 'POOL_BPRX_THREADS', 'POOL_BPRX_WORKER_MB', 'POOL_BPRX_PROVER_KEYS', 'POOL_BPRX_AGREE']) {
     ok(new RegExp('\\n {6}' + v + ': \\$\\{PUZZLE_' + v + ':-\\}\\n').test(compose) && new RegExp('\\nPUZZLE_' + v + '=\\n').test(env), v + ': passed to puzzle-api from PUZZLE_' + v + ' (empty: the API\'s default), listed in .env.example');
   }
 }

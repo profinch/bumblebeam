@@ -75,7 +75,7 @@ function leafOf(origin, j) {
     const d71 = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-bprx71-')), n = 40;
     const j0 = new Float64Array(n), h = new Uint8Array(n).fill(17), has = new Uint8Array(n).fill(1), acct = new Uint32Array(n), node = crypto.randomBytes(32 * n);
     for (let i = 0; i < n; i++) j0[i] = 2 ** 53 + i * 2 ** 17 * 1000;
-    fs.writeFileSync(path.join(d71, 'win-71-0.bin'), Buffer.concat([Buffer.from(j0.buffer), Buffer.from(h.buffer), Buffer.from(has.buffer), Buffer.from(acct.buffer), node]));
+    fs.writeFileSync(path.join(d71, 'win-71-0.bin'), Buffer.concat([Buffer.from(j0.buffer), Buffer.from(acct.buffer), Buffer.from(h.buffer), Buffer.from(has.buffer), node]));
     fs.writeFileSync(path.join(d71, 'win-71-0.json'), JSON.stringify({ n, accts: [{ addr: 'x', who: null, net: null }], skipped: {} }));
     const c = BUILD.commit({ dir: d71, puzzle: 71, w: 0, origin: '11'.repeat(32), seq: 1, prev: '00'.repeat(32), time: 1, q: 5000, dropped: [], claimsFile: path.join(d71, 'none') });
     const pairs = []; for (let i = 0; i < n; i++) { const a = BigInt(j0[i]); pairs.push([a << 16n, (a + (1n << 17n)) << 16n]); }
@@ -169,6 +169,10 @@ function leafOf(origin, j) {
   ok(rep && rep.tries && rep.tries[0].committed === 12 && rep.tries[0].uncommitted === 2, 'the window: 12 pieces committed, 2 without a node uncommitted (' + JSON.stringify(rep && rep.tries) + ')');
   const open = db.prepare("SELECT COUNT(*) AS n FROM bprx_proofs WHERE status = 'open'").get().n;
   ok(open >= 10, 'proof tasks for the picked pieces (' + open + ')');
+  {
+    const t = db.prepare('SELECT MAX(json_array_length(picks)) AS m FROM bprx_proofs').get();
+    ok(t.m >= 1 && t.m <= 256, 'a proof task holds at most 256 picks (' + t.m + ')');
+  }
   eq(db.prepare("SELECT status FROM bprx_windows").get().status, 'proving', 'the window waits for its proofs');
 
   // proof searchers: they search the block again (the true leaves) and send each pick's path
@@ -209,13 +213,21 @@ function leafOf(origin, j) {
   }
   ok(proved >= open, 'the proof tasks done by other searchers (' + proved + ')');
 
-  // the liar's piece: its path from two searchers agree with each other, not with its node -> its account dropped
-  for (let round = 0; round < 6; round++) {
+  // the liar's piece: its path from three searchers (POOL_BPRX_AGREE) agree with each other, not with its node -> its
+  // account dropped; two agreeing are not enough
+  let agreeing = null, twoSeen = false;
+  for (let round = 0; round < 8; round++) {
+    const two = db.prepare("SELECT COUNT(*) AS n FROM bprx_proofs WHERE owner_addr = ? AND json_array_length(answers) = 2").get(W.liar[1]).n;
     clock += 60;
     rep = await pool.bprx.tick();
+    if (two && db.prepare("SELECT status FROM bprx_windows WHERE puzzle = ?").get(PUZ).status === 'proving') twoSeen = true;
+    const tr = rep && rep.tries && rep.tries[rep.tries.length - 1];
+    if (tr && tr.falseNodes && agreeing === null) agreeing = db.prepare("SELECT MAX(json_array_length(answers)) AS n FROM bprx_proofs WHERE owner_addr = ?").get(W.liar[1]).n;
     if (rep && rep.verdict) break;
     await prove('h1'); await prove('h2'); await prove('h3');
   }
+  ok(twoSeen, 'two agreeing answers against the liar\'s node: the window still waits (not yet false)');
+  ok(agreeing >= 3, 'its node called false only with three agreeing answers (' + agreeing + ')');
   ok(rep && rep.verdict, 'the record is built (' + JSON.stringify(rep && rep.tries) + ')');
   eq(db.prepare('SELECT dropped FROM bprx_windows WHERE puzzle = ?').get(PUZ).dropped, JSON.stringify([W.liar[1]]), 'the false node found by the proof job: the liar\'s account dropped');
   eq(rep.droppedAccounts, 1, 'one account dropped (the liar)');
@@ -240,6 +252,12 @@ function leafOf(origin, j) {
   ok(rep && /no proof/.test(rep.error || ''), 'unproven for 3 days: the window is given up (' + (rep && rep.error) + ')');
   eq(db.prepare("SELECT COUNT(*) AS n FROM bprx_proofs").get().n, 0, 'its proof tasks are gone');
   eq(JSON.parse(fs.readFileSync(path.join(dir, 'bprx', 'feed-' + PUZ + '.json'), 'utf8')).seq, 1, 'the feed is still at its first record');
+  // a step the process died in (out of memory, say) three times: the window is given up, not tried for ever
+  {
+    db.prepare("INSERT INTO bprx_windows (puzzle, w, seq, status, made, fails) VALUES (?, 1000, 2, 'commit', ?, 3)").run(PUZ, clock);
+    const r = await pool.bprx.tick();
+    ok(r && r.status === 'given up' && /ended in the middle/.test(r.error || ''), 'a step that killed the process 3 times: given up (' + (r && r.error) + ')');
+  }
   // a run of 3 slices of 2^16 keys: one node each, at its own chunk
   pool.bprx.credited({ id: 'run1', puzzle: PUZ, who: 'w', addr: 'a' }, { bprx: { nodes: ['11'.repeat(32), '22'.repeat(32), '33'.repeat(32)] } }, (1n << 23n) + (40n << 16n), 1n << 16n, 3, clock);
   eq(db.prepare("SELECT GROUP_CONCAT(k || '/' || h || '/' || hex(node), ' ') AS g FROM (SELECT * FROM bprx_nodes WHERE lease = 'run1' ORDER BY k)").get().g, ['0/0/' + '11'.repeat(32), '1/0/' + '22'.repeat(32), '2/0/' + '33'.repeat(32)].join(' ').toUpperCase(), 'a run of slices: a node per slice, in order, at height 0');
@@ -262,7 +280,7 @@ function leafOf(origin, j) {
     if (other) { const r3 = await send(other.lease_id, other.addr); ok(r3[0] >= 400, 'another prover\'s proof lease with the same key: refused (' + r3[0] + ')'); }
     eq(JSON.stringify(db.prepare('SELECT addr, chunks, keys FROM puzzle_players WHERE puzzle = ? ORDER BY addr').all(PUZ)), work0, 'no work credited for it (the block stays its first searcher\'s)');
     db.prepare('INSERT INTO bprx_banned (addr, at, why) VALUES (?, 0, ?)').run(pl.addr, 'test');
-    eq(pool.bprx.leaseRowOf(pl.lease_id).status, 'failed', 'a banned prover\'s proof lease: as a failed report\'s');
+    eq(pool.bprx.leaseRowOf(pl.lease_id).status, 'open', 'a prover banned from proof tasks since: its proof lease still a lease row (a find is decided on its key)');
   }
   pool.stop();
   done();

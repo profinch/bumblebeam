@@ -935,8 +935,6 @@ function createPool(o) {
     // name). The rule lives here: letters, digits . _ - and spaces kept, any other character a dash, at most 32; a name
     // with no letter or digit left is none. Never refused
     const wk = typeof body.worker === 'string' ? body.worker.replace(/[^A-Za-z0-9._ -]/g, '-').trim().slice(0, 32) : '';
-    // BPRX shadow mode: a client that can (bprx_proof) may get a proof task first (search a block again, paths back)
-    if (SHADOW.on && body.bprx_proof === true && !(Number(body.pieces) >= 2)) { const task = SHADOW.proofLease(body, who, addr, client); if (task) return [200, task]; }
     const worker = /[A-Za-z0-9]/.test(wk) ? wk : null;
     // a slice only when asked for (see SLICES_ON); a browser that proved it searches a piece in SLICE_PIECE_S gets one.
     // Slice leases count under their own limit only (SLICES_PER_MIN), pieces under LEASES_PER_MIN
@@ -944,6 +942,13 @@ function createPool(o) {
     // a run of slices: as many as asked (body.slices), at most BATCH_MAX and what this browser proved in BATCH_S
     const want = slice ? Math.max(1, Math.min(BATCH_MAX, Math.floor(Number(body.slices) || 1), Math.floor(proved * BATCH_S / Number(SLICE_SIZE)) || 1)) : 0;
     if (slice ? sliceLimited(client) : limited(client)) { refused(slice ? 'slices' : 'rate', client, addr); return [429, { error: 'too many requests, please slow down' }]; }
+    // BPRX shadow mode: a client that can (bprx_proof) may get a proof task first (search a block again, paths back),
+    // under the same rate limit as a piece. A fault in it is logged and the client gets a piece as without it
+    if (SHADOW.on && !slice && body.bprx_proof === true && !(Number(body.pieces) >= 2)) {
+      let task = null;
+      try { task = SHADOW.proofLease(body, who, addr, client); } catch (e) { console.error('pool: bprx proof lease:', e.message); }
+      if (task) return [200, task];
+    }
     let open = openCount('client', client), openAddr = openCount('addr', addr);
     // asked for with `pieces` (bbsearch sends it always, 1 too): the open limit counts what the network earned
     const run = !slice && body.pieces != null;
@@ -1015,9 +1020,12 @@ function createPool(o) {
       // the finder's page builds the commitment offline at the find, so it needs this now
       pool_payout: PAYOUT || null,
       // BPRX shadow mode: the fingerprint the pool asks for (absent while off: old clients see nothing new)
-      bprx: SHADOW.on ? SHADOW.leaseInfo(puzzle, slice ? SLICE_SIZE : size, slice ? nc.n : 1) : undefined,
+      bprx: SHADOW.on ? bprxInfo(puzzle, slice ? SLICE_SIZE : size, slice ? nc.n : 1) : undefined,
     }];
   }
+
+  // the lease's BPRX ask; a fault in it costs the ask only, never the lease
+  function bprxInfo(puzzle, size, n) { try { return SHADOW.leaseInfo(puzzle, size, n); } catch (e) { console.error('pool: bprx lease info:', e.message); return undefined; } }
 
   // inside atomic: mark the lease and put its chunk on the retry list (a slice: the slice on `subretry`, unless it holds
   // a find's key). Every caller must read `sub` with the lease: without it a slice would go back as its whole piece,

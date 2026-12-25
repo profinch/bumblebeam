@@ -53,18 +53,21 @@ function fold(blocks, idx, height, want) {
     const w = want && want.get(d);
     if (w) { let i = 0; for (const p of w) { while (i < pos.length && pos[i] < p) i++; if (i < pos.length && pos[i] === p) got.set(d + ':' + p, Buffer.from(val.subarray(32 * i, 32 * i + 32))); } }
     if (d === height) break;
-    const np = new Float64Array(pos.length), nv = Buffer.allocUnsafe(32 * pos.length);
+    // the level above, in place: entry k is written only after entries k.. have been read (k <= i), and each parent is
+    // hashed before it is copied in, so no second pair of arrays (a week of #71: 3.2M nodes, ~130 MB)
     let k = 0;
     for (let i = 0; i < pos.length; i++) {
       const p = pos[i], v = val.subarray(32 * i, 32 * i + 32);
+      let up;
       if (p % 2 === 0) {
         const pair = i + 1 < pos.length && pos[i + 1] === p + 1;
-        nodeOf(v, pair ? val.subarray(32 * (i + 1), 32 * i + 64) : Z32).copy(nv, 32 * k);
+        up = nodeOf(v, pair ? val.subarray(32 * (i + 1), 32 * i + 64) : Z32);
         if (pair) i++;
-      } else nodeOf(Z32, v).copy(nv, 32 * k);
-      np[k++] = Math.floor(p / 2);
+      } else up = nodeOf(Z32, v);
+      up.copy(val, 32 * k);
+      pos[k++] = Math.floor(p / 2);
     }
-    pos = np.subarray(0, k); val = nv.subarray(0, 32 * k);
+    pos = pos.subarray(0, k); val = val.subarray(0, 32 * k);
   }
   if (pos.length > 1 || (pos.length === 1 && pos[0] !== 0)) throw new Error('bprx-build: nodes outside the tree');
   return { root: pos.length ? Buffer.from(val.subarray(0, 32)) : Z32, got };
@@ -80,7 +83,7 @@ function overlaps(iv, a, b) { // iv sorted pairs; does [a, b) meet them
 }
 // growable typed columns: no object per block (a week of slices is millions)
 class Cols {
-  constructor() { this.n = 0; this.cap = 1024; this.j0 = new Float64Array(this.cap); this.h = new Uint8Array(this.cap); this.has = new Uint8Array(this.cap); this.acct = new Uint32Array(this.cap); this.node = Buffer.alloc(32 * this.cap); }
+  constructor(cap) { this.n = 0; this.cap = Math.max(1024, cap || 0); this.j0 = new Float64Array(this.cap); this.h = new Uint8Array(this.cap); this.has = new Uint8Array(this.cap); this.acct = new Uint32Array(this.cap); this.node = Buffer.alloc(32 * this.cap); }
   push(j0, h, node, acct) {
     if (this.n === this.cap) {
       const c = this.cap * 2, g = (A) => { const x = new A.constructor(c); x.set(A); return x; };
@@ -96,10 +99,14 @@ function freeze(o) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(o.dbPath, { readOnly: true });
   try {
+    db.exec('PRAGMA temp_store = FILE');   // the sort below spills to SQLITE_TMPDIR (the data disk), never to memory
     const claims = loadClaims(o.claimsFile);
     const pieceChunks = 2 ** (o.chunkBits - 16), sliceChunks = 2 ** (o.sliceBits - 16);
     const t0 = o.epoch + o.w * o.window, t1 = t0 + o.window;
-    const cols = new Cols(), accts = [], acctIx = new Map();
+    // sized once from a count of the window's blocks (a week of #71 at today's speed: 3.2M): no doubling and copying
+    const est = db.prepare(`SELECT SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END) AS n FROM leases WHERE puzzle = ? AND status = 'done' AND done_at >= ? AND done_at < ?`)
+      .get(o.puzzle, o.epoch + o.w * o.window, o.epoch + (o.w + 1) * o.window).n || 0;
+    const cols = new Cols(est), accts = [], acctIx = new Map();
     const skipped = { claimed: 0, unaligned: 0, twice: 0 };
     // in the order of the space (the sort is SQLite's, on disk if need be), a lease's nodes next to each other
     const q = db.prepare(`SELECT l.id, l.chunk, l.sub, l.subn, l.addr, l.who, l.client, n.k, n.h, n.node FROM leases l LEFT JOIN bprx_nodes n ON n.lease = l.id
@@ -126,7 +133,10 @@ function freeze(o) {
     }
     flush();
     const n = cols.n, base = winFile(o.dir, o.puzzle, o.w);
-    fs.writeFileSync(base + '.bin.tmp', Buffer.concat([Buffer.from(cols.j0.buffer, 0, 8 * n), Buffer.from(cols.h.buffer, 0, n), Buffer.from(cols.has.buffer, 0, n), Buffer.from(cols.acct.buffer, 0, 4 * n), cols.node.subarray(0, 32 * n)]));
+    // j0 (8 bytes each), acct (4), h (1), has (1), node (32): every column at an offset its type can be read from in
+    // place (loadFrozen makes views, no copies). Written piece by piece, never one buffer of the whole
+    const fd = fs.openSync(base + '.bin.tmp', 'w');
+    try { for (const part of [Buffer.from(cols.j0.buffer, 0, 8 * n), Buffer.from(cols.acct.buffer, 0, 4 * n), Buffer.from(cols.h.buffer, 0, n), Buffer.from(cols.has.buffer, 0, n), cols.node.subarray(0, 32 * n)]) fs.writeSync(fd, part); } finally { fs.closeSync(fd); }
     fs.writeFileSync(base + '.json.tmp', JSON.stringify({ n, accts, skipped }));
     fs.renameSync(base + '.bin.tmp', base + '.bin'); fs.renameSync(base + '.json.tmp', base + '.json');
     return { n, skipped };
@@ -135,9 +145,11 @@ function freeze(o) {
 function loadFrozen(o) {
   const base = winFile(o.dir, o.puzzle, o.w), meta = JSON.parse(fs.readFileSync(base + '.json', 'utf8')), b = fs.readFileSync(base + '.bin'), n = meta.n;
   let at = 0;
-  const take = (bytes) => { const s = b.buffer.slice(b.byteOffset + at, b.byteOffset + at + bytes); at += bytes; return s; };
-  const j0 = new Float64Array(take(8 * n)), h = new Uint8Array(take(n)), has = new Uint8Array(take(n));
-  const acct = new Uint32Array(take(4 * n)), node = Buffer.from(take(32 * n));   // (each a copy: aligned)
+  // views on the file's bytes (a file this size has a buffer of its own, at offset 0); a copy only if it is not aligned
+  const ab = b.byteOffset % 8 === 0 ? b.buffer : Uint8Array.from(b).buffer, off = b.byteOffset % 8 === 0 ? b.byteOffset : 0;
+  const take = (A, count, size) => { const v = new A(ab, off + at, count); at += count * size; return v; };
+  const j0 = take(Float64Array, n, 8), acct = take(Uint32Array, n, 4), h = take(Uint8Array, n, 1), has = take(Uint8Array, n, 1);
+  const node = Buffer.from(ab, off + at, 32 * n);
   return { n, j0, h, has, acct, node, accts: meta.accts, skipped: meta.skipped };
 }
 
@@ -148,7 +160,7 @@ function partsOf(o, F) {
   const dropped = new Set(o.dropped || []), keyOf = (i) => { const a = F.accts[F.acct[i]]; return a.addr || a.who || ''; };
   const com = [], unc = [];
   for (let i = 0; i < F.n; i++) { if (dropped.has(keyOf(i))) continue; (F.has[i] ? com : unc).push(i); }
-  const ivOf = (idx) => { const o2 = []; for (const i of idx) { const a = F.j0[i], b = a + 2 ** F.h[i]; if (o2.length && o2[o2.length - 1] === a) o2[o2.length - 1] = b; else o2.push(a, b); } return Float64Array.from(o2); };
+  const ivOf = (idx) => { const o2 = new Float64Array(2 * idx.length); let m = 0; for (const i of idx) { const a = F.j0[i], b = a + 2 ** F.h[i]; if (m && o2[m - 1] === a) o2[m - 1] = b; else { o2[m++] = a; o2[m++] = b; } } return o2.slice(0, m); };
   const sp = B.space(o.puzzle), comIv = ivOf(com), uncIv = ivOf(unc);
   const body = [varb((com.length ? 1 : 0) + (unc.length ? 1 : 0))];
   if (com.length) body.push(Buffer.from([0]), encodeChunkSet(comIv, sp.bits), Buffer.from([1]));
@@ -249,7 +261,8 @@ if (!wt.isMainThread && wt.workerData && wt.workerData.bprxStep) {
 // a step on a worker thread: a promise of its result
 function run(step, o) {
   return new Promise((resolve, reject) => {
-    const w = new wt.Worker(__filename, { workerData: { bprxStep: step, o } });
+    // its heap capped (o.workerMb): a window too large for the container fails its step, it does not kill the pool
+    const w = new wt.Worker(__filename, { workerData: { bprxStep: step, o }, resourceLimits: { maxOldGenerationSizeMb: o.workerMb || 512 } });
     let done = false;
     w.on('message', (m) => { done = true; if (m.error) reject(new Error(m.error)); else resolve(m.ok); });
     w.on('error', (e) => { done = true; reject(e); });

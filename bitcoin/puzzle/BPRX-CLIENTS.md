@@ -50,7 +50,9 @@ one node per block, in order (`nodes` of them). Wrong count or form: ignored (st
 ## 4. Proof tasks (bbsearch and the page only; never boards)
 
 A client that can do them asks its lease with `"bprx_proof": true` (a single lease: never in a run with `pieces`), once its
-payout address has enough work credited (`POOL_BPRX_PROVER_KEYS`, 16 pieces by default). It may then get, instead of a piece:
+payout address has enough work credited (`POOL_BPRX_PROVER_KEYS`, 256 pieces by default) and a piece or slice done in
+the last 7 days. It may then get, instead of a piece, a task picked at random (never a block of its own or of an
+address merged with it), with at most 256 picks:
 
 ```
 { "lease": "bp-...", "kind": "proof", "puzzle": 71, "from": "0x..", "to": "0x..", "keys": 8589934592,
@@ -65,7 +67,10 @@ POST /api/pool/report  { "lease": "bp-...", "bprx": { "paths": { "<pick>": ["<64
 ```
 
 No check keys, no credit (it is work searched once already). The pool searches each picked chunk itself and checks
-the path; a path that disagrees goes to a second searcher.
+the path: one that rebuilds the block's node proves it, and an address whose path went against a proven one gets no
+proof task for 30 days (a key it finds in the block is still its find). A path that does not rebuild the node goes to
+other searchers; the node is called false only when `POOL_BPRX_AGREE` (3) of them, unrelated to each other and to the
+block's own searcher, send the same path.
 
 ## 5. Test vector
 

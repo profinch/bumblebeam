@@ -2,6 +2,10 @@
 
 What changed per version. Which image ran where and what it measured: [HISTORY.md](HISTORY.md).
 
+## Next (unreleased)
+- Head: an error from a board's camera settings other than "no camera" (a value out of range, say) now answers 400,
+  not 200 (`/api/head/camera/control` compared one character too many).
+
 ## 1.4.0 (2026-12-24)
 - **BPRX fingerprints** (bitcoin/puzzle/BPRX-CLIENTS.md): when a slice's lease carries `bprx` (a pool in BPRX shadow
   mode), the engine also counts, for each chunk of 2^16 keys, the keys whose hash160 starts with the lease's 12-bit
