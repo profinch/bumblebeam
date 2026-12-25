@@ -103,6 +103,7 @@ services:
       # empty: mempool.space, then blockstream.info (README: MEMPOOL_API)
       MEMPOOL_API: ${PUZZLE_MEMPOOL_API:-}
       DATA_DIR: /data
+      SQLITE_TMPDIR: /data/tmp                 # SQLite's temporary files on the data disk, not the /tmp tmpfs (memory)
       PUBLIC_URL: https://puzzle.bumblebeam.org
       EXPLORER_URL: ${PUZZLE_EXPLORER_URL:-https://mempool.bumblebeam.org}   # the site's tx/address links: mempool.bumblebeam.org's explorer
       TG_BOT_TOKEN: ${PUZZLE_TG_BOT_TOKEN:-}

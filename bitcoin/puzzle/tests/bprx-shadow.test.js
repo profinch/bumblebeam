@@ -229,6 +229,7 @@ function leafOf(origin, j) {
   ok(twoSeen, 'two agreeing answers against the liar\'s node: the window still waits (not yet false)');
   ok(agreeing >= 3, 'its node called false only with three agreeing answers (' + agreeing + ')');
   ok(rep && rep.verdict, 'the record is built (' + JSON.stringify(rep && rep.tries) + ')');
+  { const w = db.prepare('SELECT fails, error FROM bprx_windows WHERE puzzle = ? ORDER BY w LIMIT 1').get(PUZ); ok(w.fails === 0 && w.error === null, 'no step failed on the way (' + JSON.stringify(w) + ')'); }
   eq(db.prepare('SELECT dropped FROM bprx_windows WHERE puzzle = ?').get(PUZ).dropped, JSON.stringify([W.liar[1]]), 'the false node found by the proof job: the liar\'s account dropped');
   eq(rep.droppedAccounts, 1, 'one account dropped (the liar)');
   eq(rep.verdict.verdict, 'proven', 'the record, checked as a follower would: proven (' + JSON.stringify(rep.verdict) + ')');

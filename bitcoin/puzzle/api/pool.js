@@ -1340,7 +1340,7 @@ function createPool(o) {
     return [200, { results, credited: results.reduce((a, r) => a + (r[0] === 200 ? r[1].credited : 0), 0) }];
   }
   function report(body, client, ua) {
-    if (SHADOW.on && String(body.lease || '').startsWith('bp-')) return SHADOW.proofReport(body);
+    if (SHADOW.on && String(body.lease || '').startsWith('bp-')) { try { return SHADOW.proofReport(body); } catch (e) { console.error('pool: bprx proof report:', e.message); return [500, { error: 'the proof report could not be taken' }]; } }
     const l = db.prepare('SELECT * FROM leases WHERE id = ?').get(String(body.lease || ''));
     if (!l) return [404, { error: 'no such lease' }];
     if (l.status !== 'open') return [409, { error: 'this lease is ' + l.status }];
@@ -2306,7 +2306,7 @@ function createPool(o) {
   every(SWEEP_S * 1000, sweep);
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
-  function stop() { stopped = true; timers.forEach(clearInterval); }
+  function stop() { stopped = true; timers.forEach(clearInterval); if (SHADOW.stop) SHADOW.stop(); }
   // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
   mergeMove();
   fold();

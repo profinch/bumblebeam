@@ -24,7 +24,7 @@ const SCAN = require('./bprx4/scan.js');
 const BUILD = require('./bprx-build.js');
 
 const hex32 = (t) => typeof t === 'string' && /^[0-9a-f]{64}$/i.test(t);
-const OFF = { on: false, leaseInfo: () => undefined, credited() {}, proofLease: () => null, proofReport: () => [404, { error: 'no such lease' }], tick: async () => null, stats: () => ({ on: false }), leaseRowOf: () => undefined };
+const OFF = { on: false, stop() {}, leaseInfo: () => undefined, credited() {}, proofLease: () => null, proofReport: () => [404, { error: 'no such lease' }], tick: async () => null, stats: () => ({ on: false }), leaseRowOf: () => undefined };
 
 function createShadow(o) {
   const db = o.db, envNum = o.envNum;
@@ -60,11 +60,7 @@ function createShadow(o) {
   const dir = path.join(o.dataDir, 'bprx');
   const scan = o.scan || ((base, chunks, prefix) => SCAN.scanMany(base, chunks, prefix, THREADS));
   fs.mkdirSync(path.join(dir, 'records'), { recursive: true });
-  // SQLite's temporary files (the freeze's sort of a week of leases) on the data disk, not the container's /tmp (a
-  // tmpfs counted against its memory). SQLite reads the variable when it first makes one
-  const tmp = path.join(dir, 'tmp');
-  fs.mkdirSync(tmp, { recursive: true });
-  if (!process.env.SQLITE_TMPDIR) process.env.SQLITE_TMPDIR = tmp;
+  // (SQLite's temporary files go to SQLITE_TMPDIR, set by server.js before any database is opened: the data disk)
 
   // the feed's key: POOL_BPRX_KEY (hex, 32 bytes) or DATA_DIR/bprx-key, made at the first start
   const seed = o.loadKey('POOL_BPRX_KEY', 'bprx-key', (t) => hex32(t), () => crypto.randomBytes(32).toString('hex'));
@@ -72,6 +68,7 @@ function createShadow(o) {
 
   db.exec(`CREATE TABLE IF NOT EXISTS bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));
     CREATE INDEX IF NOT EXISTS bprx_nodes_at ON bprx_nodes (puzzle, at);
+    CREATE INDEX IF NOT EXISTS bprx_nodes_age ON bprx_nodes (at);
     CREATE TABLE IF NOT EXISTS bprx_windows (puzzle INTEGER, w INTEGER, seq INTEGER, status TEXT, made INTEGER, done INTEGER, dropped TEXT, seed TEXT,
       tries INTEGER DEFAULT 0, fails INTEGER DEFAULT 0, error TEXT, PRIMARY KEY (puzzle, w));
     CREATE TABLE IF NOT EXISTS bprx_proofs (id TEXT PRIMARY KEY, puzzle INTEGER, w INTEGER, seed TEXT, j0 TEXT, h INTEGER, node TEXT, picks TEXT,
@@ -150,8 +147,13 @@ function createShadow(o) {
   const hasMerges = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merges'").get();
   function kinOf(addr) {
     if (!addr || !hasMerges) return addr ? [addr] : [];
-    const dst = (db.prepare('SELECT dst FROM merges WHERE src = ?').get(addr) || {}).dst || addr;
-    return [...new Set([addr, dst].concat(db.prepare('SELECT src FROM merges WHERE dst = ?').all(dst).map((r) => r.src)))];
+    // both ways and along chains (A -> B -> C), at most 64 addresses
+    const seen = new Set([addr]), todo = [addr], up = db.prepare('SELECT dst FROM merges WHERE src = ?'), down = db.prepare('SELECT src FROM merges WHERE dst = ?');
+    while (todo.length && seen.size < 64) {
+      const a = todo.pop();
+      for (const b of [up.get(a)].filter(Boolean).map((r) => r.dst).concat(down.all(a).map((r) => r.src))) if (!seen.has(b)) { seen.add(b); todo.push(b); }
+    }
+    return [...seen];
   }
   function proofReport(body) {
     const id = String(body.lease || '');
@@ -178,7 +180,9 @@ function createShadow(o) {
   const ownPath = (p, w, sd) => path.join(dir, `own-${p}-${w}-${sd.slice(0, 16)}.json`);
   const reportPath = (p, w) => path.join(dir, `window-${p}-${w}.json`);
 
-  let busy = null, last = null;
+  let busy = null, last = null, inStep = null;
+  // a clean stop (a deploy) in the middle of a step: the attempt it counted is taken back (the worker dies with the process)
+  function stop() { if (inStep) { try { db.prepare('UPDATE bprx_windows SET fails = MAX(0, fails - 1) WHERE puzzle = ? AND w = ?').run(inStep.puzzle, inStep.w); } catch (_) { /* closing */ } inStep = null; } }
   function tick() {
     if (busy) return busy;
     // nodes older than a window's whole life go, whatever their puzzle (one that is no longer the target, say)
@@ -212,11 +216,14 @@ function createShadow(o) {
     // of memory) counts too, so a step that kills the pool is tried FAILS times, not for ever
     if ((row.fails || 0) >= FAILS) return finish(puzzle, row.w, 'given up', Object.assign(rep, { error: 'failed ' + row.fails + ' times' + (row.error ? ': ' + row.error : ' (the process ended in the middle of a step)') }));
     db.prepare('UPDATE bprx_windows SET fails = fails + 1 WHERE puzzle = ? AND w = ?').run(puzzle, row.w);
+    inStep = { puzzle, w: row.w };
     try {
       const r = row.status === 'commit' ? await doCommit(puzzle, row, rep) : row.status === 'proving' ? await doProving(puzzle, row, rep) : row.status === 'record' ? await doRecord(puzzle, row, rep) : null;
-      db.prepare("UPDATE bprx_windows SET fails = 0 WHERE puzzle = ? AND w = ? AND status NOT IN ('done', 'given up')").run(puzzle, row.w);   // failures count only in a row
+      db.prepare("UPDATE bprx_windows SET fails = 0 WHERE puzzle = ? AND w = ? AND status <> 'given up'").run(puzzle, row.w);   // failures count only in a row
+      inStep = null;
       return r;
     } catch (e) {
+      inStep = null;
       const fails = (row.fails || 0) + 1;
       db.prepare('UPDATE bprx_windows SET error = ? WHERE puzzle = ? AND w = ?').run(String(e.message).slice(0, 500), puzzle, row.w);
       if (fails >= FAILS) return finish(puzzle, row.w, 'given up', Object.assign(rep, { error: 'failed ' + fails + ' times: ' + e.message }));
@@ -293,6 +300,7 @@ function createShadow(o) {
       if (gi >= 0) {
         for (const a of answers) if (a.addr && !climbs(a)) db.prepare('INSERT OR REPLACE INTO bprx_banned (addr, at, why) VALUES (?, ?, ?)').run(a.addr, now(), 'a path against a proven one, window ' + row.w);
         db.prepare("UPDATE bprx_proofs SET status = 'proven', good = ? WHERE id = ?").run(gi, t.id);
+        t.status = 'proven'; t.good = gi;   // for the end of this pass too
         continue;
       }
       const owner = { addr: t.owner_addr, who: t.owner_who, net: t.owner_net };
@@ -405,7 +413,7 @@ function createShadow(o) {
       windows: db.prepare('SELECT puzzle, w, seq, status, tries, fails, error FROM bprx_windows ORDER BY made DESC LIMIT 8').all(),
     };
   }
-  return { on: true, origin, leaseInfo, credited, proofLease, proofReport, tick, stats, leaseRowOf };
+  return { on: true, origin, leaseInfo, credited, proofLease, proofReport, tick, stats, leaseRowOf, stop };
 }
 
 // a DELETE ... LIMIT 5000 run again between turns of the event loop until it takes fewer

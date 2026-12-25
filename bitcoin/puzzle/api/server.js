@@ -14,6 +14,9 @@ if (require.main !== module) { module.exports = { startedText }; return; }
 const PORT = Number(process.env.PORT || 8080);
 const NODE_API = (process.env.NODE_API || '').replace(/\/$/, '');
 const DATA_DIR = process.env.DATA_DIR || '/data';
+// SQLite's temporary files (a large sort, BPRX shadow mode's freeze of a week) on the data disk, never the container's
+// /tmp (a tmpfs counted against its memory): SQLite reads the variable once, before the first database is opened
+{ const t = process.env.SQLITE_TMPDIR || path.join(DATA_DIR, 'tmp'); try { fs.mkdirSync(t, { recursive: true }); process.env.SQLITE_TMPDIR = t; } catch (e) { console.error('server: no ' + t + ' for SQLite\'s temporary files: ' + e.message); } }
 const POLL_MS = Number(process.env.POLL_SECONDS || 60) * 1000;
 // a node read, headers and body, ends after this (an address's history pages get twice as long)
 const NODE_TIMEOUT_MS = Number(process.env.NODE_TIMEOUT_SECONDS || 30) * 1000;
