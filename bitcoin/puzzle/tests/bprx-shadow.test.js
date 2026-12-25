@@ -278,7 +278,13 @@ function leafOf(origin, j) {
     const r2 = await pool.finds.found(body, null);
     ok(r2[0] === 200 && r2[1].already, 'sent again: already taken');
     const other = db.prepare('SELECT * FROM bprx_proof_leases WHERE addr <> ? LIMIT 1').get(pl.addr);
-    if (other) { const r3 = await send(other.lease_id, other.addr); ok(r3[0] >= 400, 'another prover\'s proof lease with the same key: refused (' + r3[0] + ')'); }
+    // another prover's lease: its block without the key, refused; the same block (tasks go out in random order), the
+    // first find stands (also(): 200, already)
+    if (other) {
+      const r3 = await send(other.lease_id, other.addr), f2 = db.prepare('SELECT lease, payout FROM finds').all();
+      ok(r3[0] >= 400 || (r3[0] === 200 && r3[1].already && f2.length === 1 && f2[0].lease === pl.lease_id),
+        'another prover\'s proof lease with the same key: refused, or the first find stands (' + r3[0] + ')');
+    }
     eq(JSON.stringify(db.prepare('SELECT addr, chunks, keys FROM puzzle_players WHERE puzzle = ? ORDER BY addr').all(PUZ)), work0, 'no work credited for it (the block stays its first searcher\'s)');
     db.prepare('INSERT INTO bprx_banned (addr, at, why) VALUES (?, 0, ?)').run(pl.addr, 'test');
     eq(pool.bprx.leaseRowOf(pl.lease_id).status, 'open', 'a prover banned from proof tasks since: its proof lease still a lease row (a find is decided on its key)');
