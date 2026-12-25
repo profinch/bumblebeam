@@ -2306,7 +2306,8 @@ function createPool(o) {
   every(SWEEP_S * 1000, sweep);
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
-  function stop() { stopped = true; timers.forEach(clearInterval); if (SHADOW.stop) SHADOW.stop(); }
+  // code: the process's exit code (0: a clean stop, docker stop or SIGINT; else a crash)
+  function stop(code) { stopped = true; timers.forEach(clearInterval); if (SHADOW.stop) SHADOW.stop(code); }
   // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
   mergeMove();
   fold();

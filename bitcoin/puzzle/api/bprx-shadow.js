@@ -181,8 +181,9 @@ function createShadow(o) {
   const reportPath = (p, w) => path.join(dir, `window-${p}-${w}.json`);
 
   let busy = null, last = null, inStep = null;
-  // a clean stop (a deploy) in the middle of a step: the attempt it counted is taken back (the worker dies with the process)
-  function stop() { if (inStep) { try { db.prepare('UPDATE bprx_windows SET fails = MAX(0, fails - 1) WHERE puzzle = ? AND w = ?').run(inStep.puzzle, inStep.w); } catch (_) { /* closing */ } inStep = null; } }
+  // a clean stop (a deploy: code 0) in the middle of a step: the attempt it counted is taken back (the worker dies with
+  // the process). A crash (any other code, or none) keeps it: a step that crashes the pool is tried FAILS times
+  function stop(code) { if (inStep && code === 0) { try { db.prepare('UPDATE bprx_windows SET fails = MAX(0, fails - 1) WHERE puzzle = ? AND w = ?').run(inStep.puzzle, inStep.w); } catch (_) { /* closing */ } inStep = null; } }
   function tick() {
     if (busy) return busy;
     // nodes older than a window's whole life go, whatever their puzzle (one that is no longer the target, say)

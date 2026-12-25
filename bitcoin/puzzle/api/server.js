@@ -966,7 +966,7 @@ async function shutdown(code, why) {
   await Promise.race([closed, new Promise((r) => setTimeout(r, 2000))]);
   clearTimeout(saveTimer);
   try { saveNow(); } catch (e) { console.error('save on exit:', e.message); }
-  try { coordinator.stop(); coordinator.db.close(); } catch (e) { console.error('database on exit:', e.message); }
+  try { coordinator.stop(code); coordinator.db.close(); } catch (e) { console.error('database on exit:', e.message); }
   if (tgPending.size) await Promise.race([Promise.allSettled([...tgPending]), new Promise((r) => setTimeout(r, 2500))]);
   process.exit(code);
 }
