@@ -253,6 +253,8 @@ struct LeaseResult {
 // card proved), so a farm makes a lease and a report request every ~RUN_S a card, not one a piece (the pool's front
 // limits requests per network). A run's pieces are leases of their own: each searched, reported and given back alone
 static constexpr double RUN_S = 20;
+// the pool lets a searched piece go after this long without a ping (puzzle/api pool.js SILENT, 300 s), less a margin
+static constexpr double PIECE_SILENT_S = 280;
 static constexpr int RUN_MAX = 16;
 // BPRX proof tasks: how often a card that can do them asks for one (a single lease with bprx_proof)
 static constexpr double PROOF_EVERY_S = 600;
@@ -390,7 +392,8 @@ struct Worker {
     std::vector<std::string> held;
     std::vector<std::string> heldNext;   // under m: the pieces of a run asked for (ask_ahead) and not taken in yet
     std::atomic<int> asking{0};    // runs being asked for on a thread of their own (ask_ahead)
-    std::atomic<bool> finding{false};   // its search came back with the key: the end waits for it, hung or not
+    std::atomic<bool> finding{false};
+    std::atomic<bool> returned{false};  // its search marked hung has returned (came_back under way): not stuck   // its search came back with the key: the end waits for it, hung or not
     std::thread th;
     // "GPU 3": its lines keep the form monitors read; the watchdog's name it with its PCI address too (named), so the
     // card that hangs is found in nvidia-smi and the rig
@@ -1001,22 +1004,26 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         w.heldNext.clear();
         return n;
     };
-    // the end of a search for the watchdog; true: it hung meanwhile (its pieces went back to the pool then)
+    // the end of a search for the watchdog; true: it hung meanwhile (the pieces it held ahead went back then; the one it
+    // searched is its own still). Marked returned at once, so the program's end waits for it instead of leaving it
     auto search_over = [&] {
         std::lock_guard<std::mutex> l(w.m);
         w.beat = 0;
+        if (w.hung) w.returned = true;
         return w.hung.load();
     };
-    // a search that hung has returned: its piece and those held went back while it hung, so none is reported or searched;
-    // a run asked for meanwhile goes back too (ask_ahead, while still hung), then the watchdog is cleared
+    // a search that hung has returned: those it held ahead went back while it hung, so they are dropped; a run asked for
+    // meanwhile goes back too (ask_ahead, while still hung), then the watchdog is cleared. The hang's length in s
     auto came_back = [&] {
         if (haveNext) take_next();
         double at;
-        { std::lock_guard<std::mutex> l(w.m); w.hung = false; w.held.clear(); w.heldNext.clear(); at = w.hungAt; }
+        { std::lock_guard<std::mutex> l(w.m); w.hung = false; w.returned = false; w.held.clear(); w.heldNext.clear(); at = w.hungAt; }
         ahead.clear();
         w.rate = 0;
         w.pace.clear();
-        say(w.named() + ": it answers again (" + fmt_dur(now_s() - at) + " without an answer): searching on.");
+        const double secs = now_s() - at;
+        say(w.named() + ": it answers again (" + fmt_dur(secs) + " without an answer): searching on.");
+        return secs;
     };
     auto fault = [&](const std::string &why) {
         say(w.tag() + ": " + why);
@@ -1162,8 +1169,8 @@ static void work(const Options &o, Requests &rq, Worker &w) {
                 w.finding = true;
                 g_sending++;
             }
+            struct Sent { ~Sent() { g_sending--; } } sent;    // balanced however found_key ends
             found_key(o, w, L, f.key);
-            g_sending--;
             { std::lock_guard<std::mutex> l(w.m); w.beat = now_s(); }
         };
         std::vector<Found> found;
@@ -1194,8 +1201,12 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             if (!fault(std::string("piece failed: ") + e.what())) break;
             continue;
         }
-        // a card that hung kept its piece (a find from it must stay the finder's): searched to the end, it is reported
-        if (search_over()) came_back();
+        // a card that hung kept its piece (a find from it must stay the finder's): searched to the end, it is reported;
+        // after a hang past the pool's silence limit (5 min without a ping) the pool has let it go: dropped
+        if (search_over() && came_back() > PIECE_SILENT_S && !mine) {
+            say(w.tag() + ": the piece it searched is no longer ours (no word to the pool for that long): the next one.");
+            continue;
+        }
         const double secs = now_s() - t0;
         w.keysBefore += stopped ? lastDone : (double)L.count;
         if (g_found) { if (!mine && !L.proof) give_back(L); break; }     // the finder's piece is the find's: never given back
@@ -1612,7 +1623,7 @@ int run_pool(const Options &o) {
     while (true) {
         // the end: every device done; at a stop or a find, a hung one is not waited for
         bool all = true;
-        for (auto &w : ws) if (!w->dead && !((g_stop || g_found) && w->hung && !w->finding)) all = false;
+        for (auto &w : ws) if (!w->dead && !((g_stop || g_found) && w->hung && !w->finding && !w->returned)) all = false;
         if (all) break;
         sleep_ms(250);
         // a pass after a long gap (the computer asleep, the program stopped): every search lost that time alike, so it
@@ -1622,7 +1633,7 @@ int run_pool(const Options &o) {
             for (auto &w : ws) { std::lock_guard<std::mutex> l(w->m); if (w->beat > 0) w->beat = tp; }
         }
         lastPass = tp;
-        // the watchdog: a search with no sign of life for hangS. Its pieces go back to the pool at once (a hung card would
+        // the watchdog: a search with no sign of life for hangS. The pieces it holds ahead go back at once (a hung card would
         // let them expire, each against the payout address), and it shows 0 until its search returns
         for (auto &w : ws) {
             // the finder is not watched while its find is sealed and sent (onFound: beat 0)
@@ -1645,8 +1656,8 @@ int run_pool(const Options &o) {
             }
             release_ids(rq, *w, back);
             say(w->named() + ": no answer from it for " + std::to_string((int)quiet) + " s: it hangs. " +
-                (back.empty() ? std::string("") : back.size() == 1 ? std::string("The piece it held ahead went back to the pool; ") : "The " + std::to_string(back.size()) + " pieces it held ahead went back to the pool; ") +
-                "it counts as 0 until it answers again.");
+                (back.empty() ? std::string("It") : back.size() == 1 ? std::string("The piece it held ahead went back to the pool; it") : "The " + std::to_string(back.size()) + " pieces it held ahead went back to the pool; it") +
+                " counts as 0 until it answers again.");
             if (!toldWhy && !w->gi.cpu) {
                 toldWhy = true;
                 say(std::string("A card that hangs is most often its power (the PCIe power cables, the power supply), its riser, an overclock or undervolt, ") +
@@ -1698,11 +1709,18 @@ int run_pool(const Options &o) {
     if (!o.stats.empty()) write_stats();
     std::vector<Worker *> stuck;
     for (auto &w : ws) {
-        if (w->hung && !w->dead && !w->finding) {
+        // stuck: still hung, its search not returned, no find from it under way (read under one lock with its piece, so
+        // a find that has begun never has its piece given back)
+        bool isStuck = false;
+        std::string cur;
+        {
+            std::lock_guard<std::mutex> l(w->m);
+            isStuck = w->hung && !w->dead && !w->finding && !w->returned;
+            if (isStuck) cur = w->cur;
+        }
+        if (isStuck) {
             say(w->named() + " still hangs: bbsearch quits without waiting for it.");
-            // the piece it searched when it hung goes back now (no find can come from it any more)
-            std::string cur;
-            { std::lock_guard<std::mutex> l(w->m); cur = w->cur; }
+            // the piece it searched when it hung goes back now
             if (!cur.empty() && cur.compare(0, 3, "bp-") != 0) release_ids(rq, *w, {cur});
             if (w->th.joinable()) w->th.detach();
             stuck.push_back(w.release());

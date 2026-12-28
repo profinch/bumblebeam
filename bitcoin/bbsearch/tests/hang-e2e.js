@@ -27,8 +27,8 @@ let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 400))); };
 
 // a proxy noting the leases handed out and given back (with the time); dropFound: /api/pool/found never answered
-// (a pool that is down while a find is sent)
-function proxy(port, dropFound) {
+// (a pool that is down while a find is sent); slowFound: ms /api/pool/found waits before it is passed on
+function proxy(port, dropFound, slowFound) {
   const seen = { leased: [], released: [] };
   return new Promise((r) => {
     const s = http.createServer((q, w) => {
@@ -44,6 +44,7 @@ function proxy(port, dropFound) {
           if (j) for (const id of j.leases || [j.lease]) seen.released.push({ id, t: Date.now() });
         }
         const h = Object.assign({}, q.headers, { 'content-length': body.length });
+        const forward = () => {
         const u = http.request({ host: '127.0.0.1', port, path: q.url, method: q.method, headers: h }, (a) => {
           if (k !== 'lease') { w.writeHead(a.statusCode, a.headers); a.pipe(w); return; }
           const parts = [];
@@ -56,6 +57,9 @@ function proxy(port, dropFound) {
         });
         u.on('error', () => { w.writeHead(502); w.end(); });
         u.end(body);
+        };
+        if (slowFound && q.url.startsWith('/api/pool/found')) setTimeout(forward, slowFound);
+        else forward();
       });
     });
     s.listen(0, '127.0.0.1', () => r({ s, seen, base: 'http://127.0.0.1:' + s.address().port }));
@@ -115,6 +119,7 @@ function run(server, out, env, onLog, ms) {
     ok(during.length > 3 && during.every((g) => g.hung === true && g.rate === 0 && g.running === true), '--stats showed it hung at 0 (still a row of its own) meanwhile', during.slice(0, 2));
     const after = r.snaps.filter((s) => m.back && s.t > m.back + 4000).map((s) => s.j.gpus[0]);
     ok(after.length > 0 && after.every((g) => g.hung === false) && after.some((g) => g.rate > 0), 'and as searching again afterwards', after.slice(-1));
+    ok(px.seen.released.filter((x) => m.hung && x.t >= m.hung && x.t < (m.back || Infinity)).length === 0, 'the piece it searched was kept while it hung (not given back)', px.seen.released.length);
     const before = r.snaps.filter((s) => s.t < m.hung).map((s) => s.j.gpus[0].credited).pop() || 0;
     const last = r.snaps.length ? r.snaps[r.snaps.length - 1].j.gpus[0].credited : 0;
     ok(last > before, 'pieces were credited after it answered again', { before, last });
@@ -210,11 +215,11 @@ function run(server, out, env, onLog, ms) {
     await st2.stop();
   }
 
-  console.log('7) a device marked hung comes back with the key while the pool does not take finds: it is not left behind...');
+  console.log('7) a device marked hung comes back with the key, the pool slow to answer the find (5 s): it is waited for, the find taken...');
   {
     // #20's whole range in one piece: the search marked hung is the one that finds the key
     const st3 = await stack({ POOL_CHUNK_BITS: '20', POOL_TEST_PUZZLE: '20', POOL_LEASES_PER_MINUTE: '100000' });
-    const px = await proxy(Number(new URL(st3.base).port));
+    const px = await proxy(Number(new URL(st3.base).port), false, 5000);
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const r = await run(px.base, out, { BB_TEST_HANG: '1:8', BB_TEST_HANG_S: '3' }, (log, p, m) => {
       if (!m.found && /FOUND THE KEY/.test(log)) m.found = Date.now();
