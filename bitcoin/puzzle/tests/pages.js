@@ -234,7 +234,8 @@ async function reportKept(b, st, mode) {
   })();`;
   const { page, errors } = await open(b, st, null, [ENGINE, `try { localStorage.setItem('bb-addr', '${FINDER}'); } catch (_) {}`]);
   await page.go(st.base + '/pool/' + FINDER);
-  ok(await waitFor(page, "!!document.getElementById('j-start') && !document.getElementById('j-start').disabled", 15000), 'the searcher page is ready');
+  // (ready(), not Start enabled alone: it is enabled in the HTML, before pool.js listens for the click)
+  ok(await ready(page), 'the searcher page is ready');
   await page.eval("document.getElementById('j-start').click(); 1");
   // the lease's check keys, from the server's own database
   const { DatabaseSync } = require('node:sqlite');
@@ -292,12 +293,13 @@ const KEPT = (puzzle, extra) => `try { localStorage.setItem('bb-win', JSON.strin
     if (window.__moved && /\\/api\\/pool$/.test(p)) return f0.apply(this, arguments).then(function (r) { return r.json().then(function (d) { d.puzzle = d.puzzle + 1; return new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } }); }); });
     return f0.apply(this, arguments); };`;
 
-scenario('Start off: the reason on it and under it (no WebGPU, a find, the card paused); no storage: the address in memory', async (b, st) => {
+scenario('Start: no WebGPU, the processor searches; off, the reason on it and under it (a find, the card paused); no storage: the address in memory', async (b, st) => {
   // no WebGPU
   let { page, errors } = await open(b, st, null, [NO_GPU, ADDR]);
   await page.go(st.base + '/pool/' + FINDER); await ready(page); await sleep(300);
   let x = await startState(page);
-  ok(x.off && /WebGPU/.test(x.title) && x.why === x.title && !x.test, 'no WebGPU: Start off, why on its tooltip and under it (' + x.title.slice(0, 60) + '…)', x);
+  const eng = JSON.parse(await page.eval("JSON.stringify(['gpu', 'cpu'].map(function (k) { var b = document.querySelector('#j-eng button[data-eng=' + k + ']'); return { on: b.classList.contains('on'), off: b.disabled }; }).concat(document.getElementById('j-dev').textContent))"));
+  ok(!x.off && !x.title && !x.why && !x.test && eng[0].off && !eng[0].on && eng[1].on && !eng[1].off && /^Processor: .*no WebGPU here/.test(eng[2]), 'no WebGPU: the processor chosen, the graphics card not to choose, Start on (' + eng[2] + ')', [x, eng]);
   ok(!errors.length, 'no script errors', errors); await page.close();
   // paused after faults: the time it starts again by itself, and the test button
   ({ page, errors } = await open(b, st, null, [STUB, ADDR, "try { sessionStorage.setItem('bb-gpu-pause', String(Date.now() + 9 * 60000)); localStorage.setItem('bb-gpu-health', JSON.stringify({ fails: [Date.now() - 3000, Date.now() - 2000, Date.now() - 1000] })); } catch (_) {}"]));

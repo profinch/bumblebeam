@@ -232,15 +232,15 @@ the file and /send offered at once", "no storage", "after LATE the file and /sen
 | State | Enter | Leave |
 |---|---|---|
 | idle (Start enabled) | load; `startWhy()` = '' | Start (`go` → `start`) |
-| Start disabled | `startWhy()` 137-146: no address (or no storage: enter it on /pool), no WebGPU (`noGpuWhy`), a kept pool find (`findBlocks` 160), too slow (`tooSlow`), paused | reload (too slow), pause over, find done/refused/pool moved on |
+| Start disabled | `startWhy()` 137-146: no address (or no storage: enter it on /pool), a kept pool find (`findBlocks` 160), too slow (`tooSlow`), paused | reload (too slow), pause over, find done/refused/pool moved on |
 | starting | `P.gpuQuiet` (create, shape, self-test) | engine ready, or error (`stop`, or `pauseCard` if the start-up self-test failed at the 3rd fault) |
 | running | loop 562-746 | Stop, find, fault, too slow, stale run |
 | testing | `testCard` (after a fault, `CARD.suspect`, or "Test the card now") | passed → running; failed → fault |
 | paused | 3rd hard fault in 30 min: `CARD.pause(now+10 min)` (sessionStorage) | timer → `go()` with a full test (`resumeLater` 409); "Test the card now" passed → `CARD.unpause` |
 | find | `win()` 780 | the pool moves past its puzzle, or the find is refused/done |
 
-T: pages.js "Start off: the reason on it and under it (no WebGPU, a find, the card paused); no storage…", "Test the
-card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wrong of the search stopped before its first progress…", "a card too slow to finish a piece…".
+T: pages.js "Start: no WebGPU, the processor searches; off, the reason on it and under it (a find, the card paused);
+no storage…", "Test the card now, while paused…"; poolfault "gpu-wrong after a Stop…" (×2), "gpu-wrong of the search stopped before its first progress…", "a card too slow to finish a piece…".
 
 ---
 
