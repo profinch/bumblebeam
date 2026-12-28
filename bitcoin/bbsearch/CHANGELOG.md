@@ -3,6 +3,22 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA and AMD cards (one
 program for Linux and Windows), Apple silicon Macs and processors, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## Unreleased
+
+A card that hangs, and which card is which:
+- **A watchdog for a card that hangs** (its launch never ends: the card, its power or riser, its driver). A search with
+  no sign of life for 2 minutes is said to hang: its pieces go back to the pool at once (they used to stay with the hung
+  card until they expired, each against the payout address), the card counts as 0 (the 30-s line says `HANGS`,
+  `--stats` has `hung` and rate 0, so HiveOS shows 0 for it instead of its last speed), and once it answers it searches
+  on. The first hang says what usually hangs a card and where its errors are logged. A stop no longer waits forever for
+  a hung card: bbsearch quits without it.
+- **Each card's PCI address** (as nvidia-smi writes it, `06:00.0`) in the list of cards at the start and `--list`, and
+  in the watchdog's lines (`GPU 3 (PCI 06:00.0)`; the other lines keep their form): bbsearch numbers cards in the driver's order (NVIDIA's: the
+  fastest first), which in a rig of mixed cards is not nvidia-smi's order. The README says how to make the numbers
+  follow the bus (`CUDA_DEVICE_ORDER=PCI_BUS_ID`).
+- Tests: `tests/hang-e2e.js` (no card needed: a test build's `BB_TEST_HANG` blocks a search, `BB_TEST_HANG_S` sets the
+  watchdog's limit).
+
 ## 0.4.0 (2026-12-24)
 
 AMD cards, and BPRX fingerprints:

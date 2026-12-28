@@ -62,11 +62,11 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--worker NAME` | this machine's name on your page of the pool, its cards grouped under it (letters, digits, `. _ -` and spaces, at most 32; default none). Shown on the address's page, which is public. On HiveOS the rig's name by default (no spaces there: the extra config is split on them); `--worker` in the extra config gives another |
 | `--power P` | 10, 25, 50, 75 or 100 (default); keys 1..5 change it while it runs |
 | `--cpu`, `--gpu` | what searches: the processor, the cards, or with both options both (default the cards) |
-| `--gpus 0,2` | these cards only (default all; `--list` shows them); with `--cpu` the processor too |
+| `--gpus 0,2` | these cards only (default all; `--list` shows them with their PCI address); with `--cpu` the processor too. The numbers follow the driver's order (NVIDIA's: the fastest first), not nvidia-smi's: in a rig of mixed cards they differ. `CUDA_DEVICE_ORDER=PCI_BUS_ID` in the environment (on Windows `set CUDA_DEVICE_ORDER=PCI_BUS_ID` before bbsearch in the .bat) numbers NVIDIA's cards by their bus, as nvidia-smi does |
 | `--threads N` | the processor's threads (default one a logical processor, less one a card that searches too) |
 | `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |
 | `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
-| `--stats FILE` | each device's speed and pieces as JSON every 2 s, for a rig's monitor (`kind`: `gpu` or `cpu`; `index` counts within a kind, so the processor's is 0 as the first card's) |
+| `--stats FILE` | each device's speed and pieces as JSON every 2 s, for a rig's monitor (`kind`: `gpu` or `cpu`; `index` counts within a kind, so the processor's is 0 as the first card's; `bus` a card's PCI bus; `hung` true while it hangs, its `rate` then 0) |
 | `--no-proofs` | never take the pool's BPRX proof tasks (a block searched again as a check, no credit; only while the pool runs BPRX) |
 | `--list`, `--selftest`, `--bench` | the cards, a line each, then the processor's (exit code 1 without a card, with `--cpu` without a usable processor); the self-test of what searches; self-test and speed (cards in pool pieces of 2^33 keys, the processor in runs of 2^26) |
 
@@ -88,6 +88,16 @@ back unsearched counts against the payout address's daily limit. A closed window
 at once. Ctrl-C again quits at once. On Windows a window of its own waits for a key before it
 closes, its title shows the speed, power and pieces, a click in it does not pause the search (QuickEdit off), and the
 computer does not sleep while it searches. Under `nohup` a closed SSH session does not stop it.
+
+**A card that hangs.** A card whose search gives no sign of life for 2 minutes (a launch is ~0.15 s; at a low power a
+rest takes up to 60 s) hangs: the card or its driver no longer answers. bbsearch says so (`GPU 3 (PCI 06:00.0): no
+answer from it for 120 s: it hangs`), gives its pieces back to the pool at once (a hung card would let them expire, each
+against the payout address), and counts it as 0 (in the 30-s line `HANGS`, in `--stats` `hung`, so HiveOS shows 0 for
+it) until it answers again; the other cards search on. A stop does not wait for a card that still hangs. A card that
+hangs while the same cards elsewhere do not is most often its power (PCIe power cables, the power supply), its riser, an
+overclock or undervolt, or the driver (Windows: Event Viewer, System log, `nvlddmkm`; Linux: `dmesg`, NVIDIA's `Xid`):
+moving it to another riser and cable tells the card from its slot, and `gpus =` leaves it out meanwhile. Mining may run
+on such a card where this search does not: every multiprocessor here is busy with integer arithmetic all the time.
 
 **A find.** The moment a hit is checked on the host, the key is sealed for the pool alone and kept only so: a
 `bbsearch-FOUND-*.bbfind` file (readable by the owner only), the same sealed find as the site's own `.bbfind`, safe to
@@ -212,6 +222,9 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
   `bbsearch --cpu` against the local stack takes slices, searches them to the end, and the pool credits its payout
   address by the hidden check keys; then it finds the key, and the find is taken.
+- `tests/hang-e2e.js` (a test build, no card needed): a device that stops answering (`BB_TEST_HANG=n:s` blocks its n-th
+  search, `BB_TEST_HANG_S` sets the watchdog's limit): said to hang, 0 and `hung` in `--stats`, its pieces given back
+  at once (none left open on the pool), searching on and credited once it answers; Ctrl-C while it hangs quits at once.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
   does not open, a good one), and `--list`'s exit code.
 - `tests/both-e2e.js` (on a card or a Mac): `--cpu --gpus 0` in one program, both credited and listed by the pool as two
