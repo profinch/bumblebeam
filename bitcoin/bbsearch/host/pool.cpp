@@ -13,6 +13,7 @@
 #include "nlohmann/json.hpp"
 #include "gpu.hpp"
 #include "net.hpp"
+#include "nvml.hpp"
 #include "seal.hpp"
 #include "secp.hpp"
 #include "util.hpp"
@@ -1509,6 +1510,16 @@ int run_pool(const Options &o) {
     say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + searches_on(ws) + ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first).");
     say("Power " + std::to_string(g_power.load()) + "% (--power; keys 1..5 in a terminal: 10, 25, 50, 75, 100%).");
     Requests rq(o);
+    // NVML: the state of a card that hangs, and (Linux) the driver's Xid errors as they come
+    {
+        std::vector<GpuInfo> gs;
+        std::vector<std::string> names;
+        for (auto &w : ws) { gs.push_back(w->gi); names.push_back(w->named()); }
+        nvml_start(gs, [names](size_t i, unsigned long long xid) {
+            const std::string m = xid_meaning(xid);
+            say(names[i] + ": the driver reports Xid " + std::to_string(xid) + (m.empty() ? "" : " (" + m + ")") + ".");
+        });
+    }
     for (auto &w : ws) {
         Worker *p = w.get();
         p->th = std::thread([&o, &rq, p] {
@@ -1571,6 +1582,8 @@ int run_pool(const Options &o) {
                 toldWhy = true;
                 say("A processor that hangs: its power or cooling, an overclock or undervolt, or the computer being suspended (a riser, power cable or driver is what usually hangs a card).");
             }
+            // what the driver says of it (NVIDIA: NVML), on a thread of its own: it may block on a hung card too
+            nvml_state(w->gi, 5, [name = w->named()](const std::string &st) { say(name + ": the driver's view: " + st + "."); });
         }
         if (now_s() - lastStats >= 2) {
             lastStats = now_s();

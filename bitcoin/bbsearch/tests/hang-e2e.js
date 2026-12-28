@@ -88,10 +88,12 @@ function run(server, out, env, onLog, ms) {
       // after it answers: a few more pieces, then Ctrl-C
       if (m.back && !m.stop && Date.now() - m.back > 6000) { m.stop = true; p.kill('SIGINT'); }
     }, 120000);
-    console.log(r.log.split('\n').filter((l) => /hang|answer|CPU|stopp|Done/i.test(l)).slice(0, 14).join('\n'));
+    console.log(r.log.split('\n').filter((l) => /hang|answer|CPU|stopp|Done|driver's view/i.test(l)).slice(0, 14).join('\n'));
     const m = r.marks;
     ok(!!m.hung, 'the watchdog said the device gives no answer');
     ok(/power cable|riser|driver/i.test(r.log), 'and told what usually hangs a card');
+    if (CARD) ok(new RegExp(DEV + ": the driver's view: \\d+ C, .*PCIe Gen\\d x\\d+.*\\. ").test(r.log), "the driver's state of the card (NVML: temperature, power, clocks, the PCIe link) and what it points to");
+    else ok(!/the driver's view/.test(r.log), 'no driver state for the processor');
     ok(!!m.back && m.back - m.hung > 10000, 'it said so again when the device answered (after the hang)', m.back && m.back - m.hung);
     // --stats is written every 2 s: a snapshot read within 2 s of a change may be from before it
     const during = r.snaps.filter((s) => m.hung && s.t > m.hung + 2500 && s.t < (m.back || Infinity) - 2500).map((s) => s.j.gpus[0]);
@@ -128,6 +130,18 @@ function run(server, out, env, onLog, ms) {
     ok(r.marks.stop && r.t - r.marks.stop < 15000, 'Ctrl-C ended bbsearch within 15 s without waiting for it', r.marks.stop && r.t - r.marks.stop);
     ok(r.code === 0 && r.sig === null, 'with exit code 0', { code: r.code, sig: r.sig });
     ok(/still hangs/.test(r.log), 'and said it quits with the device still hung');
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+
+  if (CARD) {
+    console.log('3) the card hangs 15 s and NVML blocks too (BB_TEST_NVML=hang)...');
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
+    const r = await run(st.base, out, { BB_TEST_HANG: '2:15', BB_TEST_HANG_S: '3', BB_TEST_NVML: 'hang' }, (log, p, m) => {
+      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; setTimeout(() => p.kill('SIGINT'), 1000); }
+    }, 90000);
+    console.log(r.log.split('\n').filter((l) => /driver's view|answers again/.test(l)).join('\n'));
+    ok(/the driver's view: no answer from the driver about it either in 5 s/.test(r.log), 'NVML blocked: said after 5 s, the watchdog went on');
+    ok(new RegExp(DEV + ': it answers again').test(r.log) && r.code === 0, 'then it answered again and Ctrl-C ended it normally', { code: r.code });
     fs.rmSync(out, { recursive: true, force: true });
   }
 

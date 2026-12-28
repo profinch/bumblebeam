@@ -93,7 +93,14 @@ computer does not sleep while it searches. Under `nohup` a closed SSH session do
 rest takes up to 60 s) hangs: the card or its driver no longer answers. bbsearch says so (`GPU 3 (PCI 06:00.0): no
 answer from it for 120 s: it hangs`), gives its pieces back to the pool at once (a hung card would let them expire, each
 against the payout address), and counts it as 0 (in the 30-s line `HANGS`, in `--stats` `hung`, so HiveOS shows 0 for
-it) until it answers again; the other cards search on. A stop does not wait for a card that still hangs. A card that
+it) until it answers again; the other cards search on. A stop does not wait for a card that still hangs. For an
+NVIDIA card it then says what the driver sees of it (NVML, what nvidia-smi reads; asked only then, on a thread of its
+own): temperature, power and its limit, clocks, the performance state, load, fan, the PCIe link, what slows it (power
+or temperature limit, a hardware slowdown, a power brake) and on Linux the last Xid error, then what that points to: a
+card the driver lost (fell off the bus: riser, PCIe power, power supply), the Xid's usual meaning, a power brake, heat.
+A driver that does not answer about it in 5 s is said to be stuck itself. On Linux the driver's Xid errors are said as
+they come (`GPU 3 (PCI 06:00.0): the driver reports Xid 79 (the card fell off the bus ...)`); Windows' driver keeps them
+in its System log. A card that
 hangs while the same cards elsewhere do not is most often its power (PCIe power cables, the power supply), its riser, an
 overclock or undervolt, or the driver (Windows: Event Viewer, System log, `nvlddmkm`; Linux: `dmesg`, NVIDIA's `Xid`):
 moving it to another riser and cable tells the card from its slot, and `gpus =` leaves it out meanwhile. Mining may run
@@ -225,6 +232,7 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
 - `tests/hang-e2e.js` (a test build, no card needed): a device that stops answering (`BB_TEST_HANG=n:s` blocks its n-th
   search, `BB_TEST_HANG_S` sets the watchdog's limit): said to hang, 0 and `hung` in `--stats`, its pieces given back
   at once (none left open on the pool), searching on and credited once it answers; Ctrl-C while it hangs quits at once.
+  `CARD=1` on an NVIDIA card: the driver's state of it (NVML), and an NVML that blocks (`BB_TEST_NVML=hang`) said after 5 s.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
   does not open, a good one), and `--list`'s exit code.
 - `tests/both-e2e.js` (on a card or a Mac): `--cpu --gpus 0` in one program, both credited and listed by the pool as two
