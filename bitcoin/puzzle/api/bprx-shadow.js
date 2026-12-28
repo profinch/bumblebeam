@@ -413,8 +413,8 @@ function createShadow(o) {
   function stats() {
     return {
       on: true, origin: origin.toString('hex'), counts, last,
-      nodes: (db.prepare('SELECT MAX(rowid) - MIN(rowid) + 1 AS n FROM bprx_nodes').get().n || 0),   // about (no table scan), the old rows
-      reports: (db.prepare('SELECT MAX(rowid) - MIN(rowid) + 1 AS n FROM bprx_packs').get().n || 0),   // about: reports whose nodes are kept
+      nodes: (db.prepare('SELECT (SELECT MAX(rowid) FROM bprx_nodes) - (SELECT MIN(rowid) FROM bprx_nodes) + 1 AS n').get().n || 0),   // about (no table scan), the old rows
+      reports: (db.prepare('SELECT (SELECT MAX(rowid) FROM bprx_packs) - (SELECT MIN(rowid) FROM bprx_packs) + 1 AS n').get().n || 0),   // about: reports whose nodes are kept
       proofs: db.prepare('SELECT status, COUNT(*) AS n FROM bprx_proofs GROUP BY status').all(),
       windows: db.prepare('SELECT puzzle, w, seq, status, tries, fails, error FROM bprx_windows ORDER BY made DESC LIMIT 8').all(),
     };

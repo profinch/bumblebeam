@@ -31,22 +31,22 @@ function faultRows(db, day) {
 
 // ---------- suspects (pool.js flagSuspects): a newer table, made by pool.js on start ----------
 const hasSuspects = (db) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'suspects'").get();
-// per `key` (puzzle or gpu): pieces, networks, in the retry list now, credited again since (a done lease of it
+// per `key` (puzzle or gpu): pieces (a pack counts as all of its own), networks, in the retry list now, credited again since (a done lease of it
 // finished after the suspect one), neither
 function suspectsBy(db, key) {
   return db.prepare(`WITH latest AS (SELECT l.puzzle, l.chunk, MAX(l.done_at) AS t FROM leases l WHERE l.status = 'done'
       AND EXISTS (SELECT 1 FROM suspects s WHERE s.puzzle = l.puzzle AND s.chunk = l.chunk) GROUP BY l.puzzle, l.chunk),
-    x AS (SELECT s.*, (EXISTS (SELECT 1 FROM retry r WHERE r.puzzle = s.puzzle AND r.chunk = s.chunk)
+    x AS (SELECT s.*, COALESCE(s.pn, 1) AS pcs, (EXISTS (SELECT 1 FROM retry r WHERE r.puzzle = s.puzzle AND r.chunk = s.chunk)
         -- (a piece of an opened range is free in the range's bits, not in retry: sent back and not searched since)
         OR (EXISTS (SELECT 1 FROM leases b WHERE b.id = s.lease AND b.status = 'redo') AND NOT COALESCE(a.t > s.done_at, 0))) AS inr, COALESCE(a.t > s.done_at, 0) AS again
       FROM suspects s LEFT JOIN latest a ON a.puzzle = s.puzzle AND a.chunk = s.chunk)
-    SELECT ${key} AS k, COUNT(*) AS n, COUNT(DISTINCT client) AS nets, SUM(inr) AS retry, SUM(again) AS again, SUM(NOT inr AND NOT again) AS rest
+    SELECT ${key} AS k, SUM(pcs) AS n, COUNT(DISTINCT client) AS nets, SUM(inr * pcs) AS retry, SUM(again * pcs) AS again, SUM((NOT inr AND NOT again) * pcs) AS rest
     FROM x GROUP BY ${key} ORDER BY n DESC`).all();
 }
 // reports of wrong results since t (s), and the pieces first listed since t, in all and per card
 function suspectsSince(db, t) {
   if (!hasSuspects(db)) return { events: 0, pieces: 0, byGpu: [] };
-  const byGpu = db.prepare('SELECT gpu, COUNT(*) AS pieces FROM suspects WHERE flagged_at >= ? GROUP BY gpu ORDER BY pieces DESC').all(t);
+  const byGpu = db.prepare('SELECT gpu, SUM(COALESCE(pn, 1)) AS pieces FROM suspects WHERE flagged_at >= ? GROUP BY gpu ORDER BY pieces DESC').all(t);
   return { events: db.prepare('SELECT COUNT(*) AS n FROM suspect_events WHERE t >= ?').get(t).n,
     pieces: byGpu.reduce((a, r) => a + r.pieces, 0), byGpu };
 }

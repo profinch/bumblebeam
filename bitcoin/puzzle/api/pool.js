@@ -16,7 +16,15 @@ function createPool(o) {
   let stopped = false; // stop() below
   // the module's timers, cleared by stop(): from then on they leave the database alone (it is closed next)
   const timers = [];
-  const every = (ms, fn) => { timers.push(setInterval(fn, ms).unref()); };
+  // (a timer's write that fails, a lock held by another process or a disk error, is told and tried again at its next
+  // turn: thrown out of the timer it would end the process. The same words once a minute at most)
+  const timerErr = new Map();
+  const every = (ms, fn) => { timers.push(setInterval(() => {
+    try { fn(); } catch (e) {
+      const t = Date.now(), k = (fn.name || 'timer') + ': ' + e.message;
+      if (t - (timerErr.get(k) || 0) >= 60000) { if (timerErr.size > 100) timerErr.clear(); timerErr.set(k, t); console.error('pool: timer', k); }
+    }
+  }, ms).unref()); };
   const S = o.secp, TX = o.tx, KIT = o.kit, { envNum, addColumn } = require('./finds.js');
   const CHUNK_BITS = envNum('POOL_CHUNK_BITS', 33, 8, 62, true); // (62 at most: provenOf's SQL shifts a 64-bit integer) // 8.6e9 keys: minutes on a gaming GPU, half an hour on a weak one
   // Check keys per piece: 1 + Poisson(CHECKS_MEAN - 1) at uniform places, padded with decoys to slots - 1. Poisson, not
@@ -231,6 +239,7 @@ function createPool(o) {
   addColumn(db, 'leases', 'sub', 'INTEGER'); // NULL: a whole piece; else the slice (0 .. SLICES - 1)
   addColumn(db, 'leases', 'subn', 'INTEGER'); // a run of slices from `sub`: how many (NULL: one)
   addColumn(db, 'leases', 'pn', 'INTEGER'); // a pack of whole pieces from `chunk`: how many (NULL: one)
+  addColumn(db, 'leases', 'paid', 'INTEGER'); // 1: a find's lease that was credited before the find came (closePiece)
   // the runs of slices credited (the Live list's): a partial index, so its newest are read without walking every slice
   db.exec("CREATE INDEX IF NOT EXISTS leases_runs_done ON leases (done_at) WHERE status = 'done' AND subn IS NOT NULL");
   const BACK_COLS = ['b', 'u', 'p', 'd', 'bs', 'us', 'ps', 'ds'];
@@ -477,17 +486,18 @@ function createPool(o) {
       events INTEGER DEFAULT 1, ${SUSPECT_KEYS.map((k) => k + ' INTEGER DEFAULT 0').join(', ')}, PRIMARY KEY (puzzle, chunk));
     CREATE TABLE IF NOT EXISTS suspect_events (t INTEGER, client TEXT, gpu TEXT, lease TEXT, ${SUSPECT_KEYS.map((k) => k + ' INTEGER').join(', ')}, listed INTEGER);
     CREATE INDEX IF NOT EXISTS suspect_events_by ON suspect_events (client, gpu, t);`);
+  addColumn(db, 'suspects', 'pn', 'INTEGER'); // a pack from `chunk`: how many pieces (NULL: one)
   function flagSuspects(l, body, gpu) {
     const n = faultCounts(body);
     if (!SUSPECT_KEYS.some((k) => n[k] > 0)) return 0;
     const t = now(), prev = db.prepare('SELECT MAX(t) AS t FROM suspect_events WHERE client = ? AND gpu IS ?').get(l.client, gpu).t;
     const since = Math.max(t - SUSPECT_HOURS * 3600, prev || 0), c = SUSPECT_KEYS.map((k) => n[k]);
     return atomic(() => {
-      const listed = db.prepare(`INSERT INTO suspects (puzzle, chunk, lease, client, gpu, done_at, flagged_at, ${SUSPECT_KEYS.join(', ')})
-        SELECT puzzle, chunk, id, client, gpu, done_at, ?, ${SUSPECT_KEYS.map(() => '?').join(', ')} FROM leases
+      const listed = db.prepare(`INSERT INTO suspects (puzzle, chunk, pn, lease, client, gpu, done_at, flagged_at, ${SUSPECT_KEYS.join(', ')})
+        SELECT puzzle, chunk, pn, id, client, gpu, done_at, ?, ${SUSPECT_KEYS.map(() => '?').join(', ')} FROM leases
         WHERE client = ? AND status = 'done' AND sub IS NULL AND done_at >= ? AND (? IS NULL OR gpu = ?) ORDER BY done_at DESC LIMIT ?
         ON CONFLICT (puzzle, chunk) DO UPDATE SET events = events + 1, ${SUSPECT_KEYS.map((k) => `${k} = ${k} + excluded.${k}`).join(', ')},
-          ${['lease', 'client', 'gpu', 'done_at'].map((k) => `${k} = CASE WHEN excluded.done_at > done_at THEN excluded.${k} ELSE ${k} END`).join(', ')}`)
+          ${['pn', 'lease', 'client', 'gpu', 'done_at'].map((k) => `${k} = CASE WHEN excluded.done_at > done_at THEN excluded.${k} ELSE ${k} END`).join(', ')}`)
         .run(t, ...c, l.client, since, gpu, gpu, SUSPECT_MAX).changes;
       db.prepare(`INSERT INTO suspect_events (t, client, gpu, lease, ${SUSPECT_KEYS.join(', ')}, listed) VALUES (?, ?, ?, ?, ${SUSPECT_KEYS.map(() => '?').join(', ')}, ?)`).run(t, l.client, gpu, l.id, ...c, listed);
       return listed;
@@ -798,7 +808,7 @@ function createPool(o) {
   // yet: a piece of an opened one given back is free again in its range). { chunk, n, retry }
   function nextChunk(puzzle, want) {
     const pick = () => {
-      const m = db.prepare('SELECT MIN(rowid) AS a, MAX(rowid) AS b FROM retry').get();
+      const m = db.prepare('SELECT (SELECT MIN(rowid) FROM retry) AS a, (SELECT MAX(rowid) FROM retry) AS b').get()   /* two selects: both in one read every row */;
       if (m.a == null) return null;
       const at = m.a + Number(randBelow(BigInt(m.b - m.a + 1)));
       return db.prepare('SELECT chunk FROM retry WHERE rowid >= ? AND +puzzle = ? ORDER BY rowid LIMIT 1').get(at, puzzle) || db.prepare('SELECT chunk FROM retry WHERE rowid >= ? AND +puzzle = ? ORDER BY rowid LIMIT 1').get(m.a, puzzle);
@@ -836,7 +846,7 @@ function createPool(o) {
   // want: how many slices in a row (a run from the open split; a given-back slice comes alone). { chunk, sub, n }
   function nextSlice(puzzle, want) {
     const pick = () => {
-      const m = db.prepare('SELECT MIN(rowid) AS a, MAX(rowid) AS b FROM subretry WHERE puzzle = ?').get(puzzle);
+      const m = db.prepare('SELECT (SELECT rowid FROM subretry WHERE +puzzle = ? ORDER BY rowid LIMIT 1) AS a, (SELECT rowid FROM subretry WHERE +puzzle = ? ORDER BY rowid DESC LIMIT 1) AS b').get(puzzle, puzzle);
       if (m.a == null) return null;
       const at = m.a + Number(randBelow(BigInt(m.b - m.a + 1)));
       return db.prepare('SELECT chunk, sub FROM subretry WHERE rowid >= ? AND puzzle = ? ORDER BY rowid LIMIT 1').get(at, puzzle);
@@ -962,17 +972,17 @@ function createPool(o) {
   }
   // what a network proved lately, from its credited pieces (asked of the database only past the base limits, and
   // kept 10 s)
-  const proven = new Map(); // client -> { t, done, browsers }
+  const proven = new Map(); // client -> { t, done (leases), pieces, slices, browsers, keys }
   function provenOf(client) {
     const t = now(), c = proven.get(client);
     if (c && c.t > t - 10) return c;
     // whole pieces only for the piece limits; slices for the slice limit
-    const done = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NULL").get(client, t - RATE_WINDOW).n;
+    const { n: done, p: pieces } = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(pn, 1)), 0) AS p FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NULL").get(client, t - RATE_WINDOW);
     const slices = db.prepare("SELECT COALESCE(SUM(COALESCE(subn, 1)), 0) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ? AND sub IS NOT NULL").get(client, t - RATE_WINDOW).n;
     const browsers = db.prepare("SELECT COUNT(DISTINCT who) AS n FROM leases WHERE client = ? AND status = 'done' AND done_at > ?").get(client, t - OPEN_WINDOW).n;
     // the keys of them all, each piece at its own puzzle's size (a piece of an older target can be smaller)
     const keys = db.prepare(`SELECT COALESCE(SUM(CASE WHEN sub IS NULL THEN (1 << MIN(puzzle - 1, ${CHUNK_BITS})) * COALESCE(pn, 1) ELSE ${Number(SLICE_SIZE)} * COALESCE(subn, 1) END), 0) AS k FROM leases WHERE client = ? AND status = 'done' AND done_at > ?`).get(client, t - RATE_WINDOW).k;
-    const v = { t, done, slices, browsers, keys };
+    const v = { t, done, pieces, slices, browsers, keys };
     touch(proven, client, v);
     return v;
   }
@@ -989,7 +999,8 @@ function createPool(o) {
   // network up to twice what it was credited in PIECES_S over the limit, earned by real work only (so past OPEN_CAP
   // too: a farm of 60 cards each holding its run and the next). A flood of leases with no reports earns nothing here;
   // a lease asked for alone is held to the limit as before
-  const openEarned = (p) => Math.ceil(2 * PIECES_S * p.done / RATE_WINDOW);
+  // (in pieces: a pack earns what its pieces would one by one, or a farm of cards on packs would lose its allowance)
+  const openEarned = (p) => Math.ceil(2 * PIECES_S * p.pieces / RATE_WINDOW);
   const tooOpen = (client, open, run) => {
     if (open < MAX_OPEN) return false;
     const p = provenOf(client);
@@ -1420,7 +1431,7 @@ function createPool(o) {
   // address they name, and `to`, where the work is now, after a later merge of that one), a page of MERGES_PAGE
   const MERGES_PAGE = 500;
   function merges(page) {
-    const n = Math.max(0, Math.floor(Number(page) || 0));
+    const n = Math.min(1e6, Math.max(0, Math.floor(Number(page) || 0)));
     const rows = db.prepare('SELECT src, dst, signed_to, at, sig_src, sig_dst, keys, chunks, slices FROM merges ORDER BY at DESC, src LIMIT ? OFFSET ?').all(MERGES_PAGE + 1, n * MERGES_PAGE);
     return { merges: rows.slice(0, MERGES_PAGE).map((m) => ({ from: m.src, to: m.dst, signed_to: m.signed_to, at: m.at, keys: m.keys, pieces: m.chunks, slices: m.slices,
       message: mergeMessage(m.src, m.signed_to), sig_from: m.sig_src, sig_to: m.sig_dst })), page: n, more: rows.length > MERGES_PAGE };
@@ -1428,7 +1439,8 @@ function createPool(o) {
 
   // ---------- the work part of a prize (claimkit workSplit) ----------
   // The top KIT.TOP of `puzzle` by its keys (pieces, then the address break a tie, as /api/pool/top). extra: a lease
-  // whose work counts too (a find's own piece: 'found', never credited), added to its address before the ranking
+  // whose work counts too (a find's own piece: 'found', never credited), added to its address before the ranking.
+  // `paid`: its report was credited before the find came, so its keys are among the address's already
   function workRows(puzzle, extra) {
     // never a share to an address a claim cannot pay or must not (one a lease of an early version took: not a mainnet
     // address as this build reads them, or a puzzle's own); the next ones move up
@@ -1440,7 +1452,7 @@ function createPool(o) {
     }
     // (a find on a piece leased under an address merged since: ranked with the address kept, where its work is)
     if (extra && extra.addr && mergedTo(extra.addr)) extra = Object.assign({}, extra, { addr: mergedTo(extra.addr) });
-    if (extra && extra.addr && extra.puzzle === puzzle && extra.status !== 'done' && payable(extra.addr)) {
+    if (extra && extra.addr && extra.puzzle === puzzle && extra.status !== 'done' && !extra.paid && payable(extra.addr)) {
       let r = rows.find((x) => x.addr === extra.addr);
       if (!r) {
         r = db.prepare('SELECT addr, chunks, slices, keys FROM puzzle_players WHERE puzzle = ? AND addr = ?').get(puzzle, extra.addr) || { addr: extra.addr, chunks: 0, slices: 0, keys: 0 };
@@ -1727,7 +1739,7 @@ function createPool(o) {
     const kc = inRange ? ((key - base) / size).toString() : null;
     const ks = inRange && sliceable(l.puzzle) ? Number(((key - base) % size) / SLICE_SIZE) : null;
     atomic(() => {
-      db.prepare("UPDATE leases SET status = 'found', done_at = COALESCE(done_at, ?) WHERE id = ?").run(now(), l.id);
+      db.prepare("UPDATE leases SET paid = CASE WHEN status = 'done' THEN 1 ELSE paid END, status = 'found', done_at = COALESCE(done_at, ?) WHERE id = ?").run(now(), l.id);
       if (l.sub == null) db.prepare('DELETE FROM retry WHERE puzzle = ? AND chunk = ?').run(l.puzzle, l.chunk);
       else db.prepare('DELETE FROM subretry WHERE puzzle = ? AND chunk = ? AND sub >= ? AND sub < ?').run(l.puzzle, l.chunk, l.sub, l.sub + subsOf(l));
       if (kc === null) return;
@@ -2552,6 +2564,8 @@ function createPool(o) {
       }
       send(res, 404, { error: 'not found', endpoints: ['GET /api/pool', 'GET /api/pool/live (event stream)', 'GET /api/pool/top', 'GET /api/pool/history?range=24h|7d|30d|all', 'GET /api/pool/recent', 'GET /api/pool/me?addr=', 'GET /api/pool/me/history?addr=&range=24h|7d|30d|all', 'GET /api/pool/me/devices?addr=', 'GET /api/pool/merges', 'GET /api/pool/merge?from=&to=', 'POST /api/pool/merge', 'POST /api/pool/lease', 'POST /api/pool/report', 'POST /api/pool/release', 'POST /api/pool/ping', 'POST /api/pool/found (sealed)', 'POST /api/pool/solo (sealed)', 'POST /api/pool/found/address (sealed)', 'POST /api/pool/found/check', 'GET /api/pool/finds', 'GET /api/pool/finds/{commitment}.ots'] });
     } catch (e) {
+      // (an object where a word belongs, {"lease": {"toString": 1}}: the sender's mistake, not a fault to log)
+      if (e instanceof TypeError && e.message === 'Cannot convert object to primitive value') { send(res, 400, { error: 'an object where a string or a number belongs' }); return true; }
       console.error('pool:', e);
       send(res, 500, { error: 'internal error' });
     }
