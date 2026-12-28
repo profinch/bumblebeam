@@ -982,7 +982,8 @@
       if (resume && resume.pos.done && e.shape && resume.pos.shape !== e.shape(from, to)) log(partName(L, pieceNo) + ': the piece you stopped, searched again from its start (the shape of the engine changed since, and its steps would leave keys out).');
       else if (resume) log(partName(L, pieceNo) + ': continuing the ' + (L.size === 'slice' ? 'slices' : 'piece') + ' you stopped' + (resume.pct ? ' at ' + resume.pct + '%' : '') + '.');
       else log(partName(L, pieceNo) + ': ' + P.words(L.keys) + ' keys from ' + L.from.slice(0, 12) + '…, nobody else gets it.');
-      // a ping every 5 s with the speed over those 5 s; a continued piece pings at once
+      // a ping with the speed since the last one: the first after 5 s, then as often as the pool asks (`ping_s`; 5 s
+      // when it does not say); a continued piece pings at once
       var lastPing = performance.now(), lastChecked = resume ? -1 : 0, gone = false, h = null, pingWait = 5000, lastKeep = performance.now();
       // the speed by the minute of searching (paused time not counted), and minutes in a row too slow (tooSlow)
       var minute = { s: 0, c: -1, n: 0 }, slow = null;
@@ -1014,7 +1015,7 @@
           // this browser was silent): stop searching it for nothing. A proxy's 429 or 403, a 5xx or no network: the
           // search goes on and the next ping waits longer (up to a minute); the server's deadlines still rule
           // (its end and the hold left, always: at its cap after an outage the end is the one the outage moved on)
-          api(post('/api/pool/ping', { lease: L.lease, rate: r })).then(function (a) { pingWait = 5000; L.unreached = false; if (a.expires) L.expires = a.expires; if (typeof a.hold === 'number') L.hold = a.hold; }).catch(function (err) {
+          api(post('/api/pool/ping', { lease: L.lease, rate: r })).then(function (a) { pingWait = 1000 * Math.max(5, Math.min(60, Number(a.ping_s) || 5)); L.unreached = false; if (a.expires) L.expires = a.expires; if (typeof a.hold === 'number') L.hold = a.hold; }).catch(function (err) {
             if (err.refused && lease === L && h) { gone = err; h.stop(); return; }
             L.unreached = true;
             pingWait = Math.min(60000, pingWait * 2);

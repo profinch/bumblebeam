@@ -41,6 +41,9 @@ function biggest(given, size, maxLog) {
 // of 0 .. count - 1), bytes(name, n) -> n secret bytes, always the same for a name, shuffle(puzzle) -> its current row of `shuffles` ({ idx, hash, ranges }), legacy(puzzle, chunk) ->
 // null (never handed out), 'done', 'out' (never to be handed out here) or 'back' (given back: free again, and out of the
 // old list by this very call), randomInt(n), now(), open: ranges worked on at once, packLog: the largest pack's log2 }
+// the bits set in a byte
+const ONES = Uint8Array.from({ length: 256 }, (_, v) => { let c = 0; for (; v; v &= v - 1) c++; return c; });
+
 function createRanges(o) {
   const { db } = o, OPEN = o.open || 64, PACK_LOG = Math.min(RANGE_LOG, o.packLog == null ? 7 : o.packLog);
   const cols = db.prepare('PRAGMA table_info(shuffles)').all();
@@ -204,7 +207,7 @@ function createRanges(o) {
   function stats(puzzle) {
     const s = db.prepare('SELECT COUNT(*) AS working, COALESCE(SUM(free > 0), 0) AS open, COALESCE(SUM(free), 0) AS free, COALESCE(SUM(ndone), 0) AS ndone FROM ranges WHERE puzzle = ?').get(puzzle);
     let taken = 0, done = 0;
-    const pop = (b) => { let c = 0; for (let v of b) while (v) { v &= v - 1; c++; } return c; };
+    const pop = (b) => { let c = 0; for (let i = 0; i < b.length; i++) c += ONES[b[i]]; return c; };
     for (const p of db.prepare('SELECT taken, done FROM range_pages WHERE puzzle = ?').iterate(puzzle)) { taken += pop(p.taken); done += pop(p.done); }
     return { total: Number(rangesOf(puzzle)), taken, done, working: s.working, open: s.open, free: s.free, pieces_done: s.ndone };
   }

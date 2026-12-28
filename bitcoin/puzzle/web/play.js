@@ -1,4 +1,4 @@
-/* /play: search one puzzle's range on the GPU (engine/gpu.js) or the CPU (engine/cpu-worker.js). */
+/* /play: search one puzzle's keyspace on the GPU (engine/gpu.js) or the CPU (engine/cpu-worker.js). */
 (function () {
   'use strict';
   // a pool search kept alive by nav.js owns the graphics card
@@ -55,7 +55,7 @@
     $('p-range').textContent = '0x' + (1n << BigInt(n - 1)).toString(16) + ' … 0x' + ((1n << BigInt(n)) - 1n).toString(16);
     $('p-keys').textContent = '2' + P.sup(n - 1) + ' = ' + P.sci(size);
     var r = knownRate();
-    $('p-eta').textContent = lot ? 'half the range: ' + P.dur(size / 2 / r) : 'about ' + P.dur(size / 2 / r) + ' on average, ' + P.dur(size / r) + ' at most';
+    $('p-eta').textContent = lot ? 'half the keyspace: ' + P.dur(size / 2 / r) : 'about ' + P.dur(size / 2 / r) + ' on average, ' + P.dur(size / r) + ' at most';
     $('p-status').textContent = p.status === 'solved' ? 'its key is known' : 'open';
     $('p-lottery').hidden = !lot;
     // the open target's own numbers (the page says #71 until the list is read)
@@ -145,16 +145,16 @@
     $('r-checked').textContent = '0'; $('r-bar').style.width = '0%';
     state('starting');
     // (where it starts is not shown: the key of an open prize lies just past it)
-    if (lot) log('Starting at a random point in the range of #' + n + ': a lottery ticket, not a search of all of it.');
+    if (lot) log('Starting at a random point in the keyspace of #' + n + ': a lottery ticket, not a search of all of it.');
     var mile = 0, busy = null;
     slotInit(p.address); var slotAt = 0; ks.setFound(false);
     var onProgress = function (x) {
       if (left) return; // another page's now
       var c = Number(x.checked);
       if (busy) busy.set(lot ? 'Searching from a random point: ' + P.words(c) + ' keys so far' : 'Searching #' + n + ': ' + Math.floor(Math.min(1, c / size) * 100) + '%'); lastChecked = c;
-      if (!lot && c / size >= (mile + 1) / 4 && c < size) { while (c / size >= (mile + 1) / 4) mile++; log(mile * 25 + '% of the range checked, at most ' + P.dur((size - c) / Math.max(x.rate, 1)) + ' left at ' + P.rate(x.rate) + '.'); }
+      if (!lot && c / size >= (mile + 1) / 4 && c < size) { while (c / size >= (mile + 1) / 4) mile++; log(mile * 25 + '% of the keyspace checked, at most ' + P.dur((size - c) / Math.max(x.rate, 1)) + ' left at ' + P.rate(x.rate) + '.'); }
       $('r-checked').textContent = c < 1e6 ? P.int(c) : P.words(c);
-      $('r-share').textContent = lot ? '1 in ' + P.sci(Math.pow(2, n - 1) / Math.max(c, 1)) + ' of the range' : pct(c / size) + ' of the range';
+      $('r-share').textContent = lot ? '1 in ' + P.sci(Math.pow(2, n - 1) / Math.max(c, 1)) + ' of the keyspace' : pct(c / size) + ' of the keyspace';
       $('r-rate').textContent = P.rate(x.rate);
       $('r-time').textContent = P.dur(x.seconds);
       $('r-left').textContent = lot ? '' : 'up to ' + P.dur((size - c) / Math.max(x.rate, 1)) + ' left';
@@ -179,7 +179,7 @@
         var e = await P.gpuQuiet(log);
         if (!stopAsked) {
           $('r-engine').textContent = P.gpuName(e).replace(/\s*\(.*\)$/, ''); // the model only
-          // (a lottery ticket's size is not told: it runs to the range's end, so it would tell where it starts)
+          // (a lottery ticket's size is not told: it runs to the keyspace's end, so it would tell where it starts)
           log(lot ? 'Searching #' + n + ' from a random point.' : 'Searching ' + P.words(size) + ' keys of #' + n + '.');
           run = e.search(from, to, targetHex, onProgress, { isPaused: P.hidden, onHit: onHit });
         }
@@ -217,13 +217,13 @@
     if (key) found(p, key, sec, lot, hit && hit.key === key ? hit.kept : null);
     else if (key === null) ended(n, lot, sec, lastChecked, size);
   }
-  // no key: stopped, a lottery ticket run to the end of the range, or a search that ended without the key it must
-  // find (a solved puzzle's range holds its key) or before its range's end (a worker that failed): an error
+  // no key: stopped, a lottery ticket run to the end of the keyspace, or a search that ended without the key it must
+  // find (a solved puzzle's range holds its key) or before its keyspace's end (a worker that failed): an error
   function ended(n, lot, sec, checked, size) {
     if (stopAsked) { state('stopped', 'off'); log('Stopped after ' + P.dur(sec) + ': ' + P.words(checked) + ' keys checked.'); return; }
-    if (lot && checked >= size * 0.99) { state('no key in it', 'off'); log('The ticket ran to the end of the range of #' + n + ' after ' + P.dur(sec) + ': no key in it.'); return; }
+    if (lot && checked >= size * 0.99) { state('no key in it', 'off'); log('The ticket ran to the end of the keyspace of #' + n + ' after ' + P.dur(sec) + ': no key in it.'); return; }
     state('failed', 'off');
-    log(lot ? '✗ The search ended after ' + P.dur(sec) + ', before the end of its range: the engine failed. Start again, or try the other engine.'
+    log(lot ? '✗ The search ended after ' + P.dur(sec) + ', before the end of its keyspace: the engine failed. Start again, or try the other engine.'
       : '✗ The search of #' + n + ' ended after ' + P.words(checked) + ' keys without its key, which is in this range: the engine failed or missed it. Start again, or try the other engine.');
   }
 

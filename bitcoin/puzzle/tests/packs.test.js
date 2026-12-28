@@ -75,6 +75,7 @@ const range = (L) => [Number((BigInt(L.from) - 2n ** BigInt(PZL - 1)) / BigInt(P
   let c = count(A(600));
   eq(JSON.stringify(c), JSON.stringify({ total: before.chunks + 128, tkeys: before.keys + 128 * PIECE, player: 128, pkeys: 128 * PIECE, puzzle: 128, dev: 128, dkeys: 128 * PIECE, hours: 128 * PIECE }), 'totals, searcher, puzzle, device and hours: 128 pieces');
   eq(p.pool.ranges.stats(PZL).pieces_done, 128, 'and 128 pieces in the ranges');
+  { const g = p.pool.stats().ranges, s = p.pool.ranges.stats(PZL); ok(g && g.keys === 4096 * PIECE && g.total === s.total && g.opened >= 1 && g.done === 0, '/api/pool tells the ranges: a range\'s keys, how many, opened, done', g); }
   eq(p.pool.dashStats().pieces.done, before.chunks + 128, 'the dash counts 128 pieces');
 
   console.log('given back, failed, redone');

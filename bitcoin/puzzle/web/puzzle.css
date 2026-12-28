@@ -944,7 +944,8 @@ html.bb-gpu-busy .bb-fade, html.bb-gpu-busy .r-info:not(.pending), html.bb-gpu-b
 .dev-t tr[hidden] { display: none; }
 .run-k { margin-top: 16px; }
 .dev-t tr.dev-in td:first-child { padding-left: 34px; } /* under the worker's name, past its arrow */
-.hay-pieces { margin-top: 18px; } /* the range in pieces, under the haystack's scale */
+.hay-sum[hidden] { display: none; }
+.hay-pieces { margin-top: 18px; } /* the keyspace in pieces, under the haystack's scale */
 /* the Search panel's top: buttons and the card on one line, the settings under them in three columns */
 .run-top { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
 .run-btns { display: flex; gap: 8px; }

@@ -598,7 +598,7 @@ scenario('the front unreachable 25 minutes, then back: the finished piece\'s rep
     ok(!errors.length, 'no script errors', errors);
     await page.close();
   } finally { clearInterval(pinger); }
-}, { POOL_CHUNK_BITS: '12', POOL_LEASE_MINUTES: '10', POOL_SWEEP_MS: '2000' }, ['--require', require('path').join(__dirname, 'clock.js')]);
+}, { POOL_CHUNK_BITS: '12', POOL_LEASE_MINUTES: '10', POOL_SWEEP_MS: '2000', POOL_PING_S: '5' }, ['--require', require('path').join(__dirname, 'clock.js')]);
 
 // progress every 20 ms, 20 s of search time each (pauses not counted: x.seconds), at window.__rate(seconds) keys/s;
 // #20's piece is 2^19 keys, held at most 6 hours: it needs 24.3 keys/s, refused under 80% of that (19.4)
@@ -673,7 +673,7 @@ scenario('at its cap: a lease held past its end by an outage is still the page\'
     ok(!errors.length, 'no script errors', errors);
     await page.close();
   } finally { clearInterval(pinger); }
-}, { POOL_CHUNK_BITS: '12', POOL_LEASE_MINUTES: '1', POOL_SWEEP_MS: '2000' }, ['--require', require('path').join(__dirname, 'clock.js')]);
+}, { POOL_CHUNK_BITS: '12', POOL_LEASE_MINUTES: '1', POOL_SWEEP_MS: '2000', POOL_PING_S: '5' }, ['--require', require('path').join(__dirname, 'clock.js')]);
 
 // The search goes on while another page of the site is shown (nav.js swaps the page); when it ends there (here the
 // API's refusal of the next lease for good, a 400), "a GPU search runs" (bb-gpu-busy on <html>: nothing animates, the home page's lucky key draws

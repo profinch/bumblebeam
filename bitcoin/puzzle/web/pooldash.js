@@ -481,7 +481,7 @@
     return { spots: placed, h: maxY + H };
   }
 
-  // ---------- the range in pieces (under the haystack) ----------
+  // ---------- the keyspace in pieces (under the haystack) ----------
   // whole pieces and slices (1/512 of a piece) as one count of pieces' worth, from the keys (slices included)
   function pieces(s, worth) {
     var all = s.chunks_total || 0, left = Math.max(0, all - worth);
@@ -490,6 +490,9 @@
     $('g-pc-done').textContent = P.int(Math.floor(worth));
     $('g-pc-left').textContent = big(left);
     $('g-pc-pct').textContent = window.BBRender.rangePct(all ? worth / all : 0);
+    var g = s.ranges;
+    $('g-rg').hidden = !g;
+    if (g) { $('g-rg-all').textContent = big(g.total); $('g-rg-done').textContent = big(g.done); $('g-rg-work').textContent = big(g.opened - g.done); }
   }
 
   // ---------- the haystack ----------
@@ -537,7 +540,7 @@
       ? 'Each piece the pool searches will show here. The line fills as the share searched grows: half searched, half the line.'
       : toScale
         ? 'Roughly to scale: the lit part of the line is the share the pool has searched, ' + P.int(done) + ' of ' + (s.chunks_total >= 1e12 ? P.sci(s.chunks_total) : P.int(s.chunks_total)) + ' pieces. The specks are not drawn where the pieces are, as the order is a secret.'
-        : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + (s.chunks_total >= 1e12 ? P.sci(s.chunks_total) : P.int(s.chunks_total)) + ' pieces, ' + pct(share) + ' of the range, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
+        : 'Not to scale yet: the pool has searched ' + P.int(done) + ' of ' + (s.chunks_total >= 1e12 ? P.sci(s.chunks_total) : P.int(s.chunks_total)) + ' pieces, ' + pct(share) + ' of the keyspace, ' + (scaled < 1 ? 'far less than one pixel' : 'less than a dozen pixels') + ' of this line. The ' + n + (n === 1 ? ' speck only shows' : ' specks only show') + ' that the search is on; the line fills to scale once the share searched is worth a dozen pixels, and half searched would be half the line.';
   }
 
   // ---------- attach ----------

@@ -349,15 +349,17 @@ names"), faults.js (mutants), field.test.js, gpu.js.
 
 ### 3.5 Ping (page 641-653 → API `ping` 896-934)
 
-Every 5 s while searching, with the speed over those 5 s; a resumed piece pings at once with rate 0 (621). 200 →
-`pingWait` 5 s, `unreached` false, `expires` and `hold` taken (always in the answer). API refusal (404 no such open
+The first 5 s after the start, then as often as the pool asks (`ping_s` in the lease's and the ping's answer: `POOL_PING_S`,
+20 s; longer as more leases are open, 400 pings a second in all, at most 50 s so that each sweep's window hears every page;
+no `ping_s`: every 5 s), with the speed since the last one. A lease counts as searched for 2.5 times that interval; a resumed piece pings at once with rate 0 (621). 200 →
+`pingWait` as told, `unreached` false, `expires` and `hold` taken (always in the answer). API refusal (404 no such open
 lease, 410) → `gone`, the search stops; a 410 is logged with the server's words, "puzzle #N is solved…" or "the lease
 expired" (its end and grace passed, the quiet time of an outage let off), a 404 as "no longer yours" (693-700).
 Anything else → `unreached`, the wait doubles to 60 s. Server: the speed is capped at 2 × the proven rate of the
 network (`provenRate`: max of its last 8 done pieces) or 5e9 unproven; first ping sets `pinged=1`, first with a speed
 `pinged=2`; a ping with no `idle` first writes into the lease the quiet time an outage held it for past its cap
 (`held`, 3.10; the quiet time it took into account is not counted again, `held_to`), then extends it; `idle` pings (Stop, hidden tab) are not swept as silent and do not extend. Answer
-`{ ok, expires, hold }`: the lease's end and `HOLD_MAX − held`. Hidden tab: an `idle` ping on hide, a rate-0 ping on
+`{ ok, expires, hold, ping_s }`: the lease's end and `HOLD_MAX − held`. Hidden tab: an `idle` ping on hide, a rate-0 ping on
 return (844-859). T: pool.test "a ping 10 minutes past its end, before the sweep: 410", "stopped and kept for later
 (idle): still yours", "page 1 pings first: 200, its end and cap moved on…"; poolfault "a ping refused because the
 puzzle is solved…", "a tab hidden mid-search pings \"idle\"…, and at once (rate 0) when shown again", "at its cap:
@@ -1085,6 +1087,10 @@ has folded has no row left: handed out, not in `retry`, not open is credited.
 **No way back.** Once on it stays on (`meta.ranges`), also without the variable. A build without ranges must never run on
 this database: it would hand out again everything given since. The way back is the copy of `pool.db` from before, with
 the work since lost; so a copy is made right before the switch.
+
+**Shown.** `/api/pool` has `ranges` (`keys` of one, `total`, `opened`, `done`; counted once a minute) only while they are on:
+/pool then shows a row of them and /rules a paragraph (`render.js rangesRule`). A puzzle's whole range of keys is its
+*keyspace* on the site; "key range" stays the name of its first and last key (`range` in the API).
 
 **Known limits.** The `suspects` list names a pack by its first piece. A stopped card gives its whole pack back: up to
 5 min of its work.

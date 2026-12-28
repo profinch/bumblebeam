@@ -511,8 +511,20 @@ function createPool(o) {
     return r;
   }
   const now = () => Math.floor(Date.now() / 1000);
-  // pings (every 5 s) are kept in memory only: lease id -> { rate, seen[, idle] }; ALIVE s without one = not searching
-  const ALIVE = 30, beats = new Map();
+  // pings are kept in memory only: lease id -> { rate, seen[, idle] }; alive() s without one = not searching
+  const beats = new Map();
+  // How often a client should ping, told in every lease and ping answer (`ping_s`): POOL_PING_S (20 s), longer as
+  // more leases are open (400 pings a second up to 20,000 of them), at most 50 s: under the outage rule's window (a
+  // sweep, a minute), so each window hears every page, and far under SILENT. A client that does not know the word pings every 5 s as before. A lease counts as searched for 2.5 times the
+  // longest told in the last 2 minutes (a client may still be on that one), never under 30 s
+  const PING_MIN = envNum('POOL_PING_S', 20, 5, 50, true), PING_MAX = 50, ALIVE_MIN = 30;
+  let pingLong = { s: PING_MIN, t: 0 };
+  function pingS() {
+    const s = Math.max(PING_MIN, Math.min(PING_MAX, Math.ceil(openLeases().size / 400))), t = now();
+    if (s >= pingLong.s || t - pingLong.t > 120 || t < pingLong.t) pingLong = { s, t };
+    return s;
+  }
+  const alive = () => { pingS(); return Math.max(ALIVE_MIN, Math.ceil(2.5 * pingLong.s)); };
 
   // A lease's first ping, and its first with a speed, are written to its row (`pinged`). Up to PING_NOW a second at once;
   // more (a start with every device waiting) wait here for the next transaction or second and go in together. back()
@@ -1015,8 +1027,8 @@ function createPool(o) {
       // the event loop free between pieces (pings and the live stream wait out no whole run)
       await new Promise((res) => setImmediate(res));
     }
-    // kept only while it counts in liveRates (issued within ALIVE)
-    if (runIds.size > 20000) for (const [id, t] of runIds) if (t <= now() - ALIVE) runIds.delete(id);
+    // kept only while it counts in liveRates (issued within alive())
+    if (runIds.size > 20000) for (const [id, t] of runIds) if (t <= now() - alive()) runIds.delete(id);
     return [200, { leases: got }];
   }
   // the leases of runs issued lately (id -> issued, s): one not pinged yet waits its turn on its card, so liveRates
@@ -1129,6 +1141,7 @@ function createPool(o) {
       // how long past its end and grace the pool may still hold the piece for an outage in front of it (s): the page
       // keeps a report it cannot get through that much longer (web/pool.js reportDeadline)
       hold: HOLD_MAX,
+      ping_s: pingS(),
       // the finder's page builds the commitment offline at the find, so it needs this now
       pool_payout: PAYOUT || null,
       // BPRX shadow mode: the fingerprint the pool asks for (absent while off: old clients see nothing new)
@@ -1577,7 +1590,7 @@ function createPool(o) {
     if (exp !== l.expires || held !== (l.held || 0) || heldTo !== l.held_to) db.prepare('UPDATE leases SET expires = ?, held = ?, held_to = ?, ext = ext + ? WHERE id = ?').run(exp, held, heldTo, ext, l.id);
     // its end now, and how much longer an outage may still hold it past that end and its grace: the page's deadline
     // for its report is the server's (web/pool.js reportDeadline), at its cap too
-    return [200, { ok: true, expires: exp, hold: HOLD_MAX - held }];
+    return [200, { ok: true, expires: exp, hold: HOLD_MAX - held, ping_s: pingS() }];
   }
 
   // releases: one ({ lease }) or a run ({ leases: [ids] }, at most PIECES_MAX: a stopping bbsearch gives back the
@@ -1802,6 +1815,7 @@ function createPool(o) {
   function liveRates(puzzle, tn, fresh) {
     if (!fresh && lrMemo && lrMemo.puzzle === puzzle && tn >= lrMemo.tn && tn - lrMemo.tn < 2) return lrMemo.v;
     let speed = 0, active = 0;
+    const live = alive();
     // byDev: address -> its devices (`who`, '' for a client that names none) -> { speed, worker }
     const byClient = new Map(), byWho = new Map(), byAddr = new Map(), byDev = new Map();
     // raw: a network's speed before its cap; parts: each device's part of it for an address, [client, addr, who,
@@ -1816,11 +1830,11 @@ function createPool(o) {
         if (!provens.has(k)) provens.set(k, provenShown(client, who));
         return provens.get(k);
       };
-      for (const [id, t] of runIds) if (t <= tn - ALIVE) runIds.delete(id);
+      for (const [id, t] of runIds) if (t <= tn - live) runIds.delete(id);
       for (const r of openLeases().values()) {
         if (r.puzzle !== puzzle || r.expires <= tn) continue;
         const b = beats.get(r.id);
-        if (b ? b.idle || b.seen <= tn - ALIVE : r.issued <= tn - ALIVE) continue;
+        if (b ? b.idle || b.seen <= tn - live : r.issued <= tn - live) continue;
         const v = (b && b.rate) || 0;
         if (!r.who) { active++; const x = v || proven(r.client); add(r.client, x); if (r.addr) parts.push([r.client, r.addr, '', x, r.worker]); continue; }
         const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0, q: 0, addrs: new Map(), worker: null };
@@ -1860,7 +1874,7 @@ function createPool(o) {
   function statsNow() {
     const puzzle = target();
     const t = (puzzle && db.prepare('SELECT * FROM totals WHERE puzzle = ?').get(puzzle)) || { chunks: 0, slices: 0, keys: 0 };
-    // active: open leases pinged (or issued) within ALIVE s; speed: their pinged rates, else the proven rate.
+    // active: open leases pinged (or issued) within alive() s; speed: their pinged rates, else the proven rate.
     // A browser's (`who`) leases are its tabs: each searches one piece and holds the next, asked for ahead (not pinged
     // until searched; a fast card finishes a piece before its first ping, 5 s), so they count as max(pinged, half of
     // all) tabs, each at its pinged speed or else the browser's proven one
@@ -1879,6 +1893,7 @@ function createPool(o) {
       chunk_keys: puzzle ? Number(chunkSize(puzzle)) : null, chunks_total: puzzle ? Number(chunkCount(puzzle)) : null,
       // chunks_done: whole pieces; slices_done: slices (slice_keys each); keys_done: both
       chunks_done: t.chunks, slices_done: t.slices || 0, slice_keys: puzzle && sliceable(puzzle) ? Number(SLICE_SIZE) : null, keys_done: t.keys, share_done: range ? t.keys / range : 0,
+      ...(KEYRANGES && puzzle ? { ranges: rangesNow(puzzle, tn) } : {}),
       speed, active, players, players_week: week,
       // a find with its claim mined and the key not yet published
       found: (() => { const f = finds.announced()[0]; return f ? { puzzle: f.puzzle, since: f.mined } : null; })(),
@@ -1886,6 +1901,15 @@ function createPool(o) {
       shuffle: cur ? shuffleInfo(cur) : null,
       prize_btc: puzzle ? prizeBtc(puzzle) : null, finder_btc: puzzle ? finderBtc(puzzle) : null, work_btc: puzzle ? KIT.workSats(puzzle) / 1e8 : null, work_top: KIT.TOP, lucky_hours: finds.luckyHours, early_bird: EARLY_ON, early_bird_keys: EARLY_KEYS, payout_address: PAYOUT || null, checks_mean: CHECKS_MEAN, lease_minutes: LEASE_MIN,
     };
+  }
+  // the ranges as the page shows them; counting their bits walks up to 8 MB, so once a minute
+  let rangesCache = null;
+  function rangesNow(puzzle, tn) {
+    if (!rangesCache || rangesCache.puzzle !== puzzle || tn - rangesCache.t >= 60 || tn < rangesCache.t) {
+      const g = KEYRANGES.stats(puzzle);
+      rangesCache = { puzzle, t: tn, v: { keys: KEYRANGES.RANGE_PIECES * Number(chunkSize(puzzle)), total: g.total, opened: g.taken, done: g.done } };
+    }
+    return rangesCache.v;
   }
   function shuffleInfo(sh) {
     return {

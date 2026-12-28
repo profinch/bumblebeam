@@ -96,7 +96,7 @@
       '<div class="tile key-info found-hidden"><span class="key-info-badge" aria-hidden="true">i</span>A preview of a hit on a local copy: the key drawn is not the key of the puzzle, so nothing is sent. A real hit seals the key for our server, which sends your share of the prize, as in the pool, to your saved payout address (without one, the card asks you for it). The key shows once our server publishes it.</div>';
   }
   function luckyTip(n) {
-    return 'Every 1.6 seconds your browser draws a random key from the range of puzzle #' + n + ', the same one the square shows, and checks right here whether it opens the address of the puzzle. The odds are about 1 in ' + words(Math.pow(2, n - 1)) + ', so it is just for fun. If a key ever fits, the draw stops on it, the prize appears next to it, and the page seals it for our server, which sends your share of the prize, as in the pool, to the payout address saved in your browser (without one, the card asks you for it). The key itself shows only once our server publishes it, when the prize is safe: whoever sees it before could take the coins.';
+    return 'Every 1.6 seconds your browser draws a random key from the keyspace of puzzle #' + n + ', the same one the square shows, and checks right here whether it opens the address of the puzzle. The odds are about 1 in ' + words(Math.pow(2, n - 1)) + ', so it is just for fun. If a key ever fits, the draw stops on it, the prize appears next to it, and the page seals it for our server, which sends your share of the prize, as in the pool, to the payout address saved in your browser (without one, the card asks you for it). The key itself shows only once our server publishes it, when the prize is safe: whoever sees it before could take the coins.';
   }
   // the copy button only once the key is shown
   function foundTile(tk, tp) {
@@ -145,7 +145,7 @@
         if (tk.getAttribute('data-n') !== String(keyN)) {
           var h = '<span class="kx">0x</span>';
           for (var c = 0; c < 64; c++) h += (c % 8 === 0 ? (c ? '</span>' : '') + '<span class="kg">' : '') + '<i' + (c < 64 - keyDigits.length ? ' class="z">0' : ' class="o">') + '</i>';
-          tk.innerHTML = h + '</span><button type="button" class="cp" title="Copy the key" aria-label="Copy the key">' + CP_ICON + '</button><span class="bal tipped" title="What the address of this key holds. Every key in the range opens its own address, and all of them are empty except one: the address of the puzzle, with its prize. The check is done in your browser against the address of the puzzle."></span>';
+          tk.innerHTML = h + '</span><button type="button" class="cp" title="Copy the key" aria-label="Copy the key">' + CP_ICON + '</button><span class="bal tipped" title="What the address of this key holds. Every key in the keyspace opens its own address, and all of them are empty except one: the address of the puzzle, with its prize. The check is done in your browser against the address of the puzzle."></span>';
           tk.querySelector('.cp').onclick = function () {
             var b = this, key = '0x' + Array.prototype.map.call(tk.querySelectorAll('i.z, i.o'), function (i) { return i.textContent; }).join('');
             if (!navigator.clipboard) return;

@@ -11,7 +11,7 @@
     openSolved: function (o, s, u) { return s + ' solved' + (u ? ', ' + u + ' not read yet' : ''); },
     targetSub: function (b) { return b + ' BTC (brute force only)'; },
     targetTitle: function (n) { return 'Puzzle #' + n + ' → next in line'; },
-    soonFor: function (sp, years) { return 'The easiest unsolved puzzle. Its public key has never been revealed, so the only known way in is to try the keys in its range one by one. Alone, that is a lottery ticket: one RTX 4090 would need about ' + years + ' years to try them all. The BumbleBeam pool searches it together: each browser is given its own piece of the range, no two browsers get the same piece, and a find pays <b>' + sp.finder + ' BTC</b> to the finder' + (sp.work ? ' and <b>' + sp.work + ' BTC</b> to the top ' + sp.top + ' searchers by keys checked' : '') + ', of <b>' + sp.prize + ' BTC</b>.'; },
+    soonFor: function (sp, years) { return 'The easiest unsolved puzzle. Its public key has never been revealed, so the only known way in is to try the keys in its keyspace one by one. Alone, that is a lottery ticket: one RTX 4090 would need about ' + years + ' years to try them all. The BumbleBeam pool searches it together: each browser is given its own piece of the keyspace, no two browsers get the same piece, and a find pays <b>' + sp.finder + ' BTC</b> to the finder' + (sp.work ? ' and <b>' + sp.work + ' BTC</b> to the top ' + sp.top + ' searchers by keys checked' : '') + ', of <b>' + sp.prize + ' BTC</b>.'; },
     method: { bf: 'brute force', kg: 'kangaroo' },
     knock: function (x, sats) { return (x > 1 ? x + '×' : '') + '<b>' + sats + ' sats</b>'; },
     noKnocks: 'No knocks yet.',
@@ -145,7 +145,7 @@
     var head = t ? { description: 'The Bitcoin puzzle live from a Bitcoin node: all 160 puzzle addresses, prizes, which keys are found, the shared search for #' + t.n + ' and the puzzle radar.' } : null;
     return { text: text, html: html, head: head, solved: solved };
   }
-  // a share of the range as a percentage with two significant digits, never in exponent form ("0.00026%")
+  // a share of the keyspace as a percentage with two significant digits, never in exponent form ("0.00026%")
   function rangePct(x) {
     var v = Math.max(0, Number(x) || 0) * 100;
     if (!v) return '0%';
@@ -154,15 +154,15 @@
     var d = Math.min(20, 1 - Math.floor(Math.log10(v)));
     return v.toFixed(d).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') + '%';
   }
-  // the tip of the home page's "Keys to check": the size of the target's range in words
-  function keysTip(n) { return 'How many numbers lie in the range: about ' + words(Math.pow(2, n - 1)) + '. Every one may have to be tried before the right one turns up.'; }
+  // the tip of the home page's "Keys to check": the size of the target's keyspace in words
+  function keysTip(n) { return 'How many numbers lie in the keyspace: about ' + words(Math.pow(2, n - 1)) + '. Every one may have to be tried before the right one turns up.'; }
   function poolFacts(p) {
     var on = p.speed && p.active;
     return {
       'pl-active': on ? String(p.active) : 'nobody',
       'pl-active-s': on ? (p.active === 1 ? 'device' : 'devices') : 'yet: be the first',
       'pl-keys': words(p.keys_done || 0),
-      'pl-of': rangePct(p.share_done != null ? p.share_done : p.puzzle ? (p.keys_done || 0) / Math.pow(2, p.puzzle - 1) : 0) + ' of the range',
+      'pl-of': rangePct(p.share_done != null ? p.share_done : p.puzzle ? (p.keys_done || 0) / Math.pow(2, p.puzzle - 1) : 0) + ' of the keyspace',
     };
   }
   function radarNow(ps) {
@@ -236,7 +236,7 @@
       't-speed': C.rate(s.speed || 0),
       't-speed-s': s.active ? s.active + (s.active === 1 ? ' device' : ' devices') : 'nobody searching',
       't-keys': C.sci(s.keys_done),
-      't-share': s.share_done ? rangePct(s.share_done) + ' of the range' : 'of 2' + sup(s.puzzle - 1) + ' keys',
+      't-share': s.share_done ? rangePct(s.share_done) + ' of the keyspace' : 'of 2' + sup(s.puzzle - 1) + ' keys',
       // whole pieces; the slices (1/512 of a piece) apart, under them
       // whole pieces and the slices' worth in whole pieces (512 to a piece)
       't-pieces': C.int((s.chunks_done || 0) + Math.floor((s.slices_done || 0) / 512)),
@@ -249,7 +249,7 @@
       't-prize-s': sp.work ? 'finder + top ' + sp.top + ' shares' : 'to the finder, of ' + sp.prize + ' BTC',
       't-shuffle': s.shuffle ? s.shuffle.number + '/' + s.shuffle.of : 'not yet',
       't-shuffle-s': s.shuffle ? 'next at block ' + s.shuffle.next : 'starts with the first piece',
-    }, html: s.prize_btc ? { 'pl-split': splitHtml(sp) } : {}, head: s.puzzle ? { description: 'Search the easiest unsolved Bitcoin puzzle together: each browser is given its own piece of the range, and a find pays ' + payWords(sp) + ' (on #' + s.puzzle + ').' } : null };
+    }, html: s.prize_btc ? { 'pl-split': splitHtml(sp) } : {}, head: s.puzzle ? { description: 'Search the easiest unsolved Bitcoin puzzle together: each browser is given its own piece of the keyspace, and a find pays ' + payWords(sp) + ' (on #' + s.puzzle + ').' } : null };
   }
   // the /pool page's numbers that stand in several places (classes, filled by pooldash.js) and its haystack's scale
   function poolMarks(s) {
@@ -273,6 +273,11 @@
     var e = Math.pow(10, Math.floor(Math.log10(y))), r = Math.round(y / e) * e;
     return (r >= 1e6 ? C.sci(r) : fmtInt(r)) + ' years';
   }
+  // the rules' words on ranges and packs, only while the pool works that way (/api/pool's `ranges`)
+  function rangesRule(s) {
+    var g = s.ranges;
+    return g ? '<p>The pieces are grouped into ranges: a range is ' + fmtInt(g.keys / s.chunk_keys) + ' pieces in a row, 2' + sup(Math.round(Math.log2(g.keys))) + ' keys. The secret order picks the ranges, a few dozen are worked on at once, and inside each one the pieces go out in a secret order too. A fast card on bbsearch 0.4.0 or later gets a pack: up to 128 pieces in a row as one task, about five minutes of its work. A pack follows the rules of a piece: one set of check keys, one report, credited or given back whole, and every piece in it counts.</p>' : '';
+  }
   // the rules' numbers for the puzzle searched now (n) and the one after it: s is /api/pool
   var HOME_GPU = 1.7e9; // an RTX 3090 on the page (WebGPU), as /rules says
   function rules(s) {
@@ -286,7 +291,7 @@
       'r-keys': '2' + sup(n - 1),
       'r-alone': (half >= 1 ? 'around ' : '') + roughly(half),
       'r-many': roughly(half / 1000),
-    }, html: {}, head: { description: 'How the BumbleBeam puzzle pool works: pieces and slices, check keys, the fixed split (on #' + n + ', ' + payWords(sp) + '), how a find is sealed for the pool and claimed, the public proof of every find, what is stored, and what is not promised.' } };
+    }, html: { 'r-ranges': rangesRule(s) }, head: { description: 'How the BumbleBeam puzzle pool works: pieces and slices, check keys, the fixed split (on #' + n + ', ' + payWords(sp) + '), how a find is sealed for the pool and claimed, the public proof of every find, what is stored, and what is not promised.' } };
   }
 
   // ---------- /bench: the table ----------

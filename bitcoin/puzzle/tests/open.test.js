@@ -63,6 +63,21 @@ const mk = () => require('../api/pool.js').createPool({
     ok(r[0] === 200 && at2() === 120, 'a lease over a new Shuffle: given, the 40 that came while it waited written with it', { r: r[0] === 200 || r, n: at2() });
     ok(same(), 'and the leases in memory are the database\'s');
   }
+  // how often to ping: told in the lease and in each ping's answer; a lease counts as searched for 2.5 times that
+  {
+    clock += 200;   // everything before is out of the count
+    const l = (await pool.lease({ addr: A(721), who: crypto.randomBytes(16).toString('hex'), slots: 256 }, 'pinger', ''))[1], ask = () => pool.ping({ lease: l.lease, rate: 1000 })[1].ping_s;
+    eq([l.ping_s, ask()].join(), '20,20', 'a few leases open: a ping every 20 s');
+    const on = () => pool.stats(true).active;
+    clock += 49; const at49 = on(); clock += 2; const at51 = on();
+    eq([at49, at51].join(), '1,0', 'silent for 49 s it still counts as searching, for 51 s no more');
+    const m = pool._test.openLeases(), row = m.get(l.lease), add = (n) => { for (let i = 0; i < n; i++) m.set('x' + i, Object.assign({}, row, { id: 'x' + i, expires: 0 })); };
+    add(12000); const s12 = ask(); add(60000); const s60 = ask();
+    ok(s12 > 30 && s12 <= 32 && s60 === 50, 'more leases open: rarer, at most every 50 s', { s12, s60 });
+    for (let i = 0; i < 60000; i++) m.delete('x' + i);
+    eq(ask(), 20, '... the crowd gone: every 20 s again');
+    clock += 100; ok(on() === 1, '... and one told 50 s before still counts 100 s after its ping');
+  }
   ok(!db.prepare("SELECT 1 FROM main.sqlite_master WHERE sql LIKE '%bb_open%'").get(), 'nothing of it is in the file');
   pool.stop();
   // check keys

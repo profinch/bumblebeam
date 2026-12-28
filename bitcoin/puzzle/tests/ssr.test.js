@@ -24,16 +24,18 @@ const pool = (n) => ({ puzzle: n, prize_btc: n / 10, finder_btc: K.finderSats(n)
 console.log('/rules: the split, the range and the years for the puzzle searched now and the next one');
 {
   const v = R.rules(pool(71)), html = read('rules.html'), m = marks(html);
-  eq(Object.keys(m).sort().join(' '), Object.keys(v.text).sort().join(' '), 'every mark of the page has its number, and every number a mark');
-  for (const id of Object.keys(m)) ok(m[id].every((s) => s === R.esc(v.text[id])), 'rules.html: ' + id + ': the page\'s own words are #71\'s (' + m[id].join(' | ') + ')', v.text[id]);
+  eq(Object.keys(m).sort().join(' '), Object.keys(v.text).concat(Object.keys(v.html)).sort().join(' '), 'every mark of the page has its number, and every number a mark');
+  for (const id of Object.keys(m)) ok(m[id].every((s) => s === (id in v.html ? v.html[id] : R.esc(v.text[id]))), 'rules.html: ' + id + ': the page\'s own words are #71\'s (' + m[id].join(' | ') + ')', v.text[id]);
   eq(desc(html), R.esc(v.head.description), 'rules.html: its description is #71\'s');
   eq(ogDesc(html), desc(html), '... its preview\'s too');
   ok(!/#\d/.test((html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/) || [])[1]), 'rules.html: its structured data names no puzzle');
   const t72 = R.rules(pool(72)).text;
   eq(t72['r-split'], '6 of 7.2 BTC on #72', '#72: the searchers\' part of its prize (not the next one\'s)');
   eq(t72['r-work'], '5 BTC on #72', '#72: the work part');
-  eq(t72['r-n'] + ' ' + t72['r-keys'], '#72 2⁷¹', '#72: its number and range');
-  eq(t72['r-alone'] + ' / ' + t72['r-many'], 'around 20,000 years / 20 years', '#72: one RTX 3090 on the page and a thousand of them, for half the range');
+  eq(t72['r-n'] + ' ' + t72['r-keys'], '#72 2⁷¹', '#72: its number and keyspace');
+  eq(t72['r-alone'] + ' / ' + t72['r-many'], 'around 20,000 years / 20 years', '#72: one RTX 3090 on the page and a thousand of them, for half the keyspace');
+  const rg = R.rules(Object.assign(pool(71), { chunk_keys: 2 ** 33, ranges: { keys: 2 ** 45, total: 2 ** 25, opened: 64, done: 0 } })).html['r-ranges'];
+  ok(v.html['r-ranges'] === '' && /^<p>.*a range is 4,096 pieces in a row, 2⁴⁵ keys.*<\/p>$/.test(rg), 'ranges: a paragraph only while the pool works by them', rg);
   const t80 = R.rules(pool(80)).text;
   eq(t80['r-split'] + ' / ' + t80['r-work'], '7 of 8 BTC on #80 / 6 BTC on #80', '#80: 7 of 8 BTC, 6 of them the work part');
   const t20 = R.rules(pool(20));

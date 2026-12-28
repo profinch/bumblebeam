@@ -1,7 +1,7 @@
 // Load test of the pool's API over HTTP (not part of the unit tests: it takes a few minutes and every core).
 //   node bitcoin/puzzle/tests/load/load.js [devices 50000] [seconds 40] [old rows 3000000] [cards 500]
 // #71 half searched (range bits), `old rows` credited leases behind, `devices` open leases. Then, from other processes:
-// every device pings every 5 s; `cards` cards of 2 G keys/s (500 = 1 T keys/s) report and take packs of 64; the others
+// every device pings as often as the pool tells it (LOAD_PING=5: every 5 s, as clients from before `ping_s`); `cards` cards of 2 G keys/s (500 = 1 T keys/s) report and take packs of 64; the others
 // are processors with a run of slices every 15 min. Prints the answers' times, the server's processor time and memory;
 // exit 1 when it does not keep up (pings under 95 % of those due, a wrong answer, or a 99th percentile over 500 ms).
 'use strict';
@@ -120,7 +120,11 @@ async function gen() {
   const go = (p) => { open.add(p); p.finally(() => open.delete(p)); };
   // n of these a second, spread evenly, whether or not the last were answered
   const every = (n, f) => { let k = 0; const t0 = performance.now(), t = setInterval(() => { const w = performance.now(); if (w >= end) return clearInterval(t); for (const to = (w - t0) / 1000 * n; k < to; k++) go(f(k)); }, 10); };
-  every(mine.length / 5, async (k) => { const i = mine[k % mine.length], L = held.get(i); if (!L) return; due.ping++;   // (none: between two leases)
+  // (asked anew: the first leases were told with few open)
+  const p0 = await ask('POST', '/api/pool/ping', { lease: held.get(mine[0]).lease, rate: 1e6 }, mine[0], uaOf(mine[0]));
+  const pingS = Number(process.env.LOAD_PING) || (p0.j || {}).ping_s || 5;
+  if (g === 0) console.log('a ping every ' + pingS + ' s');
+  every(mine.length / pingS, async (k) => { const i = mine[k % mine.length], L = held.get(i); if (!L) return; due.ping++;   // (none: between two leases)
     note('ping', await ask('POST', '/api/pool/ping', { lease: L.lease, rate: card(i) ? 2e9 : 3e6 }, i, uaOf(i))); });
   const turn = (list) => async (k) => {
     const i = list[k % list.length], L = held.get(i);
