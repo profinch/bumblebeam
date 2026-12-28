@@ -3,7 +3,7 @@
 // 1) Ctrl-C with more than that left: the piece is searched to its end and credited, then it ends (0). 2) SIGTERM with as
 // much left: the piece goes back, a quick end. 3) Ctrl-C again: the piece goes back, the end within ~2 s (130). 4) the same
 // with a pool that does not answer: the end no later, and it says so. 5) the same with a device that hangs (not known to
-// yet). 6) a third Ctrl-C ends at once. 7) small pieces and two quick Ctrl-C: each piece reported or given back, none open.
+// yet). 6) Ctrl-C pressed more often: as twice. 7) small pieces and two quick Ctrl-C: each piece reported or given back, none open.
 // 8) an output nobody reads (a full pipe): Ctrl-C again still ends it (the piece stays with
 // the pool until it notices: the threads that would give it back wait to write). 9) a release answered 503 once is sent again, 503 to
 // the end is not said to be given back. 10) reports waiting to be sent again go at the second Ctrl-C.
@@ -94,7 +94,7 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
     run(st, { signals: twice }),
     run(st, { mute: true, signals: twice }),
     run(st, { env: { BB_TEST_HANG: '1:600' }, signals: twice }),
-    run(st, { mute: true, signals: async (p) => { await twice(p); await wait(300); sigint(p); } }),
+    run(st, { refuse: 2, signals: async (p) => { await twice(p); for (let i = 0; i < 3; i++) { await wait(100); sigint(p); } } }),
     run(small, { after: 6000, signals: async (p) => { sigint(p); await wait(150); sigint(p); } }),
     WIN ? null : run(st, { blocked: true, signals: twice }),
     run(st, { refuse: 1, signals: twice }),
@@ -117,8 +117,8 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   ok(/The pool has not taken back 1 unfinished/.test(mute.log) && !/given back to the pool \(no credit/.test(mute.log), 'it did not claim the piece was given back', mute);
   console.log('5) the same, the device hanging');
   ok(hang.code === 130 && hang.ms < 2800 && all(hang, 'released'), 'the piece is given back without waiting for it, the end after ' + hang.ms + ' ms', hang);
-  console.log('6) a third Ctrl-C');
-  ok(three.code === 130 && three.ms < 700, 'the end at once (' + three.ms + ' ms)', three);
+  console.log('6) Ctrl-C five times');
+  ok(three.code === 130 && three.ms < 2600 && all(three, 'released') && three.log.split('Quitting now').length === 2, 'the piece is still given back (the pool took it at the third asking), said once', three);
   console.log('7) small pieces, two quick Ctrl-C');
   ok(quick.code === 130 && quick.ms < 2800 && quick.status.length > 3 && quick.status.every((x) => x === 'done' || x === 'released'), 'every piece reported or given back, none left open (' + quick.status.filter((x) => x === 'done').length + ' done, ' + quick.status.filter((x) => x === 'released').length + ' given back)', quick);
   ok(!/report refused/.test(quick.log), 'none given back and reported too', quick);

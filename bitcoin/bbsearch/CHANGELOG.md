@@ -34,7 +34,7 @@ A card that hangs, and which card is which:
 - **Ctrl-C finishes the piece in progress however long it takes** (one with more than 90 s left used to go back, its work
   lost) and says the time left. **Ctrl-C again quits now and gives back what is not finished** (no credit for it): it used
   to leave the piece with the pool until that noticed. It ends after ~2 s at most even with a card or a pool that does not answer;
-  finished pieces are still reported if the pool answers; a third Ctrl-C ends at once. SIGTERM, a closed window and a hang-up keep the 90 s.
+  finished pieces are still reported if the pool answers. SIGTERM, a closed window and a hang-up keep the 90 s.
   Test: `tests/stop-e2e.js`.
 - A card asks for a BPRX proof task again (after a plain request) when the pool refused the one that asked (a fast card told to slow down at its start
   waited 10 minutes for its next asking).

@@ -105,12 +105,12 @@ static DWORD g_in_mode = 0;
 static void console_restore() { if (g_in) SetConsoleMode(g_in, g_in_mode); }
 static BOOL WINAPI on_ctrl(DWORD ev) {
     const bool closing = ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT;
-    // a second Ctrl-C gives back what is not finished and ends within 2 s (run_pool); a third, or one before or after the
-    // search, ends at once, without the drivers' DLLs' teardown: it could wait for a card that hangs (known to or not
+    // a second Ctrl-C gives back what is not finished and ends within 2 s (run_pool), and more of them change nothing; one before
+    // or after the search ends at once, without the drivers' DLLs' teardown: it could wait for a card that hangs (known to or not
     // yet); after the end ("Press a key") it is that key
     if (g_stop || g_close_code >= 0) {
         // (the flags before the words: output may block)
-        if (g_close_code < 0 && g_can_abandon && (closing || !g_abandon)) {
+        if (g_close_code < 0 && g_can_abandon) {
             g_hurry = true;
             if (!g_abandon.exchange(true)) {
                 fputs(abandon_msg(), stdout);
@@ -135,12 +135,12 @@ static BOOL WINAPI on_ctrl(DWORD ev) {
 #else
 static void keys_restore();
 static void on_sig(int sig) {
-    // a second one gives back what is not finished and ends within 2 s (run_pool); a third, or one outside the search,
-    // ends at once
+    // a second one gives back what is not finished and ends within 2 s (run_pool), and more of them change nothing; one
+    // outside the search ends at once
     if (g_stop) {
-        if (!g_can_abandon || g_abandon) { keys_restore(); _exit(130); }
+        if (!g_can_abandon) { keys_restore(); _exit(130); }
         g_hurry = true;
-        g_abandon = true;                  // before the words: a full pipe blocks the write
+        if (g_abandon.exchange(true)) return;      // before the words: a full pipe blocks the write
         const char *m = abandon_msg();
         if (write(1, m, strlen(m)) < 0) {}
         return;
