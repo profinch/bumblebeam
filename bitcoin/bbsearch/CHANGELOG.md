@@ -29,8 +29,13 @@ A card that hangs, and which card is which:
   how to make the numbers follow the bus (`CUDA_DEVICE_ORDER=PCI_BUS_ID`).
 - **Ctrl-C typed in a Windows console stops bbsearch** (cmd, PowerShell): it did nothing. The thread that reads the keys
   1..5 had the console hand over keys raw, so a typed Ctrl+C reached it as a character and was dropped. The console's
-  input mode is set back at the end (it was left raw and without mouse selection), and a second Ctrl-C ends at once even
+  input mode is set back at the end (it was left raw and without mouse selection), and a second Ctrl-C ends it even
   with a card that hangs.
+- **Ctrl-C finishes the piece in progress however long it takes** (one with more than 90 s left used to go back, its work
+  lost) and says the time left. **Ctrl-C again quits now and gives back what is not finished** (no credit for it): it used
+  to leave the piece with the pool until that noticed. It ends after ~2 s at most even with a card or a pool that does not answer;
+  finished pieces are still reported if the pool answers; a third Ctrl-C ends at once. SIGTERM, a closed window and a hang-up keep the 90 s.
+  Test: `tests/stop-e2e.js`.
 - A card asks for a BPRX proof task again (after a plain request) when the pool refused the one that asked (a fast card told to slow down at its start
   waited 10 minutes for its next asking).
 - **Fewer pings**: a piece being searched is pinged every 20 s, not 5 (the first still after 5 s); the pool may

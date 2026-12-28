@@ -82,10 +82,13 @@ version (and the settings file, if one was read).
 clocks up for ~15 s after the last kernel, so short pauses save almost nothing; with the cycle an RTX 3090 at a 260 W
 limit draws 79 W at 10%, ~120 W at 25% and 257 W at 100%, and the speed falls with the share exactly.
 
-**Stopping.** Ctrl-C finishes and reports the pieces in progress, and the pieces each card holds ahead (it asks for
-~20 s of them at a time: they are searched to the end, or given back if they would take more than 90 s); a piece given
-back unsearched counts against the payout address's daily limit. A closed window or SIGTERM gives the held pieces back
-at once. Ctrl-C again quits at once. On Windows a window of its own waits for a key before it
+**Stopping.** Ctrl-C finishes and reports the pieces in progress, however long they take (at
+full power, whatever `--power` says; it says the time left), and the pieces each card holds ahead (it asks for ~20 s of
+them at a time: they are searched to the end, or given back if they would take more than 90 s); a piece given back
+unsearched counts against the payout address's daily limit. Ctrl-C again quits now: what is not finished goes back to the pool (no credit for it; it counts against that limit too), finished
+pieces are still reported if the pool answers, and the program ends after ~2 s at most whether or not a card or the pool
+does (exit code 130); a third one ends it at once. A closed window or SIGTERM gives the held pieces back at
+once, and it, as a hang-up, finishes only a piece in progress that takes at most 90 s more. On Windows a window of its own waits for a key before it
 closes, its title shows the speed, power and pieces, a click in it does not pause the search (QuickEdit off), and the
 computer does not sleep while it searches. Under `nohup` a closed SSH session does not stop it.
 
@@ -240,6 +243,9 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
   `bbsearch --cpu` against the local stack takes slices, searches them to the end, and the pool credits its payout
   address by the hidden check keys; then it finds the key, and the find is taken.
+- `tests/stop-e2e.js` (a test build, no card needed): Ctrl-C finishes a long piece and it is credited, SIGTERM gives it
+  back; Ctrl-C again gives it back and ends within ~2 s, also with a silent pool, a hung device or an output nobody reads;
+  a third ends at once.
 - `tests/hang-e2e.js` (a test build, no card needed): a device that stops answering (`BB_TEST_HANG=n:s` blocks its n-th
   search, `BB_TEST_HANG_S` sets the watchdog's limit): said to hang, 0 and `hung` in `--stats`, its pieces given back
   ahead at once, the one searched kept and credited once it answers (none left open on the pool); Ctrl-C while it hangs

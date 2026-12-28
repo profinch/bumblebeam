@@ -76,7 +76,8 @@ static void usage() {
         "\n"
         NEEDS_LINE ".\n"
         "The processor is far slower than a card: the pool gives it small slices. Ctrl-C stops once the pieces in progress\n"
-        "are finished and reported; Ctrl-C again quits at once.\n",
+        "are finished and reported, however long that takes; Ctrl-C again quits now and gives them back to the pool\n"
+        "unfinished (no credit for them).\n",
         has_cards() ? GPU_KIND " GPUs and the processor" : "the processor (this build has no cards)",
         has_cards() ? "the cards" : "the processor",
         has_cards() ? "  --gpu           the cards; --cpu --gpu: both\n"
@@ -86,10 +87,14 @@ static void usage() {
                       "                  a display, " GRID_DEFAULT " on one: lower keeps the desktop smoother)\n" : "");
 }
 
-static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished and reported first (Ctrl-C again quits at once)...\n";
+static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished and reported first, however long they take. Ctrl-C again quits now and gives them back unfinished (no credit for them).\n";
+static const char SHORT_MSG[] = "\nStopping: pieces in progress that are nearly done (90 s at most) are finished and reported if time allows, the others go back to the pool.\n";
+static const char ABANDON_MSG[] = "\nQuitting now: the pieces not finished go back to the pool...\n";
+static const char LEAVE_FIND_MSG[] = "\nQuitting now, with a find not at the pool yet...\n";
+static const char *abandon_msg() { return g_unsaved || g_sending ? LEAVE_FIND_MSG : ABANDON_MSG; }
 static const char SENDING_MSG[] = "\nA find is being sent to the pool: if this quits first, the next start sends it again. Ctrl-C again quits.\n";
 static const char UNSAVED_MSG[] = "\nA find is in this program's memory only (no file took it): if this quits now it is LOST. Keep it running; Ctrl-C again quits anyway.\n";
-static const char *stop_msg() { return g_unsaved ? UNSAVED_MSG : g_sending ? SENDING_MSG : STOP_MSG; }
+static const char *stop_msg() { return g_unsaved ? UNSAVED_MSG : g_sending ? SENDING_MSG : g_finish ? STOP_MSG : SHORT_MSG; }
 
 #ifdef _WIN32
 static std::atomic<int> g_close_code{-1};      // the program has ended: a key closes the window with this code
@@ -99,24 +104,48 @@ static HANDLE g_in = nullptr;
 static DWORD g_in_mode = 0;
 static void console_restore() { if (g_in) SetConsoleMode(g_in, g_in_mode); }
 static BOOL WINAPI on_ctrl(DWORD ev) {
-    // a second Ctrl-C ends at once, without the drivers' DLLs' teardown: it could wait for a card that hangs (known to or
-    // not yet); after the end ("Press a key") it is that key
+    const bool closing = ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT;
+    // a second Ctrl-C gives back what is not finished and ends within 2 s (run_pool); a third, or one before or after the
+    // search, ends at once, without the drivers' DLLs' teardown: it could wait for a card that hangs (known to or not
+    // yet); after the end ("Press a key") it is that key
     if (g_stop || g_close_code >= 0) {
+        // (the flags before the words: output may block)
+        if (g_close_code < 0 && g_can_abandon && (closing || !g_abandon)) {
+            g_hurry = true;
+            if (!g_abandon.exchange(true)) {
+                fputs(abandon_msg(), stdout);
+                fflush(stdout);
+            }
+            if (closing) Sleep(4500);
+            return TRUE;
+        }
         console_restore();
         TerminateProcess(GetCurrentProcess(), g_close_code >= 0 ? (UINT)g_close_code.load() : 130);
     }
+    if (closing) g_hurry = true;
+    else g_finish = true;
     g_stop = true;
     fputs(stop_msg(), stdout);
     fflush(stdout);
     // a closed console window ends the process ~5 s after this returns: time for the releases and reports in flight
     // (the pieces held ahead go back at once, not searched first)
-    if (ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT) { g_hurry = true; Sleep(4500); }
+    if (closing) Sleep(4500);
     return TRUE;
 }
 #else
 static void keys_restore();
 static void on_sig(int sig) {
-    if (g_stop) { keys_restore(); _exit(130); }
+    // a second one gives back what is not finished and ends within 2 s (run_pool); a third, or one outside the search,
+    // ends at once
+    if (g_stop) {
+        if (!g_can_abandon || g_abandon) { keys_restore(); _exit(130); }
+        g_hurry = true;
+        g_abandon = true;                  // before the words: a full pipe blocks the write
+        const char *m = abandon_msg();
+        if (write(1, m, strlen(m)) < 0) {}
+        return;
+    }
+    if (sig == SIGINT) g_finish = true;
     // SIGTERM (a service manager, docker stop) may kill soon after: the pieces held ahead go back at once
     if (sig == SIGTERM) g_hurry = true;
     g_stop = true;
@@ -554,8 +583,27 @@ static void quit_stuck(int code) {
     quit_now(code);
 }
 
+// after a second Ctrl-C: at once, no key waited for (g_stuck: without the drivers' teardown, a card may hang)
+static void quit_at_once(int code) {
+    g_stuck = true;
+    quit_now(code);
+}
+
+// the same when the last words themselves block: no output, no lock
+static void quit_hard(int code) {
+#ifdef _WIN32
+    console_restore();
+    TerminateProcess(GetCurrentProcess(), (UINT)code);
+#else
+    keys_restore();
+    _exit(code);
+#endif
+}
+
 int main(int argc, char **argv) {
     g_quit_stuck = quit_stuck;
+    g_quit_at_once = quit_at_once;
+    g_quit_hard = quit_hard;
     int code;
     try { code = run(argc, argv); }
     catch (ArgError &e) { fprintf(stderr, "%s\n", e.what()); code = 2; }
