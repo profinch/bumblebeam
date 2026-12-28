@@ -30,8 +30,8 @@ function createPool(o) {
   const CHECKS_MEAN = envNum('POOL_CHECKS_MEAN', 192, 1, 10000);
   const TARGETS = envNum('POOL_TARGETS', 256, 2, 65536, true);
   const REDO_WINDOW = envNum('POOL_REDO_WINDOW', 64, 1, 1e6, true), REDO_DAYS = envNum('POOL_REDO_DAYS', 30, 1, 3650), STRIKE_DAYS = envNum('POOL_STRIKE_DAYS', 7, 1, 3650);
-  const RINGERS = require('./ringers.js').makeRingers(o.secp);
-  RINGERS.build();
+  // on POOL_RINGER_THREADS threads of their own (0: on the event loop)
+  const RINGERS = require('./ringers.js').makeRingerPool(o.secp, envNum('POOL_RINGER_THREADS', 1, 0, 16, true));
   // Knuth's Poisson draw from crypto random bytes, capped at max
   function poisson(mean, max) {
     const L = Math.exp(-mean), rb = crypto.randomBytes(6 * (max + 1));
@@ -392,6 +392,7 @@ function createPool(o) {
   // buy back a piece given back)
   const backOf = (n) => n('b') + Math.max(0, n('u') - n('p')) - n('d') + Math.max(0, n('bs') + Math.max(0, n('us') - n('ps')) - n('ds')) * SLICE_W / SLICES;
   function back(col, v) {
+    flushPings();
     const t = now() - 86400, m = Math.floor(t / 60);
     // a day that reaches past back_from (a clock set back): its leases counted themselves
     if (t < backFrom + 60) { const f = backSql[col].get(v, 60 * m); return backOf((x) => f[x] || 0); }
@@ -412,6 +413,19 @@ function createPool(o) {
     const w = who ? provenWho.get(who).r : 0;
     return w || provenClient.get(client).r || 0;
   }
+  // the same for what is only shown (a ping's cap, the live speed), kept up to 10 minutes or until the network or
+  // browser is credited or fails. (Not one of touch()'s maps: with more networks than those hold, each ping would find
+  // its own just dropped)
+  const provenMemo = new Map();
+  function provenShown(client, who) {
+    const k = client + '/' + (who || ''), t = now(), c = provenMemo.get(k);
+    if (c && c.t <= t && t - c.t < 600) return c.r;
+    const r = provenRate(client, who);
+    if (provenMemo.size >= 500000) provenMemo.clear();
+    provenMemo.set(k, { t, r });
+    return r;
+  }
+  const provenForget = (l) => { provenMemo.delete(l.client + '/'); provenMemo.delete(l.client + '/' + (l.who || '')); };
 
   // Don't start if the secret or CHUNK_BITS changed: the piece order would break (pieces handed out twice, others never)
   // (meta is made above, with back_counts)
@@ -486,18 +500,64 @@ function createPool(o) {
     else if (was !== fp) throw new Error('the pool\'s secret or POOL_CHUNK_BITS is not the one this database was made with: the order of the pieces would break (restore the secret, or start a new database)');
   }
 
-  let statsCache = null;
+  let statsCache = null, statsOld = false; // statsOld: something was written since
   // one transaction: a crash must not lose a piece. Every piece change goes through here (it also clears statsCache)
   function atomic(f) {
     db.exec('BEGIN IMMEDIATE');
     let r;
-    try { r = f(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
-    statsCache = null;
+    inTx = true;
+    try { writePings(); r = f(); db.exec('COMMIT'); pingDue.clear(); } catch (e) { db.exec('ROLLBACK'); throw e; } finally { inTx = false; }
+    statsOld = true;
     return r;
   }
   const now = () => Math.floor(Date.now() / 1000);
   // pings (every 5 s) are kept in memory only: lease id -> { rate, seen[, idle] }; ALIVE s without one = not searching
   const ALIVE = 30, beats = new Map();
+
+  // A lease's first ping, and its first with a speed, are written to its row (`pinged`). Up to PING_NOW a second at once;
+  // more (a start with every device waiting) wait here for the next transaction or second and go in together. back()
+  // and every write of a lease come after them (atomic())
+  const PING_NOW = 50, pingDue = new Map();
+  let pingSec = 0, pingN = 0;
+  const writePings = () => { for (const [id, v] of pingDue) db.prepare("UPDATE leases SET pinged = ? WHERE id = ? AND status = 'open'").run(v, id); };
+  let inTx = false;   // inside atomic(), which has written them already
+  const flushPings = () => { if (pingDue.size && !inTx) atomic(() => {}); };
+  function markPinged(id, v) {
+    const s = Math.floor(Date.now() / 1000);
+    if (s !== pingSec) { pingSec = s; pingN = 0; }
+    if (++pingN <= PING_NOW && !pingDue.has(id)) db.prepare('UPDATE leases SET pinged = ? WHERE id = ?').run(v, id); else pingDue.set(id, v);
+  }
+
+  // ---------- the open leases, in memory ----------
+  // Every ping looks its lease up and the live speed walks them all each second: with tens of thousands of devices the
+  // database is too slow for either. The copy is kept by triggers of this connection (TEMP: nothing of them is in the
+  // file), so whatever code writes `leases`, the copy has it; after a rollback it is read again at its next use
+  const OPEN_COLS = ['id', 'puzzle', 'client', 'issued', 'expires', 'who', 'addr', 'worker', 'held', 'held_to', 'pinged'];
+  const openMap = new Map();
+  let openStale = true;
+  const openRow = (v) => ({ id: v[0], puzzle: v[1], client: v[2], issued: v[3], expires: v[4], who: v[5], addr: v[6], worker: v[7], held: v[8], held_to: v[9], pinged: v[10] });
+  db.function('bb_open', { varargs: true }, (status, ...v) => {
+    if (!openStale) { if (status === 'open') openMap.set(v[0], openRow(v)); else openMap.delete(v[0]); }
+    return null;
+  });
+  {
+    const cols = OPEN_COLS.map((c) => 'new.' + c).join(', ');
+    db.exec(`CREATE TEMP TRIGGER open_ins AFTER INSERT ON main.leases WHEN new.status = 'open' BEGIN SELECT bb_open(new.status, ${cols}); END;
+      CREATE TEMP TRIGGER open_upd AFTER UPDATE ON main.leases WHEN new.status = 'open' OR old.status = 'open' BEGIN SELECT bb_open(new.status, ${cols}); END;
+      CREATE TEMP TRIGGER open_del AFTER DELETE ON main.leases WHEN old.status = 'open' BEGIN SELECT bb_open('gone', old.id); END;`);
+    // db.rolledBack: what to call at a rollback (finds.js keeps a copy the same way)
+    const exec = db.exec.bind(db);
+    db.rolledBack = [() => { openStale = true; }];
+    db.exec = (sql) => { if (/^\s*ROLLBACK/i.test(sql)) for (const f of db.rolledBack) f(); return exec(sql); };
+  }
+  function openLeases() {
+    if (openStale) {
+      openMap.clear();
+      for (const r of db.prepare(`SELECT ${OPEN_COLS.join(', ')} FROM leases WHERE status = 'open' ORDER BY rowid`).iterate()) openMap.set(r.id, r);
+      openStale = false;
+    }
+    return openMap;
+  }
 
   // ---------- the permutation: a Feistel network over w bits, cycle-walking down to the chunk count ----------
   // Don't change F, the split or the round order: the piece order of every existing Shuffle depends on it bit for bit
@@ -831,7 +891,8 @@ function createPool(o) {
   if (envNum('POOL_RANGES', 0, 0, 1, true) === 1 || metaGet('ranges') === '1') {
     if (metaGet('ranges') !== '1') { metaSet('ranges', '1'); console.log('pool: ranges on (for good: the pieces handed out from now on are kept in the ranges\' bits)'); }
     KEYRANGES = require('./ranges.js').createRanges({
-      db, pieces: chunkCount, order: (name, count) => permOf(hmac(name), count), shuffle: lastShuffle, legacy: legacyPiece,
+      db, pieces: chunkCount, order: (name, count) => permOf(hmac(name), count),
+      bytes: (name, n) => crypto.createCipheriv('aes-256-ctr', hmac(name), Buffer.alloc(16)).update(Buffer.alloc(n)), shuffle: lastShuffle, legacy: legacyPiece,
       randomInt: (n) => crypto.randomInt(n), now: () => now(), open: RANGES_WORKING, packLog: Math.floor(Math.log2(PACK_MAX)),
     });
   }
@@ -1055,7 +1116,7 @@ function createPool(o) {
     if (no) return no;
     if (!nc) return [503, { error: 'no chunk available right now' }];
     counted(client, slice ? sliceRate : leaseRate);
-    const checks = RINGERS.hashes(from, offsets).slice(0, nChecks);
+    const checks = (await RINGERS.hashes(from, offsets)).slice(0, nChecks);
     // decoys: random 160-bit values
     const dec = crypto.randomBytes(20 * (slots - 1 - checks.length)).toString('hex');
     for (let i = 0; checks.length < slots - 1; i += 40) checks.push(dec.slice(i, i + 40));
@@ -1420,6 +1481,7 @@ function createPool(o) {
     const ok = want.every((w) => got.has(w));
     const rate = reportRate(l, body, Number(size), Date.now());
     beats.delete(l.id);
+    provenForget(l);
     if (!ok) {
       let back = 0;
       atomic(() => {
@@ -1480,21 +1542,20 @@ function createPool(o) {
   }
 
   function ping(body) {
-    const l = db.prepare("SELECT id, puzzle, issued, expires, held, held_to, client FROM leases WHERE id = ? AND status = 'open'").get(String(body.lease || ''));
+    const l = openLeases().get(String(body.lease || ''));
     if (!l) return [404, { error: 'no such open lease' }];
     if (over(l.puzzle)) return overLease(l);
     const t = now();
     // run out (not swept yet): not kept alive again, as a report of it is refused
     if (lapsed(l, t)) return [410, { error: 'the lease expired' }];
     // a pinged speed is only shown, never credited; capped at twice the network's proven rate
-    const proven = provenRate(l.client);
+    const proven = provenShown(l.client);
     const cap = proven ? Math.min(RATE_MAX, 2 * proven) : UNPROVEN_MAX;
     const rate = Math.max(0, Math.min(cap, Number(body.rate) || 0));
-    // its first ping since the start, and its first with a speed: written down (back()); a restart writes them again
-    // once, no harm
+    // its first ping, and its first with a speed: written down (back()), once in its life
     const b0 = beats.get(l.id), sped = !body.idle && rate > 0;
-    if (!b0) db.prepare('UPDATE leases SET pinged = 1 WHERE id = ? AND pinged IS NULL').run(l.id);
-    if (sped && !(b0 && b0.sped)) db.prepare('UPDATE leases SET pinged = 2 WHERE id = ?').run(l.id);
+    const was = pingDue.get(l.id) || l.pinged;
+    if (sped ? was !== 2 : was == null) markPinged(l.id, sped ? 2 : 1);
     // The quiet time let off a lease is counted from its last ping (else its issue: lapsed()); a ping without `idle`
     // moves that to now and would wipe out what an outage held the lease for. A ping's extension covers it up to the
     // lease's cap (LEASE_MAX); what an outage held it past the cap is written into the lease first, moving its cap and
@@ -1709,11 +1770,17 @@ function createPool(o) {
   }
 
   // ---------- stats ----------
-  // at most once a second
+  // at most once a second unless something was written; a slow one (over 25 ms: tens of thousands of devices) never
+  // more than a twentieth of the time, whatever was written: its numbers are a little older instead
+  let statsMs = 0;
   function stats() {
     const tc = Date.now();
-    if (statsCache && tc - statsCache.t < 1000) return statsCache.v;
+    const age = statsCache ? tc - statsCache.t : Infinity;
+    if (age < 1000 && !statsOld || statsMs > 25 && age >= 0 && age < 20 * statsMs) return statsCache.v;
+    const h = performance.now();
+    statsOld = false;
     statsCache = { t: tc, v: Object.assign(statsNow(), o.release ? { release: o.release() } : {}) };
+    statsMs = performance.now() - h;
     return statsCache.v;
   }
   // liveRates: the pool's live speed and searching tabs (statsNow), and each payout address's live speed (the top's
@@ -1746,11 +1813,12 @@ function createPool(o) {
       const provens = new Map();
       const proven = (client, who) => {
         const k = client + '/' + (who || '');
-        if (!provens.has(k)) provens.set(k, provenRate(client, who));
+        if (!provens.has(k)) provens.set(k, provenShown(client, who));
         return provens.get(k);
       };
       for (const [id, t] of runIds) if (t <= tn - ALIVE) runIds.delete(id);
-      for (const r of db.prepare("SELECT id, client, issued, who, addr, worker FROM leases WHERE puzzle = ? AND status = 'open' AND expires > ?").all(puzzle, tn)) {
+      for (const r of openLeases().values()) {
+        if (r.puzzle !== puzzle || r.expires <= tn) continue;
         const b = beats.get(r.id);
         if (b ? b.idle || b.seen <= tn - ALIVE : r.issued <= tn - ALIVE) continue;
         const v = (b && b.rate) || 0;
@@ -2200,7 +2268,7 @@ function createPool(o) {
   // ---------- live: the pool's numbers pushed to every open page (Server-Sent Events) ----------
   // changes batched (changed()); a 5 s check catches silent browsers; a comment every 25 s keeps idle connections
   // open through Cloudflare and nginx
-  const LIVE_MAX = 5000, live = new Set();
+  const LIVE_MAX = envNum('POOL_LIVE_MAX', 20000, 1, 1e6, true), live = new Set();
   let lastLive = '', liveTimer = null;
   // The Live list as it changes (event `recent`, the latest FEED_LIVE events) to the pages that asked for it (?feed=1:
   // the pool page; the home page's stream carries the numbers only). Worked out at a push only while such a page is
@@ -2243,11 +2311,12 @@ function createPool(o) {
     if (res.writableLength > LIVE_BUFFER) { res.destroy(); return; }
     res.write(chunk);
   }
-  // at most once a second, at least 250 ms after a change
+  // at most once a second, at least 250 ms after a change; past 2000 pages open less often (half a ms a page), so writing
+  // to them all stays a small part of the time
   let lastPush = 0;
   function changed() {
     if (liveTimer) return;
-    liveTimer = setTimeout(() => { liveTimer = null; lastPush = Date.now(); push(); }, Math.max(250, 1000 - (Date.now() - lastPush)));
+    liveTimer = setTimeout(() => { liveTimer = null; lastPush = Date.now(); push(); }, Math.max(250, Math.max(1000, live.size / 2) - (Date.now() - lastPush)));
   }
   // a page turned away polls /api/pool instead
   const LIVE_PER_CLIENT = 16, liveBy = new Map();
@@ -2368,16 +2437,17 @@ function createPool(o) {
   }
 
   every(SWEEP_S * 1000, sweep);
+  every(1000, flushPings);
   // a stop (server.js): the timers leave the database alone from now on (it is closed next); push() also looks at
   // `stopped`, as handlers call it (changed()) while the finds drain
   // code: the process's exit code (0: a clean stop, docker stop or SIGINT; else a crash)
-  function stop(code) { stopped = true; timers.forEach(clearInterval); if (SHADOW.stop) SHADOW.stop(code); }
+  function stop(code) { try { flushPings(); } catch (e) { console.error('pool: first pings:', e.message); } stopped = true; timers.forEach(clearInterval); if (SHADOW.stop) SHADOW.stop(code); }
   // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
   mergeMove();
   fold();
   return { bprx: SHADOW, ranges: KEYRANGES, stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, fold, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
-    _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
+    _test: { checksSweep, compacted, limited, counted, back, dropIdle, beats: () => beats.size, openLeases, openCols: OPEN_COLS, close: closePiece, giveBack: (l, st) => atomic(() => giveBack(l, st)), SLICES, SLICE_BITS } };
 }
 
 module.exports = { createPool };

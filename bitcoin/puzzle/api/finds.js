@@ -1298,7 +1298,12 @@ function createFinds(o) {
   const visible = (f) => f.status !== 'pending' || !!f.mined || !!f.shown;
   // the puzzles the pool is past: a find shown (its claim in a block), or done (claimed, taken: the radar may not
   // have read the spend yet)
-  function passed() { return db.prepare("SELECT DISTINCT puzzle FROM finds WHERE status != 'pending' OR shown IS NOT NULL OR mined IS NOT NULL").all().map((r) => r.puzzle); }
+  // (asked at every ping and lease: kept until `finds` is written, by whatever code, or a transaction rolled back)
+  let past = null;
+  db.function('bb_finds', () => { past = null; return null; });
+  for (const w of ['INSERT', 'UPDATE', 'DELETE']) db.exec(`CREATE TEMP TRIGGER finds_${w.toLowerCase()} AFTER ${w} ON main.finds BEGIN SELECT bb_finds(); END`);
+  if (db.rolledBack) db.rolledBack.push(() => { past = null; });
+  function passed() { return past || (past = db.prepare("SELECT DISTINCT puzzle FROM finds WHERE status != 'pending' OR shown IS NOT NULL OR mined IS NOT NULL").all().map((r) => r.puzzle)); }
   // shown, key not yet published; latest first
   function announced() { return db.prepare("SELECT puzzle, shown AS mined FROM finds WHERE status = 'pending' AND shown IS NOT NULL ORDER BY shown DESC").all(); }
 

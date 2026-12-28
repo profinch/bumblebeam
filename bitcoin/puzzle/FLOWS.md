@@ -818,7 +818,7 @@ release…".
 | Given back per day | `tooBack` 363, `back` 356 | 21 per address, 210 per network, beyond pieces finished; not counted: over, unpinged (one per open pinged-with-speed piece) | pool.test 364-452 |
 | Counters | `touch` 320 | oldest of 20000 networks dropped one at a time | pool.test "asks from 20500 other networks … still refused" |
 | Keys checked | `allowKey` 236, `opens` 220 | `FOUND_KEYS_PER_MINUTE` 10 per network; queue 256, 192 for keys with no lease (a lease's beyond its 2 waiting count as such) | finds.test "ten keys checked in a minute…", "300 keys at once from 150 leases: 256 checked in turn …, the other 44 answered 503", "192 lease-less keys waiting: the next /solo key and the next key of no lease answered 503", "192 lease-less keys waiting, 10 wrong keys under one lease: 2 checked (422), the 3rd on answered 503", "192 lease-less keys waiting: a key of a lease given back and one of a failed lease answered 503" |
-| Live streams | `liveOpen` 1472 | 16 per network, 5000 in all; >256 KB unread → closed | pool.test "the 17th is turned away", "a page that stopped reading (300 KB waiting)…", "the 5001st, from a network with none: turned away" |
+| Live streams | `liveOpen` 1472 | 16 per network, 20000 in all (`POOL_LIVE_MAX`); >256 KB unread → closed | pool.test "the 17th is turned away", "a page that stopped reading (300 KB waiting)…", "the 5001st, from a network with none: turned away" |
 | /api/address | `addrLookupOk` 569 | 20/min per network, 5/s in all, cached 5 min | server.test "21 lookups … the 21st refused (429)" |
 | /api/fees | 30 s cache | | server.test "five at once: the node asked once" |
 | Bench | challenge 6/min, a result a minute, 10 a day per network | | bench.test.js |

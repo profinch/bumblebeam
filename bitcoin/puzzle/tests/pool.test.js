@@ -17,7 +17,7 @@ const BOARDS = require('./engine.js').p2wpkh(9071);
   const realNow = Date.now;
   Date.now = () => clock * 1000; // the coordinator's clock, moved by the tests
   // #24 has 128 pieces here: an open-piece limit of 32 to see it work (the default's numbers: 'a farm of 8 x RTX 5090')
-  process.env.POOL_MAX_OPEN = '32';
+  process.env.POOL_LIVE_MAX = '5000'; process.env.POOL_MAX_OPEN = '32';
   const pool = require('../api/pool.js').createPool({
     dataDir: dir, secp: S, tx: T, kit: K, node: async () => { throw new Error('no node in these tests'); },
     target: () => targets[0], targets: () => targets, solved: (n) => solved.has(n), address: (n) => PZ.address(n), tip: () => 900000, blockHash: async (h) => h.toString(16).padStart(64, '0'),
@@ -217,6 +217,7 @@ const BOARDS = require('./engine.js').p2wpkh(9071);
       return { req, res };
     };
     const all = [];
+    // (POOL_LIVE_MAX set to 5000 at the top)
     for (let i = 0; all.length < 5000; i++) for (let k = 0; k < 16 && all.length < 5000; k++) all.push(open5('198.18.' + (i >> 8) + '.' + (i & 255)));
     await new Promise((r) => setImmediate(r));
     eq(all.filter((x) => x.res.code === 200).length, 5000, '5000 streams from 313 networks: all open');

@@ -38,7 +38,7 @@ function biggest(given, size, maxLog) {
 }
 
 // o: { db, pieces(puzzle) -> BigInt (pieces in its keyspace), order(name, count) -> { fwd(BigInt) } (a secret permutation
-// of 0 .. count - 1), shuffle(puzzle) -> its current row of `shuffles` ({ idx, hash, ranges }), legacy(puzzle, chunk) ->
+// of 0 .. count - 1), bytes(name, n) -> n secret bytes, always the same for a name, shuffle(puzzle) -> its current row of `shuffles` ({ idx, hash, ranges }), legacy(puzzle, chunk) ->
 // null (never handed out), 'done', 'out' (never to be handed out here) or 'back' (given back: free again, and out of the
 // old list by this very call), randomInt(n), now(), open: ranges worked on at once, packLog: the largest pack's log2 }
 function createRanges(o) {
@@ -114,9 +114,13 @@ function createRanges(o) {
     const k = puzzle + ':' + r;
     let a = ranks.get(k);
     if (a) return a;
-    const size = sizeOf(puzzle), P = o.order('range|' + puzzle + '|' + r, BigInt(size));
+    // 32 secret bits a piece, sorted (ties by the piece): under a ms, where the ranges' own permutation (made for
+    // counts no list could hold) would take ~90 ms for 4096
+    const size = sizeOf(puzzle), b = o.bytes('range|' + puzzle + '|' + r, 4 * size), s = new Float64Array(size);
+    for (let i = 0; i < size; i++) s[i] = b.readUInt32LE(4 * i) * RANGE_PIECES + i;
+    s.sort();
     a = new Uint16Array(size);
-    for (let i = 0; i < size; i++) a[Number(P.fwd(BigInt(i)))] = i;
+    for (let t = 0; t < size; t++) a[s[t] % RANGE_PIECES] = t;
     ranks.set(k, a);
     if (ranks.size > 4 * OPEN) ranks.delete(ranks.keys().next().value);
     return a;

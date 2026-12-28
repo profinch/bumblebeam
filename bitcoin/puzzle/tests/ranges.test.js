@@ -22,7 +22,7 @@ function make(pieces, extra = {}) {
   const raw = new DatabaseSync(':memory:'), cache = new Map(), compile = raw.prepare.bind(raw);
   raw.prepare = (q) => { let s = cache.get(q); if (!s) cache.set(q, s = compile(q)); return s; };
   raw.exec("CREATE TABLE shuffles (puzzle INTEGER, idx INTEGER, height INTEGER, hash TEXT, counter INTEGER, PRIMARY KEY (puzzle, idx)); INSERT INTO shuffles VALUES (71, 1, 0, 'aa', 0)");
-  const opts = Object.assign({ db: raw, pieces: () => BigInt(pieces), order, now: () => 1, randomInt: (n) => crypto.randomInt(n), open: 4,
+  const opts = Object.assign({ db: raw, pieces: () => BigInt(pieces), order, bytes: (name, n) => crypto.createCipheriv('aes-256-ctr', crypto.createHash('sha256').update(name).digest(), Buffer.alloc(16)).update(Buffer.alloc(n)), now: () => 1, randomInt: (n) => crypto.randomInt(n), open: 4,
     shuffle: (p) => raw.prepare('SELECT * FROM shuffles WHERE puzzle = ? ORDER BY idx DESC LIMIT 1').get(p) }, extra);
   return { db: raw, R: createRanges(opts), opts };
 }

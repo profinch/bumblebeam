@@ -57,9 +57,50 @@ function makeRingers(S) {
   }
   return { hashes, build: () => { if (!tables) build(); } };
 }
-module.exports = { makeRingers };
+// The same on worker threads, off the caller's event loop (~5 ms a lease, most of what a lease costs):
+// makeRingerPool(S, threads).hashes(from, offsets) -> a promise of hex[]. 0 threads, or a thread that fails: worked out
+// here. A thread keeps the process alive only while it has work
+function makeRingerPool(S, threads) {
+  const here = makeRingers(S), free = [], waiting = [];
+  let made = 0, ended = 0;   // ended: threads that stopped by themselves; past 3 no more are started
+  here.build();
+  const inline = (j) => { try { j.done(here.hashes(j.from, j.offsets)); } catch (e) { j.fail(e); } };
+  function start() {
+    made++;
+    const w = new (require('worker_threads').Worker)(__filename, { workerData: { ringers: true } });
+    w.unref();
+    w.on('message', (m) => { const j = w.job; w.job = null; if (m.out) j.done(m.out); else inline(j); next(w); });
+    w.on('error', (e) => console.error('ringers: a thread failed, its keys are worked out on the main one:', e.message));
+    w.on('exit', () => { made--; if (++ended === 3) { threads = 0; console.error('ringers: three threads ended: the check keys are worked out on the main one from now on'); } const i = free.indexOf(w); if (i >= 0) free.splice(i, 1); if (w.job) inline(w.job); while (!made && waiting.length) inline(waiting.shift()); });
+    return w;
+  }
+  function next(w) {
+    const j = waiting.shift();
+    if (!j) { free.push(w); w.unref(); return; }
+    w.job = j; w.ref(); w.postMessage({ from: j.from, offsets: j.offsets });
+  }
+  return {
+    hashes: (from, offsets) => new Promise((done, fail) => {
+      const j = { from, offsets, done, fail };
+      if (!(threads > 0)) return inline(j);
+      waiting.push(j);
+      if (free.length) next(free.pop()); else if (made < threads) next(start());
+    }),
+  };
+}
+module.exports = { makeRingers, makeRingerPool };
 
-if (require.main === module) {
+{
+  const wt = require('worker_threads');
+  if (!wt.isMainThread && wt.workerData && wt.workerData.ringers) {
+    const fs = require('fs'), path = require('path');
+    const S = require([path.join(__dirname, 'secp.js'), path.join(__dirname, '../web/engine/secp.js')].find((f) => fs.existsSync(f)));
+    const G = makeRingers(S);
+    wt.parentPort.on('message', (m) => { try { wt.parentPort.postMessage({ out: G.hashes(m.from, m.offsets) }); } catch (e) { wt.parentPort.postMessage({ error: e.message }); } });
+  }
+}
+
+if (require.main === module && require('worker_threads').isMainThread) {
   const R = (process.argv[2] || require('path').join(__dirname, '..')).replace(/\/$/, '') + '/';
   const S = require(R + 'web/engine/secp.js'), crypto = require('crypto');
   const rb = (bits) => BigInt('0x' + crypto.randomBytes(8).toString('hex')) & ((1n << BigInt(bits)) - 1n);
