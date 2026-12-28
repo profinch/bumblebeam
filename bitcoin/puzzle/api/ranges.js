@@ -53,7 +53,8 @@ function createRanges(o) {
   // free: pieces to hand out; big: log2 of the largest free block (-1: none); ndone: pieces credited
 
   const sizeOf = (puzzle) => { const n = o.pieces(puzzle); return n < BigInt(RANGE_PIECES) ? Number(n) : RANGE_PIECES; };
-  const rangesOf = (puzzle) => { const n = o.pieces(puzzle) >> BigInt(RANGE_LOG); return n > 0n ? n : 1n; };
+  // (a range's number is a JS number: past 2^53 of them, from #100 on, two would share a row)
+  const rangesOf = (puzzle) => { const n = o.pieces(puzzle) >> BigInt(RANGE_LOG); if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('ranges: puzzle #' + puzzle + ' has more ranges than can be told apart'); return n > 0n ? n : 1n; };
   const at = (chunk) => { const c = BigInt(chunk); return { r: Number(c >> BigInt(RANGE_LOG)), i: Number(c & BigInt(RANGE_PIECES - 1)) }; };
 
   function bits(puzzle, r) {

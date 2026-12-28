@@ -1096,7 +1096,9 @@ the work since lost; so a copy is made right before the switch.
 **The switch.** One transaction writes `meta.ranges`, adds `/ranges` to `meta.fingerprint` (a build from before ranges
 checks it at its start and refuses: "the pool's secret or POOL_CHUNK_BITS is not the one…") and puts the pieces of finds
 into `keyed`. While ranges are off the build before can be put back: it makes the two dropped lease indexes again at its
-start (seconds to a minute on a large database) and does not see the BPRX nodes in `bprx_packs`.
+start (seconds to minutes on a large database) and does not see the BPRX nodes in `bprx_packs`. Nor does it see
+`redo_due`: go back only when that table is empty (a redo of many pieces under way: a minute at most), or the pieces
+still in it stay credited.
 
 **Known limits.** The dash's `pieces.issued` counts the pieces handed out before the switch only. The `suspects` list names a pack by its first piece. A stopped card gives its whole pack back: up to
 5 min of its work.

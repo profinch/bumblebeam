@@ -27,6 +27,14 @@ function make(pieces, extra = {}) {
   return { db: raw, R: createRanges(opts), opts };
 }
 
+console.log('a puzzle with more ranges than a number holds');
+{
+  const { db, R } = make(2n ** 66n); // (#100: 2^99 keys, pieces of 2^33)
+  let e = null; try { R.take(71, 1); } catch (x) { e = x; }
+  ok(e && /more ranges than/.test(e.message), 'nothing handed out, an error');
+  db.close();
+}
+
 console.log('every piece once, packs of every size, to the very end');
 {
   const N = 8 * RANGE_PIECES, { db, R } = make(N), seen = new Uint8Array(N);
