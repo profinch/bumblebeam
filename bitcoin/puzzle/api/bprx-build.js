@@ -111,7 +111,7 @@ function freeze(o) {
     };
     const skipped = { claimed: 0, unaligned: 0, twice: 0 };
     // in the order of the space (the sort is SQLite's, on disk if need be), a lease's nodes next to each other
-    const q = db.prepare(`SELECT l.id, l.chunk, l.sub, l.subn, l.pn, l.addr, l.who, l.client, n.k, n.h, n.node FROM leases l LEFT JOIN bprx_nodes n ON n.lease = l.id
+    const q = db.prepare(`SELECT l.id, l.chunk, l.sub, l.subn, l.pn, l.addr, l.who, l.client, n.k, n.h, n.node, p.h AS ph, p.nodes FROM leases l LEFT JOIN bprx_packs p ON p.lease = l.id LEFT JOIN bprx_nodes n ON n.lease = l.id
       WHERE l.puzzle = ? AND l.status = 'done' AND l.done_at >= ? AND l.done_at < ? ORDER BY CAST(l.chunk AS INTEGER), COALESCE(l.sub, -1), l.id, n.k`);
     let cur = null, end = -1;
     const flush = () => {
@@ -132,7 +132,8 @@ function freeze(o) {
     try {
       for (const r of q.iterate(o.puzzle, t0, t1)) {
         if (!cur || cur.l.id !== r.id) { flush(); cur = { l: r, nodes: new Map() }; }
-        if (r.k != null) cur.nodes.set(r.k, { h: r.h, node: Buffer.from(r.node) });
+        if (r.nodes && !cur.nodes.size) for (let k = 0; 32 * k < r.nodes.length; k++) cur.nodes.set(k, { h: r.ph, node: Buffer.from(r.nodes.subarray(32 * k, 32 * k + 32)) });
+        else if (r.k != null) cur.nodes.set(r.k, { h: r.h, node: Buffer.from(r.node) });
       }
       flush(); write();
     } finally { fds.forEach((fd) => fs.closeSync(fd)); }

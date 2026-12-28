@@ -31,7 +31,7 @@ function createShadow(o) {
   const ON = envNum('POOL_BPRX', 0, 0, 1, true) === 1;
   if (!ON) {
     // off after having been on: nodes older than 30 days go (a restart with the mode off for a while keeps the rest)
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bprx_nodes'").get()) batchDelete(db, 'DELETE FROM bprx_nodes WHERE rowid IN (SELECT rowid FROM bprx_nodes WHERE at < ? LIMIT 5000)', [Math.floor(Date.now() / 1000) - 30 * 86400], o.stopped);
+    for (const t of ['bprx_nodes', 'bprx_packs']) if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)) batchDelete(db, `DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE at < ? LIMIT 5000)`, [Math.floor(Date.now() / 1000) - 30 * 86400], o.stopped);
     return OFF;
   }
   const Q = envNum('POOL_BPRX_Q', 5000, B.Q_MIN, B.Q_MAX, true);
@@ -69,6 +69,10 @@ function createShadow(o) {
   db.exec(`CREATE TABLE IF NOT EXISTS bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));
     CREATE INDEX IF NOT EXISTS bprx_nodes_at ON bprx_nodes (puzzle, at);
     CREATE INDEX IF NOT EXISTS bprx_nodes_age ON bprx_nodes (at);
+    -- a report's nodes in one row, 32 bytes a block (155 bytes a node in bprx_nodes, ~40 here for a pack). bprx_nodes is
+    -- written no more; its rows are read until their windows are done
+    CREATE TABLE IF NOT EXISTS bprx_packs (lease TEXT PRIMARY KEY, puzzle INTEGER, h INTEGER, nodes BLOB, at INTEGER);
+    CREATE INDEX IF NOT EXISTS bprx_packs_at ON bprx_packs (at);
     CREATE TABLE IF NOT EXISTS bprx_windows (puzzle INTEGER, w INTEGER, seq INTEGER, status TEXT, made INTEGER, done INTEGER, dropped TEXT, seed TEXT,
       tries INTEGER DEFAULT 0, fails INTEGER DEFAULT 0, error TEXT, PRIMARY KEY (puzzle, w));
     CREATE TABLE IF NOT EXISTS bprx_proofs (id TEXT PRIMARY KEY, puzzle INTEGER, w INTEGER, seed TEXT, j0 TEXT, h INTEGER, node TEXT, picks TEXT,
@@ -89,7 +93,7 @@ function createShadow(o) {
 
   // a credited report: its nodes, if any and well formed, kept (l: the lease row; from: its first key; size: the keys
   // of one block; n: its blocks)
-  const putNode = db.prepare('INSERT OR REPLACE INTO bprx_nodes (lease, k, puzzle, h, node, at) VALUES (?, ?, ?, ?, ?, ?)');
+  const putNodes = db.prepare('INSERT OR REPLACE INTO bprx_packs (lease, puzzle, h, nodes, at) VALUES (?, ?, ?, ?, ?)');
   const counts = { reports: 0, withNodes: 0, badNodes: 0 };
   function credited(l, body, from, size, n, at) {
     counts.reports++;
@@ -97,7 +101,7 @@ function createShadow(o) {
     if (!x || !Array.isArray(x.nodes)) return;
     const bits = BigInt(size).toString(2).length - 1;
     if (bits < 16 || x.nodes.length !== n || !x.nodes.every(hex32)) { counts.badNodes++; return; }
-    x.nodes.forEach((h, k) => putNode.run(l.id, k, l.puzzle, bits - 16, Buffer.from(h, 'hex'), at));
+    putNodes.run(l.id, l.puzzle, bits - 16, Buffer.from(x.nodes.join(''), 'hex'), at);
     counts.withNodes++;
   }
 
@@ -187,7 +191,7 @@ function createShadow(o) {
   function tick() {
     if (busy) return busy;
     // nodes older than a window's whole life go, whatever their puzzle (one that is no longer the target, say)
-    batchDelete(db, 'DELETE FROM bprx_nodes WHERE rowid IN (SELECT rowid FROM bprx_nodes WHERE at < ? LIMIT 5000)', [now() - (WINDOW + DELAY + PROOF_DAYS + 86400)], o.stopped);
+    for (const t of ['bprx_nodes', 'bprx_packs']) batchDelete(db, `DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE at < ? LIMIT 5000)`, [now() - (WINDOW + DELAY + PROOF_DAYS + 86400)], o.stopped);
     const run = (async () => {
       await null;   // never finish synchronously: `busy` is set before this can clear it
       let res = null;
@@ -385,7 +389,7 @@ function createShadow(o) {
     rep.status = status;
     writeJson(reportPath(puzzle, w), rep);
     for (const f of fs.readdirSync(dir)) if (f.startsWith(`win-${puzzle}-${w}.`) || f.startsWith(`own-${puzzle}-${w}-`) || f === `below-${puzzle}-${w}.json`) fs.rmSync(path.join(dir, f), { force: true });
-    batchDelete(db, 'DELETE FROM bprx_nodes WHERE rowid IN (SELECT rowid FROM bprx_nodes WHERE puzzle = ? AND at < ? LIMIT 5000)', [puzzle, windowEnd(w)], o.stopped);
+    for (const t of ['bprx_nodes', 'bprx_packs']) batchDelete(db, `DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE puzzle = ? AND at < ? LIMIT 5000)`, [puzzle, windowEnd(w)], o.stopped);
     return rep;
   }
 
@@ -409,7 +413,8 @@ function createShadow(o) {
   function stats() {
     return {
       on: true, origin: origin.toString('hex'), counts, last,
-      nodes: (db.prepare('SELECT MAX(rowid) - MIN(rowid) + 1 AS n FROM bprx_nodes').get().n || 0),   // about (no table scan)
+      nodes: (db.prepare('SELECT MAX(rowid) - MIN(rowid) + 1 AS n FROM bprx_nodes').get().n || 0),   // about (no table scan), the old rows
+      reports: (db.prepare('SELECT MAX(rowid) - MIN(rowid) + 1 AS n FROM bprx_packs').get().n || 0),   // about: reports whose nodes are kept
       proofs: db.prepare('SELECT status, COUNT(*) AS n FROM bprx_proofs GROUP BY status').all(),
       windows: db.prepare('SELECT puzzle, w, seq, status, tries, fails, error FROM bprx_windows ORDER BY made DESC LIMIT 8').all(),
     };

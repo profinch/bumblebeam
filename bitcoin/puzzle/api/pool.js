@@ -197,10 +197,9 @@ function createPool(o) {
     CREATE TABLE IF NOT EXISTS totals (puzzle INTEGER PRIMARY KEY, chunks INTEGER DEFAULT 0, keys REAL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS leases_client ON leases (client, status, done_at);
     CREATE INDEX IF NOT EXISTS leases_addr ON leases (addr, status, done_at);
-    -- the last day's pieces of an address or a network (lease's limit on pieces given back) and an address's first
-    -- piece (report): without them both walked every piece the address or network ever had
-    CREATE INDEX IF NOT EXISTS leases_addr_issued ON leases (addr, issued);
-    CREATE INDEX IF NOT EXISTS leases_client_issued ON leases (client, issued);
+    -- (they served one minute of back()'s day and a new searcher's first piece: ~110 bytes a piece for that)
+    DROP INDEX IF EXISTS leases_addr_issued;
+    DROP INDEX IF EXISTS leases_client_issued;
     CREATE INDEX IF NOT EXISTS players_ref ON players (ref);
     CREATE INDEX IF NOT EXISTS players_rank ON players (keys, chunks, addr);
     DROP INDEX IF EXISTS players_keys; -- (keys) alone: players_rank begins with it
@@ -384,10 +383,10 @@ function createPool(o) {
   // searched, or kept by a Stop: its page asks for at most one ahead), not over. A finished piece already offsets one
   // given back and a ping with no speed earns nothing, so a client that never searches counts every one.
   // The four sums are kept per minute of issue in `back_counts` by triggers on `leases`, so every write of a lease, by
-  // any code, keeps them: back() adds the last day's whole minutes and reads only the leases of the edge minute
-  // (reading the whole day on every lease asked for, refused too, stalls the API at a farm's ~420k a day)
-  const backSql = byCol((col) => `SELECT ${BACK_SUMS} FROM leases WHERE ${col} = ? AND issued > ? AND issued < ?`);
-  const backMinutes = db.prepare(`SELECT ${BACK_COLS.map((c) => `SUM(${c}) AS ${c}`).join(', ')} FROM back_counts WHERE col = ? AND k = ? AND m > ?`);
+  // any code, keeps them: back() adds the last day's minutes, the one the day begins in whole (up to 59 s over the day), and
+  // reads no lease (reading the day on every lease asked for, refused too, stalls the API at a farm's ~420k a day)
+  const backSql = byCol((col) => `SELECT ${BACK_SUMS} FROM leases WHERE ${col} = ? AND issued >= ?`);
+  const backMinutes = db.prepare(`SELECT ${BACK_COLS.map((c) => `SUM(${c}) AS ${c}`).join(', ')} FROM back_counts WHERE col = ? AND k = ? AND m >= ?`);
   // in pieces: a slice counts SLICE_W / SLICES of one (1/32), pieces and slices each net of their own unpinged ones
   // slices never below 0: credited slices offset slices given back only, never whole pieces (else 16 cheap slices would
   // buy back a piece given back)
@@ -395,9 +394,9 @@ function createPool(o) {
   function back(col, v) {
     const t = now() - 86400, m = Math.floor(t / 60);
     // a day that reaches past back_from (a clock set back): its leases counted themselves
-    if (t < backFrom + 60) { const f = backSql[col].get(v, t, Number.MAX_SAFE_INTEGER); return backOf((x) => f[x] || 0); }
-    const e = backSql[col].get(v, t, (m + 1) * 60), r = backMinutes.get(col, v, m);
-    return backOf((x) => (e[x] || 0) + (r[x] || 0));
+    if (t < backFrom + 60) { const f = backSql[col].get(v, 60 * m); return backOf((x) => f[x] || 0); }
+    const r = backMinutes.get(col, v, m);
+    return backOf((x) => r[x] || 0);
   }
   const tooBack = (addr, client) => back('addr', addr) >= MAX_BACK_ADDR || back('client', client) >= MAX_BACK_NET;
   // what a browser (`who`, else its network) proved it searches: the highest speed of its last PROVEN_LAST finished
@@ -1110,7 +1109,7 @@ function createPool(o) {
     // its invite the same way, never one to itself
     if (l.ref) { const r = mergedTo(l.ref) || l.ref; l.ref = r === l.addr ? null : r; }
     // a searcher row only from the first credited piece or slice; the invite with it
-    db.prepare('INSERT OR IGNORE INTO players (addr, first, last) VALUES (?, (SELECT MIN(issued) FROM leases WHERE addr = ?), ?)').run(l.addr, l.addr, now());
+    if (!db.prepare('SELECT 1 FROM players WHERE addr = ?').get(l.addr)) db.prepare('INSERT INTO players (addr, first, last) VALUES (?, (SELECT MIN(issued) FROM leases WHERE addr = ?), ?)').run(l.addr, l.addr, now());
     db.prepare('UPDATE players SET ref = ? WHERE addr = ? AND ref IS NULL AND chunks = 0 AND slices = 0 AND ? IS NOT NULL').run(l.ref || null, l.addr, l.ref || null);
     db.prepare(`UPDATE players SET joined = COALESCE(joined, ?), ${col} = ${col} + ?, keys = keys + ?, last = ? WHERE addr = ?`).run(now(), cnt, size, now(), l.addr);
     db.prepare(`INSERT INTO puzzle_players (puzzle, addr, ${col}, keys) VALUES (?, ?, ?, ?) ON CONFLICT (puzzle, addr) DO UPDATE SET ${col} = ${col} + excluded.${col}, keys = keys + excluded.keys`).run(l.puzzle, l.addr, cnt, size);

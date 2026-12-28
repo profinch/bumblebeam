@@ -108,7 +108,8 @@ function leafOf(origin, j) {
     const BUILD = require('../api/bprx-build.js'), { DatabaseSync } = require('node:sqlite');
     const df = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-bprxf-')), dbf = path.join(df, 'pool.db'), d = new DatabaseSync(dbf);
     d.exec(`CREATE TABLE leases (id TEXT, puzzle INTEGER, chunk TEXT, sub INTEGER, subn INTEGER, addr TEXT, who TEXT, client TEXT, status TEXT, done_at INTEGER, pn INTEGER);
-      CREATE TABLE bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));`);
+      CREATE TABLE bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));
+      CREATE TABLE bprx_packs (lease TEXT PRIMARY KEY, puzzle INTEGER, h INTEGER, nodes BLOB, at INTEGER);`);
     const L = d.prepare('INSERT INTO leases (id, puzzle, chunk, sub, subn, addr, who, client, status, done_at) VALUES (?, 71, ?, ?, ?, ?, ?, ?, ?, ?)'), N = d.prepare('INSERT INTO bprx_nodes VALUES (?, ?, 71, ?, ?, 0)');
     L.run('p5', '5', null, null, 'A', 'wa', 'na', 'done', 100); N.run('p5', 0, 17, Buffer.alloc(32, 5));
     L.run('s7', '7', 10, 3, 'B', 'wb', 'nb', 'done', 110); for (let k = 0; k < 3; k++) N.run('s7', k, 8, Buffer.alloc(32, 70 + k));
@@ -118,7 +119,7 @@ function leafOf(origin, j) {
     L.run('p12', '12', null, null, 'A', 'wa', 'na', 'redo', 140);
     // a pack of 4 pieces, its second one claimed already
     L.run('k16', '16', null, null, 'D', 'wd', 'nd', 'done', 150); d.exec("UPDATE leases SET pn = 4 WHERE id = 'k16'");
-    for (let k = 0; k < 4; k++) N.run('k16', k, 17, Buffer.alloc(32, 160 + k));
+    d.prepare("INSERT INTO bprx_packs VALUES ('k16', 71, 17, ?, 150)").run(Buffer.concat([160, 161, 162, 163].map((x) => Buffer.alloc(32, x))));   // (the others' nodes in the old table)
     d.close();
     const claims = path.join(df, 'claims.f64');
     fs.writeFileSync(claims, Buffer.from(Float64Array.from([9 * 2 ** 17, 10 * 2 ** 17, 17 * 2 ** 17, 18 * 2 ** 17]).buffer));
@@ -184,7 +185,7 @@ function leafOf(origin, j) {
     }
   }
   await search('h1', 4); await search('h2', 3); await search('h3', 3); await search('old', 2); await search('liar', 2, true);
-  eq(db.prepare('SELECT COUNT(*) AS n FROM bprx_nodes').get().n, 12, 'nodes kept: 12 (the old client sent none)');
+  eq(db.prepare('SELECT SUM(LENGTH(nodes)) / 32 AS n FROM bprx_packs').get().n, 12, 'nodes kept: 12 (the old client sent none)');
   eq(pool.bprx.stats().counts.withNodes, 12, 'counted: 12 reports with nodes');
 
   // ---- the window ends; built: proof tasks wait for searchers
@@ -285,9 +286,9 @@ function leafOf(origin, j) {
   }
   // a run of 3 slices of 2^16 keys: one node each, at its own chunk
   pool.bprx.credited({ id: 'run1', puzzle: PUZ, who: 'w', addr: 'a' }, { bprx: { nodes: ['11'.repeat(32), '22'.repeat(32), '33'.repeat(32)] } }, (1n << 23n) + (40n << 16n), 1n << 16n, 3, clock);
-  eq(db.prepare("SELECT GROUP_CONCAT(k || '/' || h || '/' || hex(node), ' ') AS g FROM (SELECT * FROM bprx_nodes WHERE lease = 'run1' ORDER BY k)").get().g, ['0/0/' + '11'.repeat(32), '1/0/' + '22'.repeat(32), '2/0/' + '33'.repeat(32)].join(' ').toUpperCase(), 'a run of slices: a node per slice, in order, at height 0');
+  eq(db.prepare("SELECT h || '/' || hex(nodes) AS g FROM bprx_packs WHERE lease = 'run1'").get().g, '0/' + '11'.repeat(32) + '22'.repeat(32) + '33'.repeat(32), 'a run of slices: a node per slice, in order, at height 0');
   pool.bprx.credited({ id: 'run2', puzzle: PUZ }, { bprx: { nodes: ['11'.repeat(32)] } }, 1n << 23n, 1n << 16n, 3, clock);
-  eq(db.prepare("SELECT COUNT(*) AS n FROM bprx_nodes WHERE lease = 'run2'").get().n, 0, 'a wrong count of nodes: none kept');
+  eq(db.prepare("SELECT COUNT(*) AS n FROM bprx_packs WHERE lease = 'run2'").get().n, 0, 'a wrong count of nodes: none kept');
 
   // ---- last (a find pauses the pool): #24's key found while searching a proof task is a find of its prover
   {

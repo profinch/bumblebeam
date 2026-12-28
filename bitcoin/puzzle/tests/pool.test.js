@@ -1584,7 +1584,7 @@ const BOARDS = require('./engine.js').p2wpkh(9071);
   console.log('the limit on pieces given back costs little at any history: a farm\'s 400,000 pieces of a day');
   {
     // 8 x RTX 5090 behind one IP: ~290 pieces a minute, ~420k a day, counted on every lease asked for (refused ones
-    // too): whole minutes from back_counts, the edge minute from the leases, not a scan of every piece
+    // too): whole minutes from back_counts, the one the day begins in too, not a scan of every piece
     Date.now = () => clock * 1000;
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-pool-'));
     const mkp = () => require('../api/pool.js').createPool({
@@ -1614,7 +1614,7 @@ const BOARDS = require('./engine.js').p2wpkh(9071);
     const full = (col, v) => {
       const r = pb.db.prepare(`SELECT SUM(status IN ('released', 'failed', 'expired') AND over IS NULL AND (pinged IS NOT NULL OR status = 'failed')) AS b,
         SUM(status IN ('released', 'expired') AND over IS NULL AND pinged IS NULL) AS u, SUM(status = 'open' AND pinged = 2 AND over IS NULL) AS p,
-        SUM(status = 'done') AS d FROM leases WHERE ${col} = ? AND issued > ?`).get(v, clock - 86400);
+        SUM(status = 'done') AS d FROM leases WHERE ${col} = ? AND issued >= ?`).get(v, 60 * Math.floor((clock - 86400) / 60));
       return (r.b || 0) + Math.max(0, (r.u || 0) - (r.p || 0)) - (r.d || 0);
     };
     const keys = [['client', 'farm'], ['addr', A(1500)]].concat(Array.from({ length: 30 }, (_, i) => ['client', 'n' + i]), Array.from({ length: 20 }, (_, i) => ['addr', A(1501 + i)]));
@@ -1666,7 +1666,7 @@ const BOARDS = require('./engine.js').p2wpkh(9071);
     const full = (col, v) => {
       const r = pb.db.prepare(`SELECT SUM(status IN ('released', 'failed', 'expired') AND over IS NULL AND (pinged IS NOT NULL OR status = 'failed')) AS b,
         SUM(status IN ('released', 'expired') AND over IS NULL AND pinged IS NULL) AS u, SUM(status = 'open' AND pinged = 2 AND over IS NULL) AS p,
-        SUM(status = 'done') AS d FROM leases WHERE ${col} = ? AND issued > ?`).get(v, clock - 86400);
+        SUM(status = 'done') AS d FROM leases WHERE ${col} = ? AND issued >= ?`).get(v, 60 * Math.floor((clock - 86400) / 60));
       return (r.b || 0) + Math.max(0, (r.u || 0) - (r.p || 0)) - (r.d || 0);
     };
     const keys = [['client', 'bk1'], ['client', 'bk2'], ['addr', A(1700)], ['addr', A(1701)]];
