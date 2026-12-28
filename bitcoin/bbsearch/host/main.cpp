@@ -16,7 +16,6 @@
 #include "util.hpp"
 #ifdef _WIN32
 #include <windows.h>
-#include <conio.h>
 #include <io.h>
 #else
 #include <errno.h>
@@ -93,9 +92,19 @@ static const char UNSAVED_MSG[] = "\nA find is in this program's memory only (no
 static const char *stop_msg() { return g_unsaved ? UNSAVED_MSG : g_sending ? SENDING_MSG : STOP_MSG; }
 
 #ifdef _WIN32
+static std::atomic<int> g_close_code{-1};      // the program has ended: a key closes the window with this code
+// the console's input mode as it was found: it is the console's, not ours, and stays after us (a PowerShell or cmd whose
+// Ctrl-C or mouse selection we had left off)
+static HANDLE g_in = nullptr;
+static DWORD g_in_mode = 0;
+static void console_restore() { if (g_in) SetConsoleMode(g_in, g_in_mode); }
 static BOOL WINAPI on_ctrl(DWORD ev) {
-    // a second Ctrl-C ends at once; with a device hung without the DLLs' teardown, which could wait for it
-    if (g_stop) { if (g_hung_any) TerminateProcess(GetCurrentProcess(), 130); ExitProcess(130); }
+    // a second Ctrl-C ends at once, without the drivers' DLLs' teardown: it could wait for a card that hangs (known to or
+    // not yet); after the end ("Press a key") it is that key
+    if (g_stop || g_close_code >= 0) {
+        console_restore();
+        TerminateProcess(GetCurrentProcess(), g_close_code >= 0 ? (UINT)g_close_code.load() : 130);
+    }
     g_stop = true;
     fputs(stop_msg(), stdout);
     fflush(stdout);
@@ -123,20 +132,33 @@ static const int POWER_STEPS[5] = {10, 25, 50, 75, 100};
 // the end of the process; with a device that still hangs (g_stuck) without the runtime's exit, which would wait for it
 // (Windows: TerminateProcess, so the drivers' DLLs are not torn down around the hung context)
 static void quit_now(int code) {
+    console_restore();
     fflush(stdout);
     fflush(stderr);
     if (g_stuck) TerminateProcess(GetCurrentProcess(), (UINT)code);
     ExitProcess((UINT)code);
 }
-static std::atomic<int> g_close_code{-1};      // the program has ended: a key closes the window with this code
 static std::atomic<bool> g_keys{false};
+// the next key pressed in the console, as its character (0: one without); -1: no console. Not _getch: that turns the
+// console's own Ctrl-C off while it waits, and a Ctrl+C typed then was only a character here (it stopped nothing)
+static int read_key() {
+    INPUT_RECORD r;
+    DWORD n = 0;
+    while (ReadConsoleInputW(GetStdHandle(STD_INPUT_HANDLE), &r, 1, &n) && n == 1) {
+        if (r.EventType != KEY_EVENT || !r.Event.KeyEvent.bKeyDown) continue;
+        const WORD vk = r.Event.KeyEvent.wVirtualKeyCode;
+        if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL || vk == VK_LWIN || vk == VK_RWIN) continue;
+        return r.Event.KeyEvent.uChar.UnicodeChar;
+    }
+    return -1;
+}
+static bool isatty_in() { DWORD m; return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &m) != 0; }
 static void key_loop() {
     while (true) {
-        int c = _getch();
+        const int c = read_key();
+        if (c < 0) return;
         if (g_close_code >= 0) quit_now(g_close_code);
-        // _getch reads the console raw: a Ctrl+C typed while it waits arrives here as character 3, not as the console's
-        // signal (on_ctrl never ran: the first Ctrl-C did nothing). Handled as that signal
-        if (c == 3) { on_ctrl(CTRL_C_EVENT); continue; }
+        if (c == 3) { on_ctrl(CTRL_C_EVENT); continue; }    // Ctrl+C where the console does not make a signal of it
         if (c >= '1' && c <= '5') {
             g_power = POWER_STEPS[c - '1'];
             printf("Power %d%%\n", g_power.load());
@@ -145,17 +167,16 @@ static void key_loop() {
     }
 }
 static void keys_start() {
-    if (!_isatty(_fileno(stdin))) return;
+    if (!isatty_in()) return;
     g_keys = true;
     std::thread(key_loop).detach();
 }
 static void close_on_key(int code) {
-    if (!_isatty(_fileno(stdin))) return;
+    if (!isatty_in()) return;
     g_close_code = code;
     if (g_keys) { while (true) Sleep(1000); }     // the key thread reads the key and ends the process
-    _getch();
+    read_key();
 }
-static bool isatty_in() { return _isatty(_fileno(stdin)) != 0; }
 #else
 static struct termios g_tio;
 static bool g_tio_set = false;
@@ -416,7 +437,13 @@ static void win_setup() {
     // threads (their log lines): a piece would expire. Off (the address was asked before, pasting still worked)
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     DWORD m;
-    if (GetConsoleMode(in, &m)) SetConsoleMode(in, (m & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS);
+    // Ctrl-C a signal (a program before us may have left it off); the mode is set back at every end (console_restore)
+    if (GetConsoleMode(in, &m)) {
+        g_in_mode = m | ENABLE_EXTENDED_FLAGS;
+        g_in = in;
+        atexit(console_restore);
+        SetConsoleMode(in, (m & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS | ENABLE_PROCESSED_INPUT);
+    }
     // no sleep while searching (the display may still turn off); for this thread, which lives as long as the search
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
 }

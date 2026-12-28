@@ -243,8 +243,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
 - `tests/hang-e2e.js` (a test build, no card needed): a device that stops answering (`BB_TEST_HANG=n:s` blocks its n-th
   search, `BB_TEST_HANG_S` sets the watchdog's limit): said to hang, 0 and `hung` in `--stats`, its pieces given back
   ahead at once, the one searched kept and credited once it answers (none left open on the pool); Ctrl-C while it hangs
-  quits at once and gives that one back. On Windows with `WINRUN=winrun.exe` (`tests/winrun.c`: a console of its own and a
-  real Ctrl-C). On an AMD card `CARD=1 NVML=0`.
+  quits at once and gives that one back. On Windows with `WINRUN=winrun.exe` (`tests/winrun.c`: a console of its own and
+  the console's Ctrl-C; one typed in cmd and in PowerShell is checked by hand). On an AMD card `CARD=1 NVML=0`.
   A hang inside a search after its next run was asked for (`BB_TEST_HANG_LATE`): that run goes back too; the program
   paused 8 s (SIGSTOP): no false hang; a find while the pool does not answer `/found`: no hang, its piece kept; a device
   marked hung that comes back with the key: the pool takes the find.

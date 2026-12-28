@@ -85,6 +85,7 @@ function run(server, out, env, onLog, ms) {
     const stats = path.join(out, 'stats.json');
     const p = spawn(WINRUN || BIN, (WINRUN ? [BIN] : []).concat(DEV_ARGS, ['--addr', FINDER, '--server', server, '--transport-pub', TRANSPORT_PUB, '--out', out, '--stats', stats]),
       { env: Object.assign({}, process.env, { HOME: out }, env) });
+    p.stdin.on('error', () => { });          // a Ctrl-C sent as it ends
     let log = '';
     const snaps = [], marks = {};
     const poll = setInterval(() => { try { snaps.push({ t: Date.now(), j: JSON.parse(fs.readFileSync(stats, 'utf8')) }); } catch (_) { } }, 300);
@@ -124,7 +125,10 @@ function run(server, out, env, onLog, ms) {
     ok(during.length > 3 && during.every((g) => g.hung === true && g.rate === 0 && g.running === true), '--stats showed it hung at 0 (still a row of its own) meanwhile', during.slice(0, 2));
     const after = r.snaps.filter((s) => m.back && s.t > m.back + 4000).map((s) => s.j.gpus[0]);
     ok(after.length > 0 && after.every((g) => g.hung === false) && after.some((g) => g.rate > 0), 'and as searching again afterwards', after.slice(-1));
-    ok(px.seen.released.filter((x) => m.hung && x.t >= m.hung && x.t < (m.back || Infinity)).length === 0, 'the piece it searched was kept while it hung (not given back)', px.seen.released.length);
+// only those it held ahead go back while it hangs (as many as it says), never the one it searches
+    const said = /it hangs\. The (?:(\d+) pieces|piece) it held ahead/.exec(r.log), ahead = said ? Number(said[1] || 1) : 0;
+    const back = px.seen.released.filter((x) => m.hung && x.t >= m.hung - 500 && x.t < (m.back || Infinity)).length;
+    ok(back === ahead, 'only the pieces it held ahead went back while it hung (' + ahead + '), the one it searched was kept', { back });
     const before = r.snaps.filter((s) => s.t < m.hung).map((s) => s.j.gpus[0].credited).pop() || 0;
     const last = r.snaps.length ? r.snaps[r.snaps.length - 1].j.gpus[0].credited : 0;
     ok(last > before, 'pieces were credited after it answered again', { before, last });
@@ -196,6 +200,19 @@ function run(server, out, env, onLog, ms) {
     }, 90000);
     ok(r.marks.paused && !/no answer from it/.test(r.log), 'a pause of the whole program is no hang', r.log.split('\n').filter((l) => /no answer/.test(l)));
     ok(r.code === 0, 'and Ctrl-C ended it normally', { code: r.code, sig: r.sig });
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+
+  console.log('8) it hangs longer than the pool waits for a silent piece (BB_TEST_SILENT_S=5): the piece is given up and given back...');
+  {
+    const px = await proxy(port);
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
+    const r = await run(px.base, out, { BB_TEST_HANG: '2:9', BB_TEST_HANG_S: '3', BB_TEST_SILENT_S: '5' }, (log, p, m) => {
+      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; setTimeout(() => sigint(p), 3000); }
+    }, 60000);
+    ok(/the piece it searched is given up/.test(r.log) && r.code === 0, 'said, and searching on to a normal end', { code: r.code });
+    ok(openOf(st, px.seen.leased) === 0 && !/report refused/.test(r.log), 'no piece left open, none reported after it went back', { leased: px.seen.leased.length });
+    px.s.close();
     fs.rmSync(out, { recursive: true, force: true });
   }
 

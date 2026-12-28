@@ -199,7 +199,7 @@ cpu-test-adx: tests/cpu_test_adx.cpp tests/cpu_ref.hpp host/cpu/field_adx.hpp ho
 
 clean:
 	rm -f bbsearch bbsearch.exe bbsearch-test bbsearch-test.exe bbsearch-mac bbsearch-mac-test
-	rm -f bbsearch-nogpu bbsearch-nogpu-test bbsearch-arm64
+	rm -f bbsearch-nogpu bbsearch-nogpu-test bbsearch-arm64 winrun.exe
 	rm -rf build
 
 .PHONY: bprx-test hipco hipco-none field-test-hip cpu-test cpu-walk-test cpu-test-adx linux-nogpu test-linux-nogpu linux-arm64 hash fatbin fatbin-bw fatbin-none regs linux windows test-linux test-windows mac test-mac metalsrc clean

@@ -14,4 +14,5 @@ bbsearch-FOUND-*
 bbsearch-nogpu
 bbsearch-nogpu-test
 bbsearch-arm64
+winrun.exe
 build/

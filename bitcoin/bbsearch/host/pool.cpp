@@ -254,7 +254,12 @@ struct LeaseResult {
 // limits requests per network). A run's pieces are leases of their own: each searched, reported and given back alone
 static constexpr double RUN_S = 20;
 // the pool lets a searched piece go after this long without a ping (puzzle/api pool.js SILENT, 300 s), less a margin
-static constexpr double PIECE_SILENT_S = 280;
+static double piece_silent_s() {
+#ifdef BB_TEST
+    if (const char *e = getenv("BB_TEST_SILENT_S")) return atof(e);
+#endif
+    return 280;
+}
 static constexpr int RUN_MAX = 16;
 // BPRX proof tasks: how often a card that can do them asks for one (a single lease with bprx_proof)
 static constexpr double PROOF_EVERY_S = 600;
@@ -384,7 +389,7 @@ struct Worker {
     std::string cur;               // the lease being searched, and its end as the last ping moved it
     int64_t curExpires = 0, curHold = 0;
     // the watchdog (run_pool's loop, under m): `beat` is the last sign of life of the search in progress, 0 while none
-    // is. Hung: no sign of life for hang_limit_s(); its pieces (cur, held) went back to the pool then, and it shows 0
+    // is. Hung: no sign of life for hang_limit_s(); the pieces it holds (held) went back to the pool then, and it shows 0
     // until its search returns. held: the pieces it holds besides cur (those ahead, a run asked for meanwhile)
     std::atomic<double> beat{0};
     std::atomic<bool> hung{false};
@@ -392,8 +397,8 @@ struct Worker {
     std::vector<std::string> held;
     std::vector<std::string> heldNext;   // under m: the pieces of a run asked for (ask_ahead) and not taken in yet
     std::atomic<int> asking{0};    // runs being asked for on a thread of their own (ask_ahead)
-    std::atomic<bool> finding{false};
-    std::atomic<bool> returned{false};  // its search marked hung has returned (came_back under way): not stuck   // its search came back with the key: the end waits for it, hung or not
+    std::atomic<bool> finding{false};   // its search came back with the key: the end waits for it, hung or not
+    std::atomic<bool> returned{false};  // its search marked hung has returned (came_back under way): not stuck
     std::thread th;
     // "GPU 3": its lines keep the form monitors read; the watchdog's name it with its PCI address too (named), so the
     // card that hangs is found in nvidia-smi and the rig
@@ -968,17 +973,20 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     // BPRX proof tasks come only on a single lease, and a fast card asks for its pieces in runs: so a card that can do
     // them asks for one piece with bprx_proof at its first lease and then every PROOF_EVERY_S (no task: a piece as any)
     double lastProofAsk = -1e18;
+    bool proofRest = false;         // the last request that asked for one got nothing: the next is a plain one
+    auto proofRefused = [&] { lastProofAsk = -1e18; proofRest = true; };
     auto proofDue = [&] {
+        if (proofRest) { proofRest = false; return false; }
         if (proofsOff || w.gi.cpu || !w.bprxOk.load() || now_s() - lastProofAsk < PROOF_EVERY_S) return false;
         lastProofAsk = now_s();
         return true;
     };
     // a lease of n pieces, or of one with bprx_proof when one is due
-    // (a request that got no piece, e.g. a 429, was no asking: the next one asks for a proof task again)
+    // (a request that got no piece, e.g. a 429, was no asking: after a plain one the next asks for a proof task again)
     auto ask = [&](int n) {
         const bool pr = proofDue();
         LeaseResult r = lease_once(o, w.who, w.dev(), pr ? 1 : n, pr);
-        if (pr && !r.ok) lastProofAsk = -1e18;
+        if (pr && !r.ok) proofRefused();
         return r;
     };
     bool nextProof = false;         // the run asked for ahead (ask_ahead) asked for a proof task
@@ -1008,7 +1016,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     auto take_next = [&] {
         LeaseResult n = next.get();
         haveNext = false;
-        if (nextProof && !n.ok) lastProofAsk = -1e18;
+        if (nextProof && !n.ok) proofRefused();
         std::lock_guard<std::mutex> l(w.m);
         w.heldNext.clear();
         return n;
@@ -1180,7 +1188,13 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             }
             struct Sent { ~Sent() { g_sending--; } } sent;    // balanced however found_key ends
             found_key(o, w, L, f.key);
-            { std::lock_guard<std::mutex> l(w.m); w.beat = now_s(); }
+            // the find is with the pool: watched again as any (its piece is never given back); one marked hung is on its way
+            // out of its search (returned), not stuck
+            std::lock_guard<std::mutex> l(w.m);
+            w.cur.clear();
+            if (w.hung) w.returned = true;
+            w.finding = false;
+            w.beat = now_s();
         };
         std::vector<Found> found;
         bool stopped = false;
@@ -1212,8 +1226,10 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         }
         // a card that hung kept its piece (a find from it must stay the finder's): searched to the end, it is reported;
         // after a hang past the pool's silence limit (5 min without a ping) the pool has let it go: dropped
-        if (search_over() && came_back() > PIECE_SILENT_S && !mine) {
-            say(w.tag() + ": the piece it searched is no longer ours (no word to the pool for that long): the next one.");
+        double hungFor = 0;
+        if (search_over() && (hungFor = came_back()) > piece_silent_s() && !mine) {
+            say(w.tag() + ": the piece it searched is given up (no word to the pool for that long): the next one.");
+            if (!L.proof) give_back(L);      // still open there when it was never pinged; else the pool just says so
             continue;
         }
         const double secs = now_s() - t0;
@@ -1260,7 +1276,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             rq.push(std::move(j));
             continue;
         }
-        pieceSecs = secs;
+        if (hungFor <= 0) pieceSecs = secs;
         json keys = json::array();
         for (auto &f : found) keys.push_back(f.key.hex());
         Job j{Job::REPORT};
