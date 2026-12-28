@@ -11,6 +11,10 @@ const S = globalThis.BBSecp, L = globalThis.BBGpu.layout;
 let failed = 0, passed = 0;
 // Math.random from a seed (the sentinels' places, the salts): a run repeats
 { let a = Number(process.env.SEED || 1) >>> 0; Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+// The engine's clock is the emulated card's too: 20 ms a step and 1 ms any other dispatch, not this machine's time (its
+// pace, its walks and the random draws they take would follow the machine's load). clock.real: the real one
+const clock = { ms: 0, real: false }, realNow = performance.now.bind(performance);
+Object.defineProperty(globalThis, 'performance', { configurable: true, value: { now: () => (clock.real ? realNow() : clock.ms) } });
 function ok(c, what) { if (c) { passed++; console.log('  ok   ' + what); } else { failed++; console.log('  FAIL ' + what); } }
 
 // ---------- an emulated WebGPU device ----------
@@ -64,6 +68,7 @@ function card(opts) {
     let live = 0; for (let t = 0; t < npts; t++) live += liveT(t);
     const fault = (t, info) => (opts.fault ? opts.fault(t, Object.assign({ entry: entry, base: base, step: base + info.s, dispatch: id, live: live }, info)) : undefined);
     if (fault(-1, { what: 'dispatch', s: 0 }) === 'skip') return;
+    clock.ms += entry === 'step' ? 20 * steps : 1;
     if (opts.stepMs && entry === 'step') cardFree = Math.max(cardFree, Date.now()) + steps * opts.stepMs;
     if (opts.audit && (entry === 'step' || entry === 'probe')) auditSieve(tgs, ini);
     function check(h, t, s, off) {
@@ -148,8 +153,8 @@ function card(opts) {
       Object.defineProperty(globalThis.navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => ({ info: { vendor: 'emulated' }, limits: {}, features: new Set(), requestDevice: async () => device }) } });
       const e = await globalThis.BBGpu.create({ K, threads, WG });
       // walks of 16 steps: several a chunk (opts.realStep: the step time the engine learns). The check's cost fixed for
-      // both: a walk is made long enough that its check is 0.3% of it, and the emulated check takes 5 to 20 ms of this
-      // machine's CPU: over 8.9 ms (a busy machine) a chunk of 32 steps was one walk, not two
+      // both: a walk is made long enough that its check is 0.3% of it, and on the real clock the emulated check takes 5
+      // to 20 ms of this machine's CPU: from about 8 ms (a busy machine) the walks grow
       const fixed = (k, v) => Object.defineProperty(e, k, { configurable: true, get: () => v, set: () => {} });
       fixed('checkCost', 0);
       if (!opts.realStep) fixed('stepMs', 125);
@@ -559,6 +564,7 @@ const covered = (w) => w.walks.length > 0 && w.walks.every((x) => x.lanes.size =
   {
     // a card whose step takes 150 ms against a pace of 60 ms a dispatch: the pace stays at 1 step, and the step time
     // it gives (60 ms) would make walks 2.5 times longer than meant. The engine must learn the step it measures
+    clock.real = true;
     const slow = card({ realStep: true, stepMs: 150 });
     const e = await slow.engine(4, 64);
     await run(e, from, 4 * 9 * 64, 0, { segMax: 36 });
@@ -568,6 +574,7 @@ const covered = (w) => w.walks.length > 0 && w.walks.every((x) => x.lanes.size =
     await run(e, from, 400 * 9 * 64, 0, { segMax: 3600, stopOn: (x) => { if (x.pos.done > 0 && first == null) { first = { done: x.pos.done, ms: Date.now() - t0 }; return true; } return false; } });
     ok(learnt >= 140 && learnt < 400, 'the step time learnt is the one measured: ' + Math.round(learnt) + ' ms (each step 150 ms, the pace 60 ms a dispatch)');
     ok(first && first.done <= 16, 'the next walk is sized by it: its pos moved after ' + (first ? first.done + ' steps, ' + (first.ms / 1000).toFixed(1) + ' s' : 'never'));
+    clock.real = false;
   }
 
   console.log('tune(): one slow reading does not pick the shape');
