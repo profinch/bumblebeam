@@ -36,7 +36,9 @@ const hasSuspects = (db) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE name
 function suspectsBy(db, key) {
   return db.prepare(`WITH latest AS (SELECT l.puzzle, l.chunk, MAX(l.done_at) AS t FROM leases l WHERE l.status = 'done'
       AND EXISTS (SELECT 1 FROM suspects s WHERE s.puzzle = l.puzzle AND s.chunk = l.chunk) GROUP BY l.puzzle, l.chunk),
-    x AS (SELECT s.*, EXISTS (SELECT 1 FROM retry r WHERE r.puzzle = s.puzzle AND r.chunk = s.chunk) AS inr, COALESCE(a.t > s.done_at, 0) AS again
+    x AS (SELECT s.*, (EXISTS (SELECT 1 FROM retry r WHERE r.puzzle = s.puzzle AND r.chunk = s.chunk)
+        -- (a piece of an opened range is free in the range's bits, not in retry: sent back and not searched since)
+        OR (EXISTS (SELECT 1 FROM leases b WHERE b.id = s.lease AND b.status = 'redo') AND NOT COALESCE(a.t > s.done_at, 0))) AS inr, COALESCE(a.t > s.done_at, 0) AS again
       FROM suspects s LEFT JOIN latest a ON a.puzzle = s.puzzle AND a.chunk = s.chunk)
     SELECT ${key} AS k, COUNT(*) AS n, COUNT(DISTINCT client) AS nets, SUM(inr) AS retry, SUM(again) AS again, SUM(NOT inr AND NOT again) AS rest
     FROM x GROUP BY ${key} ORDER BY n DESC`).all();

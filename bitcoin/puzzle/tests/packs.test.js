@@ -180,7 +180,52 @@ const range = (L) => [Number((BigInt(L.from) - 2n ** BigInt(PZL - 1)) / BigInt(P
     y.pool.stop(); y.db.close();
     const z = makePool(base, x.dir);
     ok(!!z.pool.ranges, 'without POOL_RANGES the ranges stay on: their pieces are in no other table');
+    eq(z.db.prepare("SELECT v AS v FROM meta WHERE k = 'fingerprint'").get().v.split('/').slice(1).join('/'), CB + '/ranges', 'the fingerprint a build from before ranges checks is not the one it knows: it refuses to start');
     z.pool.stop();
+  }
+
+  console.log('a find from before the switch, its piece credited to another lease that is redone after it');
+  {
+    let x = makePool(Object.assign({}, base, { POOL_RANGES: '' }));
+    const w = who(), L = (await x.lease({ who: w }))[1], chunk = x.row(L.lease).chunk;
+    eq(x.good(L)[0], 200, 'the piece credited');
+    x.db.prepare("INSERT INTO leases (id, puzzle, chunk, client, issued, expires, status, done_at) VALUES ('found1', ?, ?, 'x', ?, ?, 'found', ?)").run(PZL, chunk, clock, clock, clock);
+    x.pool.stop(); x.db.close(); x = makePool(on, x.dir);
+    ok(!!x.db.prepare('SELECT 1 FROM keyed WHERE puzzle = ? AND chunk = ?').get(PZL, chunk), 'at the switch the found piece is written down as one never to hand out');
+    let hit = 0; const fast = x.prove(who());
+    const take = async () => { const q = await x.lease({ who: fast }); if (q[0] !== 200) return false; const [s, k] = range(q[1]); if (Number(chunk) >= s && Number(chunk) < s + k) hit++; return true; };
+    for (let i = 0; i < 20; i++) await take();
+    const F = (await x.lease({ who: w }))[1];
+    clock += 5;
+    const f = x.pool.report({ lease: F.lease, keys: [], rate: 1 }, 'net', BB);
+    ok(f[0] === 422 && x.row(L.lease).status === 'redo', 'the other lease of it redone', f);
+    while (await take());
+    eq(hit, 0, 'its piece never goes out again');
+    x.pool.stop(); x.db.close();
+  }
+
+  console.log('a second failed report: all of a device\'s pieces, a batch with the report and the rest after it');
+  {
+    let x = makePool(Object.assign({ POOL_REDO_BATCH: '3' }, on));
+    const w = x.prove(who()), other = x.prove(who()), a = A(640), b = A(641), sum = (q, ...v) => x.db.prepare(q).get(...v);
+    for (let i = 0; i < 20; i++) x.good((await x.lease({ who: w, addr: i % 2 ? a : b }))[1]);
+    const keep = (await x.lease({ who: other, addr: a }))[1]; x.good(keep);
+    const fail = async () => { const L = (await x.lease({ who: w, addr: a }))[1]; clock += 5; return x.pool.report({ lease: L.lease, keys: [], rate: 1 }, 'net', BB); };
+    let r = await fail();
+    eq(r[1].back, 128, 'the first one: a pack');
+    r = await fail();
+    ok(r[0] === 422 && r[1].back === 3 * 128 && /all the pieces this browser was credited for in the last 30 days/.test(r[1].error), 'the second: three packs with the answer, and told that all go', r);
+    eq(sum("SELECT COUNT(*) AS n FROM leases WHERE status = 'done' AND puzzle = ?", PZL).n, 17, '16 of its packs wait, the other card\'s stays');
+    x.pool.stop(); x.db.close();
+    x = makePool(Object.assign({ POOL_REDO_BATCH: '3' }, on), x.dir);   // a restart in the middle
+    for (let i = 0; i < 200 && x.db.prepare('SELECT 1 FROM redo_due').get(); i++) await new Promise((z) => setTimeout(z, 20));
+    const left = x.db.prepare("SELECT id FROM leases WHERE status = 'done' AND puzzle = ?").all(PZL);
+    ok(left.length === 1 && left[0].id === keep.lease, 'after a restart the rest goes back, the other card\'s stays', left.length);
+    const pa = sum('SELECT chunks, keys FROM players WHERE addr = ?', a), qa = sum('SELECT chunks, keys FROM puzzle_players WHERE addr = ?', a);
+    ok(pa.chunks === 128 && pa.keys === 128 * PIECE && qa.chunks === 128 && qa.keys === 128 * PIECE && !sum('SELECT 1 FROM players WHERE addr = ?', b) && !sum('SELECT 1 FROM puzzle_players WHERE addr = ?', b), 'the counts: one pack left of one address, none of the other', { pa, qa });
+    const g = x.pool.ranges.stats(PZL);
+    ok(sum('SELECT chunks FROM totals WHERE puzzle = ?', PZL).chunks === 128 && g.pieces_done + 4096 * g.done === 128, 'the totals and the ranges too', g);
+    x.pool.stop(); x.db.close();
   }
 
   console.log('fold and recount');

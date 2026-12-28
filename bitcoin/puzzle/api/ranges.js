@@ -13,6 +13,8 @@
 // Every call that writes runs inside the caller's transaction, next to the lease's own row.
 'use strict';
 
+// the bits set in a byte
+const ONES = Uint8Array.from({ length: 256 }, (_, v) => { let c = 0; for (; v; v &= v - 1) c++; return c; });
 const RANGE_LOG = 12, RANGE_PIECES = 1 << RANGE_LOG, PAGE = 32768, OPEN_STEP = 2;
 
 const get = (b, i) => (b[i >> 3] >> (i & 7)) & 1;
@@ -41,16 +43,13 @@ function biggest(given, size, maxLog) {
 // of 0 .. count - 1), bytes(name, n) -> n secret bytes, always the same for a name, shuffle(puzzle) -> its current row of `shuffles` ({ idx, hash, ranges }), legacy(puzzle, chunk) ->
 // null (never handed out), 'done', 'out' (never to be handed out here) or 'back' (given back: free again, and out of the
 // old list by this very call), randomInt(n), now(), open: ranges worked on at once, packLog: the largest pack's log2 }
-// the bits set in a byte
-const ONES = Uint8Array.from({ length: 256 }, (_, v) => { let c = 0; for (; v; v &= v - 1) c++; return c; });
-
 function createRanges(o) {
   const { db } = o, OPEN = o.open || 64, PACK_LOG = Math.min(RANGE_LOG, o.packLog == null ? 7 : o.packLog);
   const cols = db.prepare('PRAGMA table_info(shuffles)').all();
   if (cols.length && !cols.some((c) => c.name === 'ranges')) db.exec('ALTER TABLE shuffles ADD COLUMN ranges INTEGER DEFAULT 0');
   db.exec(`CREATE TABLE IF NOT EXISTS range_pages (puzzle INTEGER, page INTEGER, taken BLOB, done BLOB, PRIMARY KEY (puzzle, page)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS ranges (puzzle INTEGER, r INTEGER, opened INTEGER, free INTEGER, big INTEGER, ndone INTEGER, given BLOB, done BLOB, PRIMARY KEY (puzzle, r));
-    CREATE INDEX IF NOT EXISTS ranges_free ON ranges (puzzle, r, big) WHERE free > 0;`);
+    CREATE INDEX IF NOT EXISTS ranges_big ON ranges (puzzle, big, r) WHERE free > 0;`);
   // free: pieces to hand out; big: log2 of the largest free block (-1: none); ndone: pieces credited
 
   const sizeOf = (puzzle) => { const n = o.pieces(puzzle); return n < BigInt(RANGE_PIECES) ? Number(n) : RANGE_PIECES; };
@@ -69,12 +68,17 @@ function createRanges(o) {
     db.prepare(`UPDATE range_pages SET ${col} = ? WHERE puzzle = ? AND page = ?`).run(b, puzzle, page);
   }
 
+  // inside batch() the ranges changed are kept here and written once, at its end
+  let held = null;
   function load(puzzle, r) {
+    const h = held && held.get(puzzle + ':' + r);
+    if (h) return h.x;
     const x = db.prepare('SELECT given, done FROM ranges WHERE puzzle = ? AND r = ?').get(puzzle, r);
     return x ? { given: Buffer.from(x.given), done: Buffer.from(x.done) } : null;
   }
   // write a range's bits; a range with every piece credited loses its row and is done
   function save(puzzle, r, x) {
+    if (held) { held.set(puzzle + ':' + r, { puzzle, r, x }); return; }
     const size = sizeOf(puzzle), nd = count(x.done, 0, size);
     if (nd === size) {
       db.prepare('DELETE FROM ranges WHERE puzzle = ? AND r = ?').run(puzzle, r);
@@ -148,21 +152,25 @@ function createRanges(o) {
     return -1;
   }
 
-  // a pack of `want` pieces (rounded down to a power of two), less only when no range open has that many in a row:
-  // { chunk: BigInt (its first piece), n } or null (nothing left)
+  // a pack of `want` pieces (rounded down to a power of two), less only when no range has that many in a row and none is
+  // left to open: { chunk: BigInt (its first piece), n } or null (nothing left).
+  // Of the ranges with a block that large the OPEN most used up are drawn from: small packs finish the leftovers, large
+  // ones never see them. Leftovers (a big redo leaves thousands of ranges with a piece or two) are neither read nor
+  // counted as ranges in work, so they cost nothing and do not keep new ones from being opened
+  const fitting = db.prepare('SELECT r, big FROM ranges INDEXED BY ranges_big WHERE puzzle = ? AND free > 0 AND big >= ? ORDER BY big, r LIMIT ' + OPEN);
+  const largest = db.prepare('SELECT big FROM ranges INDEXED BY ranges_big WHERE puzzle = ? AND free > 0 ORDER BY big DESC LIMIT 1');
   function take(puzzle, want) {
     let k = Math.max(0, Math.min(PACK_LOG, Math.floor(Math.log2(Math.max(1, want)))));
-    const q = db.prepare('SELECT r, big FROM ranges WHERE puzzle = ? AND free > 0');
-    let rows = q.all(puzzle), more = true;
+    let fit = fitting.all(puzzle, k);
     // at most OPEN_STEP opened a call (4096 pieces looked up in the old tables each): the first leases after the start
     // fill the set together, none of them waits for all of it
-    for (let i = 0; more && i < OPEN_STEP && rows.length < OPEN; i++) { more = open(puzzle) !== null; if (more) rows = q.all(puzzle); }
-    // none has a block that large: one more range is opened, up to twice OPEN
-    if (!rows.some((x) => x.big >= k) && more && rows.length < 2 * OPEN && open(puzzle) !== null) rows = q.all(puzzle);
-    if (!rows.length) return null;
-    const most = rows.reduce((m, x) => Math.max(m, x.big), 0);
-    k = Math.min(k, most);
-    const fit = rows.filter((x) => x.big >= k), r = fit[o.randomInt(fit.length)].r;
+    for (let i = 0; i < OPEN_STEP && fit.length < OPEN && open(puzzle) !== null; i++) fit = fitting.all(puzzle, k);
+    if (!fit.length) {
+      const m = largest.get(puzzle);
+      if (!m) return null;
+      k = Math.min(k, m.big); fit = fitting.all(puzzle, k);
+    }
+    const r = fit[o.randomInt(fit.length)].r;
     const x = load(puzzle, r), i = choose(x.given, sizeOf(puzzle), k, rankOf(puzzle, r));
     if (i < 0) throw new Error('ranges: range ' + r + ' has no block of 2^' + k + ' its row says it has');
     put(x.given, i, 1 << k, 1);
@@ -171,6 +179,13 @@ function createRanges(o) {
   }
 
   // a piece of a range opened already (its bits are kept here, not in the old tables)
+  // many changes (never a take()) with each range read and written once; inside the caller's transaction, as all here
+  function batch(f) {
+    if (held) return f();
+    held = new Map();
+    let all;
+    try { const v = f(); all = held; held = null; for (const h of all.values()) save(h.puzzle, h.r, h.x); return v; } finally { held = null; }
+  }
   const owns = (puzzle, chunk) => bits(puzzle, at(chunk).r).taken === 1;
   function reload(puzzle, r) {
     const x = load(puzzle, r);
@@ -212,7 +227,7 @@ function createRanges(o) {
     return { total: Number(rangesOf(puzzle)), taken, done, working: s.working, open: s.open, free: s.free, pieces_done: s.ndone };
   }
 
-  return { take, credit, uncredit, giveBack, close, owns, stats, open, RANGE_PIECES, PACK_MAX: 1 << PACK_LOG };
+  return { take, credit, uncredit, giveBack, close, owns, stats, open, batch, RANGE_PIECES, PACK_MAX: 1 << PACK_LOG };
 }
 
 module.exports = { createRanges, RANGE_PIECES, RANGE_LOG };

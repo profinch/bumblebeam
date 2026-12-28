@@ -161,6 +161,7 @@ taken only where it means something: `POOL_MAX_BACK_ADDR`/`_NET` (no piece given
 | `POOL_TARGETS` | 256 | the targets the page's engine holds (255 places for check keys and decoys); a page that holds fewer is told to reload (426) |
 | `POOL_CHECKS_MEAN` | 192 | check keys per piece on average (1 + Poisson(mean − 1)) |
 | `POOL_REDO_WINDOW` | 64 | pieces sent back at a failed report |
+| `POOL_REDO_BATCH` | 250 | leases taken back at once after a second failed report; the rest in batches, the API answering between them |
 | `POOL_REDO_DAYS` | 30 | how far back they are taken; credited pieces and slices older than this at the month's kept backup fold into counts (`DATA_DIR/fold-ok`, FLOWS §10 "Rows") |
 | `POOL_FOLD_BATCH` | 500 | credited pieces and slices folded in one turn of the event loop |
 | `POOL_STRIKE_DAYS` | 7 | a second failure within this sends back all of `POOL_REDO_DAYS` |

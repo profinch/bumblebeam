@@ -276,7 +276,7 @@
   // the rules' words on ranges and packs, only while the pool works that way (/api/pool's `ranges`)
   function rangesRule(s) {
     var g = s.ranges;
-    return g ? '<p>The pieces are grouped into ranges: a range is ' + fmtInt(g.keys / s.chunk_keys) + ' pieces in a row, 2' + sup(Math.round(Math.log2(g.keys))) + ' keys. The secret order picks the ranges, a few dozen are worked on at once, and inside each one the pieces go out in a secret order too. A fast card on bbsearch 0.4.0 or later gets a pack: up to 128 pieces in a row as one task, about five minutes of its work. A pack follows the rules of a piece: one set of check keys, one report, credited or given back whole, and every piece in it counts.</p>' : '';
+    return g ? '<p>The pieces are grouped into ranges: a range is ' + fmtInt(g.keys / s.chunk_keys) + ' pieces in a row, 2' + sup(Math.round(Math.log2(g.keys))) + ' keys. The secret order picks the ranges, a few dozen are worked on at once, and inside each one the pieces go out in a secret order too. A fast card on bbsearch 0.4.0 or later gets a pack: up to 128 pieces in a row as one task, about five minutes of its work. A pack follows the rules of a piece: one set of check keys, one report, credited or given back whole. The check keys are spread over all of it, so the odds of being caught below are those for a part of the pack; credit counts every piece in it, and when pieces are sent back after a failed report they go by whole packs.</p>' : '';
   }
   // the rules' numbers for the puzzle searched now (n) and the one after it: s is /api/pool
   var HOME_GPU = 1.7e9; // an RTX 3090 on the page (WebGPU), as /rules says

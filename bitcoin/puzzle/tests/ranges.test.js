@@ -141,5 +141,32 @@ console.log('the cost at 0 % and at 50 % of #71 done');
   ok(a.short + b.short === 0, 'every pack of the size asked for', { a, b });
 }
 
+console.log('leftovers: thousands of ranges with one piece free (a big redo) neither slow a pack down nor make it smaller');
+{
+  const { db, R } = make(2n ** 37n, { open: 64 }), tx = (f) => { db.exec('BEGIN'); const v = f(); db.exec('COMMIT'); return v; };
+  const time = () => { const t = performance.now(); let small = 0; tx(() => { for (let i = 0; i < 300; i++) if (R.take(71, 128).n < 128) small++; }); return { ms: (performance.now() - t) / 300, small }; };
+  time();
+  const few = time(), full = Buffer.alloc(512, 255); full[9] &= ~4;
+  tx(() => { for (let r = 0; r < 20000; r++) db.prepare('INSERT OR IGNORE INTO ranges VALUES (71, ?, 1, 1, 0, 4095, ?, ?)').run(2 ** 24 + r, full, full); });
+  const many = time();
+  ok(many.small === 0 && many.ms < 3 * few.ms + 1, `a pack of 128 each time, ${few.ms.toFixed(2)} ms without them, ${many.ms.toFixed(2)} ms with 20000`, { few, many });
+  const one = tx(() => R.take(71, 1));
+  ok(Number(one.chunk) >= 2 ** 24 * RANGE_PIECES && Number(one.chunk) < (2 ** 24 + 20000) * RANGE_PIECES, 'a single piece comes out of the leftovers');
+}
+
+console.log('a batch of changes: the same as one by one');
+{
+  const a = make(2 * RANGE_PIECES), b = make(2 * RANGE_PIECES), dump = (x) => JSON.stringify([x.db.prepare('SELECT r, free, big, ndone, hex(given) AS g, hex(done) AS d FROM ranges ORDER BY r').all(), x.db.prepare('SELECT page, hex(taken) AS t, hex(done) AS d FROM range_pages').all()]);
+  for (const { db, R } of [a, b]) {
+    db.exec('BEGIN'); while (R.take(71, 128)); for (let i = 0; i < 2 * RANGE_PIECES; i += 128) R.credit(71, BigInt(i), 128); db.exec('COMMIT');
+  }
+  const back = Array.from({ length: 500 }, () => BigInt(crypto.randomInt(2 * RANGE_PIECES))), run = (R) => { for (const c of back) R.giveBack(71, c, 1); R.close(71, back[0], 1); for (const c of back.slice(100, 200)) R.credit(71, c, 1); };
+  run(a.R); b.R.batch(() => run(b.R));
+  ok(dump(a) === dump(b) && a.R.stats(71).working === 2, 'ranges done before, given back, closed and credited');
+  const before = dump(b); let threw = false;
+  b.db.exec('BEGIN'); try { b.R.batch(() => { b.R.giveBack(71, 1n, 1); throw new Error('x'); }); } catch (_) { threw = true; } b.db.exec('ROLLBACK');
+  ok(threw && dump(b) === before && b.R.batch(() => 5) === 5, 'one that throws leaves nothing behind');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

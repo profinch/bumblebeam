@@ -888,7 +888,7 @@ to \"2O\"…", "out of range…", "... empty is the default…"; server.test "a 
 | Chunk | 2^33 keys | `POOL_CHUNK_BITS` | pool.js:21 |
 | Targets | 256 | `POOL_TARGETS` | pool.js:31 |
 | Check keys | 1 + Poisson(191), mean 192 | `POOL_CHECKS_MEAN` | pool.js:30 |
-| Redo | 64 pieces / 30 days / 2nd failure in 7 days → all | `POOL_REDO_WINDOW`, `POOL_REDO_DAYS`, `POOL_STRIKE_DAYS` | pool.js:32 |
+| Redo | 64 pieces / 30 days / 2nd failure in 7 days → all, `POOL_REDO_BATCH` (250) leases with the report, the rest in batches after it (`redo_due`, `redoRest`; goes on after a restart) | `POOL_REDO_WINDOW`, `POOL_REDO_DAYS`, `POOL_STRIKE_DAYS` | pool.js:32 |
 | Lease | 90 min; pings to 4× (360 min) + `held`, in steps to now+10 min | `POOL_LEASE_MINUTES` | pool.js:41-43, 929 |
 | Grace | 600 s | – | pool.js:43 |
 | Silent | 300 s | – | pool.js:45 |
@@ -1056,8 +1056,9 @@ key = 2^(N-1) + c·2^CHUNK_BITS + i      c = r·4096 + p      a pack: 2^k pieces
 
 **Order.** The Shuffle's permutation goes over ranges (`shuffles.ranges`: its counter); one opened under any Shuffle is
 never opened again (`range_pages.taken`). `POOL_RANGES_WORKING` (64) of them are worked on at once, at most two opened a
-lease. A lease takes a random one of those with a free block of its size, and in it the block that comes first in the
-range's own secret order; small packs come out of the smallest free blocks, so the large ones stay whole.
+lease. A lease draws one of the (at most 64) most used up ranges with a free block of its size, and in it takes the block that
+comes first in the range's own secret order; small packs come out of the smallest free blocks, so the large ones stay
+whole. Ranges with only leftovers smaller than what is asked for do not count as in work.
 
 **Who gets a pack** (`packFor`): bbsearch 0.4.0 or later on a card, as many pieces as its own proven speed (`who`)
 searches in 5 min (`PACK_S`), rounded down to a power of two, at most `POOL_PACK_MAX` (128 = 2^40 keys: bbsearch refuses
@@ -1091,6 +1092,11 @@ the work since lost; so a copy is made right before the switch.
 **Shown.** `/api/pool` has `ranges` (`keys` of one, `total`, `opened`, `done`; counted once a minute) only while they are on:
 /pool then shows a row of them and /rules a paragraph (`render.js rangesRule`). A puzzle's whole range of keys is its
 *keyspace* on the site; "key range" stays the name of its first and last key (`range` in the API).
+
+**The switch.** One transaction writes `meta.ranges`, adds `/ranges` to `meta.fingerprint` (a build from before ranges
+checks it at its start and refuses: "the pool's secret or POOL_CHUNK_BITS is not the one…") and puts the pieces of finds
+into `keyed`. While ranges are off the build before can be put back: it makes the two dropped lease indexes again at its
+start (seconds to a minute on a large database) and does not see the BPRX nodes in `bprx_packs`.
 
 **Known limits.** The `suspects` list names a pack by its first piece. A stopped card gives its whole pack back: up to
 5 min of its work.

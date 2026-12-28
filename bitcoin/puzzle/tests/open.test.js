@@ -46,6 +46,20 @@ const mk = () => require('../api/pool.js').createPool({
     if (!same()) { wrong++; first = first || what; }
   }
   ok(!wrong && Object.values(steps).every((n) => n > 0), 'after each of 1500 steps the leases in memory are the database\'s (' + JSON.stringify(steps) + ')', { wrong, first });
+  // a write on its own that fails (a full disk): the copy is read again
+  {
+    const L = (await pool.lease({ addr: A(722), who: crypto.randomBytes(16).toString('hex'), slots: 256 }, 'disk', ''))[1];
+    db.exec("CREATE TEMP TRIGGER zz_fail AFTER UPDATE OF expires ON main.leases BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    clock += 5000; let threw = false;
+    try { pool.ping({ lease: L.lease, rate: 1 }); } catch (e) { threw = /disk/.test(e.message); }
+    db.exec('DROP TRIGGER zz_fail');
+    ok(threw && same(), 'a ping whose write fails: the leases in memory are still the database\'s');
+    // a restart: a lease that was searched counts before its first ping
+    pool.ping({ lease: L.lease, rate: 1 }); const n = pool.stats().active;
+    pool.stop(); db.close(); clock += 20; pool = mk(); db = pool.db;
+    const at0 = pool.stats().active; clock += 60; const at60 = pool.stats().active;
+    ok(n > 0 && at0 >= 1 && at60 === 0, 'after a restart it counts as searching until its ping is overdue', { n, at0, at60 });
+  }
   // a crowd's first pings in one second: written together, before anything that counts them; also when a lease waiting
   // for a new Shuffle asks for its limits again inside its transaction
   {

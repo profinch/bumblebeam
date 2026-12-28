@@ -497,7 +497,8 @@ function createPool(o) {
     const fp = hmac('fingerprint').toString('hex').slice(0, 16) + '/' + CHUNK_BITS;
     const was = metaGet('fingerprint');
     if (was === undefined) metaSet('fingerprint', fp);
-    else if (was !== fp) throw new Error('the pool\'s secret or POOL_CHUNK_BITS is not the one this database was made with: the order of the pieces would break (restore the secret, or start a new database)');
+    // (`/ranges`: written when ranges are switched on, so that a build from before them refuses to start here)
+    else if (was !== fp && was !== fp + '/ranges') throw new Error('the pool\'s secret or POOL_CHUNK_BITS is not the one this database was made with: the order of the pieces would break (restore the secret, or start a new database)');
   }
 
   let statsCache = null, statsOld = false; // statsOld: something was written since
@@ -524,6 +525,7 @@ function createPool(o) {
     if (s >= pingLong.s || t - pingLong.t > 120 || t < pingLong.t) pingLong = { s, t };
     return s;
   }
+  const startedAt = now();
   const alive = () => { pingS(); return Math.max(ALIVE_MIN, Math.ceil(2.5 * pingLong.s)); };
 
   // A lease's first ping, and its first with a speed, are written to its row (`pinged`). Up to PING_NOW a second at once;
@@ -533,11 +535,13 @@ function createPool(o) {
   let pingSec = 0, pingN = 0;
   const writePings = () => { for (const [id, v] of pingDue) db.prepare("UPDATE leases SET pinged = ? WHERE id = ? AND status = 'open'").run(v, id); };
   let inTx = false;   // inside atomic(), which has written them already
+  // a write of a lease on its own, outside atomic(): failed (a full disk), the copy of the open leases is read again
+  const alone = (f) => { try { return f(); } catch (e) { openStale = true; throw e; } };
   const flushPings = () => { if (pingDue.size && !inTx) atomic(() => {}); };
   function markPinged(id, v) {
     const s = Math.floor(Date.now() / 1000);
     if (s !== pingSec) { pingSec = s; pingN = 0; }
-    if (++pingN <= PING_NOW && !pingDue.has(id)) db.prepare('UPDATE leases SET pinged = ? WHERE id = ?').run(v, id); else pingDue.set(id, v);
+    if (++pingN <= PING_NOW && !pingDue.has(id)) alone(() => db.prepare('UPDATE leases SET pinged = ? WHERE id = ?').run(v, id)); else pingDue.set(id, v);
   }
 
   // ---------- the open leases, in memory ----------
@@ -901,7 +905,18 @@ function createPool(o) {
     || db.prepare("SELECT 1 FROM leases INDEXED BY leases_open WHERE status = 'found' AND puzzle = ? AND chunk = ?").get(puzzle, chunk));
   let KEYRANGES = null;
   if (envNum('POOL_RANGES', 0, 0, 1, true) === 1 || metaGet('ranges') === '1') {
-    if (metaGet('ranges') !== '1') { metaSet('ranges', '1'); console.log('pool: ranges on (for good: the pieces handed out from now on are kept in the ranges\' bits)'); }
+    if (metaGet('ranges') !== '1') {
+      atomic(() => {
+        metaSet('ranges', '1');
+        // A build from before ranges on this database would hand out again what they gave: the fingerprint it checks at
+        // its start is no longer the one it knows
+        metaSet('fingerprint', metaGet('fingerprint') + '/ranges');
+        // a found piece is kept from going out by its lease; in a range by `keyed` (giveBack: another lease of the same
+        // piece, credited before, may be redone)
+        db.exec("INSERT OR IGNORE INTO keyed (puzzle, chunk) SELECT puzzle, chunk FROM leases INDEXED BY leases_open WHERE status = 'found' AND sub IS NULL");
+      });
+      console.log('pool: ranges on (for good: the pieces handed out from now on are kept in the ranges\' bits)');
+    }
     KEYRANGES = require('./ranges.js').createRanges({
       db, pieces: chunkCount, order: (name, count) => permOf(hmac(name), count),
       bytes: (name, n) => crypto.createCipheriv('aes-256-ctr', hmac(name), Buffer.alloc(16)).update(Buffer.alloc(n)), shuffle: lastShuffle, legacy: legacyPiece,
@@ -1432,7 +1447,7 @@ function createPool(o) {
         rows.push(r);
       }
       r.keys += Number(leaseSize(extra));
-      if (extra.sub == null) r.chunks += 1;
+      r.chunks += piecesOf(extra);
       rows.sort((a, b) => b.keys - a.keys || b.chunks - a.chunks || (a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0));
     }
     return rows.slice(0, KIT.TOP);
@@ -1461,7 +1476,7 @@ function createPool(o) {
   // a lease of a puzzle that is over: marked, so its end (run out, given back) is not counted against its searcher.
   // Its beat goes too: the page pings no more, and a solved puzzle's pages going quiet at once must not look like an
   // outage in front of the API (which would hold everyone's leases)
-  const overLease = (l) => { db.prepare('UPDATE leases SET over = 1 WHERE id = ?').run(l.id); beats.delete(l.id); return OVER(l.puzzle); };
+  const overLease = (l) => { alone(() => db.prepare('UPDATE leases SET over = 1 WHERE id = ?').run(l.id)); beats.delete(l.id); return OVER(l.puzzle); };
   // reports: one ({ lease, keys, ... }) or a run ({ reports: [...] }, at most PIECES_MAX): { results: [[status,
   // answer], ...] } in their order, each as its own report's
   function reports(body, client, ua) {
@@ -1469,6 +1484,74 @@ function createPool(o) {
     if (!body.reports.length || body.reports.length > PIECES_MAX) return [400, { error: 'reports: 1 to ' + PIECES_MAX + ' of them' }];
     const results = body.reports.map((r) => (r && typeof r === 'object' && !Array.isArray(r) ? report(r, client, ua) : [400, { error: 'a JSON object, please' }]));
     return [200, { results, credited: results.reduce((a, r) => a + (r[0] === 200 ? r[1].credited : 0), 0) }];
+  }
+  // ---------- a redo ----------
+  // A failed report sends back what its device was credited for: the last REDO_WINDOW pieces, or at a second one in
+  // STRIKE_DAYS all of REDO_DAYS. That may be hundreds of thousands of leases (~0.15 ms each): REDO_BATCH with the
+  // report, the rest in batches with the event loop free between them, kept in `redo_due` over a restart
+  const REDO_BATCH = envNum('POOL_REDO_BATCH', 250, 1, 1e6, true);
+  db.exec('CREATE TABLE IF NOT EXISTS redo_due (who TEXT PRIMARY KEY, since INTEGER, until INTEGER) WITHOUT ROWID');
+  const redoRows = db.prepare("SELECT id, puzzle, chunk, sub, subn, pn, addr, who, issued, done_at FROM leases WHERE who = ? AND status = 'done' AND done_at > ? AND done_at <= ? ORDER BY done_at DESC LIMIT ?");
+  // inside atomic: credited leases back to the pool and out of every count; returns how many pieces
+  function takeBack(rows) {
+    const per = new Map(); // address -> puzzle -> { n, ns }
+    const all = () => {
+      for (const d of rows) {
+        giveBack(d, 'redo');
+        credit(d, -1);
+        addrCount(d, d.done_at, null, -1);
+        // (a row of an address merged away and not moved yet: the address kept)
+        const a = mergedTo(d.addr) || d.addr;
+        if (!a) continue;
+        if (!per.has(a)) per.set(a, new Map());
+        const m = per.get(a), x = m.get(d.puzzle) || { n: 0, ns: 0 };
+        x.n += piecesOf(d); x.ns += subsOf(d); m.set(d.puzzle, x);
+      }
+    };
+    if (KEYRANGES) KEYRANGES.batch(all); else all();
+    for (const [a, m] of per) {
+      for (const r of Object.keys(RANGES)) meHist.delete(a + ' ' + r);
+      // taken off the address's rows, not counted anew from all it has left (recount: seconds for a farm)
+      for (const [pz, x] of m) {
+        const keys = x.n * Number(chunkSize(pz)) + x.ns * Number(SLICE_SIZE);
+        db.prepare('UPDATE puzzle_players SET chunks = chunks - ?, slices = slices - ?, keys = keys - ? WHERE puzzle = ? AND addr = ?').run(x.n, x.ns, keys, pz, a);
+        db.prepare('DELETE FROM puzzle_players WHERE puzzle = ? AND addr = ? AND chunks <= 0 AND slices <= 0').run(pz, a);
+        db.prepare('UPDATE players SET chunks = chunks - ?, slices = slices - ?, keys = keys - ? WHERE addr = ?').run(x.n, x.ns, keys, a);
+      }
+      const p = db.prepare('SELECT chunks, slices, joined FROM players WHERE addr = ?').get(a);
+      // its last and its first credit are those of the pieces left (one step in an index each); the first one gone, the
+      // rows are walked: the newest go first, so that is once, at the end of a redo
+      const e = db.prepare(`SELECT MAX(hi) AS last, MIN(lo) AS joined FROM (SELECT (SELECT MAX(done_at) FROM leases WHERE addr = x.a AND status = 'done') AS hi, (SELECT MIN(done_at) FROM leases WHERE addr = x.a AND status = 'done') AS lo
+          FROM (SELECT ?1 AS a UNION ALL SELECT src FROM merges WHERE dst = ?1) x UNION ALL SELECT last, joined FROM slice_folds WHERE addr = ?1 OR addr IN (SELECT src FROM merges WHERE dst = ?1))`).get(a);
+      if (!p || (p.chunks <= 0 && p.slices <= 0) || e.joined !== p.joined) recount(a);
+      else db.prepare('UPDATE players SET last = ? WHERE addr = ?').run(e.last, a);
+    }
+    histCache.clear(); playersCache = null; sharesCache = null;
+    return rows.reduce((a, d) => a + (piecesOf(d) || 1), 0);
+  }
+  let redoing = false;
+  function redoRest() {
+    if (redoing) return;
+    redoing = true;
+    const step = () => {
+      if (stopped) return;
+      const h = performance.now();
+      let more = false, wait = 0;
+      try {
+        const d = db.prepare('SELECT * FROM redo_due LIMIT 1').get();
+        if (d) more = atomic(() => {
+          const rows = redoRows.all(d.who, d.since, d.until, REDO_BATCH);
+          if (rows.length) takeBack(rows);
+          if (rows.length < REDO_BATCH) db.prepare('DELETE FROM redo_due WHERE who = ?').run(d.who);
+          else db.prepare('UPDATE redo_due SET until = ? WHERE who = ?').run(rows[rows.length - 1].done_at, d.who);
+          return true;
+        });
+      } catch (e) { console.error('pool: taking back a device\'s pieces:', e.message); more = true; wait = 5000; }
+      if (!more) { redoing = false; return; }
+      // a third of the time at most
+      setTimeout(step, wait || Math.max(5, 2 * (performance.now() - h))).unref();
+    };
+    setImmediate(step);
   }
   function report(body, client, ua) {
     if (SHADOW.on && String(body.lease || '').startsWith('bp-')) { try { return SHADOW.proofReport(body); } catch (e) { console.error('pool: bprx proof report:', e.message); return [500, { error: 'the proof report could not be taken' }]; } }
@@ -1496,27 +1579,24 @@ function createPool(o) {
     beats.delete(l.id);
     provenForget(l);
     if (!ok) {
-      let back = 0;
+      let back = 0, rest = false;
       atomic(() => {
         giveBack(l, 'failed', { done_at: now() });
         if (l.who && REDO_WINDOW > 0) {
           const strikes = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE who = ? AND status = 'failed' AND done_at > ?").get(l.who, now() - STRIKE_DAYS * 86400).n;
-          const rows = db.prepare("SELECT id, puzzle, chunk, sub, subn, pn, addr, who, issued, done_at FROM leases WHERE who = ? AND status = 'done' AND done_at > ? ORDER BY done_at DESC LIMIT ?").all(l.who, now() - REDO_DAYS * 86400, strikes >= 2 ? 1e9 : REDO_WINDOW);
+          const since = now() - REDO_DAYS * 86400, rows = redoRows.all(l.who, since, now(), strikes >= 2 ? REDO_BATCH + 1 : REDO_WINDOW);
           // REDO_WINDOW is in pieces: packs reach it in a lease or two (a run of slices counts as one, as before)
           if (strikes < 2) { let k = 0, n = 0; while (k < rows.length && n < REDO_WINDOW) n += piecesOf(rows[k++]) || 1; rows.length = k; }
-          back = rows.reduce((a, d) => a + (piecesOf(d) || 1), 0);
-          for (const d of rows) {
-            giveBack(d, 'redo');
-            credit(d, -1);
-            addrCount(d, d.done_at, null, -1);
+          // more than a batch: the rest after this answer (redoRest)
+          else if (rows.length > REDO_BATCH) {
+            rows.length = REDO_BATCH; rest = true;
+            db.prepare('INSERT INTO redo_due (who, since, until) VALUES (?, ?, ?) ON CONFLICT (who) DO UPDATE SET since = MIN(since, excluded.since), until = MAX(until, excluded.until)').run(l.who, since, rows[rows.length - 1].done_at);
           }
-          // (a row of an address merged away and not moved yet: the address kept)
-          const addrs = new Set(rows.map((d) => mergedTo(d.addr) || d.addr));
-          for (const a of addrs) for (const r of Object.keys(RANGES)) meHist.delete(a + ' ' + r);
-          for (const a of [...addrs].filter(Boolean)) recount(a);
+          back = takeBack(rows);
         }
       });
-      return [422, { error: 'the check keys are not all there: the piece goes back to the pool, no credit' + (back ? ', and so ' + (back === 1 ? 'does the piece' : 'do the ' + back + ' pieces') + ' this browser was credited for lately (they are searched again)' : ''), back }];
+      if (rest) redoRest();
+      return [422, { error: 'the check keys are not all there: the piece goes back to the pool, no credit' + (rest ? ', and so do all the pieces this browser was credited for in the last ' + REDO_DAYS + ' days (they are searched again)' : back ? ', and so ' + (back === 1 ? 'does the piece' : 'do the ' + back + ' pieces') + ' this browser was credited for lately (they are searched again)' : ''), back }];
     }
     let gpu = null;
     try { gpu = cardOf(body, ua); } catch (e) { console.error('pool: card name:', e.message); }
@@ -1587,7 +1667,7 @@ function createPool(o) {
     beats.set(l.id, body.idle ? { rate: 0, seen: 0, idle: true, sped: !!(b0 && b0.sped), client: l.client } : { rate, seen: t, sped: sped || !!(b0 && b0.sped), client: l.client });
     const most = l.issued + LEASE_MAX + held;
     if (!body.idle && exp < t + 600 && exp < most) { exp = Math.min(most, t + 600); ext = 1; }
-    if (exp !== l.expires || held !== (l.held || 0) || heldTo !== l.held_to) db.prepare('UPDATE leases SET expires = ?, held = ?, held_to = ?, ext = ext + ? WHERE id = ?').run(exp, held, heldTo, ext, l.id);
+    if (exp !== l.expires || held !== (l.held || 0) || heldTo !== l.held_to) alone(() => db.prepare('UPDATE leases SET expires = ?, held = ?, held_to = ?, ext = ext + ? WHERE id = ?').run(exp, held, heldTo, ext, l.id));
     // its end now, and how much longer an outage may still hold it past that end and its grace: the page's deadline
     // for its report is the server's (web/pool.js reportDeadline), at its cap too
     return [200, { ok: true, expires: exp, hold: HOLD_MAX - held, ping_s: pingS() }];
@@ -1645,7 +1725,7 @@ function createPool(o) {
       // a piece of an opened range: out of it for good. In `keyed` even when the lease holds it: a pack's other pieces may
       // have come back to the pool with it
       const inRanges = !!KEYRANGES && KEYRANGES.close(l.puzzle, kc, 1);
-      if (!inRanges && l.sub == null && kc === String(l.chunk)) return;
+      if (!KEYRANGES && l.sub == null && kc === String(l.chunk)) return;
       db.prepare('INSERT OR IGNORE INTO keyed (puzzle, chunk) VALUES (?, ?)').run(l.puzzle, kc);
       db.prepare('INSERT OR IGNORE INTO issued (puzzle, chunk) VALUES (?, ?)').run(l.puzzle, kc);
       db.prepare('DELETE FROM retry WHERE puzzle = ? AND chunk = ?').run(l.puzzle, kc);
@@ -1789,7 +1869,7 @@ function createPool(o) {
   function stats() {
     const tc = Date.now();
     const age = statsCache ? tc - statsCache.t : Infinity;
-    if (age < 1000 && !statsOld || statsMs > 25 && age >= 0 && age < 20 * statsMs) return statsCache.v;
+    if (age < 1000 && !statsOld || statsMs > 25 && age >= 0 && age < Math.min(20 * statsMs, 5000)) return statsCache.v;
     const h = performance.now();
     statsOld = false;
     statsCache = { t: tc, v: Object.assign(statsNow(), o.release ? { release: o.release() } : {}) };
@@ -1834,7 +1914,8 @@ function createPool(o) {
       for (const r of openLeases().values()) {
         if (r.puzzle !== puzzle || r.expires <= tn) continue;
         const b = beats.get(r.id);
-        if (b ? b.idle || b.seen <= tn - live : r.issued <= tn - live) continue;
+        // (right after a start no one has pinged yet: a lease that was searched before it counts till its ping is due)
+        if (b ? b.idle || b.seen <= tn - live : r.issued <= tn - live && !(r.pinged === 2 && tn - startedAt < live)) continue;
         const v = (b && b.rate) || 0;
         if (!r.who) { active++; const x = v || proven(r.client); add(r.client, x); if (r.addr) parts.push([r.client, r.addr, '', x, r.worker]); continue; }
         const k = r.client + '/' + r.who, g = byWho.get(k) || { client: r.client, who: r.who, rates: [], n: 0, q: 0, addrs: new Map(), worker: null };
@@ -2468,6 +2549,7 @@ function createPool(o) {
   function stop(code) { try { flushPings(); } catch (e) { console.error('pool: first pings:', e.message); } stopped = true; timers.forEach(clearInterval); if (SHADOW.stop) SHADOW.stop(code); }
   // (a merge cut short by a restart: its lease rows go on moving; started once all above is made)
   mergeMove();
+  redoRest();
   fold();
   return { bprx: SHADOW, ranges: KEYRANGES, stop, receiptPub: KIT.pubHex(receiptKey), transportPub, transportPublished: SEAL.TRANSPORT_PUB, vaultKeyOnDisk, clientNet, clientIp, handle, sweep, stats, liveWrite, whoHash: (who) => hmac('bench', clientNet(who)).toString('hex').slice(0, 12), db, finds, merge, merges, mergeMove, mergeCheck, mergeMessage, lease, report, reports, release, releases, ping, me, prune, fold, piece, target, dashStats, dashPeriod, history, keepDays: KEEP_DAYS,
     // for the tests only: no request reaches these
