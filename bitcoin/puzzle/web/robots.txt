@@ -6,10 +6,12 @@
 User-agent: *
 Allow: /
 # redirects to an outside block explorer, a never-ending event stream, one searcher's numbers, and answers that ask
-# the Bitcoin node each time
+# the Bitcoin node each time (a rule closes everything that starts with it: /api/pool/me alone would close
+# /api/pool/merges too)
 Disallow: /api/go/
 Disallow: /api/pool/live
-Disallow: /api/pool/me
+Disallow: /api/pool/me?
+Disallow: /api/pool/me/
 Disallow: /api/address/
 Disallow: /api/fees
 Disallow: /api/puzzles/*/utxos

@@ -21,8 +21,8 @@ const WEB = path.join(__dirname, '..', 'web');
     // a robots.txt path rule: a prefix, * for any characters
     const blocked = (p) => dis.some((d) => new RegExp('^' + d.replace(/[.?+^$()[\]{}|\\]/g, '\\$&').replace(/\*/g, '.*')).test(p));
     ok(/^User-agent: \*$/m.test(robots) && /^Allow: \/$/m.test(robots), 'every crawler, every page');
-    ok(['/api/puzzles', '/api/puzzles/71', '/api/events', '/api/pool', '/api/bench', '/api/pool/finds'].every((p) => !blocked(p)), 'the API the pages are filled from is open (a renderer needs it)');
-    ok(['/api/go/address/x', '/api/pool/live', '/api/pool/me?addr=x', '/api/puzzles/71/utxos', '/api/fees', '/api/address/x'].every(blocked), 'redirects, the event stream, one searcher\'s numbers and the node\'s own answers are not');
+    ok(['/api/puzzles', '/api/puzzles/71', '/api/events', '/api/pool', '/api/bench', '/api/pool/finds', '/api/pool/merges'].every((p) => !blocked(p)), 'the API the pages are filled from is open (a renderer needs it)');
+    ok(['/api/go/address/x', '/api/pool/live', '/api/pool/me?addr=x', '/api/pool/me/history?addr=x', '/api/pool/me/devices?addr=x', '/api/puzzles/71/utxos', '/api/fees', '/api/address/x'].every(blocked), 'redirects, the event stream, one searcher\'s numbers and the node\'s own answers are not');
     ok(/^Sitemap: https:\/\/puzzle\.bumblebeam\.org\/sitemap\.xml$/m.test(robots), 'it names the sitemap');
 
     console.log('the sitemap\'s pages');
