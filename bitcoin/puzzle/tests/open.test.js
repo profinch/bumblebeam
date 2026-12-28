@@ -100,6 +100,16 @@ const mk = () => require('../api/pool.js').createPool({
   const got = await Promise.all(jobs.map((j) => two.hashes(...j)));
   ok(got.every((g, i) => g.join() === here.hashes(...jobs[i]).join()), '20 leases\' check keys on two threads: the same, each its own');
   eq((await none.hashes(...jobs[0])).join(), got[0].join(), 'with no thread: the same');
+  // no thread to be had (memory, a pids limit): every lease still gets its keys, and a thread is tried again
+  {
+    const wt = require('worker_threads'), W = wt.Worker; let left = 1, made = 0;
+    wt.Worker = function (...x) { if (left-- > 0) throw new Error('no thread'); made++; return new W(...x); };
+    const P = R.makeRingerPool(S, 1), a = await Promise.all(jobs.slice(0, 3).map((j) => P.hashes(...j)));
+    ok(a.every((g, i) => g.join() === got[i].join()) && made === 1, 'the first thread refused: its lease is answered, the next ones by a thread');
+    left = 99; const Q = R.makeRingerPool(S, 1), b = []; for (const j of jobs.slice(0, 5)) b.push(await Q.hashes(...j));
+    ok(b.every((g, i) => g.join() === got[i].join()) && left === 96, 'refused every time: all answered on the main one, after three tries no more', left);
+    wt.Worker = W;
+  }
   let refused = false; try { await two.hashes(1n, [1n << 44n]); } catch (_) { refused = true; }
   ok(refused, 'an offset too large is refused as before');
   done();

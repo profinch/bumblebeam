@@ -1098,5 +1098,5 @@ checks it at its start and refuses: "the pool's secret or POOL_CHUNK_BITS is not
 into `keyed`. While ranges are off the build before can be put back: it makes the two dropped lease indexes again at its
 start (seconds to a minute on a large database) and does not see the BPRX nodes in `bprx_packs`.
 
-**Known limits.** The `suspects` list names a pack by its first piece. A stopped card gives its whole pack back: up to
+**Known limits.** The dash's `pieces.issued` counts the pieces handed out before the switch only. The `suspects` list names a pack by its first piece. A stopped card gives its whole pack back: up to
 5 min of its work.

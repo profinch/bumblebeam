@@ -1518,17 +1518,27 @@ function createPool(o) {
         db.prepare('DELETE FROM puzzle_players WHERE puzzle = ? AND addr = ? AND chunks <= 0 AND slices <= 0').run(pz, a);
         db.prepare('UPDATE players SET chunks = chunks - ?, slices = slices - ?, keys = keys - ? WHERE addr = ?').run(x.n, x.ns, keys, a);
       }
-      const p = db.prepare('SELECT chunks, slices, joined FROM players WHERE addr = ?').get(a);
-      // its last and its first credit are those of the pieces left (one step in an index each); the first one gone, the
-      // rows are walked: the newest go first, so that is once, at the end of a redo
+      const p = db.prepare('SELECT chunks, slices, joined, first FROM players WHERE addr = ?').get(a);
+      // its last and first credit are those of the pieces left (one step in an index each); its first lease then the one
+      // credited first (recount: the one issued first; they differ by a lease's length at most)
       const e = db.prepare(`SELECT MAX(hi) AS last, MIN(lo) AS joined FROM (SELECT (SELECT MAX(done_at) FROM leases WHERE addr = x.a AND status = 'done') AS hi, (SELECT MIN(done_at) FROM leases WHERE addr = x.a AND status = 'done') AS lo
           FROM (SELECT ?1 AS a UNION ALL SELECT src FROM merges WHERE dst = ?1) x UNION ALL SELECT last, joined FROM slice_folds WHERE addr = ?1 OR addr IN (SELECT src FROM merges WHERE dst = ?1))`).get(a);
-      if (!p || (p.chunks <= 0 && p.slices <= 0) || e.joined !== p.joined) recount(a);
-      else db.prepare('UPDATE players SET last = ? WHERE addr = ?').run(e.last, a);
+      if (!p || (p.chunks <= 0 && p.slices <= 0) ) recount(a);
+      else {
+        let first = p.first;
+        if (e.joined !== p.joined) {
+          const f = db.prepare(`SELECT MIN(v) AS v FROM (SELECT (SELECT issued FROM leases WHERE addr = x.a AND status = 'done' ORDER BY done_at LIMIT 1) AS v FROM (SELECT ?1 AS a UNION ALL SELECT src FROM merges WHERE dst = ?1) x
+            UNION ALL SELECT first FROM slice_folds WHERE addr = ?1 OR addr IN (SELECT src FROM merges WHERE dst = ?1))`).get(a);
+          first = f.v;
+        }
+        db.prepare('UPDATE players SET last = ?, joined = ?, first = ? WHERE addr = ?').run(e.last, e.joined, first, a);
+      }
     }
     histCache.clear(); playersCache = null; sharesCache = null;
     return rows.reduce((a, d) => a + (piecesOf(d) || 1), 0);
   }
+  // a device whose batch fails REDO_TRIES times in a row waits for the next start, so it holds up no other's
+  const REDO_TRIES = 5, redoFails = new Map();
   let redoing = false;
   function redoRest() {
     if (redoing) return;
@@ -1536,9 +1546,9 @@ function createPool(o) {
     const step = () => {
       if (stopped) return;
       const h = performance.now();
-      let more = false, wait = 0;
+      let more = false, wait = 0, d = null;
       try {
-        const d = db.prepare('SELECT * FROM redo_due LIMIT 1').get();
+        d = db.prepare('SELECT * FROM redo_due').all().find((x) => !(redoFails.get(x.who) >= REDO_TRIES));
         if (d) more = atomic(() => {
           const rows = redoRows.all(d.who, d.since, d.until, REDO_BATCH);
           if (rows.length) takeBack(rows);
@@ -1546,7 +1556,14 @@ function createPool(o) {
           else db.prepare('UPDATE redo_due SET until = ? WHERE who = ?').run(rows[rows.length - 1].done_at, d.who);
           return true;
         });
-      } catch (e) { console.error('pool: taking back a device\'s pieces:', e.message); more = true; wait = 5000; }
+        if (d) redoFails.delete(d.who);
+      } catch (e) {
+        console.error('pool: taking back a device\'s pieces:', e.message);
+        const n = d ? (redoFails.get(d.who) || 0) + 1 : 0;
+        if (d) redoFails.set(d.who, n);
+        if (n === REDO_TRIES && o.notify) o.notify('⚠️ Puzzle pool: the pieces of a device whose checks failed twice could not all be taken back (tried ' + n + ' times); tried again at the next start. Details in the server\'s log', 'owner');
+        more = true; wait = 5000;
+      }
       if (!more) { redoing = false; return; }
       // a third of the time at most
       setTimeout(step, wait || Math.max(5, 2 * (performance.now() - h))).unref();

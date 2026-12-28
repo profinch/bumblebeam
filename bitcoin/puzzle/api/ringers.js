@@ -65,13 +65,16 @@ function makeRingerPool(S, threads) {
   let made = 0, ended = 0;   // ended: threads that stopped by themselves; past 3 no more are started
   here.build();
   const inline = (j) => { try { j.done(here.hashes(j.from, j.offsets)); } catch (e) { j.fail(e); } };
+  const gone = () => { if (++ended === 3) { threads = 0; console.error('ringers: three threads ended: the check keys are worked out on the main one from now on'); } while (!made && waiting.length) inline(waiting.shift()); };
+  // a thread, or null when the system gives none (no memory, the container's pids limit)
   function start() {
+    let w;
+    try { w = new (require('worker_threads').Worker)(__filename, { workerData: { ringers: true } }); } catch (e) { console.error('ringers: no thread, the keys are worked out on the main one:', e.message); gone(); return null; }
     made++;
-    const w = new (require('worker_threads').Worker)(__filename, { workerData: { ringers: true } });
     w.unref();
     w.on('message', (m) => { const j = w.job; w.job = null; if (m.out) j.done(m.out); else inline(j); next(w); });
     w.on('error', (e) => console.error('ringers: a thread failed, its keys are worked out on the main one:', e.message));
-    w.on('exit', () => { made--; if (++ended === 3) { threads = 0; console.error('ringers: three threads ended: the check keys are worked out on the main one from now on'); } const i = free.indexOf(w); if (i >= 0) free.splice(i, 1); if (w.job) inline(w.job); while (!made && waiting.length) inline(waiting.shift()); });
+    w.on('exit', () => { made--; const i = free.indexOf(w); if (i >= 0) free.splice(i, 1); if (w.job) inline(w.job); gone(); });
     return w;
   }
   function next(w) {
@@ -84,7 +87,7 @@ function makeRingerPool(S, threads) {
       const j = { from, offsets, done, fail };
       if (!(threads > 0)) return inline(j);
       waiting.push(j);
-      if (free.length) next(free.pop()); else if (made < threads) next(start());
+      if (free.length) next(free.pop()); else if (made < threads) { const w = start(); if (w) next(w); }
     }),
   };
 }
