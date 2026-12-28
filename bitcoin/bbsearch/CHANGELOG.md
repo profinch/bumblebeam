@@ -42,7 +42,8 @@ A card that hangs, and which card is which:
   it goes without, credited all the same. After Ctrl-C the last reports have 2 minutes to reach the pool (30 s before).
 - An answer of the pool with a field of a wrong type no longer ends the program (nor the pool's state while no puzzle is
   open there). A closed terminal, whose hang-up may come twice, no longer drops the piece in progress.
-- HiveOS: a restart waits up to 6 minutes (2 before) for the previous run to finish its pieces, then stops it: two never
+- HiveOS: a restart waits up to 6 minutes (2 before) for the previous run to finish its pieces, then stops it (not while
+  it holds a found key that no disk took: `unsaved` in `--stats`): two never
   search on the same cards.
 - A card asks for a BPRX proof task again (after a plain request) when the pool refused the one that asked (a fast card told to slow down at its start
   waited 10 minutes for its next asking).

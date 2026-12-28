@@ -455,7 +455,8 @@ struct Job {
     int pieces = 1;                         // of its leases, a pack each of its own (set as it is pushed)
     bool hurried = false;                   // due at once after g_abandon, once whatever its next_at
     bool proof = false;                     // a BPRX proof task's answer (credited 0: not a piece)
-    std::function<void(json &)> finish;     // run by the request thread before the first send (BPRX nodes, paths)
+    bool settled = false;                   // its answer is taken (credited or refused): never sent again
+    std::function<void(json &)> finish;     // run by build_loop before the first send (BPRX nodes, paths)
 };
 
 struct Worker {
@@ -608,7 +609,7 @@ private:
                 for (size_t i = 0; i < run_.size(); i++) {
                     Job &x = run_[i];
                     x.next_at = now_s() + 30;
-                    again[i] = x.kind == Job::REPORT ? srv_now() + 5 < x.deadline : x.kind == Job::RELEASE && x.tries < 3;
+                    again[i] = x.kind == Job::REPORT ? !x.settled && srv_now() + 5 < x.deadline : x.kind == Job::RELEASE && x.tries < 3;
                     x.tries++;
                     if (!again[i] && x.kind == Job::RELEASE) g_releasing -= x.pieces;
                 }
@@ -720,6 +721,11 @@ private:
     }
     // a report's answer: credited, sent again later (true), or refused
     bool settle(Job &j, const Answer &a) {
+        const bool again = settle_one(j, a);
+        j.settled = !again;
+        return again;
+    }
+    bool settle_one(Job &j, const Answer &a) {
         Worker *w = j.w;
         // credited: the pool's own { ok: true } (a proxy's 200 {} is no answer)
         const bool credited = a.ok() && val(a.body, "ok", false) == true;
@@ -1486,7 +1492,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         j.body = {{"lease", L.id}, {"keys", keys}, {"rate", (double)(int64_t)(L.count / std::max(secs, 1e-3))}};
         if (w.dev().name) j.body["gpu"] = w.gi.name;
         { std::lock_guard<std::mutex> l(w.m); j.deadline = w.curExpires + 600 + w.curHold; }
-        // BPRX: one node per block, the trees built by the request thread (a 2^33 piece is 2^17 leaves)
+        // BPRX: one node per block, the trees built by the queue's build_loop (a 2^33 piece is 2^17 leaves)
         if (counted) {
             const bprx::Spec sp = L.bp;
             // credit never waits for them: at a stop with little time, or past FINGERPRINT_S (many packs ended at once on a slow
@@ -1871,7 +1877,7 @@ int run_pool(const Options &o) {
             gs.push_back({{"kind", w->dev().find}, {"index", w->gi.index}, {"bus", w->gi.cpu ? json() : json(w->gi.pci_bus)}, {"name", w->gi.name}, {"rate", w->dead || w->hung ? 0.0 : (double)w->rate},
                           {"credited", (uint64_t)w->credited}, {"refused", (uint64_t)w->failed}, {"running", !w->dead}, {"hung", (bool)w->hung}});
         nlohmann::json j = {{"version", BBSEARCH_VERSION}, {"uptime", (int64_t)(now_s() - started)}, {"power", g_power.load()},
-                            {"stopping", (bool)g_stop}, {"found", (bool)g_found}, {"gpus", gs}};
+                            {"stopping", (bool)g_stop}, {"found", (bool)g_found}, {"unsaved", g_unsaved > 0}, {"gpus", gs}};
         write_replace(o.stats, j.dump() + "\n");
     };
     const double hangS = hang_limit_s();

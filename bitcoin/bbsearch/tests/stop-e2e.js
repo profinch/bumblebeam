@@ -8,6 +8,7 @@
 // the pool until it notices: the threads that would give it back wait to write). 9) a release answered 503 once is sent again, 503 to
 // the end is not said to be given back. 10) reports waiting to be sent again go at the second Ctrl-C.
 // 11) a pack (a lease that says `pieces`) is counted by its pieces, credited and given back.
+// 12) Ctrl-C again while a finished piece's BPRX fingerprints are made: reported and credited without them.
 // All side by side, ~40 s. No card needed. Needs a test build: make test-linux-nogpu or test-linux, on a Mac test-mac (or
 // BIN=path; on Windows WINRUN=winrun.exe too, see hang-e2e.js). Run: node tests/stop-e2e.js
 'use strict';
@@ -74,7 +75,7 @@ async function run(st, { mute, refuse, pack, blocked, env, after = 3000, signals
     for (let n = 65536; n >= 1;) { try { fs.writeSync(w, Buffer.alloc(n, 46)); } catch (_) { n >>= 1; } }
     fs.closeSync(w);
   }
-  await signals(p, ctl);
+  await signals(p, ctl, () => log);
   const t = Date.now(), code = await done;
   clearTimeout(kill);
   await wait(300);                       // a release that was on its way as it ended
@@ -92,8 +93,9 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-linux-nogpu first'); process.exit(2); }
   const E = { POOL_TEST_PUZZLE: '50', POOL_LEASES_PER_MINUTE: '100000' };
   // 2^27 keys: ~15 s on a thread, 2^26 for the one searched to its end; more on a busy computer
-  const [st, mid, small] = await Promise.all([stack(Object.assign({ POOL_CHUNK_BITS: '27' }, E)), stack(Object.assign({ POOL_CHUNK_BITS: '26' }, E)), stack(Object.assign({ POOL_CHUNK_BITS: '20' }, E))]);
-  const [one, term, two, mute, hang, three, quick, block, busy1, busy, late, pack1, pack2] = await Promise.all([
+  const [st, mid, small, fp] = await Promise.all([stack(Object.assign({ POOL_CHUNK_BITS: '27' }, E)), stack(Object.assign({ POOL_CHUNK_BITS: '26' }, E)), stack(Object.assign({ POOL_CHUNK_BITS: '20' }, E)),
+    stack(Object.assign({ POOL_CHUNK_BITS: '24', POOL_BPRX: '1', POOL_BPRX_EPOCH: String(Math.floor(Date.now() / 1000)) }, E))]);
+  const [one, term, two, mute, hang, three, quick, block, busy1, busy, late, pack1, pack2, tree] = await Promise.all([
     run(mid, { after: 1000, signals: async (p) => sigint(p) }),
     WIN ? null : run(st, { signals: async (p) => { p.kill('SIGTERM'); } }),
     run(st, { signals: twice }),
@@ -107,6 +109,11 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
     run(small, { after: 6000, signals: async (p, ctl) => { ctl.down = true; await wait(5000); sigint(p); await wait(500); ctl.down = false; sigint(p); } }),
     run(mid, { pack: 8, after: 1000, signals: async (p) => sigint(p) }),
     run(st, { pack: 64, signals: twice }),
+    run(fp, { after: 0, env: { BB_TEST_TREE_MS: '1000', WSLENV: 'BB_TEST_FINISH_S:BB_TEST_TREE_MS' }, signals: async (p, ctl, log) => {
+      sigint(p);
+      for (let i = 0; i < 900 && !/TEST: a tree/.test(log()) && p.exitCode === null; i++) await wait(50);
+      sigint(p);
+    } }),
   ]);
   const all = (r, s) => r.status.length > 0 && r.status.every((x) => x === s);
   console.log('1) Ctrl-C with more time left than another stop gives');
@@ -141,7 +148,9 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   console.log('11) packs');
   ok(pack1.code === 0 && all(pack1, 'done') && new RegExp('Done: ' + 8 * pack1.status.length + ' pieces credited').test(pack1.log) && /finishing the 8 pieces in progress \(.*gives them back/.test(pack1.log), 'a pack of 8: 8 pieces credited', pack1);
   ok(pack2.code === 130 && all(pack2, 'released') && new RegExp('  ' + 64 * pack2.status.length + ' unfinished piece\\(s\\) given back').test(pack2.log), 'a pack of 64: 64 given back', pack2);
-  await Promise.all([st.stop(), mid.stop(), small.stop()]);
+  console.log('12) Ctrl-C again while fingerprints are made');
+  ok(tree.code === 130 && tree.ms < 2600 && all(tree, 'done') && /TEST: a tree/.test(tree.log), 'the finished piece is credited', tree);
+  await Promise.all([fp.stop(), st.stop(), mid.stop(), small.stop()]);
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

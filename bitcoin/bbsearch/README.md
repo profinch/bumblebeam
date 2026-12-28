@@ -66,7 +66,7 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--threads N` | the processor's threads (default one a logical processor, less one a card that searches too) |
 | `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |
 | `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
-| `--stats FILE` | each device's speed and pieces as JSON every 2 s, for a rig's monitor (`kind`: `gpu` or `cpu`; `index` counts within a kind, so the processor's is 0 as the first card's; `bus` a card's PCI bus; `hung` true while it hangs, its `rate` then 0) |
+| `--stats FILE` | each device's speed and pieces as JSON every 2 s, for a rig's monitor (`kind`: `gpu` or `cpu`; `index` counts within a kind, so the processor's is 0 as the first card's; `bus` a card's PCI bus; `hung` true while it hangs, its `rate` then 0; `unsaved` true while a found key is in memory only) |
 | `--no-proofs` | never take the pool's BPRX proof tasks (a block searched again as a check, no credit; only while the pool runs BPRX) |
 | `--list`, `--selftest`, `--bench` | the cards, a line each, then the processor's (exit code 1 without a card, with `--cpu` without a usable processor); the self-test of what searches; self-test and speed (cards in pool pieces of 2^33 keys, the processor in runs of 2^26) |
 

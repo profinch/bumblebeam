@@ -10,12 +10,26 @@ if [[ ! -s $CUSTOM_CONFIG_FILENAME ]]; then
 fi
 # a stop lets bbsearch finish the pieces in progress (a piece given back unsearched counts against the address): a
 # restart waits for that one to end, so two never search on the same cards. A lease of a fast card takes up to ~5 min;
-# past 6 min it is told to quit (Ctrl-C again: it gives back what is not finished and ends in ~2 s), then killed
-for i in $(seq 1 375); do
-    pgrep -x bbsearch >/dev/null || break
-    [[ $i == 1 ]] && echo "bbsearch: waiting for the previous run to finish its pieces (up to 6 min)..."
-    [[ $i == 360 || $i == 363 ]] && pkill -INT -x bbsearch
-    [[ $i == 370 ]] && pkill -KILL -x bbsearch
+# past 6 min it is told to quit (Ctrl-C again: it gives back what is not finished and ends in ~2 s), then killed. Never
+# while it holds a found key no disk took ("unsaved" in its stats): that one is waited for until the pool has it.
+# Only this folder's bbsearch: one started by hand from elsewhere is left alone
+running() {
+    local p
+    for p in $(pgrep -x bbsearch); do
+        [[ $(readlink "/proc/$p/exe") == "$PWD/bbsearch"* ]] && echo "$p"
+    done
+}
+i=0
+while pids=$(running); [[ -n $pids ]]; do
+    [[ $i == 0 ]] && echo "bbsearch: waiting for the previous run to finish its pieces (up to 6 min)..."
+    if (( i >= 360 )) && grep -qs '"unsaved":true' "$BBSEARCH_STATS"; then
+        (( i++ % 60 )) || echo "bbsearch: the previous run holds a FOUND KEY that is not saved on disk: waiting until the pool has it. Free some disk space, check the network, do NOT reboot"
+        sleep 1
+        continue
+    fi
+    [[ $i == 360 || $i == 363 ]] && kill -INT $pids
+    (( i >= 370 )) && kill -KILL $pids
+    i=$((i + 1))
     sleep 1
 done
 rm -f "$BBSEARCH_STATS"
