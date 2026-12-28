@@ -61,13 +61,31 @@ function leafOf(origin, j) {
   {
     const BUILD = require('../api/bprx-build.js');
     const list = [[3, 0], [3, 5], [0, 9 * 8 + 3], [1, 13 * 4 + 1], [3, 1000], [2, 4001 * 2]].map(([h, pos]) => ({ h, pos, node: crypto.randomBytes(32), j0: pos * 2 ** h })).sort((a, b) => a.j0 - b.j0);
-    const blocks = { j0: Float64Array.from(list.map((x) => x.j0)), h: Uint8Array.from(list.map((x) => x.h)), node: Buffer.concat(list.map((x) => x.node)) };
     const placed = [];
     for (const x of list) (placed[x.h] = placed[x.h] || new Map()).set(BigInt(x.pos), x.node);
     const ref = B.buildTree(placed, 20), want = new Map([[5, Float64Array.from([31])], [3, Float64Array.from([5])], [4, Float64Array.from([2])], [1, Float64Array.from([9])]]);
-    const f = BUILD.fold(blocks, list.map((_, i) => i), 20, want);
+    const f = BUILD.fold((fn) => list.forEach((x) => fn(x.j0, x.h, x.node)), 20, want);
     eq(f.root.toString('hex'), ref.root.toString('hex'), 'fold: the root of the reference tree');
     ok([...want].every(([d, ps]) => [...ps].every((p) => (f.got.get(d + ':' + p) || B.Z32).equals(ref.levels[d].get(BigInt(p)) || B.Z32))), 'fold: the nodes asked for');
+    // random blocks of mixed heights, every node of the reference tree asked for
+    let same = 0;
+    for (let t = 0; t < 40; t++) {
+      const H = 12, bl = [], pl = [], all = new Map();
+      for (let a = 0; a < 2 ** H;) { let h = Math.floor(Math.random() * 5); while (a % 2 ** h) h--; if (Math.random() < 0.02 * (t % 8)) { bl.push({ j0: a, h, node: crypto.randomBytes(32) }); (pl[h] = pl[h] || new Map()).set(BigInt(a / 2 ** h), bl[bl.length - 1].node); } a += 2 ** h; }
+      const r = B.buildTree(pl, H);
+      r.levels.forEach((m, d) => all.set(d, [...m.keys()].map(Number)));
+      const g = BUILD.fold((fn) => bl.forEach((x) => fn(x.j0, x.h, x.node)), H, all);
+      if (g.root.equals(bl.length ? r.root : B.Z32) && r.levels.every((m, d) => [...m].every(([p, v]) => (g.got.get(d + ':' + p) || B.Z32).equals(v)))) same++;
+    }
+    eq(same, 40, 'fold: 40 random trees, every node the reference\'s');
+    let bad = 0;
+    for (const two of [[[8, 3], [8, 0]], [[16, 0], [8, 3]], [[0, 3], [2 ** 20, 0]]]) try { BUILD.fold((fn) => two.forEach(([j, h]) => fn(j, h, B.Z32)), 20); } catch (_) { bad++; }
+    eq(bad, 3, 'fold: refused: blocks over each other, out of order, outside the tree');
+  }
+  // ---- the claimed set after a record: three lists as one, those that touch or overlap joined
+  {
+    const m = require('../api/bprx-build.js').mergePairs(['1 3 10 12 40 50', '3 5 12 13 60 61', '5 6 11 14 45 55'].map((x) => Float64Array.from(x.split(' ').map(Number))));
+    eq([...m].join(' '), '1 6 10 14 40 55 60 61', 'claims: merged, joined where they touch');
   }
   // ---- picks in the upper half of #71 (chunk numbers past 2^53): the commit step's equal the reference's (BigInt)
   {
@@ -105,7 +123,9 @@ function leafOf(origin, j) {
     const claims = path.join(df, 'claims.f64');
     fs.writeFileSync(claims, Buffer.from(Float64Array.from([9 * 2 ** 17, 10 * 2 ** 17, 17 * 2 ** 17, 18 * 2 ** 17]).buffer));
     const r = BUILD.freeze({ dbPath: dbf, dir: df, puzzle: 71, w: 0, epoch: 0, window: 1000, claimsFile: claims, chunkBits: 33, sliceBits: 24 });
-    const F = BUILD.loadFrozen({ dir: df, puzzle: 71, w: 0 });
+    const F = { j0: [], h: [], has: [], node: [] };
+    BUILD.openFrozen({ dir: df, puzzle: 71, w: 0 }).each((i, j0, h, has, acct, node) => { F.j0.push(j0); F.h.push(h); F.has.push(has); F.node.push(Buffer.from(node)); });
+    F.node = Buffer.concat(F.node);
     eq(r.n, 7, 'freeze: the piece, the run\'s 3 slices and 3 pieces of the pack');
     eq(JSON.stringify(r.skipped), JSON.stringify({ claimed: 2, unaligned: 0, twice: 1 }), 'freeze: two already claimed (one in the pack), one credited twice');
     eq([...F.j0].join(' '), [5 * 2 ** 17, 7 * 2 ** 17 + 10 * 256, 7 * 2 ** 17 + 11 * 256, 7 * 2 ** 17 + 12 * 256, 16 * 2 ** 17, 18 * 2 ** 17, 19 * 2 ** 17].join(' '), 'freeze: first chunks in order');

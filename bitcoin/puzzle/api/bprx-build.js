@@ -2,7 +2,7 @@
 // read-only connection to pool.db. Steps:
 //   freeze  the window's credited blocks, once, into DATA_DIR/bprx/win-<puzzle>-<w>.bin (+ .json): they no longer
 //           change with redos or merges while the window waits for its proofs
-//   commit  the parts, the tree's root (a fold over typed arrays), the seed and the picks
+//   commit  the parts, the tree's root (the fold), the seed and the picks
 //   record  the openings (the fold again for the nodes the walk needs, the paths from the proof tasks below the
 //           blocks), the signed record, the claimed set after it; judged as a follower would when not too large
 // Positions in the fold are Numbers: blocks of at least 2^8 chunks in #71 (pieces 2^17, slices 2^8), so every position
@@ -23,54 +23,42 @@ const P53 = 2 ** 53;
 const nodeOf = (l, r) => (l.equals(Z32) && r.equals(Z32) ? Z32 : crypto.createHash('sha256').update('BPRX/node').update(l).update(r).digest());
 const varb = (n) => { const a = []; S.putVar(a, n); return Buffer.from(a); };
 
+// Memory: a window's blocks are never in memory together. They are read from its file a batch at a time, and the fold
+// keeps one node a height, so a week of any size takes the same (what grows is the sets of keys, 16 bytes an interval of
+// keys in a row: few when the work goes out by ranges).
+
 // ---------- the fold ----------
-// blocks: { j0: Float64Array (first chunks, ascending), h: Uint8Array, node: Buffer (32 bytes each) }, idx: the blocks
-// to take (ascending j0). want: Map d -> sorted Float64Array of positions whose nodes to keep. Returns { root, got }
-function fold(blocks, idx, height, want) {
-  const byH = new Map();
-  for (const i of idx) {
-    const h = blocks.h[i], pos = blocks.j0[i] / 2 ** h;
+// each: a function that calls its argument (j0, h, node) for every block, ascending and apart; the node may be a view
+// of a buffer used again. want: Map d -> positions whose nodes to keep. Returns { root, got }
+function fold(each, height, want) {
+  const keep = new Map(), got = new Map();
+  if (want) for (const [d, a] of want) keep.set(d, new Set(a));
+  const st = [];   // the open nodes, left to right: { d, p, v }; each but the last waits for its right half
+  const add = (d, p, v) => { const w = keep.get(d); if (w && w.has(p)) got.set(d + ':' + p, v); st.push({ d, p, v }); };
+  // the last open node goes up until its parent reaches past chunk `to` (its right half may still come)
+  const close = (to) => {
+    while (st.length) {
+      const t = st[st.length - 1], up = Math.floor(t.p / 2);
+      if (t.d >= height || (up + 1) * 2 ** (t.d + 1) > to) return;
+      st.pop();
+      const l = st[st.length - 1];
+      if (t.p % 2 && l && l.d === t.d && l.p === t.p - 1) { st.pop(); add(t.d + 1, up, nodeOf(l.v, t.v)); }
+      else add(t.d + 1, up, t.p % 2 ? nodeOf(Z32, t.v) : nodeOf(t.v, Z32));
+    }
+  };
+  let end = 0;
+  each((j0, h, node) => {
+    const pos = j0 / 2 ** h;
     if (!Number.isSafeInteger(pos)) throw new Error('bprx-build: a position past 2^53');
-    if (!byH.has(h)) byH.set(h, []);
-    byH.get(h).push(i);
-  }
-  const got = new Map();
-  let pos = new Float64Array(0), val = Buffer.alloc(0);
-  for (let d = 0; d <= height; d++) {
-    const inc = byH.get(d);
-    if (inc) { // merge the blocks stored at this height (ascending, as idx is) into the level
-      const n = pos.length + inc.length, p2 = new Float64Array(n), v2 = Buffer.allocUnsafe(32 * n);
-      let i = 0, j = 0, k = 0;
-      while (i < pos.length || j < inc.length) {
-        const pj = j < inc.length ? blocks.j0[inc[j]] / 2 ** d : Infinity;
-        if (i < pos.length && pos[i] < pj) { p2[k] = pos[i]; val.copy(v2, 32 * k, 32 * i, 32 * i + 32); i++; }
-        else if (i < pos.length && pos[i] === pj) throw new Error('bprx-build: two nodes at height ' + d + ', position ' + pj);
-        else { p2[k] = pj; blocks.node.copy(v2, 32 * k, 32 * inc[j], 32 * inc[j] + 32); j++; }
-        k++;
-      }
-      pos = p2; val = v2;
-    }
-    const w = want && want.get(d);
-    if (w) { let i = 0; for (const p of w) { while (i < pos.length && pos[i] < p) i++; if (i < pos.length && pos[i] === p) got.set(d + ':' + p, Buffer.from(val.subarray(32 * i, 32 * i + 32))); } }
-    if (d === height) break;
-    // the level above, in place: entry k is written only after entries k.. have been read (k <= i), and each parent is
-    // hashed before it is copied in, so no second pair of arrays (a week of #71: 3.2M nodes, ~130 MB)
-    let k = 0;
-    for (let i = 0; i < pos.length; i++) {
-      const p = pos[i], v = val.subarray(32 * i, 32 * i + 32);
-      let up;
-      if (p % 2 === 0) {
-        const pair = i + 1 < pos.length && pos[i + 1] === p + 1;
-        up = nodeOf(v, pair ? val.subarray(32 * (i + 1), 32 * i + 64) : Z32);
-        if (pair) i++;
-      } else up = nodeOf(Z32, v);
-      up.copy(val, 32 * k);
-      pos[k++] = Math.floor(p / 2);
-    }
-    pos = pos.subarray(0, k); val = val.subarray(0, 32 * k);
-  }
-  if (pos.length > 1 || (pos.length === 1 && pos[0] !== 0)) throw new Error('bprx-build: nodes outside the tree');
-  return { root: pos.length ? Buffer.from(val.subarray(0, 32)) : Z32, got };
+    if (j0 < end) throw new Error('bprx-build: two nodes at height ' + h + ', position ' + pos + ' (or blocks out of order)');
+    if (h > height || pos >= 2 ** (height - h)) throw new Error('bprx-build: nodes outside the tree');
+    close(j0);
+    add(h, pos, Buffer.from(node));
+    end = j0 + 2 ** h;
+  });
+  close(Infinity);
+  if (st.length > 1) throw new Error('bprx-build: nodes outside the tree');
+  return { root: st.length ? st[0].v : Z32, got };
 }
 
 // ---------- freeze ----------
@@ -81,20 +69,28 @@ function overlaps(iv, a, b) { // iv sorted pairs; does [a, b) meet them
   while (lo < hi) { const m = (lo + hi) >> 1; if (iv[2 * m + 1] <= a) lo = m + 1; else hi = m; }
   return 2 * lo < iv.length && iv[2 * lo] < b;
 }
-// growable typed columns: no object per block (a week of slices is millions)
-class Cols {
-  constructor(cap) { this.n = 0; this.cap = Math.max(1024, cap || 0); this.j0 = new Float64Array(this.cap); this.h = new Uint8Array(this.cap); this.has = new Uint8Array(this.cap); this.acct = new Uint32Array(this.cap); this.node = Buffer.alloc(32 * this.cap); }
-  push(j0, h, node, acct) {
-    if (this.n === this.cap) {
-      const c = this.cap * 2, g = (A) => { const x = new A.constructor(c); x.set(A); return x; };
-      this.j0 = g(this.j0); this.h = g(this.h); this.has = g(this.has); this.acct = g(this.acct);
-      const nb = Buffer.alloc(32 * c); this.node.copy(nb); this.node = nb; this.cap = c;
-    }
-    const i = this.n++;
-    this.j0[i] = j0; this.h[i] = h; this.acct[i] = acct; this.has[i] = node ? 1 : 0;
-    if (node) node.copy(this.node, 32 * i);
+// a growing list of [a, b) pairs, ascending; one that begins where the last ends makes it longer
+class Pairs {
+  constructor(cap) { this.a = new Float64Array(Math.max(1024, cap || 0)); this.m = 0; }
+  add(a, b) {
+    if (this.m && a <= this.a[this.m - 1]) { if (b > this.a[this.m - 1]) this.a[this.m - 1] = b; return; }
+    if (this.m === this.a.length) { const x = new Float64Array(2 * this.a.length); x.set(this.a); this.a = x; }
+    this.a[this.m++] = a; this.a[this.m++] = b;
+  }
+  done() { return this.a.subarray(0, this.m); }
+}
+// ascending lists of [a, b) pairs as one, read side by side
+function mergePairs(lists) {
+  const ix = lists.map(() => 0), out = new Pairs(lists.reduce((a, l) => a + l.length, 0));
+  for (;;) {
+    let b = -1;
+    for (let i = 0; i < lists.length; i++) if (ix[i] < lists[i].length && (b < 0 || lists[i][ix[i]] < lists[b][ix[b]])) b = i;
+    if (b < 0) return out.done();
+    out.add(lists[b][ix[b]], lists[b][ix[b] + 1]); ix[b] += 2;
   }
 }
+// the columns of a window's file, one after another: j0, acct, h, has, node; their bytes a block
+const COLS = [8, 4, 1, 1, 32], BATCH = 65536;
 function freeze(o) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(o.dbPath, { readOnly: true });
@@ -103,10 +99,16 @@ function freeze(o) {
     const claims = loadClaims(o.claimsFile);
     const pieceChunks = 2 ** (o.chunkBits - 16), sliceChunks = 2 ** (o.sliceBits - 16);
     const t0 = o.epoch + o.w * o.window, t1 = t0 + o.window;
-    // sized once from a count of the window's blocks (a week of #71 at today's speed: 3.2M): no doubling and copying
-    const est = db.prepare(`SELECT SUM(COALESCE(CASE WHEN sub IS NULL THEN pn ELSE subn END, 1)) AS n FROM leases WHERE puzzle = ? AND status = 'done' AND done_at >= ? AND done_at < ?`)
-      .get(o.puzzle, o.epoch + o.w * o.window, o.epoch + (o.w + 1) * o.window).n || 0;
-    const cols = new Cols(est), accts = [], acctIx = new Map();
+    const base = winFile(o.dir, o.puzzle, o.w), accts = [], acctIx = new Map();
+    // each column to a file of its own, put together at the end
+    const bufs = COLS.map((c) => Buffer.alloc(c * BATCH)), parts = COLS.map((_, i) => base + '.col' + i + '.tmp'), fds = parts.map((f) => fs.openSync(f, 'w'));
+    let n = 0, m = 0;
+    const write = () => { bufs.forEach((b, i) => writeAll(fds[i], b.subarray(0, COLS[i] * m))); m = 0; };
+    const push = (j0, h, node, acct) => {
+      bufs[0].writeDoubleLE(j0, 8 * m); bufs[1].writeUInt32LE(acct, 4 * m); bufs[2][m] = h; bufs[3][m] = node ? 1 : 0;
+      if (node) node.copy(bufs[4], 32 * m); else bufs[4].fill(0, 32 * m, 32 * m + 32);
+      n++; if (++m === BATCH) write();
+    };
     const skipped = { claimed: 0, unaligned: 0, twice: 0 };
     // in the order of the space (the sort is SQLite's, on disk if need be), a lease's nodes next to each other
     const q = db.prepare(`SELECT l.id, l.chunk, l.sub, l.subn, l.pn, l.addr, l.who, l.client, n.k, n.h, n.node FROM leases l LEFT JOIN bprx_nodes n ON n.lease = l.id
@@ -114,90 +116,117 @@ function freeze(o) {
     let cur = null, end = -1;
     const flush = () => {
       if (!cur) return;
-      const l = cur.l, slice = l.sub != null, n = (slice ? l.subn : l.pn) || 1, size = slice ? sliceChunks : pieceChunks;
+      const l = cur.l, slice = l.sub != null, count = (slice ? l.subn : l.pn) || 1, size = slice ? sliceChunks : pieceChunks;
       const key = (l.addr || '') + '|' + (l.who || '') + '|' + (l.client || '');
       if (!acctIx.has(key)) { acctIx.set(key, accts.length); accts.push({ addr: l.addr || null, who: l.who || null, net: l.client || null }); }
-      for (let k = 0; k < n; k++) {
+      for (let k = 0; k < count; k++) {
         if (size < 1) { skipped.unaligned++; continue; }
         const j0 = slice ? Number(l.chunk) * pieceChunks + (l.sub + k) * sliceChunks : (Number(l.chunk) + k) * pieceChunks;
         if (overlaps(claims, j0, j0 + size)) { skipped.claimed++; continue; }
         if (j0 < end) { skipped.twice++; continue; }   // credited twice in the window (or a piece and its slices)
         const nd = cur.nodes.get(k), h = Math.log2(size);
-        cols.push(j0, h, nd && nd.h === h ? nd.node : null, acctIx.get(key));
+        push(j0, h, nd && nd.h === h ? nd.node : null, acctIx.get(key));
         end = j0 + size;
       }
     };
-    for (const r of q.iterate(o.puzzle, t0, t1)) {
-      if (!cur || cur.l.id !== r.id) { flush(); cur = { l: r, nodes: new Map() }; }
-      if (r.k != null) cur.nodes.set(r.k, { h: r.h, node: Buffer.from(r.node) });
-    }
-    flush();
-    const n = cols.n, base = winFile(o.dir, o.puzzle, o.w);
-    // j0 (8 bytes each), acct (4), h (1), has (1), node (32): every column at an offset its type can be read from in
-    // place (loadFrozen makes views, no copies). Written piece by piece, never one buffer of the whole
-    const fd = fs.openSync(base + '.bin.tmp', 'w');
-    try { for (const part of [Buffer.from(cols.j0.buffer, 0, 8 * n), Buffer.from(cols.acct.buffer, 0, 4 * n), Buffer.from(cols.h.buffer, 0, n), Buffer.from(cols.has.buffer, 0, n), cols.node.subarray(0, 32 * n)]) fs.writeSync(fd, part); } finally { fs.closeSync(fd); }
+    try {
+      for (const r of q.iterate(o.puzzle, t0, t1)) {
+        if (!cur || cur.l.id !== r.id) { flush(); cur = { l: r, nodes: new Map() }; }
+        if (r.k != null) cur.nodes.set(r.k, { h: r.h, node: Buffer.from(r.node) });
+      }
+      flush(); write();
+    } finally { fds.forEach((fd) => fs.closeSync(fd)); }
+    const out = fs.openSync(base + '.bin.tmp', 'w'), buf = Buffer.alloc(1 << 20);
+    try {
+      for (const f of parts) {
+        const fd = fs.openSync(f, 'r');
+        try { for (let k; (k = fs.readSync(fd, buf, 0, buf.length, null)) > 0;) writeAll(out, buf.subarray(0, k)); } finally { fs.closeSync(fd); }
+        fs.rmSync(f);
+      }
+    } finally { fs.closeSync(out); }
     fs.writeFileSync(base + '.json.tmp', JSON.stringify({ n, accts, skipped }));
     fs.renameSync(base + '.bin.tmp', base + '.bin'); fs.renameSync(base + '.json.tmp', base + '.json');
     return { n, skipped };
   } finally { db.close(); }
 }
-function loadFrozen(o) {
-  const base = winFile(o.dir, o.puzzle, o.w), meta = JSON.parse(fs.readFileSync(base + '.json', 'utf8')), b = fs.readFileSync(base + '.bin'), n = meta.n;
-  let at = 0;
-  // views on the file's bytes (a file this size has a buffer of its own, at offset 0); a copy only if it is not aligned
-  const ab = b.byteOffset % 8 === 0 ? b.buffer : Uint8Array.from(b).buffer, off = b.byteOffset % 8 === 0 ? b.byteOffset : 0;
-  const take = (A, count, size) => { const v = new A(ab, off + at, count); at += count * size; return v; };
-  const j0 = take(Float64Array, n, 8), acct = take(Uint32Array, n, 4), h = take(Uint8Array, n, 1), has = take(Uint8Array, n, 1);
-  const node = Buffer.from(ab, off + at, 32 * n);
-  return { n, j0, h, has, acct, node, accts: meta.accts, skipped: meta.skipped };
+function writeAll(fd, b) { for (let at = 0; at < b.length;) at += fs.writeSync(fd, b, at, b.length - at); }
+// a frozen window: { n, accts, skipped, each(fn) }. each: fn(i, j0, h, has, acct, node) for every block in order; node is
+// a view of a buffer used again
+function openFrozen(o) {
+  const base = winFile(o.dir, o.puzzle, o.w), { n, accts, skipped } = JSON.parse(fs.readFileSync(base + '.json', 'utf8'));
+  const size = fs.statSync(base + '.bin').size, row = COLS.reduce((a, c) => a + c, 0);
+  if (size !== n * row) throw new Error('bprx-build: ' + path.basename(base) + '.bin is ' + size + ' bytes, not the ' + n * row + ' of its ' + n + ' blocks');
+  function each(fn) {
+    const fd = fs.openSync(base + '.bin', 'r'), bufs = COLS.map((c) => Buffer.alloc(c * Math.min(BATCH, n)));
+    try {
+      for (let i0 = 0; i0 < n; i0 += BATCH) {
+        const m = Math.min(BATCH, n - i0);
+        let at = 0;
+        COLS.forEach((c, k) => {
+          for (let got = 0; got < c * m;) { const r = fs.readSync(fd, bufs[k], got, c * m - got, at + c * i0 + got); if (!r) throw new Error('bprx-build: the window\'s file ends early'); got += r; }
+          at += c * n;
+        });
+        for (let i = 0; i < m; i++) fn(i0 + i, bufs[0].readDoubleLE(8 * i), bufs[2][i], bufs[3][i], bufs[1].readUInt32LE(4 * i), bufs[4].subarray(32 * i, 32 * i + 32));
+      }
+    } finally { fs.closeSync(fd); }
+  }
+  return { n, accts, skipped, each };
 }
 
 // ---------- commit ----------
 // o: { dir, puzzle, w, origin (hex), seq, prev (hex), time, q, dropped: [acct keys] }. The parts: the committed blocks
 // (with a node, of an account not dropped) as one set, the others (not dropped) as an uncommitted one
 function partsOf(o, F) {
-  const dropped = new Set(o.dropped || []), keyOf = (i) => { const a = F.accts[F.acct[i]]; return a.addr || a.who || ''; };
-  const com = [], unc = [];
-  for (let i = 0; i < F.n; i++) { if (dropped.has(keyOf(i))) continue; (F.has[i] ? com : unc).push(i); }
-  const ivOf = (idx) => { const o2 = new Float64Array(2 * idx.length); let m = 0; for (const i of idx) { const a = F.j0[i], b = a + 2 ** F.h[i]; if (m && o2[m - 1] === a) o2[m - 1] = b; else { o2[m++] = a; o2[m++] = b; } } return o2.slice(0, m); };
-  const sp = B.space(o.puzzle), comIv = ivOf(com), uncIv = ivOf(unc);
-  const body = [varb((com.length ? 1 : 0) + (unc.length ? 1 : 0))];
-  if (com.length) body.push(Buffer.from([0]), encodeChunkSet(comIv, sp.bits), Buffer.from([1]));
-  if (unc.length) body.push(Buffer.from([0]), encodeChunkSet(uncIv, sp.bits), Buffer.from([0]));
-  return { com, unc, comIv, uncIv, partsBody: Buffer.concat(body), sp };
+  const dropped = new Set(o.dropped || []), out = F.accts.map((a) => dropped.has(a.addr || a.who || ''));
+  const com = new Pairs(), unc = new Pairs();
+  let nc = 0, nu = 0;
+  F.each((i, j0, h, has, acct) => { if (out[acct]) return; if (has) { nc++; com.add(j0, j0 + 2 ** h); } else { nu++; unc.add(j0, j0 + 2 ** h); } });
+  const sp = B.space(o.puzzle), comIv = com.done(), uncIv = unc.done();
+  const body = [varb((nc ? 1 : 0) + (nu ? 1 : 0))];
+  if (nc) body.push(Buffer.from([0]), encodeChunkSet(comIv, sp.bits), Buffer.from([1]));
+  if (nu) body.push(Buffer.from([0]), encodeChunkSet(uncIv, sp.bits), Buffer.from([0]));
+  // the committed blocks, for the fold
+  const each = (fn) => F.each((i, j0, h, has, acct, node) => { if (has && !out[acct]) fn(j0, h, node, acct); });
+  return { com: nc, unc: nu, each, comIv, uncIv, partsBody: Buffer.concat(body), sp };
 }
 function commitOf(o, F, P) {
   const height = P.sp.bits - 16, origin = Buffer.from(o.origin, 'hex');
   const rec = { type: B.TYPE.delta, src: origin, origin, N: o.puzzle, seq: o.seq, prev: Buffer.from(o.prev, 'hex'), time: o.time };
-  if (!P.com.length) return { rec, height, root: null, commitBody: null, picks: [] };
-  const root = fold(F, P.com, height, null).root;
+  if (!P.com) return { rec, height, root: null, commitBody: null, picks: [] };
+  const root = fold(P.each, height, null).root;
   const commitBody = Buffer.concat([varb(1), root, varb(o.q)]);
   const seed = B.seedOf(B.headBytes(rec), P.partsBody, commitBody);
-  // the committed part's slots: its chunks in ascending order (its blocks are disjoint and sorted)
-  const cum = new Float64Array(P.com.length + 1);
-  P.com.forEach((i, k) => { cum[k + 1] = cum[k] + 2 ** F.h[i]; });
-  // (slots and offsets inside the window are below 2^53: Numbers; the chunk is the block's first chunk plus the offset,
-  // added in BigInt)
-  const chunkAt = (sb) => { const s = Number(sb); let lo = 0, hi = P.com.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; } return { j: BigInt(F.j0[P.com[lo]]) + BigInt(s - cum[lo]), b: lo }; };
-  const part = { slots: BigInt(cum[P.com.length]), chunkAt: (s) => chunkAt(s).j, posOf: (s) => chunkAt(s).j };
-  const d = B.drawPicks(seed, [part], o.q);
+  // the committed part's slots: its chunks in ascending order, counted over its intervals
+  const iv = P.comIv, k = iv.length / 2, cum = new Float64Array(k + 1);
+  for (let i = 0; i < k; i++) cum[i + 1] = cum[i] + iv[2 * i + 1] - iv[2 * i];
+  // (slots and offsets inside the window are below 2^53: Numbers; the chunk is the interval's first chunk plus the
+  // offset, added in BigInt)
+  const chunkAt = (sb) => { const s = Number(sb); let lo = 0, hi = k - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; } return BigInt(iv[2 * lo]) + BigInt(s - cum[lo]); };
+  const d = B.drawPicks(seed, [{ slots: BigInt(cum[k]), chunkAt, posOf: chunkAt }], o.q);
   if (!d.ok) throw new Error('bprx-build: fewer than q kept slots in 64q draws (a set part has none to skip: cannot happen)');
-  const picks = d.picks.map((p) => { const c = chunkAt(p.slot); return { j: c.j, b: P.com[c.b] }; });   // j: BigInt
-  return { rec, height, root, commitBody, seed, picks };
+  return { rec, height, root, commitBody, seed, picks: d.picks.map((p) => chunkAt(p.slot)) };   // BigInt
 }
 function commit(o) {
   if (!fs.existsSync(winFile(o.dir, o.puzzle, o.w) + '.json')) freeze(o);
-  const F = loadFrozen(o), P = partsOf(o, F), C = commitOf(o, F, P);
-  const blocks = new Map();
-  for (const p of C.picks || []) {
-    if (!blocks.has(p.b)) { const a = F.accts[F.acct[p.b]]; blocks.set(p.b, { j0: BigInt(F.j0[p.b]).toString(), h: F.h[p.b], node: F.node.subarray(32 * p.b, 32 * p.b + 32).toString('hex'), owner: a, offsets: new Set() }); }
-    blocks.get(p.b).offsets.add((p.j - BigInt(F.j0[p.b])).toString());
-  }
+  const F = openFrozen(o), P = partsOf(o, F), C = commitOf(o, F, P);
+  // the blocks picked, found in one more pass (both ascending; a BigInt and a Number compare exactly)
+  const turn = new Map();
+  C.picks.forEach((j, i) => { if (!turn.has(j)) turn.set(j, i); });
+  const js = [...turn.keys()].sort((a, b) => (a < b ? -1 : 1)), picked = [];
+  let at = 0;
+  if (js.length) P.each((j0, h, node, acct) => {
+    const end = j0 + 2 ** h;
+    if (at === js.length || js[at] >= end) return;
+    const b = { j0: BigInt(j0).toString(), h, node: node.toString('hex'), owner: F.accts[acct], offsets: [] };
+    let first = Infinity;
+    for (; at < js.length && js[at] < end; at++) { b.offsets.push((js[at] - BigInt(j0)).toString()); first = Math.min(first, turn.get(js[at])); }
+    picked.push([first, b]);
+  });
+  if (at !== js.length) throw new Error('bprx-build: a pick outside the committed blocks');
   return {
-    blocks: F.n, skipped: F.skipped, committed: P.com.length, uncommitted: P.unc.length, partsBytes: P.partsBody.length,
-    root: C.root && C.root.toString('hex'), seed: C.seed && C.seed.toString('hex'), uncommittedOnly: !P.com.length,
-    picks: (C.picks || []).map((p) => p.j.toString()), picked: [...blocks.values()].map((b) => Object.assign(b, { offsets: [...b.offsets] })),
+    blocks: F.n, skipped: F.skipped, committed: P.com, uncommitted: P.unc, partsBytes: P.partsBody.length,
+    root: C.root && C.root.toString('hex'), seed: C.seed && C.seed.toString('hex'), uncommittedOnly: !P.com,
+    picks: C.picks.map(String), picked: picked.sort((a, b) => a[0] - b[0]).map((x) => x[1]),   // in the order drawn
   };
 }
 
@@ -205,18 +234,17 @@ function commit(o) {
 // o as commit, plus: below (['d:pos', hex] pairs: the leaves and path nodes under the picked blocks), seedHex (the
 // commit step's: the frozen window must still give it), signSeed, claimsFile, judgeMax
 function record(o) {
-  const F = loadFrozen(o), P = partsOf(o, F), C = commitOf(o, F, P);
+  const F = openFrozen(o), P = partsOf(o, F), C = commitOf(o, F, P);
   if (C.seed && C.seed.toString('hex') !== o.seedHex) throw new Error('bprx-build: the window no longer gives the seed its proofs are for');
   const sections = [[B.TAG.parts, P.partsBody]];
   let openings = null;
   if (C.commitBody) {
     const below = new Map(o.below.map(([k, v]) => [k, Buffer.from(v, 'hex')]));
     const known = new Map([[0, new Map()]]);
-    for (const p of C.picks) { const lf = below.get('0:' + p.j); if (!lf) throw new Error('bprx-build: no leaf for pick ' + p.j); known.get(0).set(p.j, lf); }
+    for (const j of C.picks) { const lf = below.get('0:' + j); if (!lf) throw new Error('bprx-build: no leaf for pick ' + j); known.get(0).set(j, lf); }
     const want = new Map();
     B.walk(C.height, new Map([[0, new Map(known.get(0))]]), (d, pos) => { if (!want.has(d)) want.set(d, []); want.get(d).push(Number(pos)); return Z32; });
-    for (const [d, a] of want) want.set(d, Float64Array.from(a).sort());
-    const got = fold(F, P.com, C.height, want).got;
+    const got = fold(P.each, C.height, want).got;
     const needed = [];
     const root = B.walk(C.height, known, (d, pos) => { const k = d + ':' + pos; const v = below.get(k) || got.get(k) || Z32; needed.push(v); return v; });
     if (!root.equals(C.root)) throw new Error('bprx-build: the openings do not rebuild the root');
@@ -237,15 +265,10 @@ function record(o) {
     verdict = { verdict: v.verdict, phi: v.phi, lambda: v.lambda, m: v.m, reason: v.reason };
   }
   // the claimed set after this record (the uncommitted keys too: claimed is claimed)
-  const claims = loadClaims(o.claimsFile), all = [];
-  for (let i = 0; i < claims.length; i += 2) all.push([claims[i], claims[i + 1]]);
-  for (const iv of [P.comIv, P.uncIv]) for (let i = 0; i < iv.length; i += 2) all.push([iv[i], iv[i + 1]]);
-  all.sort((x, y) => x[0] - y[0]);
-  const merged = [];
-  for (const [a, b] of all) { if (merged.length && a <= merged[merged.length - 1]) { if (b > merged[merged.length - 1]) merged[merged.length - 1] = b; } else merged.push(a, b); }
+  const after = mergePairs([loadClaims(o.claimsFile), P.comIv, P.uncIv]);
   const recFile = path.join(o.dir, 'records', `${o.puzzle}-${o.seq}.bin`);
   fs.writeFileSync(recFile + '.tmp', bytes);
-  fs.writeFileSync(o.claimsFile + '.tmp', Buffer.from(Float64Array.from(merged).buffer));
+  fs.writeFileSync(o.claimsFile + '.tmp', Buffer.from(after.buffer, after.byteOffset, after.byteLength));
   const keys = (iv) => { let s = 0; for (let i = 0; i < iv.length; i += 2) s += iv[i + 1] - iv[i]; return (BigInt(s) << 16n).toString(); };
   return {
     id: id.toString('hex'), bytes: bytes.length, partsBytes: P.partsBody.length, openingsBytes: openings ? openings.length : 0, verdict,
@@ -270,4 +293,4 @@ function run(step, o) {
   });
 }
 
-module.exports = { run, fold, freeze, commit, record, loadFrozen, STEPS };
+module.exports = { run, fold, freeze, commit, record, openFrozen, mergePairs, STEPS };
