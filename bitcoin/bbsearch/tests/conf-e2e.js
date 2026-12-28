@@ -81,7 +81,8 @@ function run(card, args, conf, state) {
   else console.log('  (no usable card here: its cases skipped)');
   // four at a time
   const q = T.slice(), out = [];
-  await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) { const t = q.shift(); out[T.indexOf(t)] = await run(t[1], t[2], t[3], t[5]); } }));
+  // four at a time; one on a Mac, where the system refuses the GPU to several at once ("Impacting Interactivity")
+  await Promise.all((process.platform === 'darwin' ? [0] : [0, 1, 2, 3]).map(async () => { while (q.length) { const t = q.shift(); out[T.indexOf(t)] = await run(t[1], t[2], t[3], t[5]); } }));
   T.forEach((t, i) => ok(t[4](out[i]), t[0], out[i].code + '\n' + out[i].log));
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);
   process.exit(fail ? 1 : 0);
