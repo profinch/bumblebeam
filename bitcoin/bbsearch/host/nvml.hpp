@@ -1,6 +1,6 @@
 // NVIDIA's management library (NVML, what nvidia-smi reads), opened at run time like the driver: what a card that hangs
-// looks like to the driver, and the driver's Xid errors (Linux). Nothing is asked of it while the cards search: the
-// state only when the watchdog finds a card hung, the Xid errors by a thread that waits for them.
+// looks like to the driver, and the driver's Xid errors (Linux). The state is asked only when the watchdog finds a card
+// hung; on Linux a thread waits for Xid errors (a wait of a second at a time, nothing polled from the cards).
 #pragma once
 #include <functional>
 #include <string>

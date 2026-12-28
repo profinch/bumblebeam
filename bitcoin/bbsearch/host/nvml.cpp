@@ -12,11 +12,12 @@ std::string xid_meaning(unsigned long long xid) {
     switch (xid) {
     case 13: return "graphics engine exception: often an unstable overclock, or the kernel itself";
     case 31: return "GPU memory page fault";
-    case 32: return "invalid or corrupted push buffer stream (PCIe: a riser, the slot)";
+    case 32: return "invalid or corrupted push buffer stream";
     case 43: return "GPU stopped processing";
     case 45: return "preemptive cleanup after an earlier error";
     case 48: return "double-bit ECC error";
-    case 56: case 57: return "display engine error";
+    case 56: return "display engine error";
+    case 57: return "error programming the video memory interface";
     case 61: case 62: return "internal micro-controller error (power, heat or the card itself)";
     case 63: case 64: return "ECC page retirement";
     case 69: return "graphics engine class error";
@@ -26,7 +27,7 @@ std::string xid_meaning(unsigned long long xid) {
     case 94: case 95: return "ECC memory error";
     case 109: return "context switch timeout";
     case 119: case 120: return "GSP firmware timeout or error (the driver)";
-    case 154: return "the card needs a reset (recovery action)";
+    case 154: return "the driver asks for a recovery action (a reset or a reboot)";
     default: return "";
     }
 }
@@ -51,7 +52,7 @@ struct nvmlUtilization_t { unsigned int gpu, memory; };
 // nvmlEventData_t (v2's fields; room to spare for a driver's longer one)
 struct nvmlEventData_t { nvmlDevice_t device; unsigned long long eventType, eventData; unsigned int gpuInstanceId, computeInstanceId; unsigned char spare[64]; };
 
-static const nvmlReturn_t NVML_SUCCESS = 0, NVML_ERROR_TIMEOUT = 10, NVML_ERROR_GPU_IS_LOST = 15;
+static const nvmlReturn_t NVML_SUCCESS = 0, NVML_ERROR_NOT_FOUND = 6, NVML_ERROR_TIMEOUT = 10, NVML_ERROR_GPU_IS_LOST = 15;
 static const unsigned long long XID_EVENT = 0x8;   // nvmlEventTypeXidCriticalError
 
 static struct {
@@ -76,8 +77,10 @@ static struct {
 } nv;
 static bool nv_ok = false;
 
-// the last Xid error of each card (by its PCI address), for the state of one that hangs
+// the last Xid error of each card (by its PCI address), for the state of one that hangs; the handles NVML gave at the
+// start (a card that fell off the bus may no longer be found by its address, while its handle says it is lost)
 static std::mutex xid_m;
+static std::vector<std::pair<std::string, nvmlDevice_t>> handles;
 static std::vector<std::pair<std::string, std::pair<unsigned long long, double>>> xid_last;
 
 static bool nvml_load() {
@@ -85,8 +88,8 @@ static bool nvml_load() {
     if (done) return nv_ok;
     done = true;
 #ifdef _WIN32
-    // System32 since the 2019 drivers; NVSMI's folder before
-    HMODULE h = LoadLibraryA("nvml.dll");
+    // System32 since the 2019 drivers (only there: not the program's folder), NVSMI's folder before
+    HMODULE h = LoadLibraryExA("nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!h) {
         char p[MAX_PATH];
         const DWORD n = GetEnvironmentVariableA("ProgramW6432", p, MAX_PATH);
@@ -101,7 +104,9 @@ static bool nvml_load() {
     if (!h) return false;
     // what the state needs; the rest may be missing (an old driver): that part is left out
     *(void **)&nv.Init = sym("nvmlInit_v2");
+    if (!nv.Init) *(void **)&nv.Init = sym("nvmlInit");
     *(void **)&nv.HandleByPci = sym("nvmlDeviceGetHandleByPciBusId_v2");
+    if (!nv.HandleByPci) *(void **)&nv.HandleByPci = sym("nvmlDeviceGetHandleByPciBusId");
     if (!nv.Init || !nv.HandleByPci || nv.Init() != NVML_SUCCESS) return false;
     *(void **)&nv.ErrorString = sym("nvmlErrorString");
     *(void **)&nv.Temperature = sym("nvmlDeviceGetTemperature");
@@ -137,6 +142,13 @@ bool nvml_start(const std::vector<GpuInfo> &cards, std::function<void(size_t, un
     bool any = false;
     for (auto &g : cards) any = any || is_nvidia_card(g);
     if (!any || !nvml_load()) return false;
+    for (auto &g : cards) {
+        nvmlDevice_t d = nullptr;
+        if (is_nvidia_card(g) && nv.HandleByPci(pci_id(g).c_str(), &d) == NVML_SUCCESS) {
+            std::lock_guard<std::mutex> l(xid_m);
+            handles.push_back({pci_id(g), d});
+        }
+    }
     // Xid errors: Linux's driver reports them through NVML (Windows' does not: there they are in the System log)
     if (!onXid || !nv.SetCreate || !nv.Register || !nv.SetWait) return true;
     nvmlEventSet_t set = nullptr;
@@ -185,9 +197,16 @@ static std::string state_of(const GpuInfo &g) {
     if (const char *e = getenv("BB_TEST_NVML")) if (!strcmp(e, "hang")) sleep_ms(60000);
 #endif
     nvmlDevice_t d = nullptr;
-    const nvmlReturn_t r = nv.HandleByPci(pci_id(g).c_str(), &d);
-    if (r == NVML_ERROR_GPU_IS_LOST) return "the driver has lost the card (fell off the bus): its riser, PCIe power cables or the power supply, or the card itself";
-    if (r != NVML_SUCCESS) return "no state of it (" + err_of(r) + ")";
+    {
+        std::lock_guard<std::mutex> l(xid_m);
+        for (auto &h : handles) if (h.first == pci_id(g)) d = h.second;
+    }
+    if (!d) {
+        const nvmlReturn_t r = nv.HandleByPci(pci_id(g).c_str(), &d);
+        if (r == NVML_ERROR_GPU_IS_LOST) return "the driver has lost the card (fell off the bus): its riser, PCIe power cables or the power supply, or the card itself";
+        if (r == NVML_ERROR_NOT_FOUND) return "the driver no longer lists it (fallen off the bus?): its riser, PCIe power cables or the power supply, or the card itself";
+        if (r != NVML_SUCCESS) return "no state of it (" + err_of(r) + ")";
+    }
     std::string s;
     bool lost = false;
     auto add = [&](const std::string &x) { s += (s.empty() ? "" : ", ") + x; };
@@ -261,7 +280,7 @@ void nvml_state(const GpuInfo &g, double timeout_s, std::function<void(const std
     std::thread([gc, tell] { tell(state_of(gc)); }).detach();
     std::thread([timeout_s, tell] {
         sleep_ms((int)(timeout_s * 1000));
-        tell("no answer from the driver about it either in " + std::to_string((int)timeout_s) + " s: the driver itself is stuck on this card");
+        tell("NVML gave no answer about it in " + std::to_string((int)timeout_s) + " s (the driver may be stuck on it)");
     }).detach();
 }
 

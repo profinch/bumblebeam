@@ -29,6 +29,8 @@ static const char *TRANSPORT_PUB =
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_hurry{false};
 std::atomic<int> g_sending{0};
+std::atomic<bool> g_stuck{false};
+void (*g_quit_stuck)(int) = nullptr;
 static std::atomic<bool> g_found{false};      // a key of the puzzle: every card stops at once
 static std::atomic<int> g_exit{0};            // the exit code: 3 once the pool refused this client for good
 static std::atomic<int64_t> g_skew{0};        // the pool's clock minus ours, s (0 while within 30 s)
@@ -385,6 +387,7 @@ struct Worker {
     std::atomic<bool> hung{false};
     double hungAt = 0;
     std::vector<std::string> held;
+    std::atomic<int> asking{0};    // runs being asked for on a thread of their own (ask_ahead)
     std::thread th;
     // "GPU 3": its lines keep the form monitors read; the watchdog's name it with its PCI address too (named), so the
     // card that hangs is found in nvidia-smi and the rig
@@ -967,19 +970,11 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     // a lease of n pieces, or of one with bprx_proof when one is due
     auto ask = [&](int n) { const bool pr = proofDue(); return lease_once(o, w.who, w.dev(), pr ? 1 : n, pr); };
     auto take = [&](LeaseResult &r) { if (r.badProof) proofsOff = true; for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
-    auto fault = [&](const std::string &why) {
-        say(w.tag() + ": " + why);
-        const double t = now_s();
-        faults.push_back(t);
-        faults.erase(std::remove_if(faults.begin(), faults.end(), [&](double x) { return t - x > 1800; }), faults.end());
-        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this " + w.dev().dev + " stops (" + w.dev().fault + ")."); return false; }
-        if (!card_test(w)) { say(w.tag() + ": stops."); return false; }
-        return true;
-    };
     auto halted = [] { return g_stop || g_found; };
     // a run asked for while a piece is searched. Its pieces are held (w.held) for the watchdog; asked for while the card
     // hangs, they go back at once (the hung card's others went back already)
     auto ask_ahead = [&](int n, bool pr) {
+        w.asking++;
         next = std::async(std::launch::async, [&o, &w, &rq, n, pr] {
             LeaseResult r = lease_once(o, w.who, w.dev(), n, pr);
             const std::vector<std::string> ids = ids_of(r);
@@ -990,6 +985,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
                 else w.held.insert(w.held.end(), ids.begin(), ids.end());
             }
             if (back) { release_ids(rq, w, ids); r = LeaseResult(); r.msg = "given back: the " + std::string(w.dev().dev) + " hung"; r.wait = 0; }
+            w.asking--;
             return r;
         });
         haveNext = true;
@@ -1011,14 +1007,44 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         w.pace.clear();
         say(w.named() + ": it answers again (" + fmt_dur(now_s() - at) + " without an answer): searching on.");
     };
+    auto fault = [&](const std::string &why) {
+        say(w.tag() + ": " + why);
+        const double t = now_s();
+        faults.push_back(t);
+        faults.erase(std::remove_if(faults.begin(), faults.end(), [&](double x) { return t - x > 1800; }), faults.end());
+        if (faults.size() >= 3) { say(w.tag() + ": wrong results 3 times in 30 minutes: this " + w.dev().dev + " stops (" + w.dev().fault + ")."); return false; }
+        // the self-test is watched as a search is: a card that hangs in it is said to, and its pieces go back
+        bool passed;
+        {
+            std::lock_guard<std::mutex> l(w.m);
+            w.cur.clear();
+            w.held.clear();
+            for (auto &x : ahead) if (!x.proof) w.held.push_back(x.id);
+            w.beat = now_s();
+        }
+        passed = card_test(w);
+        if (search_over()) came_back();
+        if (!passed) { say(w.tag() + ": stops."); return false; }
+        return true;
+    };
 #ifdef BB_TEST
-    // a test build's BB_TEST_HANG=n:s blocks the n-th search for s seconds before it starts (as a hung card's launch)
+    // a test build's BB_TEST_HANG=n:s blocks the n-th search for s seconds before it starts (as a hung card's launch);
+    // BB_TEST_HANG_LATE=n:s blocks it inside, once its next run is asked for (held: those pieces go back too)
     int searches = 0;
-    auto test_hang = [&] {
-        const char *e = getenv("BB_TEST_HANG");
+    bool lateDone = false;
+    auto test_spec = [&](const char *name, double &secs) {
+        const char *e = getenv(name);
         int n = 0;
+        return e && sscanf(e, "%d:%lf", &n, &secs) == 2 && n == searches;
+    };
+    auto test_hang = [&] {
+        ++searches;
         double secs = 0;
-        if (e && sscanf(e, "%d:%lf", &n, &secs) == 2 && n == ++searches) sleep_ms((int)(secs * 1000));
+        if (test_spec("BB_TEST_HANG", secs)) sleep_ms((int)(secs * 1000));
+    };
+    auto test_hang_late = [&] {
+        double secs = 0;
+        if (!lateDone && haveNext && test_spec("BB_TEST_HANG_LATE", secs)) { lateDone = true; sleep_ms((int)(secs * 1000)); }
     };
 #endif
     double pieceSecs = 0;            // the last piece's time
@@ -1091,6 +1117,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             // the next piece asked for shortly before this one ends, so the card goes straight on
             // (a run's next piece is already here: asked for when the run's last one is under way)
             if (!haveNext && !g_stop && ahead.empty() && left < 8) { const bool pr = proofDue(); ask_ahead(pr ? 1 : run_of(L.proof ? lastCount : L.count), pr); }
+#ifdef BB_TEST
+            test_hang_late();
+#endif
             const double t = now_s();
             lastDone = (double)p.done;
             if (w.pace.empty()) w.rate = p.rate;            // the first seconds: the piece's own pace
@@ -1109,7 +1138,14 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         };
         // a key of the puzzle is kept and sent the moment it is checked, before the search goes on
         bool mine = false;           // this card found it: its piece is the find's, never given back
-        auto onFound = [&](const Found &f) { if (f.target == 0) { mine = true; found_key(o, w, L, f.key); } };
+        // sealing and sending the key may take long (a pool that does not answer): the watchdog stands aside meanwhile
+        auto onFound = [&](const Found &f) {
+            if (f.target != 0) return;
+            mine = true;
+            { std::lock_guard<std::mutex> l(w.m); w.beat = 0; }
+            found_key(o, w, L, f.key);
+            { std::lock_guard<std::mutex> l(w.m); w.beat = now_s(); }
+        };
         std::vector<Found> found;
         bool stopped = false;
         // BPRX: the chunk accumulators of this lease, live before the search starts (moved into the report after it)
@@ -1292,7 +1328,7 @@ static std::string describe(const GpuInfo &g) {
     snprintf(b, sizeof b, "GPU %d: %s, %d cores, Apple GPU family %d, %.1f GB usable", g.index, g.name.c_str(), g.sms, g.major, g.mem / 1073741824.0);
 #else
     if (g.vendor == 1)
-        snprintf(b, sizeof b, "GPU %d: %s, %d units, gfx %d.%d, %.1f GB", g.index, g.name.c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
+        snprintf(b, sizeof b, "GPU %d: %s, PCI %s, %d units, gfx %d.%d, %.1f GB", g.index, g.name.c_str(), bus_of(g).c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
     else
         snprintf(b, sizeof b, "GPU %d: %s, PCI %s, %d SMs, compute %d.%d, %.1f GB", g.index, g.name.c_str(), bus_of(g).c_str(), g.sms, g.major, g.minor, g.mem / 1073741824.0);
 #endif
@@ -1543,22 +1579,31 @@ int run_pool(const Options &o) {
     const double hangS = hang_limit_s();
     // what hangs a card: said once a run, with the first hang
     bool toldWhy = false;
+    double lastPass = now_s();
     while (true) {
         // the end: every device done; at a stop or a find, a hung one is not waited for
         bool all = true;
         for (auto &w : ws) if (!w->dead && !((g_stop || g_found) && w->hung)) all = false;
         if (all) break;
         sleep_ms(250);
+        // a pass after a long gap (the computer asleep, the program stopped): every search lost that time alike, so it
+        // starts counting again. One time for the whole pass: a stop in the middle of it then counts as the next gap
+        const double tp = now_s();
+        if (tp - lastPass > std::min(10.0, hangS / 2)) {
+            for (auto &w : ws) { std::lock_guard<std::mutex> l(w->m); if (w->beat > 0) w->beat = tp; }
+        }
+        lastPass = tp;
         // the watchdog: a search with no sign of life for hangS. Its pieces go back to the pool at once (a hung card would
         // let them expire, each against the payout address), and it shows 0 until its search returns
         for (auto &w : ws) {
-            if (w->dead || w->hung) continue;
+            // after a find every device stops: none is watched (the finder's piece is the find's, never given back)
+            if (w->dead || w->hung || g_found) continue;
             std::vector<std::string> back;
             double quiet = 0;
             {
                 std::lock_guard<std::mutex> l(w->m);
                 const double b = w->beat;
-                if (!(b > 0) || (quiet = now_s() - b) < hangS) continue;
+                if (!(b > 0) || (quiet = tp - b) < hangS) continue;
                 w->hung = true;
                 w->hungAt = b;
                 if (!w->cur.empty() && w->cur.compare(0, 3, "bp-") != 0) { back.push_back(w->cur); w->gone = w->cur; }
@@ -1577,7 +1622,8 @@ int run_pool(const Options &o) {
 #else
                     "or the driver (dmesg: NVIDIA's Xid errors, amdgpu's resets). "
 #endif
-                    "Moving it to another riser and cable tells the card from its slot; gpus = in bbsearch.conf leaves it out.");
+                    "Moving it to another riser and cable tells the card from its slot; gpus = in bbsearch.conf leaves it out. "
+                    "It may also be bbsearch itself: if the card runs well elsewhere, send these lines to support@bumblebeam.org.");
             } else if (!toldWhy) {
                 toldWhy = true;
                 say("A processor that hangs: its power or cooling, an overclock or undervolt, or the computer being suspended (a riser, power cable or driver is what usually hangs a card).");
@@ -1615,27 +1661,37 @@ int run_pool(const Options &o) {
     }
     // a device that still hangs is not waited for: its thread is left (its context too: tearing that down would hang
     // as well), and the program quits at once below, without the destructors that would wait for it
-    bool stuck = false;
+    std::vector<Worker *> stuck;
     for (auto &w : ws) {
         if (w->hung && !w->dead) {
-            stuck = true;
             say(w->named() + " still hangs: bbsearch quits without waiting for it.");
             if (w->th.joinable()) w->th.detach();
-            w.release();
+            stuck.push_back(w.release());
         } else if (w->th.joinable()) w->th.join();
     }
     ws.erase(std::remove(ws.begin(), ws.end(), nullptr), ws.end());
+    // a run a stuck device was asking for when it hung: its answer goes back (ask_ahead) before the requests end
+    for (const double until = now_s() + 10; now_s() < until;) {
+        bool asking = false;
+        for (auto *w : stuck) if (w->asking > 0) asking = true;
+        if (!asking) break;
+        sleep_ms(100);
+    }
     if (!o.stats.empty()) write_stats();
     say("Sending what is left to send...");
     rq.finish(30);
     if (resend.joinable()) resend.join();
     uint64_t pieces = 0, failed = 0;
     for (auto &w : ws) { pieces += w->credited; failed += w->failed; }
+    for (auto *w : stuck) { pieces += w->credited; failed += w->failed; }
     say("Done: " + std::to_string(pieces) + " pieces credited" + (failed ? ", " + std::to_string(failed) + " refused" : std::string("")) + ".");
     const int code = g_exit ? g_exit.load() : (g_found || g_stop) ? 0 : 1;   // 1: every card dropped out (faults)
-    if (stuck) {
+    // the process ends here without waiting for a device that still hangs: nothing is torn down (its thread may still
+    // touch the requests, the options, its context)
+    if (!stuck.empty()) {
+        g_stuck = true;
+        if (g_quit_stuck) g_quit_stuck(code);
         fflush(stdout);
-        fflush(stderr);
         std::_Exit(code);
     }
     return code;

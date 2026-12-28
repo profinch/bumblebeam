@@ -4,6 +4,9 @@
 // 1) it answers again: the watchdog says the device hangs, shows it at 0 in --stats (hung: true), gives its pieces
 //    back at once (no piece left to expire), and once it answers it searches on and its pieces are credited again.
 // 2) Ctrl-C while it hangs: bbsearch ends within seconds, without waiting for it.
+// 3) (CARD=1) NVML blocks too (BB_TEST_NVML=hang): said after 5 s. 4) it hangs inside a search after asking for its next
+// run (BB_TEST_HANG_LATE=n:s): that run goes back too. 5) the whole program paused (SIGSTOP, as a computer asleep): no
+// false hang. 6) a find while the pool does not answer /found: sending it is no hang, its piece is never given back.
 // No card needed (CARD=1: the first card instead, which needs make test-linux). Needs a test build: make test-linux or
 // test-linux-nogpu (or BIN=path). Run: node tests/hang-e2e.js
 'use strict';
@@ -21,11 +24,13 @@ const DEV_ARGS = CARD ? ['--gpus', '0'] : ['--cpu', '--threads', '2'];
 let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 400))); };
 
-// a proxy noting the leases handed out and given back (with the time)
-function proxy(port) {
+// a proxy noting the leases handed out and given back (with the time); dropFound: /api/pool/found never answered
+// (a pool that is down while a find is sent)
+function proxy(port, dropFound) {
   const seen = { leased: [], released: [] };
   return new Promise((r) => {
     const s = http.createServer((q, w) => {
+      if (dropFound && q.url.startsWith('/api/pool/found')) { q.resume(); return; }
       const k = (q.url.match(/^\/api\/pool\/(lease|release)$/) || [])[1];
       let b = [];
       q.on('data', (d) => b.push(d));
@@ -53,6 +58,14 @@ function proxy(port) {
     });
     s.listen(0, '127.0.0.1', () => r({ s, seen, base: 'http://127.0.0.1:' + s.address().port }));
   });
+}
+
+// the pieces of `ids` still open on the pool (neither credited nor given back)
+function openOf(st, ids) {
+  const d = new (require('node:sqlite').DatabaseSync)(path.join(st.dir, 'pool.db'), { readOnly: true });
+  const left = ids.map((id) => d.prepare('SELECT status FROM leases WHERE id = ?').get(id)).filter((x) => !x || x.status === 'open');
+  d.close();
+  return left.length;
 }
 
 // bbsearch --cpu with --stats; onLog(log, p, marks) may stop it; every --stats snapshot is kept
@@ -140,12 +153,59 @@ function run(server, out, env, onLog, ms) {
       if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; setTimeout(() => p.kill('SIGINT'), 1000); }
     }, 90000);
     console.log(r.log.split('\n').filter((l) => /driver's view|answers again/.test(l)).join('\n'));
-    ok(/the driver's view: no answer from the driver about it either in 5 s/.test(r.log), 'NVML blocked: said after 5 s, the watchdog went on');
+    ok(/the driver's view: NVML gave no answer about it in 5 s/.test(r.log), 'NVML blocked: said after 5 s, the watchdog went on');
     ok(new RegExp(DEV + ': it answers again').test(r.log) && r.code === 0, 'then it answered again and Ctrl-C ended it normally', { code: r.code });
     fs.rmSync(out, { recursive: true, force: true });
   }
 
+  console.log('4) it hangs after asking for its next pieces (BB_TEST_HANG_LATE: inside the search, its run asked for)...');
+  {
+    const px = await proxy(port);
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
+    const r = await run(px.base, out, { BB_TEST_HANG_LATE: '3:12', BB_TEST_HANG_S: '3' }, (log, p, m) => {
+      if (!m.hung && new RegExp(DEV + ': no answer from it for \\d+ s').test(log)) m.hung = Date.now();
+      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; setTimeout(() => p.kill('SIGINT'), 5000); }
+    }, 90000);
+    console.log(r.log.split('\n').filter((l) => /no answer from it|answers again|Done/.test(l)).join('\n'));
+    ok(!!r.marks.hung && r.marks.stop, 'it hung inside the search and answered again');
+    ok(!/report refused/.test(r.log) && r.code === 0, 'no report refused (none of the pieces given back was searched or reported), Ctrl-C ended it', { code: r.code });
+    ok(openOf(st, px.seen.leased) === 0, 'no piece left open on the pool: the run asked for before the hang went back too', { leased: px.seen.leased.length, released: px.seen.released.length });
+    px.s.close();
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+
+  if (!/\.exe$/.test(BIN)) {
+    console.log('5) the process is stopped 8 s (SIGSTOP, as a computer asleep), then goes on: no false hang...');
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
+    const r = await run(st.base, out, { BB_TEST_HANG_S: '3' }, (log, p, m) => {
+      if (!m.paused && /credited/.test(log)) { m.paused = true; p.kill('SIGSTOP'); setTimeout(() => { p.kill('SIGCONT'); setTimeout(() => p.kill('SIGINT'), 8000); }, 8000); }
+    }, 90000);
+    ok(r.marks.paused && !/no answer from it/.test(r.log), 'a pause of the whole program is no hang', r.log.split('\n').filter((l) => /no answer/.test(l)));
+    ok(r.code === 0, 'and Ctrl-C ended it normally', { code: r.code, sig: r.sig });
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+
   await st.stop();
+
+  console.log('6) a find while the pool does not take it (/api/pool/found unanswered), watchdog 3 s: no hang, its piece kept...');
+  {
+    const st2 = await stack({ POOL_CHUNK_BITS: '16', POOL_TEST_PUZZLE: '20', POOL_LEASES_PER_MINUTE: '100000' });
+    const px = await proxy(Number(new URL(st2.base).port), true);
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
+    const r = await run(px.base, out, { BB_TEST_HANG_S: '3' }, (log, p, m) => {
+      if (!m.found && /FOUND THE KEY/.test(log)) { m.found = Date.now(); setTimeout(() => p.kill('SIGKILL'), 12000); }
+    }, 120000);
+    console.log(r.log.split('\n').filter((l) => /FOUND|Sending|no answer|still hangs|Done/.test(l)).slice(0, 6).join('\n'));
+    ok(!!r.marks.found, 'it found #20\'s key');
+    ok(!/no answer from it|still hangs/.test(r.log), 'sending the find for 12 s is no hang (the watchdog stands aside)');
+    ok(r.sig === 'SIGKILL', 'it kept sending the find (did not quit by itself)', { code: r.code, sig: r.sig });
+    ok(fs.readdirSync(out).some((n) => n.endsWith('.bbfind')), 'the sealed find is on disk');
+    ok(px.seen.released.filter((x) => x.t > r.marks.found).length === 0, 'no piece given back after the find (the find\'s piece is never)', px.seen.released.length);
+    px.s.close();
+    fs.rmSync(out, { recursive: true, force: true });
+    await st2.stop();
+  }
+
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

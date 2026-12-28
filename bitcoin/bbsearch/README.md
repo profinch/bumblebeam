@@ -89,22 +89,29 @@ at once. Ctrl-C again quits at once. On Windows a window of its own waits for a 
 closes, its title shows the speed, power and pieces, a click in it does not pause the search (QuickEdit off), and the
 computer does not sleep while it searches. Under `nohup` a closed SSH session does not stop it.
 
-**A card that hangs.** A card whose search gives no sign of life for 2 minutes (a launch is ~0.15 s; at a low power a
-rest takes up to 60 s) hangs: the card or its driver no longer answers. bbsearch says so (`GPU 3 (PCI 06:00.0): no
-answer from it for 120 s: it hangs`), gives its pieces back to the pool at once (a hung card would let them expire, each
-against the payout address), and counts it as 0 (in the 30-s line `HANGS`, in `--stats` `hung`, so HiveOS shows 0 for
-it) until it answers again; the other cards search on. A stop does not wait for a card that still hangs. For an
-NVIDIA card it then says what the driver sees of it (NVML, what nvidia-smi reads; asked only then, on a thread of its
-own): temperature, power and its limit, clocks, the performance state, load, fan, the PCIe link, what slows it (power
-or temperature limit, a hardware slowdown, a power brake) and on Linux the last Xid error, then what that points to: a
-card the driver lost (fell off the bus: riser, PCIe power, power supply), the Xid's usual meaning, a power brake, heat.
-A driver that does not answer about it in 5 s is said to be stuck itself. On Linux the driver's Xid errors are said as
-they come (`GPU 3 (PCI 06:00.0): the driver reports Xid 79 (the card fell off the bus ...)`); Windows' driver keeps them
-in its System log. A card that
-hangs while the same cards elsewhere do not is most often its power (PCIe power cables, the power supply), its riser, an
-overclock or undervolt, or the driver (Windows: Event Viewer, System log, `nvlddmkm`; Linux: `dmesg`, NVIDIA's `Xid`):
-moving it to another riser and cable tells the card from its slot, and `gpus =` leaves it out meanwhile. Mining may run
-on such a card where this search does not: every multiprocessor here is busy with integer arithmetic all the time.
+**A card that hangs.** A card whose search (or its self-test after a piece went wrong) gives no sign of life for 2
+minutes (a launch is ~0.15 s; at a low power a rest takes up to 60 s) hangs: the card or its driver no longer answers.
+bbsearch says so (`GPU 3 (PCI 06:00.0): no answer from it for 120 s: it hangs`), gives its pieces back to the pool at
+once (a hung card would let them expire, each against the payout address), and counts it as 0 (in the 30-s line
+`HANGS`, in `--stats` `hung`, so HiveOS shows 0 for it) until it answers again; the other cards search on. A stop does
+not wait for a card that still hangs: the program ends without it. Time the computer sleeps (or the program is stopped)
+is no hang, and neither is a find being sealed and sent, however long the pool takes. The self-test at the start is not
+watched (a card that hangs there holds the start).
+
+For an NVIDIA card it then says what the driver sees of it (NVML, what nvidia-smi reads; asked only then, on a thread
+of its own): temperature, power and its limit, clocks, the performance state, load, fan, the PCIe link, what slows it
+(power or temperature limit, a hardware slowdown, a power brake) and on Linux the last Xid error, then what that points
+to: a card the driver lost or no longer lists (fell off the bus: riser, PCIe power, power supply), the Xid's usual
+meaning, a power brake, heat. If NVML gives no answer in 5 s it says so (the driver may be stuck on it). On Linux a
+thread waits for the driver's Xid errors and says each as it comes (`GPU 3 (PCI 06:00.0): the driver reports Xid 79
+(the card fell off the bus ...)`); Windows' driver keeps them in its System log.
+
+A card that hangs while the same cards elsewhere do not is most often its power (PCIe power cables, the power supply),
+its riser, an overclock or undervolt, or the driver (Windows: Event Viewer, System log, `nvlddmkm`; Linux: `dmesg`,
+NVIDIA's `Xid`): moving it to another riser and cable tells the card from its slot, and `gpus =` leaves it out
+meanwhile. Mining may run on such a card where this search does not (every multiprocessor here is busy with integer
+arithmetic all the time), but it may also be bbsearch itself: if the card runs well elsewhere, send the lines it printed
+to support@bumblebeam.org.
 
 **A find.** The moment a hit is checked on the host, the key is sealed for the pool alone and kept only so: a
 `bbsearch-FOUND-*.bbfind` file (readable by the owner only), the same sealed find as the site's own `.bbfind`, safe to
@@ -232,6 +239,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
 - `tests/hang-e2e.js` (a test build, no card needed): a device that stops answering (`BB_TEST_HANG=n:s` blocks its n-th
   search, `BB_TEST_HANG_S` sets the watchdog's limit): said to hang, 0 and `hung` in `--stats`, its pieces given back
   at once (none left open on the pool), searching on and credited once it answers; Ctrl-C while it hangs quits at once.
+  A hang inside a search after its next run was asked for (`BB_TEST_HANG_LATE`): that run goes back too; the program
+  paused 8 s (SIGSTOP): no false hang; a find while the pool does not answer `/found`: no hang, its piece kept.
   `CARD=1` on an NVIDIA card: the driver's state of it (NVML), and an NVML that blocks (`BB_TEST_NVML=hang`) said after 5 s.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
   does not open, a good one), and `--list`'s exit code.

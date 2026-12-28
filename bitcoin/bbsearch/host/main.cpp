@@ -119,12 +119,20 @@ static const int POWER_STEPS[5] = {10, 25, 50, 75, 100};
 
 // keys 1..5 set the power while running, when the input is a terminal (not under a service or a pipe)
 #ifdef _WIN32
+// the end of the process; with a device that still hangs (g_stuck) without the runtime's exit, which would wait for it
+// (Windows: TerminateProcess, so the drivers' DLLs are not torn down around the hung context)
+static void quit_now(int code) {
+    fflush(stdout);
+    fflush(stderr);
+    if (g_stuck) TerminateProcess(GetCurrentProcess(), (UINT)code);
+    ExitProcess((UINT)code);
+}
 static std::atomic<int> g_close_code{-1};      // the program has ended: a key closes the window with this code
 static std::atomic<bool> g_keys{false};
 static void key_loop() {
     while (true) {
         int c = _getch();
-        if (g_close_code >= 0) ExitProcess(g_close_code);
+        if (g_close_code >= 0) quit_now(g_close_code);
         if (c >= '1' && c <= '5') {
             g_power = POWER_STEPS[c - '1'];
             printf("Power %d%%\n", g_power.load());
@@ -148,6 +156,14 @@ static bool isatty_in() { return _isatty(_fileno(stdin)) != 0; }
 static struct termios g_tio;
 static bool g_tio_set = false;
 static void keys_restore() { if (g_tio_set) tcsetattr(0, TCSANOW, &g_tio); }
+// the end of the process with a device that still hangs (g_stuck): the terminal set back, then _exit (exit's handlers
+// and destructors could wait for the hung device)
+static void quit_now(int code) {
+    keys_restore();
+    fflush(stdout);
+    fflush(stderr);
+    _exit(code);
+}
 static void key_loop() {
     char c;
     while (true) {
@@ -495,7 +511,20 @@ static int run(int argc, char **argv) {
     return run_pool(o);
 }
 
+// run_pool's end with a device that still hangs: as main's end below, then the process ends at once
+static void quit_stuck(int code) {
+#ifdef _WIN32
+    if (own_console() && isatty_in()) {
+        printf("\nbbsearch has ended (code %d). Press a key to close this window.\n", code);
+        fflush(stdout);
+        close_on_key(code);
+    }
+#endif
+    quit_now(code);
+}
+
 int main(int argc, char **argv) {
+    g_quit_stuck = quit_stuck;
     int code;
     try { code = run(argc, argv); }
     catch (ArgError &e) { fprintf(stderr, "%s\n", e.what()); code = 2; }
