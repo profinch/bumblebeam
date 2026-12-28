@@ -94,17 +94,19 @@ minutes (a launch is ~0.15 s; at a low power a rest takes up to 60 s) hangs: the
 bbsearch says so (`GPU 3 (PCI 06:00.0): no answer from it for 120 s: it hangs`), gives its pieces back to the pool at
 once (a hung card would let them expire, each against the payout address), and counts it as 0 (in the 30-s line
 `HANGS`, in `--stats` `hung`, so HiveOS shows 0 for it) until it answers again; the other cards search on. A stop does
-not wait for a card that still hangs: the program ends without it. Time the computer sleeps (or the program is stopped)
-is no hang, and neither is a find being sealed and sent, however long the pool takes. The self-test at the start is not
-watched (a card that hangs there holds the start).
+not wait for a card that still hangs: the program ends without it (a find still being sent is waited for). Time the
+computer sleeps (or the program is stopped) is no hang, and neither is a find being sealed and sent, however long the
+pool takes. A sign of life is keys searched (the processor's threads too). The self-test at the start is not watched (a
+card that hangs there holds the start).
 
-For an NVIDIA card it then says what the driver sees of it (NVML, what nvidia-smi reads; asked only then, on a thread
-of its own): temperature, power and its limit, clocks, the performance state, load, fan, the PCIe link, what slows it
+For an NVIDIA card it then says what the driver sees of it (NVML, what nvidia-smi reads, loaded on a thread of its own
+at the start so a card in a bad state cannot hold the search; asked only then, with a 5 s limit): temperature, power and its limit, clocks, the performance state, load, fan, the PCIe link, what slows it
 (power or temperature limit, a hardware slowdown, a power brake) and on Linux the last Xid error, then what that points
 to: a card the driver lost or no longer lists (fell off the bus: riser, PCIe power, power supply), the Xid's usual
 meaning, a power brake, heat. If NVML gives no answer in 5 s it says so (the driver may be stuck on it). On Linux a
 thread waits for the driver's Xid errors and says each as it comes (`GPU 3 (PCI 06:00.0): the driver reports Xid 79
-(the card fell off the bus ...)`); Windows' driver keeps them in its System log.
+(the card fell off the bus ...)`; the same Xid of a card at most once in 10 s, the rest counted); Windows' driver keeps
+them in its System log.
 
 A card that hangs while the same cards elsewhere do not is most often its power (PCIe power cables, the power supply),
 its riser, an overclock or undervolt, or the driver (Windows: Event Viewer, System log, `nvlddmkm`; Linux: `dmesg`,
@@ -240,7 +242,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   search, `BB_TEST_HANG_S` sets the watchdog's limit): said to hang, 0 and `hung` in `--stats`, its pieces given back
   at once (none left open on the pool), searching on and credited once it answers; Ctrl-C while it hangs quits at once.
   A hang inside a search after its next run was asked for (`BB_TEST_HANG_LATE`): that run goes back too; the program
-  paused 8 s (SIGSTOP): no false hang; a find while the pool does not answer `/found`: no hang, its piece kept.
+  paused 8 s (SIGSTOP): no false hang; a find while the pool does not answer `/found`: no hang, its piece kept; a device
+  marked hung that comes back with the key: the program waits for its find.
   `CARD=1` on an NVIDIA card: the driver's state of it (NVML), and an NVML that blocks (`BB_TEST_NVML=hang`) said after 5 s.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
   does not open, a good one), and `--list`'s exit code.

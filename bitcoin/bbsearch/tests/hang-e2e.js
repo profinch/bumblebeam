@@ -7,6 +7,7 @@
 // 3) (CARD=1) NVML blocks too (BB_TEST_NVML=hang): said after 5 s. 4) it hangs inside a search after asking for its next
 // run (BB_TEST_HANG_LATE=n:s): that run goes back too. 5) the whole program paused (SIGSTOP, as a computer asleep): no
 // false hang. 6) a find while the pool does not answer /found: sending it is no hang, its piece is never given back.
+// 7) a device marked hung that comes back with the key: the program waits for its find.
 // No card needed (CARD=1: the first card instead, which needs make test-linux). Needs a test build: make test-linux or
 // test-linux-nogpu (or BIN=path). Run: node tests/hang-e2e.js
 'use strict';
@@ -104,7 +105,7 @@ function run(server, out, env, onLog, ms) {
     console.log(r.log.split('\n').filter((l) => /hang|answer|CPU|stopp|Done|driver's view/i.test(l)).slice(0, 14).join('\n'));
     const m = r.marks;
     ok(!!m.hung, 'the watchdog said the device gives no answer');
-    ok(/power cable|riser|driver/i.test(r.log), 'and told what usually hangs a card');
+    ok(CARD ? /power cable|riser|driver/i.test(r.log) : /power or cooling/.test(r.log), 'and told what usually hangs it');
     if (CARD) ok(new RegExp(DEV + ": the driver's view: \\d+ C, .*PCIe Gen\\d x\\d+.*\\. ").test(r.log), "the driver's state of the card (NVML: temperature, power, clocks, the PCIe link) and what it points to");
     else ok(!/the driver's view/.test(r.log), 'no driver state for the processor');
     ok(!!m.back && m.back - m.hung > 10000, 'it said so again when the device answered (after the hang)', m.back && m.back - m.hung);
@@ -188,8 +189,8 @@ function run(server, out, env, onLog, ms) {
   await st.stop();
 
   console.log('6) a find while the pool does not take it (/api/pool/found unanswered), watchdog 3 s: no hang, its piece kept...');
+  const st2 = await stack({ POOL_CHUNK_BITS: '16', POOL_TEST_PUZZLE: '20', POOL_LEASES_PER_MINUTE: '100000' });
   {
-    const st2 = await stack({ POOL_CHUNK_BITS: '16', POOL_TEST_PUZZLE: '20', POOL_LEASES_PER_MINUTE: '100000' });
     const px = await proxy(Number(new URL(st2.base).port), true);
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const r = await run(px.base, out, { BB_TEST_HANG_S: '3' }, (log, p, m) => {
@@ -204,6 +205,23 @@ function run(server, out, env, onLog, ms) {
     px.s.close();
     fs.rmSync(out, { recursive: true, force: true });
     await st2.stop();
+  }
+
+  console.log('7) a device marked hung comes back with the key while the pool does not take finds: it is not left behind...');
+  {
+    // #20's whole range in one piece: the search marked hung is the one that finds the key
+    const st3 = await stack({ POOL_CHUNK_BITS: '20', POOL_TEST_PUZZLE: '20', POOL_LEASES_PER_MINUTE: '100000' });
+    const px = await proxy(Number(new URL(st3.base).port), true);
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
+    const r = await run(px.base, out, { BB_TEST_HANG: '1:8', BB_TEST_HANG_S: '3' }, (log, p, m) => {
+      if (!m.found && /FOUND THE KEY/.test(log)) { m.found = Date.now(); setTimeout(() => p.kill('SIGKILL'), 12000); }
+    }, 120000);
+    console.log(r.log.split('\n').filter((l) => /FOUND|no answer|answers again|still hangs|Waiting/.test(l)).slice(0, 5).join('\n'));
+    ok(/no answer from it/.test(r.log) && !!r.marks.found, 'it was marked hung, then found #20\'s key');
+    ok(!/still hangs/.test(r.log) && r.sig === 'SIGKILL', 'and the program kept sending the find (did not quit without it)', { code: r.code, sig: r.sig });
+    px.s.close();
+    fs.rmSync(out, { recursive: true, force: true });
+    await st3.stop();
   }
 
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);

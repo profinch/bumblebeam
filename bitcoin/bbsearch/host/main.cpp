@@ -94,7 +94,8 @@ static const char *stop_msg() { return g_unsaved ? UNSAVED_MSG : g_sending ? SEN
 
 #ifdef _WIN32
 static BOOL WINAPI on_ctrl(DWORD ev) {
-    if (g_stop) ExitProcess(130);
+    // a second Ctrl-C ends at once; with a device hung without the DLLs' teardown, which could wait for it
+    if (g_stop) { if (g_hung_any) TerminateProcess(GetCurrentProcess(), 130); ExitProcess(130); }
     g_stop = true;
     fputs(stop_msg(), stdout);
     fflush(stdout);

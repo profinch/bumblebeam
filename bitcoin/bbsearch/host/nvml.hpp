@@ -7,8 +7,9 @@
 #include <vector>
 #include "gpu.hpp"
 
-// loads NVML once; with onXid (Linux, where the driver reports them) a thread passes each Xid error of the cards listed
-// to it (the card's index in `cards`). False: no NVML here (no NVIDIA driver, a Mac, a build without cards)
+// loads NVML on a thread of its own (its start may block on a card in a bad state: the cards search meanwhile); with
+// onXid (Linux, where the driver reports them) that thread then passes each Xid error of the cards listed to it (the
+// card's index in `cards`). False: no NVIDIA card listed (or a Mac)
 bool nvml_start(const std::vector<GpuInfo> &cards, std::function<void(size_t card, unsigned long long xid)> onXid);
 
 // one line on what NVML says of an NVIDIA card now (temperature, power, clocks, what slows it, PCIe link, the last Xid)

@@ -10,23 +10,25 @@ A card that hangs, and which card is which:
   the self-test after a piece went wrong) with no sign of life for 2 minutes is said to hang: its pieces go back to the
   pool at once (they used to stay with the hung card until they expired, each against the payout address), the card
   counts as 0 (the 30-s line says `HANGS`, `--stats` has `hung` and rate 0, so HiveOS shows 0 for it instead of its
-  last speed), and once it answers it searches on. A stop no longer waits forever for a hung card: the program ends
-  without it (the terminal set back; on Windows its own window still waits for a key). Not a hang: the computer asleep
-  or the program stopped, and a find being sealed and sent however long the pool takes (the finder's piece is never
-  given back). The first hang says what usually hangs a card, where its errors are logged, and that it may be bbsearch
+  last speed), and once it answers it searches on. A sign of life is keys searched (the processor's threads too). A stop
+  no longer waits forever for a hung card: the program ends without it (a find still being sent is waited for; the
+  terminal set back; on Windows its own window still waits for a key). Not a hang: the computer asleep or the program
+  stopped, and a find being sealed and sent however long the pool takes (the finder's piece is never given back, and a
+  card marked hung that comes back with the key is waited for). The first hang says what usually hangs a card, where its errors are logged, and that it may be bbsearch
   itself (then: support@bumblebeam.org).
 - **What the driver sees of a hung NVIDIA card** (NVML, nvidia-smi's library, loaded at run time from the driver, on
-  Windows from System32 only; asked only when a card hangs, on a thread of its own): temperature, power, clocks, load,
+  Windows from System32 only, on a thread of its own so a card in a bad state cannot hold the start; asked only when a
+  card hangs, with a 5 s limit): temperature, power, clocks, load,
   PCIe link, what slows it, the last Xid (Linux), and what that points to (lost from the bus or no longer listed, the
   Xid's meaning, a power brake, heat); no answer from NVML in 5 s is said too. On Linux the driver's Xid errors are
-  said as they come, with their usual meaning.
+  said as they come, with their usual meaning (the same one of a card at most once in 10 s, the rest counted).
 - **Each card's PCI address** (as nvidia-smi writes it, `06:00.0`) in the list of cards at the start and `--list`, and
   in the watchdog's lines (`GPU 3 (PCI 06:00.0)`; the other lines keep their form): bbsearch numbers cards in the
   driver's order (NVIDIA's: the fastest first), which in a rig of mixed cards is not nvidia-smi's order. The README says
   how to make the numbers follow the bus (`CUDA_DEVICE_ORDER=PCI_BUS_ID`).
 - Tests: `tests/hang-e2e.js` (no card needed: a test build's `BB_TEST_HANG` / `BB_TEST_HANG_LATE` block a search,
   `BB_TEST_HANG_S` sets the watchdog's limit; a hang after the next run was asked for, the program paused, a find while
-  the pool does not answer; with `CARD=1` on an NVIDIA card also the driver's state, and `BB_TEST_NVML=hang` for an
+  the pool does not answer, a card marked hung that comes back with the key; with `CARD=1` on an NVIDIA card also the driver's state, and `BB_TEST_NVML=hang` for an
   NVML that blocks).
 
 ## 0.4.0 (2026-12-24)

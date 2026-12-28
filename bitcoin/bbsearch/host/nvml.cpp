@@ -75,18 +75,17 @@ static struct {
     nvmlReturn_t (*Register)(nvmlDevice_t, unsigned long long, nvmlEventSet_t);
     nvmlReturn_t (*SetWait)(nvmlEventSet_t, nvmlEventData_t *, unsigned int);
 } nv;
-static bool nv_ok = false;
+static std::atomic<bool> nv_ok{false};   // set once the handles are taken (nvml_start's thread)
 
 // the last Xid error of each card (by its PCI address), for the state of one that hangs; the handles NVML gave at the
 // start (a card that fell off the bus may no longer be found by its address, while its handle says it is lost)
-static std::mutex xid_m;
-static std::vector<std::pair<std::string, nvmlDevice_t>> handles;
-static std::vector<std::pair<std::string, std::pair<unsigned long long, double>>> xid_last;
+// (never destroyed: detached threads may still use them while the program exits)
+static std::mutex &xid_m = *new std::mutex;
+static auto &handles = *new std::vector<std::pair<std::string, nvmlDevice_t>>;
+static auto &xid_last = *new std::vector<std::pair<std::string, std::pair<unsigned long long, double>>>;
 
+// once, on nvml_start's thread
 static bool nvml_load() {
-    static bool done = false;
-    if (done) return nv_ok;
-    done = true;
 #ifdef _WIN32
     // System32 since the 2019 drivers (only there: not the program's folder), NVSMI's folder before
     HMODULE h = LoadLibraryExA("nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -125,7 +124,6 @@ static bool nvml_load() {
     *(void **)&nv.SetCreate = sym("nvmlEventSetCreate");
     *(void **)&nv.Register = sym("nvmlDeviceRegisterEvents");
     *(void **)&nv.SetWait = sym("nvmlEventSetWait_v2");
-    nv_ok = true;
     return true;
 }
 
@@ -138,10 +136,10 @@ static std::string pci_id(const GpuInfo &g) {
 
 static bool is_nvidia_card(const GpuInfo &g) { return !g.cpu && g.vendor == 0; }
 
-bool nvml_start(const std::vector<GpuInfo> &cards, std::function<void(size_t, unsigned long long)> onXid) {
-    bool any = false;
-    for (auto &g : cards) any = any || is_nvidia_card(g);
-    if (!any || !nvml_load()) return false;
+// NVML's start may block on a card in a bad state (nvmlInit touches every card): on a thread of its own, so the cards
+// search meanwhile; until it is done (nv_ok) a hung card's state is not asked
+static void start_thread(std::vector<GpuInfo> cards, std::function<void(size_t, unsigned long long)> onXid) {
+    if (!nvml_load()) return;
     for (auto &g : cards) {
         nvmlDevice_t d = nullptr;
         if (is_nvidia_card(g) && nv.HandleByPci(pci_id(g).c_str(), &d) == NVML_SUCCESS) {
@@ -149,39 +147,45 @@ bool nvml_start(const std::vector<GpuInfo> &cards, std::function<void(size_t, un
             handles.push_back({pci_id(g), d});
         }
     }
+    nv_ok = true;
     // Xid errors: Linux's driver reports them through NVML (Windows' does not: there they are in the System log)
-    if (!onXid || !nv.SetCreate || !nv.Register || !nv.SetWait) return true;
+    if (!onXid || !nv.SetCreate || !nv.Register || !nv.SetWait) return;
     nvmlEventSet_t set = nullptr;
-    if (nv.SetCreate(&set) != NVML_SUCCESS) return true;
+    if (nv.SetCreate(&set) != NVML_SUCCESS) return;
     std::vector<std::pair<nvmlDevice_t, size_t>> devs;
-    for (size_t i = 0; i < cards.size(); i++) {
-        if (!is_nvidia_card(cards[i])) continue;
-        nvmlDevice_t d = nullptr;
-        if (nv.HandleByPci(pci_id(cards[i]).c_str(), &d) != NVML_SUCCESS) continue;
-        if (nv.Register(d, XID_EVENT, set) == NVML_SUCCESS) devs.push_back({d, i});
+    {
+        std::lock_guard<std::mutex> l(xid_m);
+        for (size_t i = 0; i < cards.size(); i++)
+            for (auto &h : handles)
+                if (h.first == pci_id(cards[i]) && nv.Register(h.second, XID_EVENT, set) == NVML_SUCCESS) devs.push_back({h.second, i});
     }
-    if (devs.empty()) return true;
+    if (devs.empty()) return;
     std::vector<std::string> ids;
     for (auto &g : cards) ids.push_back(pci_id(g));
-    std::thread([set, devs, ids, onXid] {
-        for (;;) {
-            nvmlEventData_t e{};
-            const nvmlReturn_t r = nv.SetWait(set, &e, 1000);
-            if (r == NVML_ERROR_TIMEOUT) continue;
-            if (r != NVML_SUCCESS) { sleep_ms(1000); continue; }
-            if (!(e.eventType & XID_EVENT)) continue;
-            for (auto &d : devs) {
-                if (d.first != e.device) continue;
-                {
-                    std::lock_guard<std::mutex> l(xid_m);
-                    bool seen = false;
-                    for (auto &x : xid_last) if (x.first == ids[d.second]) { x.second = {e.eventData, now_s()}; seen = true; }
-                    if (!seen) xid_last.push_back({ids[d.second], {e.eventData, now_s()}});
-                }
-                onXid(d.second, e.eventData);
+    for (;;) {
+        nvmlEventData_t e{};
+        const nvmlReturn_t r = nv.SetWait(set, &e, 1000);
+        if (r == NVML_ERROR_TIMEOUT) continue;
+        if (r != NVML_SUCCESS) { sleep_ms(1000); continue; }
+        if (!(e.eventType & XID_EVENT)) continue;
+        for (auto &d : devs) {
+            if (d.first != e.device) continue;
+            {
+                std::lock_guard<std::mutex> l(xid_m);
+                bool seen = false;
+                for (auto &x : xid_last) if (x.first == ids[d.second]) { x.second = {e.eventData, now_s()}; seen = true; }
+                if (!seen) xid_last.push_back({ids[d.second], {e.eventData, now_s()}});
             }
+            onXid(d.second, e.eventData);
         }
-    }).detach();
+    }
+}
+
+bool nvml_start(const std::vector<GpuInfo> &cards, std::function<void(size_t, unsigned long long)> onXid) {
+    bool any = false;
+    for (auto &g : cards) any = any || is_nvidia_card(g);
+    if (!any) return false;
+    std::thread(start_thread, cards, onXid).detach();
     return true;
 }
 

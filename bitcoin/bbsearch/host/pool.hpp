@@ -30,11 +30,12 @@ struct Options {
 extern std::atomic<bool> g_stop;      // Ctrl-C: the pieces in progress are finished, then the program ends
 extern std::atomic<bool> g_hurry;     // a stop with little time (a closed window, SIGTERM): the pieces held go back at once
 extern std::atomic<int> g_sending;    // finds being sent
-extern std::atomic<int> g_unsaved;
+extern std::atomic<int> g_unsaved;    // finds in memory only (not sealed or not saved yet): a quit loses them
+extern std::atomic<bool> g_hung_any;  // the watchdog found a device hung (a second Ctrl-C then ends without tearing down)
 extern std::atomic<bool> g_stuck;    // a device still hangs at the end: the process ends without waiting for it
 // set by main: the end of the process with a device that still hangs (the window's key on Windows, the terminal set
 // back), called by run_pool in place of returning, so nothing the hung thread may still touch is torn down
-extern void (*g_quit_stuck)(int code);    // finds in memory only (not sealed or not saved yet): a quit loses them
+extern void (*g_quit_stuck)(int code);
 int run_pool(const Options &o);
 int run_selftest(const Options &o, bool bench);
 int run_list(const Options &o);
