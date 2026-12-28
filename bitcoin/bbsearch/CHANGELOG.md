@@ -33,6 +33,9 @@ A card that hangs, and which card is which:
   with a card that hangs.
 - A card asks for a BPRX proof task again (after a plain request) when the pool refused the one that asked (a fast card told to slow down at its start
   waited 10 minutes for its next asking).
+- **Fewer pings**: a piece being searched is pinged every 20 s, not 5 (the first still after 5 s); the pool may
+  set it (`ping_s` in its lease and ping answers, 5 to 60). While pings get no answer: after that long, then doubled up
+  to 60 s. Test: `tests/ping-e2e.js` (no card needed).
 - Tests: `tests/hang-e2e.js` (no card needed: a test build's `BB_TEST_HANG` / `BB_TEST_HANG_LATE` block a search,
   `BB_TEST_HANG_S` sets the watchdog's limit; a hang after the next run was asked for, the program paused, a find while
   the pool does not answer, a card marked hung that comes back with the key; with `CARD=1` on an NVIDIA card also the driver's state, and `BB_TEST_NVML=hang` for an

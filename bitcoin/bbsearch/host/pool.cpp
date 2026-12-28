@@ -264,6 +264,17 @@ static constexpr int RUN_MAX = 16;
 // BPRX proof tasks: how often a card that can do them asks for one (a single lease with bprx_proof)
 static constexpr double PROOF_EVERY_S = 600;
 
+// how often a piece being searched is pinged, s: the pool's `ping_s` in its lease and ping answers (every device's the
+// same), 5..60; 20 where a lease has none (a pool from before it shows a device's speed for 30 s after a ping). A piece's
+// first ping comes after PING_FIRST_S whatever it says: the pool counts the pieces taken and given back by it
+static constexpr int PING_FIRST_S = 5, PING_S = 20, PING_MAX_S = 60;
+static std::atomic<int> g_ping_s{PING_S};
+static void note_ping_s(const json &j, bool lease) {
+    if (j.is_object() && j.contains("ping_s") && j["ping_s"].is_number())
+        g_ping_s = (int)std::max((double)PING_FIRST_S, std::min((double)PING_MAX_S, j["ping_s"].get<double>()));
+    else if (lease) g_ping_s = PING_S;
+}
+
 static LeaseResult lease_once(const Options &o, const std::string &who, const Traits &dev, int pieces, bool proof = false) {
     LeaseResult r;
     json body = {{"addr", o.addr}, {"slots", 65536}, {"who", who}};
@@ -288,6 +299,7 @@ static LeaseResult lease_once(const Options &o, const std::string &who, const Tr
             if (!ls.is_array() || ls.empty() || ls.size() > (size_t)RUN_MAX) { r.msg = "an answer that is not a run of pieces (a proxy in the way?)"; return r; }
             for (auto &x : ls) got.push_back(x);
         } else got.push_back(a.body);
+        note_ping_s(a.body.contains("ping_s") ? a.body : got[0], true);
         // a proof task comes alone, in place of a piece
         if (got.size() == 1 && got[0].is_object() && got[0].contains("kind") && got[0]["kind"].is_string() && got[0]["kind"].get<std::string>() == "proof") {
             Lease L;
@@ -383,7 +395,9 @@ struct Worker {
     std::atomic<bool> fault{false}, dead{false};
     std::atomic<bool> bprxOk{false};   // passed the BPRX self-test: counts and sends fingerprints
     std::atomic<int> solved{0};        // a report said this puzzle is solved: the pieces held of it go back
-    std::atomic<int> pingEvery{5};  // s: doubled up to 60 while pings get no answer
+    std::atomic<int> pingBack{0};   // s between pings while they get no answer (doubled up to PING_MAX_S); 0: they do
+    // the wait before a piece's next ping (first: it had none yet)
+    int ping_wait(bool first) const { const int b = pingBack; return b ? b : first ? PING_FIRST_S : g_ping_s.load(); }
     std::mutex m;
     std::string gone;              // a lease the server said is no longer ours (a ping's refusal)
     std::string cur;               // the lease being searched, and its end as the last ping moved it
@@ -522,7 +536,8 @@ private:
         if (j.kind == Job::PING) {
             Answer a = api_post(o, "/api/pool/ping", j.body, w->dev().ua, 15);
             if (a.ok()) {
-                w->pingEvery = 5;
+                w->pingBack = 0;
+                note_ping_s(a.body, false);
                 // a ping moves the lease's end on (the pool keeps a piece being searched up to 6 h)
                 std::lock_guard<std::mutex> l(w->m);
                 if (w->cur == j.lease) {
@@ -534,7 +549,7 @@ private:
                 std::lock_guard<std::mutex> l(w->m);
                 w->gone = j.lease;
             } else if (!a.refused()) {
-                w->pingEvery = std::min(60, w->pingEvery * 2);
+                w->pingBack = w->pingBack ? std::min(PING_MAX_S, w->pingBack * 2) : g_ping_s.load();
             }
             return false;
         }
@@ -1137,6 +1152,8 @@ static void work(const Options &o, Requests &rq, Worker &w) {
 
         const double t0 = now_s();
         double lastPing = t0, lastDone = 0;
+        bool pinged = false;
+        double silent = 0;              // the longest the pool heard nothing of this piece, s
         bool gone = false, late = false, told = false;
         auto progress = [&](const Progress &p) {
             // a sign of life is keys searched: the processor's search calls this every 0.25 s whatever its threads do
@@ -1160,7 +1177,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             lastDone = (double)p.done;
             if (w.pace.empty()) w.rate = p.rate;            // the first seconds: the piece's own pace
             w.note_keys(t, w.keysBefore + (double)p.done);
-            if (!L.proof && t - lastPing >= w.pingEvery) {
+            silent = std::max(silent, t - lastPing);
+            if (!L.proof && t - lastPing >= w.ping_wait(!pinged)) {
+                pinged = true;
                 lastPing = t;
                 Job j{Job::PING};
                 j.w = &w; j.lease = L.id; j.body = {{"lease", L.id}, {"rate", (double)(int64_t)p.rate}};
@@ -1225,9 +1244,11 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             continue;
         }
         // a card that hung kept its piece (a find from it must stay the finder's): searched to the end, it is reported;
-        // after a hang past the pool's silence limit (5 min without a ping) the pool has let it go: dropped
+        // after a hang past the pool's silence limit (5 min since its last ping, sent some time before the hang; the ping of
+        // the search's return comes too late) the pool has let it go: dropped
         double hungFor = 0;
-        if (search_over() && (hungFor = came_back()) > piece_silent_s() && !mine) {
+        if (search_over()) hungFor = came_back();
+        if (hungFor > 0 && std::max(silent, now_s() - lastPing) > piece_silent_s() && !mine) {
             say(w.tag() + ": the piece it searched is given up (no word to the pool for that long): the next one.");
             if (!L.proof) give_back(L);      // still open there when it was never pinged; else the pool just says so
             continue;

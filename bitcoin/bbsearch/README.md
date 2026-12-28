@@ -249,6 +249,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   paused 8 s (SIGSTOP): no false hang; a find while the pool does not answer `/found`: no hang, its piece kept; a device
   marked hung that comes back with the key: the pool takes the find.
   `CARD=1` on an NVIDIA card: the driver's state of it (NVML), and an NVML that blocks (`BB_TEST_NVML=hang`) said after 5 s.
+- `tests/ping-e2e.js` (a test build, no card needed): a piece's first ping after 5 s, then every `ping_s` of the pool's
+  answers (5..60; 20 without it), and doubled up to 60 s while pings get no answer.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
   does not open, a good one), and `--list`'s exit code.
 - `tests/both-e2e.js` (on a card or a Mac): `--cpu --gpus 0` in one program, both credited and listed by the pool as two
