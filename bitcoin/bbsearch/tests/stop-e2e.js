@@ -7,6 +7,7 @@
 // 8) an output nobody reads (a full pipe): Ctrl-C again still ends it (the piece stays with
 // the pool until it notices: the threads that would give it back wait to write). 9) a release answered 503 once is sent again, 503 to
 // the end is not said to be given back. 10) reports waiting to be sent again go at the second Ctrl-C.
+// 11) a pack (a lease that says `pieces`) is counted by its pieces, credited and given back.
 // All side by side, ~40 s. No card needed. Needs a test build: make test-linux-nogpu or test-linux, on a Mac test-mac (or
 // BIN=path; on Windows WINRUN=winrun.exe too, see hang-e2e.js). Run: node tests/stop-e2e.js
 'use strict';
@@ -24,8 +25,8 @@ const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   '
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // notes the leases handed out; mute: /api/pool/release is never answered; refuse: that many of them get a 503;
-// ctl.down: reports get a 503
-function proxy(port, mute, refuse = 0, ctl = {}) {
+// ctl.down: reports get a 503; pack: every lease says it is that many pieces
+function proxy(port, mute, refuse = 0, ctl = {}, pack = 0) {
   const leased = [];
   const no = (q, w) => { q.resume(); w.writeHead(503, { 'content-type': 'application/json' }); w.end('{"error":"busy"}'); };
   return new Promise((r) => {
@@ -36,9 +37,13 @@ function proxy(port, mute, refuse = 0, ctl = {}) {
         const b = [];
         a.on('data', (d) => b.push(d));
         a.on('end', () => {
-          const out = Buffer.concat(b);
-          if (q.url === '/api/pool/lease' && a.statusCode === 200) { const j = JSON.parse(out); for (const l of j.leases || [j]) leased.push(l.lease); }
-          w.writeHead(a.statusCode, a.headers); w.end(out);
+          let out = Buffer.concat(b);
+          if (q.url === '/api/pool/lease' && a.statusCode === 200) {
+            const j = JSON.parse(out);
+            for (const l of j.leases || [j]) { leased.push(l.lease); if (pack) l.pieces = pack; }
+            if (pack) out = Buffer.from(JSON.stringify(j));
+          }
+          w.writeHead(a.statusCode, Object.assign({}, a.headers, { 'content-length': out.length })); w.end(out);
         });
       });
       u.on('error', () => { w.writeHead(502); w.end(); });
@@ -48,9 +53,9 @@ function proxy(port, mute, refuse = 0, ctl = {}) {
   });
 }
 // starts a search; signals(p) once it searches for `after` ms; ms: from the last signal to the end
-async function run(st, { mute, refuse, blocked, env, after = 3000, signals }) {
+async function run(st, { mute, refuse, pack, blocked, env, after = 3000, signals }) {
   const ctl = {};
-  const px = await proxy(Number(new URL(st.base).port), mute, refuse, ctl), out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-stop-'));
+  const px = await proxy(Number(new URL(st.base).port), mute, refuse, ctl, pack), out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-stop-'));
   const fifo = path.join(out, 'fifo');
   if (blocked) execFileSync('mkfifo', [fifo]);
   const fd = blocked ? fs.openSync(fifo, 'r+') : 0;      // held open here, never read
@@ -88,7 +93,7 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   const E = { POOL_TEST_PUZZLE: '50', POOL_LEASES_PER_MINUTE: '100000' };
   // 2^27 keys: ~15 s on a thread, 2^26 for the one searched to its end; more on a busy computer
   const [st, mid, small] = await Promise.all([stack(Object.assign({ POOL_CHUNK_BITS: '27' }, E)), stack(Object.assign({ POOL_CHUNK_BITS: '26' }, E)), stack(Object.assign({ POOL_CHUNK_BITS: '20' }, E))]);
-  const [one, term, two, mute, hang, three, quick, block, busy1, busy, late] = await Promise.all([
+  const [one, term, two, mute, hang, three, quick, block, busy1, busy, late, pack1, pack2] = await Promise.all([
     run(mid, { after: 1000, signals: async (p) => sigint(p) }),
     WIN ? null : run(st, { signals: async (p) => { p.kill('SIGTERM'); } }),
     run(st, { signals: twice }),
@@ -100,6 +105,8 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
     run(st, { refuse: 1, signals: twice }),
     run(st, { refuse: 1000, signals: twice }),
     run(small, { after: 6000, signals: async (p, ctl) => { ctl.down = true; await wait(5000); sigint(p); await wait(500); ctl.down = false; sigint(p); } }),
+    run(mid, { pack: 8, after: 1000, signals: async (p) => sigint(p) }),
+    run(st, { pack: 64, signals: twice }),
   ]);
   const all = (r, s) => r.status.length > 0 && r.status.every((x) => x === s);
   console.log('1) Ctrl-C with more time left than another stop gives');
@@ -131,6 +138,9 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   ok(busy.code === 130 && busy.ms < 2800 && /has not taken back 1 unfinished/.test(busy.log) && !/given back to the pool \(no credit|nothing was left/.test(busy.log), 'to the end: said so', busy);
   console.log('10) reports that wait to be sent again');
   ok(late.code === 130 && late.ms < 2800 && late.status.length > 3 && late.status.every((x) => x === 'done' || x === 'released') && late.status.filter((x) => x === 'done').length > 3, 'they go at the second Ctrl-C: every piece credited or given back', late);
+  console.log('11) packs');
+  ok(pack1.code === 0 && all(pack1, 'done') && new RegExp('Done: ' + 8 * pack1.status.length + ' pieces credited').test(pack1.log) && /finishing the 8 pieces in progress \(.*gives them back/.test(pack1.log), 'a pack of 8: 8 pieces credited', pack1);
+  ok(pack2.code === 130 && all(pack2, 'released') && new RegExp('  ' + 64 * pack2.status.length + ' unfinished piece\\(s\\) given back').test(pack2.log), 'a pack of 64: 64 given back', pack2);
   await Promise.all([st.stop(), mid.stop(), small.stop()]);
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);
   process.exit(fail ? 1 : 0);

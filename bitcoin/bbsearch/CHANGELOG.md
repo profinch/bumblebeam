@@ -36,6 +36,8 @@ A card that hangs, and which card is which:
   to leave the piece with the pool until that noticed. It ends after ~2 s at most even with a card or a pool that does not answer;
   finished pieces are still reported if the pool answers. SIGTERM, a closed window and a hang-up keep the 90 s.
   Test: `tests/stop-e2e.js`.
+- **Packs** (the pool gives a fast card many pieces in a row as one lease): their pieces are counted and shown as pieces
+  (credited, refused, given back, `--stats`); a pack counted as one.
 - A card asks for a BPRX proof task again (after a plain request) when the pool refused the one that asked (a fast card told to slow down at its start
   waited 10 minutes for its next asking).
 - **Fewer pings**: a piece being searched is pinged every 20 s, not 5 (the first still after 5 s); the pool may

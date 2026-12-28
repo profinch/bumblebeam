@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -121,6 +122,7 @@ struct Lease {
     std::string address;
     U256 from, to;
     uint64_t count = 0;
+    int pieces = 1;                 // more: a pack, that many pieces in a row under one lease
     std::vector<H160> targets;
     int64_t expires = 0, hold = 1800;
     bprx::Spec bp;                  // the lease's "bprx", when usable (bp.on)
@@ -164,6 +166,18 @@ static void parse_bprx(const json &j, Lease &L) {
 }
 
 // a lease as the server sent it, checked against the built-in puzzle list: the server is not trusted with the target
+// the leases held that are packs, by id: how many pieces each is (one when not here). A lease goes about by its id (given
+// back by the watchdog, a stop, a request's thread), so its count is kept here and not carried along
+struct Packs {
+    static void add(const std::string &id, int n) { if (n > 1) { std::lock_guard<std::mutex> l(mu()); m()[id] = n; } }
+    static int of(const std::string &id) { std::lock_guard<std::mutex> l(mu()); auto i = m().find(id); return i == m().end() ? 1 : i->second; }
+    static void drop(const std::string &id) { std::lock_guard<std::mutex> l(mu()); m().erase(id); }
+private:
+    // never destroyed: a request's thread may still ask as the process ends
+    static std::mutex &mu() { static std::mutex *x = new std::mutex; return *x; }
+    static std::map<std::string, int> &m() { static auto *x = new std::map<std::string, int>; return *x; }
+};
+
 static bool parse_lease(const json &j, Lease &L, std::string &why) {
     try {
         L.id = j.at("lease").get<std::string>();
@@ -195,6 +209,13 @@ static bool parse_lease(const json &j, Lease &L, std::string &why) {
         if (L.targets[0] != want) { why = "the piece's first target is not puzzle #" + std::to_string(L.puzzle) + "'s address"; return false; }
         L.expires = j.value("expires", (int64_t)0);
         L.hold = j.value("hold", (int64_t)1800);
+        // a pack says how many pieces it is (only counted and shown: anything odd is one)
+        L.pieces = 1;
+        if (j.contains("pieces") && j["pieces"].is_number_integer()) {
+            const int64_t n = j["pieces"].get<int64_t>();
+            if (n > 1 && n <= 65536 && L.count % (uint64_t)n == 0) L.pieces = (int)n;
+        }
+        Packs::add(L.id, L.pieces);
     } catch (std::exception &e) {
         why = std::string("bad lease: ") + e.what();
         return false;
@@ -419,6 +440,7 @@ struct Job {
     int tries = 0;
     double next_at = 0;
     uint64_t keys = 0;
+    int pieces = 1;                         // of its leases, a pack each of its own (set as it is pushed)
     bool hurried = false;                   // due at once after g_abandon, once whatever its next_at
     bool proof = false;                     // a BPRX proof task's answer (credited 0: not a piece)
     std::function<void(json &)> finish;     // run by the request thread before the first send (BPRX nodes, paths)
@@ -485,8 +507,9 @@ public:
     void push(Job j) {
         // a report waits a moment, so the reports of all cards finishing about now go in one request (not in a hurry:
         // a closed window has ~5 s)
-        if (j.kind == Job::REPORT && !j.proof) g_unreported++;
-        if (j.kind == Job::RELEASE) g_releasing += pieces_of(j);
+        j.pieces = pieces_of(j);
+        if (j.kind == Job::REPORT && !j.proof) g_unreported += j.pieces;
+        if (j.kind == Job::RELEASE) g_releasing += j.pieces;
         if (j.kind == Job::REPORT && !j.tries && !g_hurry) j.next_at = std::max(j.next_at, now_s() + REPORT_GATHER_S);
         { std::lock_guard<std::mutex> l(m); q.push_back(std::move(j)); }
         cv.notify_one();
@@ -503,11 +526,21 @@ public:
         for (auto &t : ths) t.join();
         std::lock_guard<std::mutex> l(m);
         size_t left = 0;
-        for (auto &j : q) if (j.kind == Job::REPORT && !j.proof) left++;
-        if (left) say(std::to_string(left) + " report(s) not answered before exit: those pieces go back to the pool.");
+        for (auto &j : q) if (j.kind == Job::REPORT && !j.proof) left += j.pieces;
+        if (left) say(std::to_string(left) + " finished piece(s) not reported before exit (no answer from the pool): they go back to it.");
     }
 private:
-    static int pieces_of(const Job &j) { return j.body.contains("leases") ? (int)j.body["leases"].size() : 1; }
+    static int pieces_of(const Job &j) {
+        if (!j.body.contains("leases")) return Packs::of(j.body.value("lease", std::string()));
+        int n = 0;
+        for (const json &x : j.body["leases"]) n += Packs::of(x.get<std::string>());
+        return n;
+    }
+    // answered for good: its leases need no count any more
+    static void forget(const Job &j) {
+        if (!j.body.contains("leases")) Packs::drop(j.body.value("lease", std::string()));
+        else for (const json &x : j.body["leases"]) Packs::drop(x.get<std::string>());
+    }
     void loop() {
         std::unique_lock<std::mutex> l(m);
         while (true) {
@@ -555,7 +588,10 @@ private:
                     if (g_abandon) { run_[i].hurried = true; run_[i].next_at = now_s() + 0.3; }   // little time left
                     q.push_back(std::move(run_[i]));
                 }
-                else if (run_[i].kind == Job::REPORT && !run_[i].proof) g_unreported--;
+                else if (run_[i].kind != Job::PING) {
+                    if (run_[i].kind == Job::REPORT && !run_[i].proof) g_unreported -= run_[i].pieces;
+                    forget(run_[i]);
+                }
             }
         }
     }
@@ -623,10 +659,12 @@ private:
             if (a.ok() && g_abandon) {
                 // a run's answer: one [status, body] a piece
                 if (a.body.contains("results") && a.body["results"].is_array()) {
-                    for (const json &x : a.body["results"]) if (x.is_array() && !x.empty() && x[0].is_number_integer() && x[0].get<int>() == 200) g_released++;
-                } else g_released++;
+                    const json &rs = a.body["results"], &ids = j.body.contains("leases") ? j.body["leases"] : json();
+                    for (size_t i = 0; i < rs.size() && i < ids.size(); i++)
+                        if (rs[i].is_array() && !rs[i].empty() && rs[i][0].is_number_integer() && rs[i][0].get<int>() == 200) g_released += Packs::of(ids[i].get<std::string>());
+                } else g_released += j.pieces;
             }
-            g_releasing -= pieces_of(j);
+            g_releasing -= j.pieces;
             return false;
         }
         return settle(j, api_post(o, "/api/pool/report", j.body, w->dev().ua));
@@ -645,12 +683,12 @@ private:
         }
         if (!credited && a.ok()) {
             if (srv_now() + 5 < j.deadline) { j.tries++; j.next_at = now_s() + std::min(120.0, 5.0 * (1 << std::min(5, j.tries))); return true; }
-            w->failed++;
+            w->failed += j.pieces;
             say(w->tag() + ": report: no answer from the pool before its deadline.");
             return false;
         }
         if (credited || (a.refused() && a.status == 409 && a.error.size() >= 8 && a.error.compare(a.error.size() - 8, 8, " is done") == 0)) {
-            w->credited++;
+            w->credited += j.pieces;
             w->credited_keys += j.keys;
             return false;
         }
@@ -661,7 +699,7 @@ private:
             j.next_at = now_s() + wait;
             return true;
         }
-        w->failed++;
+        w->failed += j.pieces;
         say(w->tag() + ": report refused: " + a.error);
         if (a.status == 410 && a.refused() && a.error.find("is solved") != std::string::npos) {
             const size_t h = a.error.find('#');
@@ -1024,6 +1062,12 @@ static bool card_test(Worker &w) {
     return ok;
 }
 
+static size_t pieces_in(const std::deque<Lease> &v) {
+    size_t n = 0;
+    for (auto &x : v) n += x.proof ? 0 : x.pieces;
+    return n;
+}
+
 static void work(const Options &o, Requests &rq, Worker &w) {
     std::vector<double> faults;     // times of hard faults (3 in 30 minutes: the card stops)
     std::future<LeaseResult> next;
@@ -1179,7 +1223,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         // a piece's time: the last one's, else (none done yet) the speed so far; neither known: given back
         const double r = w.rate, each = pieceSecs > 0 ? pieceSecs : r > 0 ? (double)ahead.front().count / r : 0;
         if (each <= 0 || (double)ahead.size() * each > 90) return false;
-        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(ahead.size()) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * each) + ")."); }
+        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(pieces_in(ahead)) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * each) + ")."); }
         return true;
     };
 
@@ -1240,7 +1284,8 @@ static void work(const Options &o, Requests &rq, Worker &w) {
                 if (left > stop_finish_s() && (g_hurry || !g_finish)) return false;
                 if (p.rate > 0 && now_s() - told >= 60) {
                     told = now_s();
-                    say(w.tag() + ": finishing the piece in progress (" + fmt_dur(left) + " left" + (g_finish && left > 5 ? "; Ctrl-C again quits now and gives it back unfinished, no credit for it" : "") + ").");
+                    say(w.tag() + ": finishing the " + (L.pieces > 1 ? std::to_string(L.pieces) + " pieces" : std::string("piece")) + " in progress (" + fmt_dur(left) + " left" +
+                        (g_finish && left > 5 ? (L.pieces > 1 ? "; Ctrl-C again quits now and gives them back unfinished, no credit for them" : "; Ctrl-C again quits now and gives it back unfinished, no credit for it") : "") + ").");
                 }
             }
             // the next piece asked for shortly before this one ends, so the card goes straight on
@@ -1806,9 +1851,11 @@ int run_pool(const Options &o) {
                 w->heldNext.clear();
                 g_hung_any = true;
             }
+            int n = 0;
+            for (auto &id : back) n += Packs::of(id);
             release_ids(rq, *w, back);
             say(w->named() + ": no answer from it for " + std::to_string((int)quiet) + " s: it hangs. " +
-                (back.empty() ? std::string("It") : back.size() == 1 ? std::string("The piece it held ahead went back to the pool; it") : "The " + std::to_string(back.size()) + " pieces it held ahead went back to the pool; it") +
+                (back.empty() ? std::string("It") : n == 1 ? std::string("The piece it held ahead went back to the pool; it") : "The " + std::to_string(n) + " pieces it held ahead went back to the pool; it") +
                 " counts as 0 until it answers again.");
             if (!toldWhy && !w->gi.cpu) {
                 toldWhy = true;
