@@ -19,12 +19,13 @@ function createPool(o) {
   // (a timer's write that fails, a lock held by another process or a disk error, is told and tried again at its next
   // turn: thrown out of the timer it would end the process. The same words once a minute at most)
   const timerErr = new Map();
-  const every = (ms, fn) => { timers.push(setInterval(() => {
+  const guarded = (fn) => {
     try { fn(); } catch (e) {
       const t = Date.now(), k = (fn.name || 'timer') + ': ' + e.message;
       if (t - (timerErr.get(k) || 0) >= 60000) { if (timerErr.size > 100) timerErr.clear(); timerErr.set(k, t); console.error('pool: timer', k); }
     }
-  }, ms).unref()); };
+  };
+  const every = (ms, fn) => { timers.push(setInterval(() => guarded(fn), ms).unref()); };
   const S = o.secp, TX = o.tx, KIT = o.kit, { envNum, addColumn } = require('./finds.js');
   const CHUNK_BITS = envNum('POOL_CHUNK_BITS', 33, 8, 62, true); // (62 at most: provenOf's SQL shifts a 64-bit integer) // 8.6e9 keys: minutes on a gaming GPU, half an hour on a weak one
   // Check keys per piece: 1 + Poisson(CHECKS_MEAN - 1) at uniform places, padded with decoys to slots - 1. Poisson, not
@@ -849,7 +850,7 @@ function createPool(o) {
       const m = db.prepare('SELECT (SELECT rowid FROM subretry WHERE +puzzle = ? ORDER BY rowid LIMIT 1) AS a, (SELECT rowid FROM subretry WHERE +puzzle = ? ORDER BY rowid DESC LIMIT 1) AS b').get(puzzle, puzzle);
       if (m.a == null) return null;
       const at = m.a + Number(randBelow(BigInt(m.b - m.a + 1)));
-      return db.prepare('SELECT chunk, sub FROM subretry WHERE rowid >= ? AND puzzle = ? ORDER BY rowid LIMIT 1').get(at, puzzle);
+      return db.prepare('SELECT chunk, sub FROM subretry WHERE rowid >= ? AND +puzzle = ? ORDER BY rowid LIMIT 1').get(at, puzzle);
     };
     for (let r; (r = pick());) {
       db.prepare('DELETE FROM subretry WHERE puzzle = ? AND chunk = ? AND sub = ?').run(puzzle, r.chunk, r.sub);
@@ -2450,7 +2451,7 @@ function createPool(o) {
   let lastPush = 0;
   function changed() {
     if (liveTimer) return;
-    liveTimer = setTimeout(() => { liveTimer = null; lastPush = Date.now(); push(); }, Math.max(250, Math.max(1000, live.size / 2) - (Date.now() - lastPush)));
+    liveTimer = setTimeout(() => { liveTimer = null; lastPush = Date.now(); guarded(push); }, Math.max(250, Math.max(1000, live.size / 2) - (Date.now() - lastPush)));
   }
   // a page turned away polls /api/pool instead
   const LIVE_PER_CLIENT = 16, liveBy = new Map();

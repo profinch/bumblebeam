@@ -1,5 +1,5 @@
 // Unit tests of api/pool.js under trouble, in-process, no network: a timer's write that fails does not end the process,
-// a body with an object where a word belongs is a 400, a long retry list costs a lease nothing, a find on a piece
+// a body with an object where a word belongs is a 400, a long retry list (pieces or slices) costs a lease nothing, a find on a piece
 // credited already is counted once in its shares, a farm of cards on packs keeps its allowance of open leases, and a
 // pack on the suspects list counts as all of its pieces.
 // Run: node bitcoin/puzzle/tests/robust.test.js
@@ -75,6 +75,41 @@ function makePool(env, puzzle, kit) {
     ok(got.every((c) => c === 200) && n >= 20 && ms / 10 < scan / 10, `${N} pieces to search again: a lease reads a few of them, not all`, { ms: ms / 10, scan, n });
     eq(x.db.prepare('SELECT COUNT(*) AS n FROM retry').get().n, N - 10, 'and takes its piece from there');
     x.end();
+  }
+
+  console.log('a long list of slices to search again');
+  {
+    const x = makePool({ POOL_SLICES: '1' }, 71), N = 300000, ask = () => x.pool.lease({ addr: p2wpkh(5), slots: 256, size: 'slice' }, 'net', 'x');
+    const first = await ask();
+    // (pieces of their own, so none of their slices is out already)
+    x.db.exec(`BEGIN; WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${N - 1}) INSERT INTO subretry (puzzle, chunk, sub) SELECT 71, CAST(1000 + i / 512 AS TEXT), i % 512 FROM n; COMMIT;`);
+    const t0 = performance.now(); for (let i = 0; i < 20; i++) x.db.prepare('SELECT MIN(rowid) AS a, MAX(rowid) AS b FROM subretry').get(); const scan = (performance.now() - t0) / 20;
+    const orig = x.db.prepare.bind(x.db); let ms = 0, n = 0;
+    x.db.prepare = (sql) => { const s = orig(sql); if (!/FROM subretry/.test(sql) || !/^SELECT/.test(sql)) return s; return { get: (...a) => { const t = performance.now(); try { return s.get(...a); } finally { ms += performance.now() - t; n++; } } }; };
+    const got = []; for (let i = 0; i < 10; i++) got.push((await ask())[0]);
+    x.db.prepare = orig;
+    ok(first[1].size === 'slice' && got.every((c) => c === 200) && n >= 20 && ms / 10 < scan / 10, `${N} slices: a lease reads a few of them, not all`, { ms: ms / 10, scan, n });
+    eq(x.db.prepare('SELECT COUNT(*) AS n FROM subretry').get().n, N - 10, 'and takes its slice from there');
+    x.end();
+  }
+
+  console.log('the open pages told of a change while the database cannot be read');
+  {
+    const uncaught = [], on = (e) => uncaught.push(e.message); process.on('uncaughtException', on);
+    const x = makePool({}, 71), send = (res, c, b) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
+    const srv = http.createServer((q, r) => x.pool.handle(q, r, new URL('http://x' + q.url), send)).listen(0, '127.0.0.1');
+    await new Promise((r) => srv.on('listening', r));
+    const u = 'http://127.0.0.1:' + srv.address().port + '/api/pool', page = new AbortController();
+    const live = await fetch(u + '/live', { signal: page.signal });
+    await wait(1200);
+    told.length = 0; console.error = (...a) => told.push(a.join(' '));
+    const code = (await fetch(u + '/lease', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ addr: p2wpkh(5), slots: 256 }) })).status;
+    const orig = x.db.prepare; x.db.prepare = () => { throw new Error('disk I/O error'); };
+    // (less than the 5 s timer's turn: this is the push after a change)
+    for (let i = 0; i < 20 && !told.length && !uncaught.length; i++) await wait(100);
+    x.db.prepare = orig; console.error = say;
+    ok(live.status === 200 && code === 200 && told.some((t) => /timer push: disk I\/O error/.test(t)) && !uncaught.length, 'told in the log, the process goes on', { live: live.status, code, told, uncaught });
+    page.abort(); srv.close(); srv.closeAllConnections(); x.end(); process.off('uncaughtException', on);
   }
 
   console.log('a find on a piece credited before it came');

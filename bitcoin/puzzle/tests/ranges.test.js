@@ -32,7 +32,13 @@ console.log('a puzzle with more ranges than a number holds');
   const { db, R } = make(2n ** 66n); // (#100: 2^99 keys, pieces of 2^33)
   let e = null; try { R.take(71, 1); } catch (x) { e = x; }
   ok(e && /more ranges than/.test(e.message), 'nothing handed out, an error');
+  let s = null; try { s = R.stats(71); } catch (x) { s = x.message; }
+  ok(s && s.total === 2 ** 54 && s.taken === 0, 'its numbers are still told', s);
   db.close();
+  const y = make(2n ** 65n); // (#99: 2^53 ranges, the last is 2^53 - 1)
+  let p = null; try { p = y.R.take(71, 1); } catch (x) { p = x.message; }
+  ok(p && p.n === 1, 'the last puzzle that fits is handed out', String(p && p.n || p));
+  y.db.close();
 }
 
 console.log('every piece once, packs of every size, to the very end');
