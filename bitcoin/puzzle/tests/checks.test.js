@@ -147,8 +147,10 @@ function card(opts) {
     async engine(K, threads) {
       Object.defineProperty(globalThis.navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => ({ info: { vendor: 'emulated' }, limits: {}, features: new Set(), requestDevice: async () => device }) } });
       const e = await globalThis.BBGpu.create({ K, threads, WG });
-      // walks of 16 steps: several a chunk (opts.realStep: the step time the engine learns)
-      if (!opts.realStep) Object.defineProperty(e, 'stepMs', { configurable: true, get: () => 125, set: () => {} });
+      // walks of 16 steps: several a chunk (opts.realStep: the step time the engine learns). The check's cost is fixed
+      // too: a walk is made long enough that its check is 0.3% of it, and the emulated check takes 5 to 20 ms of this
+      // machine's CPU: over 8.9 ms (a busy machine) a chunk of 32 steps was one walk, not two
+      if (!opts.realStep) for (const [k, ms] of [['stepMs', 125], ['checkCost', 0]]) Object.defineProperty(e, k, { configurable: true, get: () => ms, set: () => {} });
       return e;
     },
   };
@@ -221,7 +223,9 @@ const covered = (w) => w.walks.length > 0 && w.walks.every((x) => x.lanes.size =
     // a lane's turn comes at another step each walk: over many walks, lane 5's sentinel is met at many steps
     const seen = new Set(), w2 = watch((t, x) => { if (x.what === 'record' && x.entry === 'step' && t === 5) seen.add(x.step % 16); }), e2 = w2.e = await card({ fault: w2.fault }).engine(4, 64);
     for (let i = 0; i < 8; i++) await run(e2, from + BigInt(i) * 18432n, M, 0);
-    ok(covered(w2) && w2.walks.length === 16 && seen.size >= 8, `16 more walks: all lanes each time; lane 5's sentinel came at ${seen.size} of a walk's 16 steps (its turn moves)`);
+    // (16 even draws of 16 steps: under 5 different ones once in 2.5 million runs, under 8 once in 90; a turn that
+    // does not move: 1)
+    ok(covered(w2) && w2.walks.length === 16 && seen.size >= 5, `16 more walks: all lanes each time; lane 5's sentinel came at ${seen.size} of a walk's 16 steps (its turn moves)`);
     // a sentinel whose bucket is full takes another key of its lane: here the table refuses every fifth
     const w3 = watch(), e3 = w3.e = await card({ fault: w3.fault }).engine(4, 64), put = e3.sentPut.bind(e3);
     let calls = 0, refused = 0;
