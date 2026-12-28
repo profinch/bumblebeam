@@ -147,10 +147,12 @@ function card(opts) {
     async engine(K, threads) {
       Object.defineProperty(globalThis.navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => ({ info: { vendor: 'emulated' }, limits: {}, features: new Set(), requestDevice: async () => device }) } });
       const e = await globalThis.BBGpu.create({ K, threads, WG });
-      // walks of 16 steps: several a chunk (opts.realStep: the step time the engine learns). The check's cost is fixed
-      // too: a walk is made long enough that its check is 0.3% of it, and the emulated check takes 5 to 20 ms of this
+      // walks of 16 steps: several a chunk (opts.realStep: the step time the engine learns). The check's cost fixed for
+      // both: a walk is made long enough that its check is 0.3% of it, and the emulated check takes 5 to 20 ms of this
       // machine's CPU: over 8.9 ms (a busy machine) a chunk of 32 steps was one walk, not two
-      if (!opts.realStep) for (const [k, ms] of [['stepMs', 125], ['checkCost', 0]]) Object.defineProperty(e, k, { configurable: true, get: () => ms, set: () => {} });
+      const fixed = (k, v) => Object.defineProperty(e, k, { configurable: true, get: () => v, set: () => {} });
+      fixed('checkCost', 0);
+      if (!opts.realStep) fixed('stepMs', 125);
       return e;
     },
   };
@@ -289,7 +291,10 @@ const covered = (w) => w.walks.length > 0 && w.walks.every((x) => x.lanes.size =
   ];
   for (const [name, make] of faults) {
     const off = await run(await card({ fault: make() }).engine(4, 64), from, M, 13, { chain: false });
-    const on = await run(await card({ fault: make() }).engine(4, 64), from, M, 13);
+    let on = await run(await card({ fault: make() }).engine(4, 64), from, M, 13);
+    // (a lane's sentinel at its block's centre, 1 offset of 9 here, sees nothing of the side points: both walks' do
+    // once in 81 searches, and no check fails. Three searches in a row: once in 500,000)
+    for (let i = 0; i < 2 && /side points/.test(name) && !on.err && !on.checks.length; i++) on = await run(await card({ fault: make() }).engine(4, 64), from, M, 13);
     const s2 = await settle(on, clean, from, M, 13);
     const lostOff = missing(off).length, wrongOff = off.extra.length, once = /\(once\)/.test(name);
     ok(lostOff > 0 || /twice|offset/.test(name), `${name}: without the checks ${lostOff} of ${off.keys.length} planted keys are missed${wrongOff ? ', ' + wrongOff + ' wrong ones reported' : ''}`);
