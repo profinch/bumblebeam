@@ -396,7 +396,7 @@ function createShadow(o) {
     if (!r) return undefined;
     const odd = (why) => { console.error('bprx-shadow: proof lease ' + id.slice(0, 11) + '…: ' + why + ': not a lease row'); return undefined; };
     const pieceChunks = o.chunkSize(r.puzzle) >> 16n, sliceChunks = o.sliceSize >> 16n, j0 = BigInt(r.j0), size = 1n << BigInt(r.h);
-    const row = { id: r.lease_id, puzzle: r.puzzle, chunk: (j0 / pieceChunks).toString(), sub: null, subn: null, addr: r.addr, who: r.who, client: r.net,
+    const row = { id: r.lease_id, puzzle: r.puzzle, chunk: (j0 / pieceChunks).toString(), sub: null, subn: null, pn: null, addr: r.addr, who: r.who, client: r.net,
       status: 'open', issued: r.issued, expires: r.expires, issued_ms: r.issued * 1000, bprx_proof: 1 };
     if (size < pieceChunks) {   // a slice (or a run of them) of its piece
       if (sliceChunks < 1n || size % sliceChunks) return odd('its block is not whole slices (the slice size changed?)');

@@ -104,22 +104,22 @@ function freeze(o) {
     const pieceChunks = 2 ** (o.chunkBits - 16), sliceChunks = 2 ** (o.sliceBits - 16);
     const t0 = o.epoch + o.w * o.window, t1 = t0 + o.window;
     // sized once from a count of the window's blocks (a week of #71 at today's speed: 3.2M): no doubling and copying
-    const est = db.prepare(`SELECT SUM(CASE WHEN sub IS NULL THEN 1 ELSE COALESCE(subn, 1) END) AS n FROM leases WHERE puzzle = ? AND status = 'done' AND done_at >= ? AND done_at < ?`)
+    const est = db.prepare(`SELECT SUM(COALESCE(CASE WHEN sub IS NULL THEN pn ELSE subn END, 1)) AS n FROM leases WHERE puzzle = ? AND status = 'done' AND done_at >= ? AND done_at < ?`)
       .get(o.puzzle, o.epoch + o.w * o.window, o.epoch + (o.w + 1) * o.window).n || 0;
     const cols = new Cols(est), accts = [], acctIx = new Map();
     const skipped = { claimed: 0, unaligned: 0, twice: 0 };
     // in the order of the space (the sort is SQLite's, on disk if need be), a lease's nodes next to each other
-    const q = db.prepare(`SELECT l.id, l.chunk, l.sub, l.subn, l.addr, l.who, l.client, n.k, n.h, n.node FROM leases l LEFT JOIN bprx_nodes n ON n.lease = l.id
+    const q = db.prepare(`SELECT l.id, l.chunk, l.sub, l.subn, l.pn, l.addr, l.who, l.client, n.k, n.h, n.node FROM leases l LEFT JOIN bprx_nodes n ON n.lease = l.id
       WHERE l.puzzle = ? AND l.status = 'done' AND l.done_at >= ? AND l.done_at < ? ORDER BY CAST(l.chunk AS INTEGER), COALESCE(l.sub, -1), l.id, n.k`);
     let cur = null, end = -1;
     const flush = () => {
       if (!cur) return;
-      const l = cur.l, slice = l.sub != null, n = slice ? (l.subn || 1) : 1, size = slice ? sliceChunks : pieceChunks;
+      const l = cur.l, slice = l.sub != null, n = (slice ? l.subn : l.pn) || 1, size = slice ? sliceChunks : pieceChunks;
       const key = (l.addr || '') + '|' + (l.who || '') + '|' + (l.client || '');
       if (!acctIx.has(key)) { acctIx.set(key, accts.length); accts.push({ addr: l.addr || null, who: l.who || null, net: l.client || null }); }
       for (let k = 0; k < n; k++) {
         if (size < 1) { skipped.unaligned++; continue; }
-        const j0 = Number(l.chunk) * pieceChunks + (slice ? (l.sub + k) * sliceChunks : 0);
+        const j0 = slice ? Number(l.chunk) * pieceChunks + (l.sub + k) * sliceChunks : (Number(l.chunk) + k) * pieceChunks;
         if (overlaps(claims, j0, j0 + size)) { skipped.claimed++; continue; }
         if (j0 < end) { skipped.twice++; continue; }   // credited twice in the window (or a piece and its slices)
         const nd = cur.nodes.get(k), h = Math.log2(size);

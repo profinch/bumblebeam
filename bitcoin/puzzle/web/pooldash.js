@@ -229,7 +229,7 @@
   var shown = null, queue = [], ticker = 0, TICK_MS = 500, QUEUE_MAX = 8;
   function evHtml(e, fresh) {
     var who = e.addr && e.kind !== 'failed' ? link(e.addr) : '<span class="dim">' + (e.kind === 'failed' ? 'a searcher' : 'anonymous') + '</span>';
-    var what = e.kind === 'piece' ? 'finished a piece' : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
+    var what = e.kind === 'piece' ? (e.n > 1 ? 'finished ' + esc(e.n) + ' pieces in a row' : 'finished a piece') : e.kind === 'run' ? 'finished ' + esc(e.n) + ' slices in a row' : e.kind === 'slices' ? 'finished ' + (e.n === 1 ? 'a slice' : esc(e.n) + ' slices') + ' of a piece' : e.kind === 'failed' ? 'missed check keys: the piece goes back' : e.kind === 'joined' ? 'joined the search' + (e.ref ? ', invited by ' + esc(e.ref) : '') : '';
     return '<tr class="' + esc(e.kind) + (fresh ? ' new' : '') + '"><td class="dim" title="' + esc(atTip(e.t)) + '">' + whenOf(e) + '</td><td>' + who + '</td><td>' + what + '</td><td class="num">' + (e.kind === 'piece' || e.kind === 'slices' || e.kind === 'run' ? P.sci(e.keys) : '') + '</td><td class="num dim">' + ((e.kind === 'piece' || e.kind === 'run') && e.rate ? P.rate(e.rate) : '') + '</td></tr>';
   }
   var KINDS = { piece: 1, run: 1, slices: 1, failed: 1, joined: 1 };

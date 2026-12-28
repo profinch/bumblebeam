@@ -1040,3 +1040,51 @@ over a split piece whose slice lease found a key past its end. `node api/slices.
 **Not yet:** the CPU mode of the page (it would ask for slices; the board does since firmware 1.3.0), `gpuname.js` names
 for them, a "first slice" badge. Sharing searched ranges with other pools (BPRX, a draft) would publish a split piece only
 whole.
+
+## 11. Ranges and packs (in the code, off by default: `POOL_RANGES`)
+
+The keyspace of a puzzle cut into **ranges** of 4096 pieces (2^45 keys; 2^25 ranges in #71), and a fast card's work given
+as one lease over a **pack** of pieces in a row. What the pool stores of the work done no longer grows with every piece:
+8 MB of bits for all of #71, whatever its share done. Code: `api/ranges.js` (the bits, the choice of a pack), `api/pool.js`
+(`KEYRANGES`, `packFor`, `piecesOf`, `legacyPiece`); tests `tests/ranges.test.js` (alone), `tests/packs.test.js` (in the pool).
+
+```
+key = 2^(N-1) + c·2^CHUNK_BITS + i      c = r·4096 + p      a pack: 2^k pieces from p, p a multiple of 2^k, k ≤ 7
+```
+
+**Order.** The Shuffle's permutation goes over ranges (`shuffles.ranges`: its counter); one opened under any Shuffle is
+never opened again (`range_pages.taken`). `POOL_RANGES_WORKING` (64) of them are worked on at once, at most two opened a
+lease. A lease takes a random one of those with a free block of its size, and in it the block that comes first in the
+range's own secret order; small packs come out of the smallest free blocks, so the large ones stay whole.
+
+**Who gets a pack** (`packFor`): bbsearch 0.4.0 or later on a card, as many pieces as its own proven speed (`who`)
+searches in 5 min (`PACK_S`), rounded down to a power of two, at most `POOL_PACK_MAX` (128 = 2^40 keys: bbsearch refuses
+more). An unproven card, a page, a board, a processor: a piece or slices as before. A run asked for (`pieces`) that starts
+with a pack is that pack alone. The answer has `pieces`; `from`, `to`, `keys` are the pack's; `size` stays `piece`.
+
+**One lease in every way**: a row (`leases.chunk` its first piece, `leases.pn` how many, NULL for one), one set of check
+keys over all of it, one report, credited or given back whole. Credit, totals, devices, hours, folds and a redo count its
+pieces; a redo after a failed report goes back `POOL_REDO_WINDOW` pieces, so one or two packs. The limits count leases:
+a pack given back is one of the 21 a day. BPRX: one node a piece (`bprx.nodes`), its blocks stay piece-size.
+
+| Piece of an opened range | Bits | Leave |
+|---|---|---|
+| free | – | `take` |
+| handed out | given | credited, given back, found |
+| credited | given, done | a redo: free again |
+| holds a find's key | given (and in `keyed`) | never handed out again |
+
+A range with every piece credited loses its row (`ranges`) and gets its bit (`range_pages.done`); a redo brings the row
+back. Slices: a split piece is `given`, `done` with its last slice.
+
+**Pieces from before.** `issued` is written no more and stays. When a range is opened its 4096 pieces are looked up there
+once (`legacyPiece`): credited ones count as done, those held by an open lease, half cut into slices or a find's stay
+given, those in `retry` are free again. Until then `retry` hands them out first, one by one. A credited piece whose lease
+has folded has no row left: handed out, not in `retry`, not open is credited.
+
+**No way back.** Once on it stays on (`meta.ranges`), also without the variable. A build without ranges must never run on
+this database: it would hand out again everything given since. The way back is the copy of `pool.db` from before, with
+the work since lost; so a copy is made right before the switch.
+
+**Known limits.** The `suspects` list names a pack by its first piece. A stopped card gives its whole pack back: up to
+5 min of its work.

@@ -89,25 +89,29 @@ function leafOf(origin, j) {
   {
     const BUILD = require('../api/bprx-build.js'), { DatabaseSync } = require('node:sqlite');
     const df = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-bprxf-')), dbf = path.join(df, 'pool.db'), d = new DatabaseSync(dbf);
-    d.exec(`CREATE TABLE leases (id TEXT, puzzle INTEGER, chunk TEXT, sub INTEGER, subn INTEGER, addr TEXT, who TEXT, client TEXT, status TEXT, done_at INTEGER);
+    d.exec(`CREATE TABLE leases (id TEXT, puzzle INTEGER, chunk TEXT, sub INTEGER, subn INTEGER, addr TEXT, who TEXT, client TEXT, status TEXT, done_at INTEGER, pn INTEGER);
       CREATE TABLE bprx_nodes (lease TEXT, k INTEGER, puzzle INTEGER, h INTEGER, node BLOB, at INTEGER, PRIMARY KEY (lease, k));`);
-    const L = d.prepare('INSERT INTO leases VALUES (?, 71, ?, ?, ?, ?, ?, ?, ?, ?)'), N = d.prepare('INSERT INTO bprx_nodes VALUES (?, ?, 71, ?, ?, 0)');
+    const L = d.prepare('INSERT INTO leases (id, puzzle, chunk, sub, subn, addr, who, client, status, done_at) VALUES (?, 71, ?, ?, ?, ?, ?, ?, ?, ?)'), N = d.prepare('INSERT INTO bprx_nodes VALUES (?, ?, 71, ?, ?, 0)');
     L.run('p5', '5', null, null, 'A', 'wa', 'na', 'done', 100); N.run('p5', 0, 17, Buffer.alloc(32, 5));
     L.run('s7', '7', 10, 3, 'B', 'wb', 'nb', 'done', 110); for (let k = 0; k < 3; k++) N.run('s7', k, 8, Buffer.alloc(32, 70 + k));
     L.run('s7b', '7', 11, null, 'C', 'wc', 'nc', 'done', 120);
     L.run('p9', '9', null, null, 'A', 'wa', 'na', 'done', 130);
     L.run('p11', '11', null, null, 'A', 'wa', 'na', 'done', 99999);
     L.run('p12', '12', null, null, 'A', 'wa', 'na', 'redo', 140);
+    // a pack of 4 pieces, its second one claimed already
+    L.run('k16', '16', null, null, 'D', 'wd', 'nd', 'done', 150); d.exec("UPDATE leases SET pn = 4 WHERE id = 'k16'");
+    for (let k = 0; k < 4; k++) N.run('k16', k, 17, Buffer.alloc(32, 160 + k));
     d.close();
     const claims = path.join(df, 'claims.f64');
-    fs.writeFileSync(claims, Buffer.from(Float64Array.from([9 * 2 ** 17, 10 * 2 ** 17]).buffer));
+    fs.writeFileSync(claims, Buffer.from(Float64Array.from([9 * 2 ** 17, 10 * 2 ** 17, 17 * 2 ** 17, 18 * 2 ** 17]).buffer));
     const r = BUILD.freeze({ dbPath: dbf, dir: df, puzzle: 71, w: 0, epoch: 0, window: 1000, claimsFile: claims, chunkBits: 33, sliceBits: 24 });
     const F = BUILD.loadFrozen({ dir: df, puzzle: 71, w: 0 });
-    eq(r.n, 4, 'freeze: the piece and the run\'s 3 slices');
-    eq(JSON.stringify(r.skipped), JSON.stringify({ claimed: 1, unaligned: 0, twice: 1 }), 'freeze: one already claimed, one credited twice');
-    eq([...F.j0].join(' '), [5 * 2 ** 17, 7 * 2 ** 17 + 10 * 256, 7 * 2 ** 17 + 11 * 256, 7 * 2 ** 17 + 12 * 256].join(' '), 'freeze: first chunks in order');
-    eq([...F.h].join(' ') + ' / ' + [...F.has].join(' '), '17 8 8 8 / 1 1 1 1', 'freeze: heights and nodes');
+    eq(r.n, 7, 'freeze: the piece, the run\'s 3 slices and 3 pieces of the pack');
+    eq(JSON.stringify(r.skipped), JSON.stringify({ claimed: 2, unaligned: 0, twice: 1 }), 'freeze: two already claimed (one in the pack), one credited twice');
+    eq([...F.j0].join(' '), [5 * 2 ** 17, 7 * 2 ** 17 + 10 * 256, 7 * 2 ** 17 + 11 * 256, 7 * 2 ** 17 + 12 * 256, 16 * 2 ** 17, 18 * 2 ** 17, 19 * 2 ** 17].join(' '), 'freeze: first chunks in order');
+    eq([...F.h].join(' ') + ' / ' + [...F.has].join(' '), '17 8 8 8 17 17 17 / 1 1 1 1 1 1 1', 'freeze: heights and nodes');
     ok(F.node.subarray(32, 64).equals(Buffer.alloc(32, 70)) && F.node.subarray(96, 128).equals(Buffer.alloc(32, 72)), 'freeze: each slice its own node');
+    ok(F.node.subarray(160, 192).equals(Buffer.alloc(32, 162)) && F.node.subarray(192, 224).equals(Buffer.alloc(32, 163)), 'freeze: each piece of a pack its own node');
   }
   // ---- the fast set encoder: bset reads back what it writes, and its size is bset's
   {
