@@ -54,11 +54,41 @@ function proxy(port, lease, ping, down) {
   });
 }
 
+// pieces of 2^26 keys (~8 s each on a thread, up to 20-odd on a busy computer) and every ping a 502: each piece still
+// gets its first ping (once backed off to 20 s and more, the later pieces got none). The pieces pinged are counted
+async function shortPieces() {
+  const st = await stack({ POOL_CHUNK_BITS: '26', POOL_TEST_PUZZLE: '50', POOL_LEASES_PER_MINUTE: '100000' });
+  const to = new URL(st.base).port, pinged = new Set();
+  const s = http.createServer((q, w) => {
+    if (q.url === '/api/pool/ping') {
+      let b = '';
+      q.on('data', (d) => { b += d; });
+      q.on('end', () => { try { pinged.add(JSON.parse(b).lease); } catch (_) { } w.writeHead(502); w.end(); });
+      return;
+    }
+    const u = http.request({ host: '127.0.0.1', port: to, path: q.url, method: q.method, headers: q.headers }, (a) => { w.writeHead(a.statusCode, a.headers); a.pipe(w); });
+    u.on('error', () => { w.writeHead(502); w.end(); });
+    q.pipe(u);
+  });
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-ping-'));
+  const p = spawn(BIN, ['--cpu', '--threads', '1', '--addr', FINDER, '--server', 'http://127.0.0.1:' + s.address().port, '--transport-pub', TRANSPORT_PUB, '--out', out], { env: Object.assign({}, process.env, { HOME: out }), stdio: 'ignore' });
+  const done = new Promise((r) => p.on('exit', r));
+  await new Promise((r) => setTimeout(r, 60000));
+  p.kill('SIGKILL');
+  await done;
+  s.close();
+  await st.stop();
+  fs.rmSync(out, { recursive: true, force: true });
+  return pinged.size;
+}
+
 (async () => {
   if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-linux-nogpu first'); process.exit(2); }
   // pieces of 2^33 keys: one lasts the whole test on a thread
   const st = await stack({ POOL_CHUNK_BITS: '33', POOL_TEST_PUZZLE: '50', POOL_LEASES_PER_MINUTE: '100000' });
   const port = Number(new URL(st.base).port);
+  const shortRun = shortPieces();
   const got = await Promise.all(CASES.map(async ([, lease, ping, down, want]) => {
     const px = await proxy(port, lease, ping, down), out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-ping-'));
     const p = spawn(BIN, ['--cpu', '--threads', '1', '--addr', FINDER, '--server', px.base, '--transport-pub', TRANSPORT_PUB, '--out', out], { env: Object.assign({}, process.env, { HOME: out }), stdio: 'ignore' });
@@ -71,11 +101,13 @@ function proxy(port, lease, ping, down) {
     fs.rmSync(out, { recursive: true, force: true });
     return px.pings.map((t, i) => (t - (i ? px.pings[i - 1] : px.t0())) / 1000);
   }));
+  const short = await shortRun;
   CASES.forEach(([name, , , , want], i) => {
     const g = got[i];
     ok(g.length >= want.length && want.every((x, k) => g[k] > x - 0.5 && g[k] < x + 2.5), name + ' (gaps ' + g.map((x) => x.toFixed(1)).join(', ') + ')', { want });
   });
   await st.stop();
+  ok(short >= 2, 'pieces of ~8 s, pings unanswered: the later pieces are pinged all the same (' + short + ' pieces)');
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

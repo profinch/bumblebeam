@@ -126,8 +126,9 @@ function run(server, out, env, onLog, ms) {
     const after = r.snaps.filter((s) => m.back && s.t > m.back + 4000).map((s) => s.j.gpus[0]);
     ok(after.length > 0 && after.every((g) => g.hung === false) && after.some((g) => g.rate > 0), 'and as searching again afterwards', after.slice(-1));
 // only those it held ahead go back while it hangs (as many as it says), never the one it searches
+    // (counted while it is blocked, 16 s from the word of it: a run asked for as it searches the rest of that piece goes back too)
     const said = /it hangs\. The (?:(\d+) pieces|piece) it held ahead/.exec(r.log), ahead = said ? Number(said[1] || 1) : 0;
-    const back = px.seen.released.filter((x) => m.hung && x.t >= m.hung - 500 && x.t < (m.back || Infinity)).length;
+    const back = px.seen.released.filter((x) => m.hung && x.t >= m.hung - 500 && x.t < m.hung + 14000).length;
     ok(back === ahead, 'only the pieces it held ahead went back while it hung (' + ahead + '), the one it searched was kept', { back });
     const before = r.snaps.filter((s) => s.t < m.hung).map((s) => s.j.gpus[0].credited).pop() || 0;
     const last = r.snaps.length ? r.snaps[r.snaps.length - 1].j.gpus[0].credited : 0;

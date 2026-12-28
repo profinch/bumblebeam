@@ -396,8 +396,9 @@ struct Worker {
     std::atomic<bool> bprxOk{false};   // passed the BPRX self-test: counts and sends fingerprints
     std::atomic<int> solved{0};        // a report said this puzzle is solved: the pieces held of it go back
     std::atomic<int> pingBack{0};   // s between pings while they get no answer (doubled up to PING_MAX_S); 0: they do
-    // the wait before a piece's next ping (first: it had none yet)
-    int ping_wait(bool first) const { const int b = pingBack; return b ? b : first ? PING_FIRST_S : g_ping_s.load(); }
+    // the wait before a piece's next ping (first: it had none yet; never backed off, or one failed ping would end those of
+    // a card whose pieces are shorter than the wait: only an answered ping clears pingBack)
+    int ping_wait(bool first) const { const int b = pingBack; return first ? PING_FIRST_S : b ? b : g_ping_s.load(); }
     std::mutex m;
     std::string gone;              // a lease the server said is no longer ours (a ping's refusal)
     std::string cur;               // the lease being searched, and its end as the last ping moved it
@@ -1248,9 +1249,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         // the search's return comes too late) the pool has let it go: dropped
         double hungFor = 0;
         if (search_over()) hungFor = came_back();
-        if (hungFor > 0 && std::max(silent, now_s() - lastPing) > piece_silent_s() && !mine) {
+        if (hungFor > 0 && !L.proof && std::max(silent, now_s() - lastPing) > piece_silent_s() && !mine) {   // a proof task is never pinged
             say(w.tag() + ": the piece it searched is given up (no word to the pool for that long): the next one.");
-            if (!L.proof) give_back(L);      // still open there when it was never pinged; else the pool just says so
+            give_back(L);                    // still open there when it was never pinged; else the pool just says so
             continue;
         }
         const double secs = now_s() - t0;
