@@ -27,6 +27,10 @@ A card that hangs, and which card is which:
   in the watchdog's lines (`GPU 3 (PCI 06:00.0)`; the other lines keep their form): bbsearch numbers cards in the
   driver's order (NVIDIA's: the fastest first), which in a rig of mixed cards is not nvidia-smi's order. The README says
   how to make the numbers follow the bus (`CUDA_DEVICE_ORDER=PCI_BUS_ID`).
+- **Ctrl-C typed in a Windows console stops bbsearch** (cmd, PowerShell): it did nothing. The thread that reads the keys
+  1..5 has the console hand over keys raw, so a typed Ctrl+C reached it as a character and was dropped.
+- A card asks for a BPRX proof task again after a request the pool refused (a fast card told to slow down at its start
+  waited 10 minutes for its next asking).
 - Tests: `tests/hang-e2e.js` (no card needed: a test build's `BB_TEST_HANG` / `BB_TEST_HANG_LATE` block a search,
   `BB_TEST_HANG_S` sets the watchdog's limit; a hang after the next run was asked for, the program paused, a find while
   the pool does not answer, a card marked hung that comes back with the key; with `CARD=1` on an NVIDIA card also the driver's state, and `BB_TEST_NVML=hang` for an

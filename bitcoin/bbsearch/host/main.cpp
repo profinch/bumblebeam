@@ -134,6 +134,9 @@ static void key_loop() {
     while (true) {
         int c = _getch();
         if (g_close_code >= 0) quit_now(g_close_code);
+        // _getch reads the console raw: a Ctrl+C typed while it waits arrives here as character 3, not as the console's
+        // signal (on_ctrl never ran: the first Ctrl-C did nothing). Handled as that signal
+        if (c == 3) { on_ctrl(CTRL_C_EVENT); continue; }
         if (c >= '1' && c <= '5') {
             g_power = POWER_STEPS[c - '1'];
             printf("Power %d%%\n", g_power.load());

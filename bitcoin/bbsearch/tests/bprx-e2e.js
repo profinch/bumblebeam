@@ -93,6 +93,8 @@ async function poolLeaves(L) {
 
 (async () => {
   if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-linux first'); process.exit(2); }
+  // the pool's own limit of leases a minute is kept: a fast card's start may be told to slow down (429), and must still
+  // ask for its proof task on the next try
   const st = await stack({
     POOL_TEST_PUZZLE: String(PUZ), POOL_CHUNK_BITS: String(BITS), POOL_BPRX: '1', POOL_BPRX_EPOCH: String(Math.floor(Date.now() / 1000)),
     POOL_BPRX_WINDOW_DAYS: '1', POOL_BPRX_PROVER_KEYS: String(2 ** BITS),

@@ -18,10 +18,15 @@ const { stack, TRANSPORT_PUB } = require(T + 'stack.js');
 const { FINDER } = require(T + 'engine.js');
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), http = require('http');
+// on Windows kill('SIGINT') ends a process outright: WINRUN=winrun.exe (tests/winrun.c) runs bbsearch in a console of
+// its own and sends it the console's Ctrl-C
+const WINRUN = process.platform === 'win32' && process.env.WINRUN;
+const sigint = (p) => { if (WINRUN) p.stdin.write('c'); else p.kill('SIGINT'); };
 const MAC = process.platform === 'darwin';
 const BIN = process.env.BIN || (MAC ? ['bbsearch-mac-test'] : ['bbsearch-test', 'bbsearch-nogpu-test']).map((n) => path.join(__dirname, '..', n)).find((p, i, a) => fs.existsSync(p) || i === a.length - 1);
 const CARD = !!process.env.CARD;
-const DEV = CARD ? 'GPU 0 \\(PCI [0-9a-f:.]+\\)' : 'CPU';
+// a card's lines name its PCI address (a Mac's GPU has none)
+const DEV = CARD ? 'GPU 0(?: \\(PCI [0-9a-f:.]+\\))?' : 'CPU';
 const DEV_ARGS = CARD ? ['--gpus', '0'] : ['--cpu', '--threads', '2'];
 let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 400))); };
@@ -78,7 +83,7 @@ function openOf(st, ids) {
 function run(server, out, env, onLog, ms) {
   return new Promise((res) => {
     const stats = path.join(out, 'stats.json');
-    const p = spawn(BIN, DEV_ARGS.concat(['--addr', FINDER, '--server', server, '--transport-pub', TRANSPORT_PUB, '--out', out, '--stats', stats]),
+    const p = spawn(WINRUN || BIN, (WINRUN ? [BIN] : []).concat(DEV_ARGS, ['--addr', FINDER, '--server', server, '--transport-pub', TRANSPORT_PUB, '--out', out, '--stats', stats]),
       { env: Object.assign({}, process.env, { HOME: out }, env) });
     let log = '';
     const snaps = [], marks = {};
@@ -105,14 +110,14 @@ function run(server, out, env, onLog, ms) {
       if (!m.hung && new RegExp(DEV + ': no answer from it for \\d+ s').test(log)) m.hung = Date.now();
       if (!m.back && new RegExp(DEV + ': it answers again').test(log)) m.back = Date.now();
       // after it answers: a few more pieces, then Ctrl-C
-      if (m.back && !m.stop && Date.now() - m.back > 6000) { m.stop = true; p.kill('SIGINT'); }
+      if (m.back && !m.stop && Date.now() - m.back > 6000) { m.stop = true; sigint(p); }
     }, 120000);
     console.log(r.log.split('\n').filter((l) => /hang|answer|CPU|stopp|Done|driver's view/i.test(l)).slice(0, 14).join('\n'));
     const m = r.marks;
     ok(!!m.hung, 'the watchdog said the device gives no answer');
     ok(CARD ? /power cable|riser|driver/i.test(r.log) : /power or cooling/.test(r.log), 'and told what usually hangs it');
-    if (CARD) ok(new RegExp(DEV + ": the driver's view: \\d+ C, .*PCIe Gen\\d x\\d+.*\\. ").test(r.log), "the driver's state of the card (NVML: temperature, power, clocks, the PCIe link) and what it points to");
-    else ok(!/the driver's view/.test(r.log), 'no driver state for the processor');
+    if (CARD && /GPU 0: NVIDIA/.test(r.log)) ok(new RegExp(DEV + ": the driver's view: \\d+ C, .*PCIe Gen\\d x\\d+.*\\. ").test(r.log), "the driver's state of the card (NVML: temperature, power, clocks, the PCIe link) and what it points to");
+    else if (!CARD) ok(!/the driver's view/.test(r.log), 'no driver state for the processor');
     ok(!!m.back && m.back - m.hung > 10000, 'it said so again when the device answered (after the hang)', m.back && m.back - m.hung);
     // --stats is written every 2 s: a snapshot read within 2 s of a change may be from before it
     const during = r.snaps.filter((s) => m.hung && s.t > m.hung + 2500 && s.t < (m.back || Infinity) - 2500).map((s) => s.j.gpus[0]);
@@ -142,7 +147,7 @@ function run(server, out, env, onLog, ms) {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const px = await proxy(port);
     const r = await run(px.base, out, { BB_TEST_HANG: '2:600', BB_TEST_HANG_S: '3' }, (log, p, m) => {
-      if (!m.stop && /no answer from it for \d+ s/.test(log)) { m.stop = Date.now(); p.kill('SIGINT'); }
+      if (!m.stop && /no answer from it for \d+ s/.test(log)) { m.stop = Date.now(); sigint(p); }
     }, 90000);
     console.log(r.log.split('\n').filter((l) => /hang|answer|stopp|quit|Done/i.test(l)).slice(-6).join('\n'));
     ok(!!r.marks.stop, 'the watchdog said it hangs');
@@ -154,11 +159,11 @@ function run(server, out, env, onLog, ms) {
     fs.rmSync(out, { recursive: true, force: true });
   }
 
-  if (CARD) {
+  if (CARD && !MAC && process.env.NVML !== '0') {   // an NVIDIA card (NVML=0: an AMD one, which has no NVML)
     console.log('3) the card hangs 15 s and NVML blocks too (BB_TEST_NVML=hang)...');
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const r = await run(st.base, out, { BB_TEST_HANG: '2:15', BB_TEST_HANG_S: '3', BB_TEST_NVML: 'hang' }, (log, p, m) => {
-      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; setTimeout(() => p.kill('SIGINT'), 1000); }
+      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; setTimeout(() => sigint(p), 1000); }
     }, 90000);
     console.log(r.log.split('\n').filter((l) => /driver's view|answers again/.test(l)).join('\n'));
     ok(/the driver's view: NVML gave no answer about it in 5 s/.test(r.log), 'NVML blocked: said after 5 s, the watchdog went on');
@@ -172,7 +177,7 @@ function run(server, out, env, onLog, ms) {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const r = await run(px.base, out, { BB_TEST_HANG_LATE: '3:12', BB_TEST_HANG_S: '3' }, (log, p, m) => {
       if (!m.hung && new RegExp(DEV + ': no answer from it for \\d+ s').test(log)) m.hung = Date.now();
-      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; m.back = Date.now(); setTimeout(() => p.kill('SIGINT'), 5000); }
+      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; m.back = Date.now(); setTimeout(() => sigint(p), 5000); }
     }, 90000);
     console.log(r.log.split('\n').filter((l) => /no answer from it|answers again|Done/.test(l)).join('\n'));
     ok(!!r.marks.hung && r.marks.stop, 'it hung inside the search and answered again');
@@ -187,7 +192,7 @@ function run(server, out, env, onLog, ms) {
     console.log('5) the process is stopped 8 s (SIGSTOP, as a computer asleep), then goes on: no false hang...');
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const r = await run(st.base, out, { BB_TEST_HANG_S: '3' }, (log, p, m) => {
-      if (!m.paused && /credited/.test(log)) { m.paused = true; p.kill('SIGSTOP'); setTimeout(() => { p.kill('SIGCONT'); setTimeout(() => p.kill('SIGINT'), 8000); }, 8000); }
+      if (!m.paused && /credited/.test(log)) { m.paused = true; p.kill('SIGSTOP'); setTimeout(() => { p.kill('SIGCONT'); setTimeout(() => sigint(p), 8000); }, 8000); }
     }, 90000);
     ok(r.marks.paused && !/no answer from it/.test(r.log), 'a pause of the whole program is no hang', r.log.split('\n').filter((l) => /no answer/.test(l)));
     ok(r.code === 0, 'and Ctrl-C ended it normally', { code: r.code, sig: r.sig });

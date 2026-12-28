@@ -37,7 +37,7 @@ const get = async (base, p) => (await fetch(base + p)).json();
   const t0 = Date.now();
   const r = await run(st.base, out, null, 300000);
   console.log(r.log.split('\n').filter((l) => /self-test|hashes|field|Searching|Pool:|credited|slice|piece|FOUND|find/i.test(l)).slice(0, 16).join('\n'));
-  ok(/^\S+ +bbsearch \d+\.\d+\.\d+$/.test(r.log.split('\n').find((l) => !/^TEST BUILD/.test(l))), 'the first line names the version', r.log.split('\n')[0]);
+  ok(/^\S+ +bbsearch \d+\.\d+\.\d+$/.test(r.log.split(/\r?\n/).find((l) => !/^TEST BUILD/.test(l))), 'the first line names the version', r.log.split('\n')[0]);
   ok(!/GPU \d/.test(r.log), 'no card is used');
   ok(/self-test passed/i.test(r.log), 'the CPU self-test passed (planted keys found exactly)');
   ok(/field, hashes with/i.test(r.log), 'it reported its field and hash code');

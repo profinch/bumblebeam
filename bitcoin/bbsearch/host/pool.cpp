@@ -974,12 +974,20 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         return true;
     };
     // a lease of n pieces, or of one with bprx_proof when one is due
-    auto ask = [&](int n) { const bool pr = proofDue(); return lease_once(o, w.who, w.dev(), pr ? 1 : n, pr); };
+    // (a request that got no piece, e.g. a 429, was no asking: the next one asks for a proof task again)
+    auto ask = [&](int n) {
+        const bool pr = proofDue();
+        LeaseResult r = lease_once(o, w.who, w.dev(), pr ? 1 : n, pr);
+        if (pr && !r.ok) lastProofAsk = -1e18;
+        return r;
+    };
+    bool nextProof = false;         // the run asked for ahead (ask_ahead) asked for a proof task
     auto take = [&](LeaseResult &r) { if (r.badProof) proofsOff = true; for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
     auto halted = [] { return g_stop || g_found; };
     // a run asked for while a piece is searched. Its pieces are held (w.held) for the watchdog; asked for while the card
     // hangs, they go back at once (the hung card's others went back already)
     auto ask_ahead = [&](int n, bool pr) {
+        nextProof = pr;
         w.asking++;
         next = std::async(std::launch::async, [&o, &w, &rq, n, pr] {
             LeaseResult r = lease_once(o, w.who, w.dev(), n, pr);
@@ -1000,6 +1008,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
     auto take_next = [&] {
         LeaseResult n = next.get();
         haveNext = false;
+        if (nextProof && !n.ok) lastProofAsk = -1e18;
         std::lock_guard<std::mutex> l(w.m);
         w.heldNext.clear();
         return n;
