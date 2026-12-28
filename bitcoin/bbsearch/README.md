@@ -91,8 +91,10 @@ computer does not sleep while it searches. Under `nohup` a closed SSH session do
 
 **A card that hangs.** A card whose search (or its self-test after a piece went wrong) gives no sign of life for 2
 minutes (a launch is ~0.15 s; at a low power a rest takes up to 60 s) hangs: the card or its driver no longer answers.
-bbsearch says so (`GPU 3 (PCI 06:00.0): no answer from it for 120 s: it hangs`), gives its pieces back to the pool at
-once (a hung card would let them expire, each against the payout address), and counts it as 0 (in the 30-s line
+bbsearch says so (`GPU 3 (PCI 06:00.0): no answer from it for 120 s: it hangs`), gives the pieces it holds ahead back
+to the pool at once (a hung card would let them expire, each against the payout address; the one it searches stays with
+it, as the pool takes a find only from a piece not given back, and goes back if the card still hangs at the end), and
+counts it as 0 (in the 30-s line
 `HANGS`, in `--stats` `hung`, so HiveOS shows 0 for it) until it answers again; the other cards search on. A stop does
 not wait for a card that still hangs: the program ends without it (a find still being sent is waited for). Time the
 computer sleeps (or the program is stopped) is no hang, and neither is a find being sealed and sent, however long the
@@ -240,10 +242,11 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   address by the hidden check keys; then it finds the key, and the find is taken.
 - `tests/hang-e2e.js` (a test build, no card needed): a device that stops answering (`BB_TEST_HANG=n:s` blocks its n-th
   search, `BB_TEST_HANG_S` sets the watchdog's limit): said to hang, 0 and `hung` in `--stats`, its pieces given back
-  at once (none left open on the pool), searching on and credited once it answers; Ctrl-C while it hangs quits at once.
+  ahead at once, the one searched kept and credited once it answers (none left open on the pool); Ctrl-C while it hangs
+  quits at once and gives that one back.
   A hang inside a search after its next run was asked for (`BB_TEST_HANG_LATE`): that run goes back too; the program
   paused 8 s (SIGSTOP): no false hang; a find while the pool does not answer `/found`: no hang, its piece kept; a device
-  marked hung that comes back with the key: the program waits for its find.
+  marked hung that comes back with the key: the pool takes the find.
   `CARD=1` on an NVIDIA card: the driver's state of it (NVML), and an NVML that blocks (`BB_TEST_NVML=hang`) said after 5 s.
 - `tests/conf-e2e.js` (a test build; no pool): what searches by the options, `bbsearch.conf` and the cards (none, one that
   does not open, a good one), and `--list`'s exit code.

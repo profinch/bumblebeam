@@ -390,6 +390,7 @@ struct Worker {
     std::vector<std::string> held;
     std::vector<std::string> heldNext;   // under m: the pieces of a run asked for (ask_ahead) and not taken in yet
     std::atomic<int> asking{0};    // runs being asked for on a thread of their own (ask_ahead)
+    std::atomic<bool> finding{false};   // its search came back with the key: the end waits for it, hung or not
     std::thread th;
     // "GPU 3": its lines keep the form monitors read; the watchdog's name it with its PCI address too (named), so the
     // card that hangs is found in nvidia-smi and the rig
@@ -1153,9 +1154,16 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         auto onFound = [&](const Found &f) {
             if (f.target != 0) return;
             mine = true;
-            // a card marked hung whose launch came back with the key: no longer hung (the end waits for its find)
-            { std::lock_guard<std::mutex> l(w.m); w.beat = 0; w.hung = false; }
+            // the end waits for this card's find (finding), even one marked hung whose launch came back with the key;
+            // g_sending from here on, so no end sees no find in flight before found_key counts its own
+            {
+                std::lock_guard<std::mutex> l(w.m);
+                w.beat = 0;
+                w.finding = true;
+                g_sending++;
+            }
             found_key(o, w, L, f.key);
+            g_sending--;
             { std::lock_guard<std::mutex> l(w.m); w.beat = now_s(); }
         };
         std::vector<Found> found;
@@ -1179,18 +1187,15 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             w.gpu->bprx = nullptr;
         } catch (std::exception &e) {
             w.gpu->bprx = nullptr;
-            if (search_over()) {
-                came_back();
-                if (g_found) break;
-                if (!fault(std::string("piece failed: ") + e.what())) break;
-                continue;
-            }
+            // a card that hung kept its piece (the watchdog gave back only those held): it is handled as any here
+            if (search_over()) came_back();
             if (g_found) { if (!mine && !L.proof) give_back(L); break; }
             if (!L.proof) give_back(L);
             if (!fault(std::string("piece failed: ") + e.what())) break;
             continue;
         }
-        if (search_over()) { came_back(); continue; }
+        // a card that hung kept its piece (a find from it must stay the finder's): searched to the end, it is reported
+        if (search_over()) came_back();
         const double secs = now_s() - t0;
         w.keysBefore += stopped ? lastDone : (double)L.count;
         if (g_found) { if (!mine && !L.proof) give_back(L); break; }     // the finder's piece is the find's: never given back
@@ -1607,7 +1612,7 @@ int run_pool(const Options &o) {
     while (true) {
         // the end: every device done; at a stop or a find, a hung one is not waited for
         bool all = true;
-        for (auto &w : ws) if (!w->dead && !((g_stop || g_found) && w->hung)) all = false;
+        for (auto &w : ws) if (!w->dead && !((g_stop || g_found) && w->hung && !w->finding)) all = false;
         if (all) break;
         sleep_ms(250);
         // a pass after a long gap (the computer asleep, the program stopped): every search lost that time alike, so it
@@ -1630,7 +1635,8 @@ int run_pool(const Options &o) {
                 if (!(b > 0) || (quiet = tp - b) < hangS) continue;
                 w->hung = true;
                 w->hungAt = b;
-                if (!w->cur.empty() && w->cur.compare(0, 3, "bp-") != 0) { back.push_back(w->cur); w->gone = w->cur; }
+                // the piece it searches stays with it: if its launch comes back with the key, the find is taken only from a
+                // piece not given back (it goes back at the end if the card still hangs then)
                 back.insert(back.end(), w->held.begin(), w->held.end());
                 back.insert(back.end(), w->heldNext.begin(), w->heldNext.end());
                 w->held.clear();
@@ -1639,7 +1645,7 @@ int run_pool(const Options &o) {
             }
             release_ids(rq, *w, back);
             say(w->named() + ": no answer from it for " + std::to_string((int)quiet) + " s: it hangs. " +
-                (back.empty() ? std::string("") : back.size() == 1 ? std::string("Its piece went back to the pool; ") : "Its " + std::to_string(back.size()) + " pieces went back to the pool; ") +
+                (back.empty() ? std::string("") : back.size() == 1 ? std::string("The piece it held ahead went back to the pool; ") : "The " + std::to_string(back.size()) + " pieces it held ahead went back to the pool; ") +
                 "it counts as 0 until it answers again.");
             if (!toldWhy && !w->gi.cpu) {
                 toldWhy = true;
@@ -1692,15 +1698,19 @@ int run_pool(const Options &o) {
     if (!o.stats.empty()) write_stats();
     std::vector<Worker *> stuck;
     for (auto &w : ws) {
-        if (w->hung && !w->dead) {
+        if (w->hung && !w->dead && !w->finding) {
             say(w->named() + " still hangs: bbsearch quits without waiting for it.");
+            // the piece it searched when it hung goes back now (no find can come from it any more)
+            std::string cur;
+            { std::lock_guard<std::mutex> l(w->m); cur = w->cur; }
+            if (!cur.empty() && cur.compare(0, 3, "bp-") != 0) release_ids(rq, *w, {cur});
             if (w->th.joinable()) w->th.detach();
             stuck.push_back(w.release());
         } else if (w->th.joinable()) w->th.join();
     }
     ws.erase(std::remove(ws.begin(), ws.end(), nullptr), ws.end());
     // a run a stuck device was asking for when it hung: its answer goes back (ask_ahead) before the requests end
-    for (const double until = now_s() + 35; now_s() < until;) {   // a lease request's own limit is 30 s
+    for (const double until = now_s() + 90; now_s() < until;) {   // a lease request's own limits: 30 s (curl), ~90 s (WinHTTP)
         bool asking = false;
         for (auto *w : stuck) if (w->asking > 0) asking = true;
         if (!asking) break;

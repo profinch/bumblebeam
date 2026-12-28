@@ -1,13 +1,14 @@
 // A device that stops answering (a card hung in the driver: its launch never ends), against the puzzle site's local
 // stack, on the processor of a test build: BB_TEST_HANG=n:s blocks the device's n-th search for s seconds before it
 // starts, as a hung card blocks its thread; BB_TEST_HANG_S makes the watchdog's limit seconds instead of minutes.
-// 1) it answers again: the watchdog says the device hangs, shows it at 0 in --stats (hung: true), gives its pieces
-//    back at once (no piece left to expire), and once it answers it searches on and its pieces are credited again.
+// 1) it answers again: the watchdog says the device hangs, shows it at 0 in --stats (hung: true), gives the pieces it
+//    holds ahead back at once (the one it searches stays: a find from it must be taken), and once it answers it searches
+//    on and its pieces are credited again (none left to expire).
 // 2) Ctrl-C while it hangs: bbsearch ends within seconds, without waiting for it.
 // 3) (CARD=1) NVML blocks too (BB_TEST_NVML=hang): said after 5 s. 4) it hangs inside a search after asking for its next
 // run (BB_TEST_HANG_LATE=n:s): that run goes back too. 5) the whole program paused (SIGSTOP, as a computer asleep): no
 // false hang. 6) a find while the pool does not answer /found: sending it is no hang, its piece is never given back.
-// 7) a device marked hung that comes back with the key: the program waits for its find.
+// 7) a device marked hung that comes back with the key: the pool takes the find (its piece kept), the program waits for it.
 // No card needed (CARD=1: the first card instead, which needs make test-linux). Needs a test build: make test-linux or
 // test-linux-nogpu (or BIN=path). Run: node tests/hang-e2e.js
 'use strict';
@@ -114,8 +115,6 @@ function run(server, out, env, onLog, ms) {
     ok(during.length > 3 && during.every((g) => g.hung === true && g.rate === 0 && g.running === true), '--stats showed it hung at 0 (still a row of its own) meanwhile', during.slice(0, 2));
     const after = r.snaps.filter((s) => m.back && s.t > m.back + 4000).map((s) => s.j.gpus[0]);
     ok(after.length > 0 && after.every((g) => g.hung === false) && after.some((g) => g.rate > 0), 'and as searching again afterwards', after.slice(-1));
-    const relDuring = px.seen.released.filter((x) => m.hung && x.t >= m.hung - 500 && x.t < (m.back || Infinity));
-    ok(relDuring.length >= 1, 'its piece(s) went back to the pool while it hung', { released: px.seen.released.length, during: relDuring.length });
     const before = r.snaps.filter((s) => s.t < m.hung).map((s) => s.j.gpus[0].credited).pop() || 0;
     const last = r.snaps.length ? r.snaps[r.snaps.length - 1].j.gpus[0].credited : 0;
     ok(last > before, 'pieces were credited after it answered again', { before, last });
@@ -136,7 +135,8 @@ function run(server, out, env, onLog, ms) {
   console.log('2) the ' + (CARD ? 'card' : 'processor') + ' hangs for good (10 min) at its 2nd search; Ctrl-C once the watchdog has said so...');
   {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
-    const r = await run(st.base, out, { BB_TEST_HANG: '2:600', BB_TEST_HANG_S: '3' }, (log, p, m) => {
+    const px = await proxy(port);
+    const r = await run(px.base, out, { BB_TEST_HANG: '2:600', BB_TEST_HANG_S: '3' }, (log, p, m) => {
       if (!m.stop && /no answer from it for \d+ s/.test(log)) { m.stop = Date.now(); p.kill('SIGINT'); }
     }, 90000);
     console.log(r.log.split('\n').filter((l) => /hang|answer|stopp|quit|Done/i.test(l)).slice(-6).join('\n'));
@@ -144,6 +144,8 @@ function run(server, out, env, onLog, ms) {
     ok(r.marks.stop && r.t - r.marks.stop < 15000, 'Ctrl-C ended bbsearch within 15 s without waiting for it', r.marks.stop && r.t - r.marks.stop);
     ok(r.code === 0 && r.sig === null, 'with exit code 0', { code: r.code, sig: r.sig });
     ok(/still hangs/.test(r.log), 'and said it quits with the device still hung');
+    ok(openOf(st, px.seen.leased) === 0, 'the piece it kept while it hung went back as it quit (none left open)', { leased: px.seen.leased.length });
+    px.s.close();
     fs.rmSync(out, { recursive: true, force: true });
   }
 
@@ -165,10 +167,11 @@ function run(server, out, env, onLog, ms) {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const r = await run(px.base, out, { BB_TEST_HANG_LATE: '3:12', BB_TEST_HANG_S: '3' }, (log, p, m) => {
       if (!m.hung && new RegExp(DEV + ': no answer from it for \\d+ s').test(log)) m.hung = Date.now();
-      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; setTimeout(() => p.kill('SIGINT'), 5000); }
+      if (!m.stop && new RegExp(DEV + ': it answers again').test(log)) { m.stop = true; m.back = Date.now(); setTimeout(() => p.kill('SIGINT'), 5000); }
     }, 90000);
     console.log(r.log.split('\n').filter((l) => /no answer from it|answers again|Done/.test(l)).join('\n'));
     ok(!!r.marks.hung && r.marks.stop, 'it hung inside the search and answered again');
+    ok(px.seen.released.some((x) => x.t >= r.marks.hung - 500 && x.t < r.marks.back), 'the run it held ahead went back while it hung');
     ok(!/report refused/.test(r.log) && r.code === 0, 'no report refused (none of the pieces given back was searched or reported), Ctrl-C ended it', { code: r.code });
     ok(openOf(st, px.seen.leased) === 0, 'no piece left open on the pool: the run asked for before the hang went back too', { leased: px.seen.leased.length, released: px.seen.released.length });
     px.s.close();
@@ -211,14 +214,15 @@ function run(server, out, env, onLog, ms) {
   {
     // #20's whole range in one piece: the search marked hung is the one that finds the key
     const st3 = await stack({ POOL_CHUNK_BITS: '20', POOL_TEST_PUZZLE: '20', POOL_LEASES_PER_MINUTE: '100000' });
-    const px = await proxy(Number(new URL(st3.base).port), true);
+    const px = await proxy(Number(new URL(st3.base).port));
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-hang-'));
     const r = await run(px.base, out, { BB_TEST_HANG: '1:8', BB_TEST_HANG_S: '3' }, (log, p, m) => {
-      if (!m.found && /FOUND THE KEY/.test(log)) { m.found = Date.now(); setTimeout(() => p.kill('SIGKILL'), 12000); }
+      if (!m.found && /FOUND THE KEY/.test(log)) m.found = Date.now();
     }, 120000);
-    console.log(r.log.split('\n').filter((l) => /FOUND|no answer|answers again|still hangs|Waiting/.test(l)).slice(0, 5).join('\n'));
+    console.log(r.log.split('\n').filter((l) => /FOUND|no answer|answers again|still hangs|pool has|refused/.test(l)).slice(0, 6).join('\n'));
     ok(/no answer from it/.test(r.log) && !!r.marks.found, 'it was marked hung, then found #20\'s key');
-    ok(!/still hangs/.test(r.log) && r.sig === 'SIGKILL', 'and the program kept sending the find (did not quit without it)', { code: r.code, sig: r.sig });
+    ok(/The pool has the find/.test(r.log) && !/refused the find/.test(r.log), 'the pool took the find (its piece was kept, not given back)');
+    ok(!/still hangs/.test(r.log) && r.code === 0, 'and the program ended by itself after it (exit 0)', { code: r.code, sig: r.sig });
     px.s.close();
     fs.rmSync(out, { recursive: true, force: true });
     await st3.stop();

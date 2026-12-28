@@ -76,6 +76,7 @@ static struct {
     nvmlReturn_t (*SetWait)(nvmlEventSet_t, nvmlEventData_t *, unsigned int);
 } nv;
 static std::atomic<bool> nv_ok{false};   // set once the handles are taken (nvml_start's thread)
+static std::atomic<bool> nv_starting{false}, nv_none{false};   // started; found no NVML (said nothing of a hung card)
 
 // the last Xid error of each card (by its PCI address), for the state of one that hangs; the handles NVML gave at the
 // start (a card that fell off the bus may no longer be found by its address, while its handle says it is lost)
@@ -139,7 +140,7 @@ static bool is_nvidia_card(const GpuInfo &g) { return !g.cpu && g.vendor == 0; }
 // NVML's start may block on a card in a bad state (nvmlInit touches every card): on a thread of its own, so the cards
 // search meanwhile; until it is done (nv_ok) a hung card's state is not asked
 static void start_thread(std::vector<GpuInfo> cards, std::function<void(size_t, unsigned long long)> onXid) {
-    if (!nvml_load()) return;
+    if (!nvml_load()) { nv_none = true; return; }
     for (auto &g : cards) {
         nvmlDevice_t d = nullptr;
         if (is_nvidia_card(g) && nv.HandleByPci(pci_id(g).c_str(), &d) == NVML_SUCCESS) {
@@ -185,6 +186,7 @@ bool nvml_start(const std::vector<GpuInfo> &cards, std::function<void(size_t, un
     bool any = false;
     for (auto &g : cards) any = any || is_nvidia_card(g);
     if (!any) return false;
+    nv_starting = true;
     std::thread(start_thread, cards, onXid).detach();
     return true;
 }
@@ -268,7 +270,8 @@ static std::string state_of(const GpuInfo &g) {
 }
 
 void nvml_state(const GpuInfo &g, double timeout_s, std::function<void(const std::string &)> done) {
-    if (!is_nvidia_card(g) || !nv_ok) return;
+    if (!is_nvidia_card(g) || !nv_starting || nv_none) return;
+    if (!nv_ok) { done("NVML is not ready (still starting, or blocked by a card in a bad state)"); return; }
     // NVML on a hung card may block too: asked on a thread of its own; told the one that comes first, its answer or none
     struct Shared { std::mutex m; bool told = false; };
     auto sh = std::make_shared<Shared>();

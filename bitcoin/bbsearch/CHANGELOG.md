@@ -7,8 +7,9 @@ program for Linux and Windows), Apple silicon Macs and processors, tags `bbsearc
 
 A card that hangs, and which card is which:
 - **A watchdog for a card that hangs** (its launch never ends: the card, its power or riser, its driver). A search (or
-  the self-test after a piece went wrong) with no sign of life for 2 minutes is said to hang: its pieces go back to the
-  pool at once (they used to stay with the hung card until they expired, each against the payout address), the card
+  the self-test after a piece went wrong) with no sign of life for 2 minutes is said to hang: the pieces it holds ahead
+  go back to the pool at once (they used to stay with the hung card until they expired, each against the payout
+  address; the one it searches stays, so a find from it is still taken, and goes back if it still hangs at the end), the card
   counts as 0 (the 30-s line says `HANGS`, `--stats` has `hung` and rate 0, so HiveOS shows 0 for it instead of its
   last speed), and once it answers it searches on. A sign of life is keys searched (the processor's threads too). A stop
   no longer waits forever for a hung card: the program ends without it (a find still being sent is waited for; the
