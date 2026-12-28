@@ -80,6 +80,16 @@ static bool wait_s(double s) {
 
 // ---------------------------------------------------------------- API
 
+// a field of an answer, or def when it is not there or of another type (json's own value() throws on that, and an
+// exception on a request's thread would end the program)
+template <class T> static T val(const json &j, const char *k, const T &def) {
+    try {
+        const auto it = j.find(k);
+        if (it != j.end()) return it->template get<T>();
+    } catch (std::exception &) { }
+    return def;
+}
+
 struct Answer {
     int status = 0;
     json body;
@@ -137,7 +147,7 @@ static void parse_bprx(const json &j, Lease &L) {
     try {
         if (!j.contains("bprx") || !j["bprx"].is_object()) return;
         const json &b = j["bprx"];
-        if (b.value("v", 0) != 1) return;
+        if (val(b, "v", 0) != 1) return;
         bprx::Spec s;
         s.N = b.at("N").get<int>();
         if (s.N != L.puzzle) return;
@@ -165,7 +175,6 @@ static void parse_bprx(const json &j, Lease &L) {
     }
 }
 
-// a lease as the server sent it, checked against the built-in puzzle list: the server is not trusted with the target
 // the leases held that are packs, by id: how many pieces each is (one when not here). A lease goes about by its id (given
 // back by the watchdog, a stop, a request's thread), so its count is kept here and not carried along
 struct Packs {
@@ -178,6 +187,7 @@ private:
     static std::map<std::string, int> &m() { static auto *x = new std::map<std::string, int>; return *x; }
 };
 
+// a lease as the server sent it, checked against the built-in puzzle list: the server is not trusted with the target
 static bool parse_lease(const json &j, Lease &L, std::string &why) {
     try {
         L.id = j.at("lease").get<std::string>();
@@ -207,8 +217,8 @@ static bool parse_lease(const json &j, Lease &L, std::string &why) {
             L.targets.push_back(h);
         }
         if (L.targets[0] != want) { why = "the piece's first target is not puzzle #" + std::to_string(L.puzzle) + "'s address"; return false; }
-        L.expires = j.value("expires", (int64_t)0);
-        L.hold = j.value("hold", (int64_t)1800);
+        L.expires = val(j, "expires", (int64_t)0);
+        L.hold = val(j, "hold", (int64_t)1800);
         // a pack says how many pieces it is (only counted and shown: anything odd is one)
         L.pieces = 1;
         if (j.contains("pieces") && j["pieces"].is_number_integer()) {
@@ -246,7 +256,7 @@ static bool parse_proof(const json &j, Lease &L, std::string &why) {
         if (!fits || span >= (1ULL << 40)) { why = "a proof task too large"; return false; }
         L.count = span + 1;
         L.targets.assign(1, want);
-        L.expires = j.value("expires", (int64_t)0);
+        L.expires = val(j, "expires", (int64_t)0);
         L.hold = 0;                     // answered by its end and 10 minutes of grace, no more
         L.proof = true;
         parse_bprx(j, L);
@@ -289,6 +299,8 @@ static double piece_silent_s() {
     return 280;
 }
 static constexpr int RUN_MAX = 16;
+// the most a finished lease's report waits for its fingerprints, s
+static constexpr double FINGERPRINT_S = 120;
 // BPRX proof tasks: how often a card that can do them asks for one (a single lease with bprx_proof)
 static constexpr double PROOF_EVERY_S = 600;
 
@@ -503,6 +515,8 @@ class Requests {
 public:
     explicit Requests(const Options &o) : o(o) {
         for (int i = 0; i < 4; i++) ths.emplace_back([this] { loop(); });
+        const int cores = (int)std::thread::hardware_concurrency();
+        for (int i = 0; i < std::max(1, std::min(4, cores / 2)); i++) ths.emplace_back([this] { build_loop(); });
     }
     void push(Job j) {
         // a report waits a moment, so the reports of all cards finishing about now go in one request (not in a hurry:
@@ -510,35 +524,46 @@ public:
         j.pieces = pieces_of(j);
         if (j.kind == Job::REPORT && !j.proof) g_unreported += j.pieces;
         if (j.kind == Job::RELEASE) g_releasing += j.pieces;
+        // the heavy part of a report (BPRX trees, ~10 s for a pack) on threads of its own, so no ping or release waits for it
+        if (j.finish) {
+            { std::lock_guard<std::mutex> l(m); prep.push_back(std::move(j)); }
+            bcv.notify_one();
+            return;
+        }
         if (j.kind == Job::REPORT && !j.tries && !g_hurry) j.next_at = std::max(j.next_at, now_s() + REPORT_GATHER_S);
         { std::lock_guard<std::mutex> l(m); q.push_back(std::move(j)); }
         cv.notify_one();
     }
     // waits until every report is answered (or `secs` passed); then the threads end
     void finish(double secs) {
-        const double until = now_s() + secs;
+        double until = now_s() + secs;
         while (now_s() < until) {
-            { std::lock_guard<std::mutex> l(m); if (q.empty() && busy == 0) break; }
+            {
+                std::lock_guard<std::mutex> l(m);
+                if (!prep.empty() || building) until = now_s() + secs;      // a report still being made (at most FINGERPRINT_S)
+                else if (q.empty() && busy == 0) break;
+            }
             sleep_ms(200);
         }
         { std::lock_guard<std::mutex> l(m); quit = true; }
         cv.notify_all();
+        bcv.notify_all();
         for (auto &t : ths) t.join();
         std::lock_guard<std::mutex> l(m);
         size_t left = 0;
-        for (auto &j : q) if (j.kind == Job::REPORT && !j.proof) left += j.pieces;
+        for (auto *d : {&q, &prep}) for (auto &j : *d) if (j.kind == Job::REPORT && !j.proof) left += j.pieces;
         if (left) say(std::to_string(left) + " finished piece(s) not reported before exit (no answer from the pool): they go back to it.");
     }
 private:
     static int pieces_of(const Job &j) {
-        if (!j.body.contains("leases")) return Packs::of(j.body.value("lease", std::string()));
+        if (!j.body.contains("leases")) return Packs::of(val(j.body, "lease", std::string()));
         int n = 0;
         for (const json &x : j.body["leases"]) n += Packs::of(x.get<std::string>());
         return n;
     }
     // answered for good: its leases need no count any more
     static void forget(const Job &j) {
-        if (!j.body.contains("leases")) Packs::drop(j.body.value("lease", std::string()));
+        if (!j.body.contains("leases")) Packs::drop(val(j.body, "lease", std::string()));
         else for (const json &x : j.body["leases"]) Packs::drop(x.get<std::string>());
     }
     void loop() {
@@ -574,13 +599,20 @@ private:
                 }
             busy++;
             l.unlock();
-            // the heavy parts of a report (BPRX trees) here, off the device's thread
-            for (auto &x : run_)
-                if (x.finish) {
-                    try { x.finish(x.body); } catch (std::exception &e) { say("BPRX: " + std::string(e.what()) + " (the report goes without fingerprints)"); x.body.erase("bprx"); }
-                    x.finish = nullptr;
+            std::vector<bool> again;
+            try { again = run_.size() > 1 ? run_reports(run_) : std::vector<bool>{run(run_[0])}; }
+            catch (std::exception &e) {
+                // an answer nothing here expected is no answer: asked again while there is time
+                say("A request to the pool: " + std::string(e.what()) + ".");
+                again.assign(run_.size(), false);
+                for (size_t i = 0; i < run_.size(); i++) {
+                    Job &x = run_[i];
+                    x.next_at = now_s() + 30;
+                    again[i] = x.kind == Job::REPORT ? srv_now() + 5 < x.deadline : x.kind == Job::RELEASE && x.tries < 3;
+                    x.tries++;
+                    if (!again[i] && x.kind == Job::RELEASE) g_releasing -= x.pieces;
                 }
-            std::vector<bool> again = run_.size() > 1 ? run_reports(run_) : std::vector<bool>{run(run_[0])};
+            }
             l.lock();
             busy--;
             for (size_t i = 0; i < run_.size(); i++) {
@@ -593,6 +625,23 @@ private:
                     forget(run_[i]);
                 }
             }
+        }
+    }
+    void build_loop() {
+        std::unique_lock<std::mutex> l(m);
+        while (!quit) {
+            if (prep.empty()) { bcv.wait(l); continue; }
+            Job j = std::move(prep.front());
+            prep.pop_front();
+            building++;
+            l.unlock();
+            try { j.finish(j.body); } catch (std::exception &e) { say("BPRX: " + std::string(e.what()) + " (the report goes without fingerprints)"); j.body.erase("bprx"); }
+            j.finish = nullptr;           // the counts (up to ~400 MB for a pack) go here
+            if (!g_hurry) j.next_at = now_s() + REPORT_GATHER_S;
+            l.lock();
+            building--;
+            q.push_back(std::move(j));
+            cv.notify_one();
         }
     }
     // a run of reports in one request, each answered on its own. true: send that one again later
@@ -673,7 +722,7 @@ private:
     bool settle(Job &j, const Answer &a) {
         Worker *w = j.w;
         // credited: the pool's own { ok: true } (a proxy's 200 {} is no answer)
-        const bool credited = a.ok() && a.body.value("ok", false) == true;
+        const bool credited = a.ok() && val(a.body, "ok", false) == true;
         if (j.proof) {
             // a proof task's answer is no piece: taken or not, it counts in no total
             if (credited) say(w->tag() + ": proof task answered.");
@@ -716,9 +765,10 @@ private:
     const Options &o;
     std::mutex m;
     std::condition_variable cv;
-    std::deque<Job> q;
+    std::condition_variable bcv;
+    std::deque<Job> q, prep;       // prep: reports whose fingerprints are to be made (build_loop), then in q
     std::vector<std::thread> ths;
-    int busy = 0;
+    int busy = 0, building = 0;
     bool quit = false;
 };
 
@@ -850,7 +900,7 @@ static json find_view(json v) {
 // a sealed answer of the pool (seal.js): a 200 with { seal: 1, iv, data } is the pool's own; any other 200 is not
 static bool looks_sealed(const std::string &body) {
     json a = json::parse(body, nullptr, false);
-    return a.is_object() && a.value("seal", 0) == 1 && a.contains("iv") && a["iv"].is_string() && a.contains("data") && a["data"].is_string();
+    return a.is_object() && val(a, "seal", 0) == 1 && a.contains("iv") && a["iv"].is_string() && a.contains("data") && a["data"].is_string();
 }
 
 // sends a find until the pool's own sealed answer says it has it, or the pool refuses it; the answer is noted next to
@@ -878,7 +928,7 @@ static void send_find(const Options &o, Find &f) {
             if (f.opens) {
                 std::string ans;
                 if (seal_open(f.s, r.body, ans, why)) a = json::parse(ans, nullptr, false);
-                taken = a.is_object() && a.value("ok", false) == true;
+                taken = a.is_object() && val(a, "ok", false) == true;
                 if (!taken) err = a.is_object() ? "the pool's answer without ok: " + find_view(a).dump().substr(0, 200) : "an answer that is not the pool's (" + why + ")";
             } else {
                 taken = looks_sealed(r.body);
@@ -891,9 +941,9 @@ static void send_find(const Options &o, Find &f) {
                 if (!f.opens && !f.check.empty()) {
                     HttpResp c = http_request("POST", o.server + "/api/pool/found/check", f.check, 30);
                     json cj = json::parse(c.body, nullptr, false);
-                    if (c.status == 200 && cj.is_object() && cj.value("recorded", false)) view = find_view(cj);
+                    if (c.status == 200 && cj.is_object() && val(cj, "recorded", false)) view = find_view(cj);
                 }
-                std::string status = view.is_object() ? view.value("status", "") : "";
+                std::string status = view.is_object() ? val(view, "status", std::string()) : "";
                 say("The pool has the find" + (status.empty() ? std::string(".") : " (" + status + ")."));
                 if (view.is_object()) say("Its answer: " + view.dump());
                 json note = {{"taken", iso_utc(unix_now())}, {"commitment", f.commitment}};
@@ -1016,13 +1066,13 @@ static std::vector<Find> pending_finds(const Options &o) {
             if (bbf) {
                 json j = json::parse(t, nullptr, false);
                 std::vector<uint8_t> b;
-                const bool good = j.is_object() && j.value("v", 0) == 2 && j.value("path", "") == "/api/pool/found" && j.contains("sealed") &&
-                                  j["sealed"].is_object() && j["sealed"].value("seal", 0) == 1 && j.contains("commitment") && j["commitment"].is_string() &&
+                const bool good = j.is_object() && val(j, "v", 0) == 2 && val(j, "path", std::string()) == "/api/pool/found" && j.contains("sealed") &&
+                                  j["sealed"].is_object() && val(j["sealed"], "seal", 0) == 1 && j.contains("commitment") && j["commitment"].is_string() &&
                                   unhex(j["commitment"].get<std::string>(), b) && b.size() == 32;
                 if (!good) { say("A find file that cannot be read back: " + f.path + " (send it to support@bumblebeam.org)."); continue; }
                 f.sealed = j["sealed"].dump();
                 f.commitment = j["commitment"].get<std::string>();
-                if (j.contains("check") && j["check"].is_object() && j["check"].value("path", "") == "/api/pool/found/check" &&
+                if (j.contains("check") && j["check"].is_object() && val(j["check"], "path", std::string()) == "/api/pool/found/check" &&
                     j["check"].contains("sealed") && j["check"]["sealed"].is_object())
                     f.check = j["check"]["sealed"].dump();
             } else {
@@ -1212,7 +1262,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         if (!lateDone && haveNext && test_spec("BB_TEST_HANG_LATE", secs)) { lateDone = true; sleep_ms((int)(secs * 1000)); }
     };
 #endif
-    double pieceSecs = 0;            // the last piece's time
+    double pieceSecs = 0, pieceKeys = 0;   // the last lease's time and keys: its pace
     // a stop searches the pieces held ahead to the end too, while they take at most 90 s (a run is ~RUN_S)
     bool toldDrain = false;
     auto draining = [&] {
@@ -1220,10 +1270,13 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         // a run asked for before the stop came: held as the others
         if (g_stop && !g_found && haveNext && ahead.empty()) { LeaseResult n = take_next(); if (n.ok) { ahead.push_back(n.L); take(n); } }
         if (!g_stop || g_found || g_hurry || ahead.empty()) return false;
-        // a piece's time: the last one's, else (none done yet) the speed so far; neither known: given back
-        const double r = w.rate, each = pieceSecs > 0 ? pieceSecs : r > 0 ? (double)ahead.front().count / r : 0;
-        if (each <= 0 || (double)ahead.size() * each > 90) return false;
-        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(pieces_in(ahead)) + " piece(s) it holds to the end first (" + fmt_dur(ahead.size() * each) + ")."); }
+        // their time at the last lease's pace, else (none done yet) at the speed so far; neither known: given back. By their
+        // keys: a pack may be ahead of single pieces, or one of those of a pack
+        const double r = pieceSecs > 0 ? pieceKeys / pieceSecs : w.rate.load();
+        double keys = 0;
+        for (auto &x : ahead) keys += (double)x.count;
+        if (!(r > 0) || keys / r > 90) return false;
+        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(pieces_in(ahead)) + " piece(s) it holds to the end first (" + fmt_dur(keys / r) + ")."); }
         return true;
     };
 
@@ -1384,6 +1437,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         w.keysBefore += stopped ? lastDone : (double)L.count;
         if (g_found) { if (!mine && !L.proof) give_back(L); break; }     // the finder's piece is the find's: never given back
         if (stopped) {
+            if (gone) Packs::drop(L.id);
             if (gone) say(w.tag() + ": the piece is no longer ours (the pool did not hear from us for a while): the next one.");
             else if (late) say(w.tag() + ": the piece ran past its lease: given back" +
                                (lost ? std::string(" (again: is this computer's clock right? the pool's could not be read)") : std::string(".")));
@@ -1424,7 +1478,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             rq.push(std::move(j));
             continue;
         }
-        if (hungFor <= 0) pieceSecs = secs;
+        if (hungFor <= 0) { pieceSecs = secs; pieceKeys = (double)L.count; }
         json keys = json::array();
         for (auto &f : found) keys.push_back(f.key.hex());
         Job j{Job::REPORT};
@@ -1435,9 +1489,24 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         // BPRX: one node per block, the trees built by the request thread (a 2^33 piece is 2^17 leaves)
         if (counted) {
             const bprx::Spec sp = L.bp;
-            j.finish = [acc, sp](json &b) {
+            // credit never waits for them: at a stop with little time, or past FINGERPRINT_S (many packs ended at once on a slow
+            // computer; the pool lets a lease go after 300 s without a word), the report goes without
+            const double until = now_s() + FINGERPRINT_S;
+            const std::string who = w.tag();
+            j.finish = [acc, sp, until, who](json &b) {
+                const std::vector<bprx::Hash> nd = bprx::nodes(sp, *acc, [until] {
+#ifdef BB_TEST
+                    // BB_TEST_TREE_MS=n: that much longer a block, said (tests press Ctrl-C meanwhile)
+                    if (const char *e = getenv("BB_TEST_TREE_MS")) { say("TEST: a tree"); sleep_ms(atoi(e)); }
+#endif
+                    return g_hurry || g_abandon || now_s() > until;
+                });
+                if (nd.empty()) {
+                    if (!g_hurry && !g_abandon) say(who + ": the BPRX fingerprints took too long: the report goes without them (credited all the same).");
+                    return;
+                }
                 json nodes = json::array();
-                for (const bprx::Hash &h : bprx::nodes(sp, *acc)) nodes.push_back(bprx::hex(h));
+                for (const bprx::Hash &h : nd) nodes.push_back(bprx::hex(h));
                 b["bprx"] = {{"nodes", nodes}};
             };
         }
@@ -1736,12 +1805,13 @@ int run_pool(const Options &o) {
     {
         HttpResp r = http_request("GET", o.server + "/api/pool", "", 20);
         json p = json::parse(r.body, nullptr, false);
-        if (r.status == 200 && p.is_object())
-            say("Pool: puzzle #" + std::to_string(p.value("puzzle", 0)) + " (" + p.value("address", std::string("?")) + "), " +
-                fmt_rate(p.value("speed", 0.0)) + " from " + std::to_string(p.value("active", 0)) + " searchers; a find pays " +
-                p.value("finder_btc", json(0)).dump() + " BTC to the finder" +
-                (p.value("work_btc", 0.0) > 0 ? " and " + p.value("work_btc", json(0)).dump() + " BTC to the top " + std::to_string(p.value("work_top", 50)) + " searchers by keys" : std::string()) +
-                ", of " + p.value("prize_btc", json(0)).dump() + " BTC.");
+        if (r.status == 200 && p.is_object() && !val(p, "puzzle", 0)) say("Pool: no puzzle is open there now.");
+        else if (r.status == 200 && p.is_object())
+            say("Pool: puzzle #" + std::to_string(val(p, "puzzle", 0)) + " (" + val(p, "address", std::string("?")) + "), " +
+                fmt_rate(val(p, "speed", 0.0)) + " from " + std::to_string(val(p, "active", 0)) + " searchers; a find pays " +
+                val(p, "finder_btc", json(0)).dump() + " BTC to the finder" +
+                (val(p, "work_btc", 0.0) > 0 ? " and " + val(p, "work_btc", json(0)).dump() + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string()) +
+                ", of " + val(p, "prize_btc", json(0)).dump() + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
     say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + searches_on(ws) + ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first, however long they take).");
@@ -1960,7 +2030,8 @@ int run_pool(const Options &o) {
     }
     if (!o.stats.empty() && stuck.empty()) write_stats();
     say("Sending what is left to send...");
-    rq.finish(30);
+    // after Ctrl-C a pool that is away for a moment does not cost a finished pack (Ctrl-C again ends the wait)
+    rq.finish(g_finish && !g_hurry ? 120 : 30);
     if (resend.joinable()) resend.join();
     uint64_t pieces = 0, failed = 0;
     for (auto &w : ws) { pieces += w->credited; failed += w->failed; }

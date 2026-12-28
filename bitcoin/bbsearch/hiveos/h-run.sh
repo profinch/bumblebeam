@@ -9,10 +9,13 @@ if [[ ! -s $CUSTOM_CONFIG_FILENAME ]]; then
     exit 1
 fi
 # a stop lets bbsearch finish the pieces in progress (a piece given back unsearched counts against the address): a
-# restart waits for that one to end, so two never search on the same cards
-for i in $(seq 1 120); do
+# restart waits for that one to end, so two never search on the same cards. A lease of a fast card takes up to ~5 min;
+# past 6 min it is told to quit (Ctrl-C again: it gives back what is not finished and ends in ~2 s), then killed
+for i in $(seq 1 375); do
     pgrep -x bbsearch >/dev/null || break
-    [[ $i == 1 ]] && echo "bbsearch: waiting for the previous run to finish its pieces..."
+    [[ $i == 1 ]] && echo "bbsearch: waiting for the previous run to finish its pieces (up to 6 min)..."
+    [[ $i == 360 || $i == 363 ]] && pkill -INT -x bbsearch
+    [[ $i == 370 ]] && pkill -KILL -x bbsearch
     sleep 1
 done
 rm -f "$BBSEARCH_STATS"

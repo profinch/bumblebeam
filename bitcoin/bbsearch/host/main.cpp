@@ -139,6 +139,8 @@ static void on_sig(int sig) {
     // outside the search ends at once
     if (g_stop) {
         if (!g_can_abandon) { keys_restore(); _exit(130); }
+        // a closed terminal's hang-up may come twice (the shell's and the system's), or after a Ctrl-C: up to 90 s then, no quit
+        if (sig == SIGHUP) { g_finish = false; return; }
         g_hurry = true;
         if (g_abandon.exchange(true)) return;      // before the words: a full pipe blocks the write
         const char *m = abandon_msg();

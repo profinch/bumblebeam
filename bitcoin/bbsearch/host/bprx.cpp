@@ -65,9 +65,12 @@ static std::vector<std::vector<Hash>> tree(const Spec &s, const Acc &acc, uint32
     return lv;
 }
 
-std::vector<Hash> nodes(const Spec &s, const Acc &acc) {
+std::vector<Hash> nodes(const Spec &s, const Acc &acc, const std::function<bool()> &stop) {
     std::vector<Hash> out;
-    for (uint32_t b = 0; b < s.nodes; b++) out.push_back(tree(s, acc, b).back()[0]);
+    for (uint32_t b = 0; b < s.nodes; b++) {
+        if (stop && stop()) return {};
+        out.push_back(tree(s, acc, b).back()[0]);
+    }
     return out;
 }
 

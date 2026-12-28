@@ -37,7 +37,13 @@ A card that hangs, and which card is which:
   finished pieces are still reported if the pool answers. SIGTERM, a closed window and a hang-up keep the 90 s.
   Test: `tests/stop-e2e.js`.
 - **Packs** (the pool gives a fast card many pieces in a row as one lease): their pieces are counted and shown as pieces
-  (credited, refused, given back, `--stats`); a pack counted as one.
+  (credited, refused, given back, `--stats`); a pack counted as one. Their BPRX fingerprints (~10 s for a pack) are made
+  on threads of their own, so pings go on, and a report never waits more than 2 minutes for them, nor at a second Ctrl-C:
+  it goes without, credited all the same. After Ctrl-C the last reports have 2 minutes to reach the pool (30 s before).
+- An answer of the pool with a field of a wrong type no longer ends the program (nor the pool's state while no puzzle is
+  open there). A closed terminal, whose hang-up may come twice, no longer drops the piece in progress.
+- HiveOS: a restart waits up to 6 minutes (2 before) for the previous run to finish its pieces, then stops it: two never
+  search on the same cards.
 - A card asks for a BPRX proof task again (after a plain request) when the pool refused the one that asked (a fast card told to slow down at its start
   waited 10 minutes for its next asking).
 - **Fewer pings**: a piece being searched is pinged every 20 s, not 5 (the first still after 5 s); the pool may

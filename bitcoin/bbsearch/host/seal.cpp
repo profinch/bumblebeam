@@ -29,9 +29,11 @@ bool seal_request(const std::string &path, const std::string &plain, const std::
 
 bool seal_open(const Sealed &s, const std::string &answer, std::string &plain, std::string &why) {
     json a = json::parse(answer, nullptr, false);
-    if (a.is_discarded() || !a.is_object() || a.value("seal", 0) != 1) { why = "not sealed"; return false; }
+    // the types too: value() throws on another one, and whatever answers here must not end the sending of a find
+    const auto is = [&](const char *k, bool number) { return a.contains(k) && (number ? a[k].is_number_integer() : a[k].is_string()); };
+    if (a.is_discarded() || !a.is_object() || !is("seal", true) || a["seal"] != 1) { why = "not sealed"; return false; }
     std::vector<uint8_t> iv, data, pt;
-    if (!unb64(a.value("iv", ""), iv) || iv.size() != 12 || !unb64(a.value("data", ""), data)) { why = "bad sealed answer"; return false; }
+    if (!is("iv", false) || !is("data", false) || !unb64(a["iv"].get<std::string>(), iv) || iv.size() != 12 || !unb64(a["data"].get<std::string>(), data)) { why = "bad sealed answer"; return false; }
     if (!aes256gcm(false, s.answer_key, iv.data(), s.path, data, pt)) { why = "the sealed answer does not open"; return false; }
     plain.assign(pt.begin(), pt.end());
     return true;

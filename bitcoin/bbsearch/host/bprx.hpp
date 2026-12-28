@@ -3,6 +3,7 @@
 // hash160s; a leaf per chunk and a Merkle node per block of the lease. Credit never depends on them: a lease without
 // a usable "bprx", or a device that cannot count, sends none.
 #pragma once
+#include <functional>
 #include <stdint.h>
 #include <array>
 #include <string>
@@ -36,7 +37,8 @@ using Hash = std::array<uint8_t, 32>;
 // the leaf of chunk j (absolute: from the puzzle's base) from its 6 accumulator words
 Hash leaf(const Spec &s, uint64_t j, const uint32_t *acc6);
 // the node of each block, in order (acc covers the lease: nodes * 2^(nodeBits-16) chunks)
-std::vector<Hash> nodes(const Spec &s, const Acc &acc);
+// (~0.15 s a block of 2^33 keys on one thread); stop, asked between blocks: true gives none (empty)
+std::vector<Hash> nodes(const Spec &s, const Acc &acc, const std::function<bool()> &stop = nullptr);
 // the path from the leaf of chunk `pick` (0-based in block `block`) to the block's node: the sibling at each height,
 // bottom up (nodeBits - 16 of them)
 std::vector<Hash> path(const Spec &s, const Acc &acc, uint32_t block, uint64_t pick);

@@ -243,6 +243,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   `tests/cpu-slices-e2e.js` (after `make test-linux` or `test-linux-nogpu`, on a Mac `make test-mac`):
   `bbsearch --cpu` against the local stack takes slices, searches them to the end, and the pool credits its payout
   address by the hidden check keys; then it finds the key, and the find is taken.
+- `tests/answers-e2e.js` (a test build, no card needed): answers with fields missing or of a wrong type (a report's, a
+  lease's, a find's) are asked again and never end the program; a hang-up that comes twice still finishes the piece.
 - `tests/stop-e2e.js` (a test build, no card needed): Ctrl-C finishes a long piece and it is credited, SIGTERM gives it
   back; Ctrl-C again gives it back and ends within ~2 s, also with a silent pool, a hung device or an output nobody reads;
   pressed more often it does the same.
