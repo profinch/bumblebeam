@@ -13,22 +13,25 @@ fi
 # past 6 min it is told to quit (Ctrl-C again: it gives back what is not finished and ends in ~2 s), then killed. Never
 # while it holds a found key no disk took ("unsaved" in its stats): that one is waited for until the pool has it.
 # Only this folder's bbsearch: one started by hand from elsewhere is left alone
+here=$(pwd -P)
 running() {
     local p
     for p in $(pgrep -x bbsearch); do
-        [[ $(readlink "/proc/$p/exe") == "$PWD/bbsearch"* ]] && echo "$p"
+        [[ $(readlink "/proc/$p/exe") == "$here/bbsearch"* ]] && echo "$p"
     done
 }
-i=0
+i=0 told=0
 while pids=$(running); [[ -n $pids ]]; do
     [[ $i == 0 ]] && echo "bbsearch: waiting for the previous run to finish its pieces (up to 6 min)..."
     if (( i >= 360 )) && grep -qs '"unsaved":true' "$BBSEARCH_STATS"; then
-        (( i++ % 60 )) || echo "bbsearch: the previous run holds a FOUND KEY that is not saved on disk: waiting until the pool has it. Free some disk space, check the network, do NOT reboot"
+        (( told++ % 60 )) || echo "bbsearch: the previous run holds a FOUND KEY that is not saved on disk: waiting until the pool has it. Free some disk space, check the network, do NOT reboot"
         sleep 1
         continue
     fi
     [[ $i == 360 || $i == 363 ]] && kill -INT $pids
     (( i >= 370 )) && kill -KILL $pids
+    # not even that ends it: it is stuck in the driver of a card that hangs
+    if (( i >= 430 )); then echo "bbsearch: the previous run cannot be ended (a hung card?): starting beside it. Reboot the rig if a card stays at 0"; break; fi
     i=$((i + 1))
     sleep 1
 done

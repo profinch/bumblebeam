@@ -28,7 +28,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // notes the leases handed out; mute: /api/pool/release is never answered; refuse: that many of them get a 503;
 // ctl.down: reports get a 503; pack: every lease says it is that many pieces
 function proxy(port, mute, refuse = 0, ctl = {}, pack = 0) {
-  const leased = [];
+  const reports = [], leased = [];
   const no = (q, w) => { q.resume(); w.writeHead(503, { 'content-type': 'application/json' }); w.end('{"error":"busy"}'); };
   return new Promise((r) => {
     const s = http.createServer((q, w) => {
@@ -48,9 +48,10 @@ function proxy(port, mute, refuse = 0, ctl = {}, pack = 0) {
         });
       });
       u.on('error', () => { w.writeHead(502); w.end(); });
+      if (q.url === '/api/pool/report') { const b = []; q.on('data', (d) => b.push(d)); q.on('end', () => { try { const j = JSON.parse(Buffer.concat(b)); reports.push(...(j.reports || [j])); } catch (_) { } }); }
       q.pipe(u);
     });
-    s.listen(0, '127.0.0.1', () => r({ s, leased, base: 'http://127.0.0.1:' + s.address().port }));
+    s.listen(0, '127.0.0.1', () => r({ s, leased, reports, base: 'http://127.0.0.1:' + s.address().port }));
   });
 }
 // starts a search; signals(p) once it searches for `after` ms; ms: from the last signal to the end
@@ -93,7 +94,7 @@ async function run1(st, { mute, refuse, pack, blocked, env, after = 3000, signal
   if (blocked) fs.closeSync(fd);
   px.s.closeAllConnections(); px.s.close();
   fs.rmSync(out, { recursive: true, force: true });
-  return { code, ms: ended - t - stoodIn(t + 2000, ended), still: ended - t < 6000 ? stoodIn(t, ended) : 0, status, log: log.slice(log.indexOf('Searching for')) };
+  return { code, reports: px.reports, ms: ended - t - stoodIn(t + 2000, ended), still: ended - t < 6000 ? stoodIn(t, ended) : 0, status, log: log.slice(log.indexOf('Searching for')) };
 }
 // times the whole computer stood still (this process, idle, did not run either; a Mac under load, for 1-2 s): a quick end
 // in such a moment is tried again a little later, and only what fell past bbsearch's own 2 s is not counted as its own
@@ -163,7 +164,7 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   ok(pack1.code === 0 && all(pack1, 'done') && new RegExp('Done: ' + 8 * pack1.status.length + ' pieces credited').test(pack1.log) && /finishing the 8 pieces in progress \(.*gives them back/.test(pack1.log), 'a pack of 8: 8 pieces credited', pack1);
   ok(pack2.code === 130 && all(pack2, 'released') && new RegExp('  ' + 64 * pack2.status.length + ' unfinished piece\\(s\\) given back').test(pack2.log), 'a pack of 64: 64 given back', pack2);
   console.log('12) Ctrl-C again while fingerprints are made');
-  ok(tree.code === 130 && tree.ms < 2600 && all(tree, 'done') && /TEST: a tree/.test(tree.log), 'the finished piece is credited', tree);
+  ok(tree.code === 130 && tree.ms < 2600 && all(tree, 'done') && /TEST: a tree/.test(tree.log) && tree.reports.length > 0 && tree.reports.every((x) => !x.bprx), 'the finished piece is reported without them, and credited', tree);
   await Promise.all([fp.stop(), st.stop(), mid.stop(), small.stop()]);
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);
   process.exit(fail ? 1 : 0);

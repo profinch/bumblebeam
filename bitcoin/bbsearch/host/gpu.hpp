@@ -49,7 +49,8 @@ int cpu_threads();                                                // the logical
 
 struct Found { uint64_t index; uint32_t target; U256 key; };   // key = from + index, re-derived on the host
 
-struct Progress { uint64_t done, total; double rate, seconds; };
+// behind: a search done again (a Mac's GPU taken for its screen) has so many keys to catch up with `done`, which never falls
+struct Progress { uint64_t done, total; double rate, seconds; uint64_t behind = 0; };
 
 // Power, in percent of the card's full work (10, 25, 50, 75 or 100). Below 100 the card works in a 60 s cycle: that
 // share of it at full speed, then a rest. The driver keeps the clocks up for ~15 s after the last kernel (a 3090: 112 W,

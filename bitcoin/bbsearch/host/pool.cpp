@@ -1327,16 +1327,17 @@ static void work(const Options &o, Requests &rq, Worker &w) {
 
         const double t0 = now_s();
         double lastPing = t0, lastDone = 0;
+        uint64_t lastReal = 0;
         bool pinged = false;
         double silent = 0;              // the longest the pool heard nothing of this piece, s
         bool gone = false, late = false;
         double told = -1e18;            // when the time left of a stop was said last
         auto progress = [&](const Progress &p) {
             // a sign of life is keys searched: the processor's search calls this every 0.25 s whatever its threads do
-            if ((double)p.done > lastDone) w.beat = now_s();
+            if (p.done - p.behind != lastReal) { lastReal = p.done - p.behind; w.beat = now_s(); }
             if (g_found || (g_abandon && p.done < p.total)) return false;    // one searched to its end is reported
             { std::lock_guard<std::mutex> l(w.m); if (w.gone == L.id) { gone = true; return false; } }
-            const double left = p.rate > 0 ? (p.total - p.done) / p.rate : 1e9;
+            const double left = p.rate > 0 ? (p.total - p.done + p.behind) / p.rate : 1e9;
             // Ctrl-C finishes the piece in progress however long it takes (Ctrl-C again gives it back); a stop that may be
             // cut short (SIGTERM, a closed window, a hang-up), or the pool's refusal, only one that takes 90 s at most
             if (g_stop) {

@@ -33,9 +33,8 @@ static const int G2K = 48;
 // a launch is paced to this many seconds: the GPU also draws the screen, which stays smooth at this length
 static const double LAUNCH_S = 0.05;
 // the system takes the GPU from a program when the screen needs it (its launch fails with "Impacting Interactivity"): no
-// fault of the GPU's. The search is done again, up to so many times, with launches half as long each time, to LAUNCH_MIN_S
+// fault of the GPU's. The search is done again, up to so many times in all, after a little longer each time
 static const int TAKEN_MAX = 5;
-static const double LAUNCH_MIN_S = 0.0125;
 struct Taken : std::runtime_error { using std::runtime_error::runtime_error; };
 
 namespace {
@@ -64,7 +63,7 @@ private:
     std::vector<Found> search_once(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                                    const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                                    const std::function<void(const Found &)> &onFound);
-    double launchS = LAUNCH_S, toldTaken = -1e18;
+    double toldTaken = -1e18;
     Mtl *m = nullptr;                   // the Metal objects
 };
 
@@ -221,7 +220,7 @@ static void check_launch(id<MTLCommandBuffer> cb, const char *what) {
 std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                                     const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                                     const std::function<void(const Found &)> &onFound) {
-    // over all the tries: each key found is told once, and the progress only grows (a key a call while a try is behind)
+    // over all the tries: each key found is told once, and the progress never falls (Progress::behind)
     std::vector<std::pair<uint64_t, uint32_t>> told;
     uint64_t shown = 0;
     auto once = [&](const Found &f) {
@@ -232,7 +231,8 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
     };
     auto grows = [&](const Progress &p) {
         Progress q = p;
-        if (q.done < q.total) q.done = std::min(q.total - 1, std::max(q.done, shown + 1));
+        if (q.done < q.total) q.done = std::max(q.done, std::min(q.total - 1, shown));
+        q.behind = q.done - p.done;
         shown = std::max(shown, q.done);
         return onProgress(q);
     };
@@ -242,11 +242,9 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
                                onFound ? std::function<void(const Found &)>(once) : nullptr);
         } catch (Taken &e) {
             if (i >= TAKEN_MAX) throw;
-            launchS = std::max(LAUNCH_MIN_S, launchS / 2);
-            ipl = std::max(1.0, ipl / 2);
             if (now_s() - toldTaken > 600) {
                 toldTaken = now_s();
-                say("The Mac took the GPU for its screen for a moment: the piece is searched again, in shorter launches.");
+                say("The Mac took the GPU for its screen for a moment: that search is done again.");
             }
             for (double t = now_s() + 0.5 * i; now_s() < t && !g_abandon;) sleep_ms(50);
             if (g_abandon) { if (stopped) *stopped = true; return {}; }
@@ -392,7 +390,7 @@ std::vector<Found> MetalGpu::search_once(const U256 &from, uint64_t count, const
         lastBusy = busy;
         // learnt only from searches of a full pass at least: a short one (the BPRX self-test, a small proof task) says
         // nothing of a full launch
-        if (per > 0 && count >= kpi) ipl = std::max(1.0, std::min(256.0, launchS / per));
+        if (per > 0 && count >= kpi) ipl = std::max(1.0, std::min(256.0, LAUNCH_S / per));
         const uint32_t nh = *(uint32_t *)m->nhits[cur].contents;
         const Hit *hh = (const Hit *)m->hits[cur].contents;
         if (nh > MAX_HITS && bad.empty()) bad = "too many hits in one launch (" + std::to_string(nh) + ")";
