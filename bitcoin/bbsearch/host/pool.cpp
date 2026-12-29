@@ -17,6 +17,7 @@
 #include "net.hpp"
 #include "nvml.hpp"
 #include "seal.hpp"
+#include "term.hpp"
 #include "secp.hpp"
 #include "util.hpp"
 
@@ -43,13 +44,15 @@ static std::atomic<int> g_releasing{0}, g_released{0};   // pieces given back: n
 static std::atomic<bool> g_found{false};      // a key of the puzzle: every card stops at once
 static std::atomic<int> g_exit{0};            // the exit code: 3 once the pool refused this client for good
 static std::atomic<int64_t> g_skew{0};        // the pool's clock minus ours, s (0 while within 30 s)
-static std::mutex g_out;
+const char *(*g_stop_msg)() = nullptr;
+const char *(*g_abandon_msg)() = nullptr;
+std::atomic<bool> g_say_stop{false}, g_say_abandon{false};
+static bool g_brief = false;                   // a terminal without --verbose: a short start, no line for what goes well
 
 // the pool's time now: its deadlines (a lease's expires) are in its clock, and a computer's clock may be hours off
 static int64_t srv_now() { return unix_now() + g_skew; }
 
 void say(const std::string &s) {
-    std::lock_guard<std::mutex> l(g_out);
     time_t t = time(nullptr);
     struct tm lt;
 #ifdef _WIN32
@@ -59,8 +62,7 @@ void say(const std::string &s) {
 #endif
     char b[16];
     strftime(b, sizeof b, "%H:%M:%S", &lt);
-    printf("%s  %s\n", b, s.c_str());
-    fflush(stdout);
+    term_line(std::string(b) + "  " + s);
 }
 
 static std::string norm_addr(std::string a) {
@@ -418,6 +420,8 @@ static constexpr double ABANDON_S = 2, ABANDON_WAIT_S = 1.4, ABANDON_HUNG_S = 0.
 [[noreturn]] static void quit_abandoned() {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) while (true) sleep_ms(1000);
+    set_title("bbsearch | stopped");
+    term_end();
     const int back = g_released, open = g_releasing, rep = g_unreported, asked = g_asking;
     if (g_unsaved) say("A find was in this program's memory only and could not be saved: it is LOST.");
     else if (g_sending) say("A find has not reached the pool yet: it is kept sealed, and the next start sends it again.");
@@ -478,6 +482,11 @@ struct Worker {
         const double dt = t - pace.front().first;
         if (dt >= 5) rate = (keys - pace.front().second) / dt;
     }
+    // what it holds, for the live lines: the pieces it asked for in one go (a pack, a run of pieces or slices), searched
+    // one after another; keys 0: none now
+    std::atomic<uint64_t> runKeys{0}, runDone{0};
+    std::atomic<int> runPieces{0};
+    double left() const { const double r = rate, k = (double)runKeys - (double)runDone; return r > 0 && k > 0 ? k / r : 0; }
     std::atomic<bool> fault{false}, dead{false};
     std::atomic<bool> bprxOk{false};   // passed the BPRX self-test: counts and sends fingerprints
     std::atomic<int> solved{0};        // a report said this puzzle is solved: the pieces held of it go back
@@ -1104,16 +1113,16 @@ static std::vector<Find> pending_finds(const Options &o) {
 
 // ---------------------------------------------------------------- one device
 
-static bool card_test(Worker &w) {
+static bool card_test(Worker &w, bool brief = false) {
     std::string rep;
     const bool ok = w.gpu->selftest(rep);
-    say(w.tag() + ": self-test " + (ok ? "passed: " : "FAILED: ") + rep);
+    if (!ok || !brief) say(w.tag() + ": self-test " + (ok ? "passed: " : "FAILED: ") + rep);
     w.bprxOk = false;
     if (ok && w.gpu->can_bprx()) {
         // BPRX fingerprints are sent only by a device that gets the known answer (credit never depends on them)
         std::string b;
         w.bprxOk = w.gpu->bprx_selftest(b);
-        say(w.tag() + ": " + (w.bprxOk ? b : b + ": this " + w.dev().dev + " sends no BPRX fingerprints") + ".");
+        if (!w.bprxOk || !brief) say(w.tag() + ": " + (w.bprxOk ? b : b + ": this " + w.dev().dev + " sends no BPRX fingerprints") + ".");
     }
     return ok;
 }
@@ -1176,7 +1185,8 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         return r;
     };
     bool nextProof = false;         // the run asked for ahead (ask_ahead) asked for a proof task
-    auto take = [&](LeaseResult &r) { if (r.badProof) proofsOff = true; for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
+    bool newRun = true;             // pieces came in since the live lines' run was counted
+    auto take = [&](LeaseResult &r) { newRun = true; if (r.badProof) proofsOff = true; for (auto &x : r.more) ahead.push_back(std::move(x)); r.more.clear(); };
     auto halted = [] { return g_stop || g_found; };
     // a run asked for while a piece is searched. Its pieces are held (w.held) for the watchdog; asked for while the card
     // hangs, they go back at once (the hung card's others went back already)
@@ -1282,7 +1292,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         double keys = 0;
         for (auto &x : ahead) keys += (double)x.count;
         if (!(r > 0) || keys / r > 90) return false;
-        if (!toldDrain) { toldDrain = true; say(w.tag() + ": searching the " + std::to_string(pieces_in(ahead)) + " piece(s) it holds to the end first (" + fmt_dur(keys / r) + ")."); }
+        if (!toldDrain) { toldDrain = true; if (!term_live()) say(w.tag() + ": searching the " + std::to_string(pieces_in(ahead)) + " piece(s) it holds to the end first (" + fmt_dur(keys / r) + ")."); }
         return true;
     };
 
@@ -1304,6 +1314,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         else { r = ask(run_of(lastCount)); take(r); }
         while (!r.ok && !halted()) {
             if (r.fatal) { say(w.tag() + ": no piece: " + r.msg); g_exit = 3; g_stop = true; break; }
+            w.runKeys = 0;
             say(w.tag() + ": no piece: " + r.msg + ". Trying again in " + std::to_string((int)r.wait) + " s.");
             if (!wait_s(r.wait)) break;
             r = ask(run_of(lastCount));
@@ -1317,6 +1328,12 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         if (g_stop && L.proof) continue;
         // a stop while this was asked for: held as the others (draining() decides)
         if (g_stop && !fromAhead) { ahead.push_front(L); continue; }
+        uint64_t rest = L.count;
+        for (auto &x : ahead) rest += x.count;
+        if (newRun || rest > w.runKeys) { newRun = false; w.runDone = 0; w.runKeys = rest; }
+        w.runPieces = (int)pieces_in(ahead) + (L.proof ? 0 : L.pieces);     // those not finished yet
+        const uint64_t runBefore = w.runKeys - rest;
+        w.runDone = runBefore;
         {
             std::lock_guard<std::mutex> l(w.m);
             w.gone.clear();
@@ -1334,6 +1351,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         double told = -1e18;            // when the time left of a stop was said last
         auto progress = [&](const Progress &p) {
             // a sign of life is keys searched: the processor's search calls this every 0.25 s whatever its threads do
+            w.runDone = runBefore + (p.done > p.behind ? p.done - p.behind : 0);
             if (p.done - p.behind != lastReal) { lastReal = p.done - p.behind; w.beat = now_s(); }
             if (g_found || (g_abandon && p.done < p.total)) return false;    // one searched to its end is reported
             { std::lock_guard<std::mutex> l(w.m); if (w.gone == L.id) { gone = true; return false; } }
@@ -1342,10 +1360,9 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             // cut short (SIGTERM, a closed window, a hang-up), or the pool's refusal, only one that takes 90 s at most
             if (g_stop) {
                 if (left > stop_finish_s() && (g_hurry || !g_finish)) return false;
-                if (p.rate > 0 && now_s() - told >= 60) {
+                if (p.rate > 0 && now_s() - told >= 60 && !term_live()) {
                     told = now_s();
-                    say(w.tag() + ": finishing the " + (L.pieces > 1 ? std::to_string(L.pieces) + " pieces" : std::string("piece")) + " in progress (" + fmt_dur(left) + " left" +
-                        (g_finish && left > 5 ? (L.pieces > 1 ? "; Ctrl-C again quits now and gives them back unfinished, no credit for them" : "; Ctrl-C again quits now and gives it back unfinished, no credit for it") : "") + ").");
+                    say(w.tag() + ": finishing the " + (L.pieces > 1 ? std::to_string(L.pieces) + " pieces" : std::string("piece")) + " in progress (" + fmt_dur(left) + " left).");
                 }
             }
             // the next piece asked for shortly before this one ends, so the card goes straight on
@@ -1451,6 +1468,7 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             if (!gone && !L.proof) give_back(L);
             if (gone || late) {
                 // never a quick round of pieces taken and lost (each counts against the payout address)
+                w.runKeys = 0;
                 const double pause = std::min(300.0, 10.0 * (1 << std::min(5, lost++)));
                 say(w.tag() + ": waiting " + std::to_string((int)pause) + " s before the next piece.");
                 w.rate = 0;
@@ -1648,8 +1666,8 @@ static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
     const double t0 = now_s();
     if (!w.gi.cpu && card_fails()) { say(w.tag() + ": cannot use it: a test"); return false; }
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
-    if (!w.gi.cpu && now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
-    if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
+    if (!g_brief && !w.gi.cpu && now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
+    if (!g_brief && w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
     if (!w.gpu->bw_note.empty()) say(w.tag() + ": " + w.gpu->bw_note + ".");
     return true;
 }
@@ -1658,10 +1676,10 @@ static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
 // way to the common one, tested afresh
 static bool open_tested(const Options &o, Worker &w) {
     if (!open_gpu(o, w)) return false;
-    if (card_test(w)) return true;
+    if (card_test(w, g_brief)) return true;
     if (!w.gpu->blackwell) return false;
     say(w.tag() + ": trying the common kernels instead of Blackwell's.");
-    return open_gpu(o, w, false) && card_test(w);
+    return open_gpu(o, w, false) && card_test(w, g_brief);
 }
 
 int run_selftest(const Options &o, bool bench) {
@@ -1767,8 +1785,111 @@ static std::string searches_on(const std::vector<std::unique_ptr<Worker>> &ws) {
     return cards == ws.size() ? c : c + (cards ? " and " : "") + "the processor";
 }
 
+// "RTX 3060 Laptop, 6 GB": a device in the short start
+static std::string brief_name(const GpuInfo &g) {
+    std::string n = g.name;
+    for (const char *p : {"NVIDIA ", "GeForce ", "AMD Radeon "}) if (n.compare(0, strlen(p), p) == 0) n.erase(0, strlen(p));
+    if (ends_with(n, " GPU")) n.erase(n.size() - 4);
+    if (n.find(" with ") != std::string::npos) n.erase(n.find(" with "));        // "AMD Ryzen 9 5900HX with Radeon Graphics"
+    if (g.cpu) return n + ", " + std::to_string(g.sms) + (g.sms == 1 ? " thread" : " threads");
+    char b[32];
+    snprintf(b, sizeof b, ", %.0f GB", g.mem / 1073741824.0);
+    return n + b;
+}
+
+// a line of the short start: its name, then the words
+static std::string head(const std::string &name, const std::string &text) {
+    return name + std::string(name.size() < 9 ? 9 - name.size() : 1, ' ') + " " + text;
+}
+
+// the words of a Ctrl-C while the live lines are on (the signal handler only asks for them). The pieces in progress and
+// their time as the run's loop last saw them
+static std::atomic<int> g_doing{0};
+static std::atomic<double> g_doing_left{0};
+static void words_loop() {
+    no_signals_here();
+    auto line = [](const char *(*f)()) { const std::string s = trim(f ? f() : ""); if (!s.empty()) say(s); };
+    while (!g_say_stop && !g_say_abandon) sleep_ms(50);
+    if (g_say_stop && !g_say_abandon) {
+        const int n = g_doing;
+        const double left = g_doing_left;
+        if (g_finish && !g_unsaved && !g_sending && n > 0)
+            say("Stopping: finishing " + std::to_string(n) + (n == 1 ? " piece" : " pieces") + (left > 0 ? ", " + fmt_dur(left) + " left" : std::string()) +
+                ". Ctrl-C again quits now, without credit for " + (n == 1 ? "it." : "them."));
+        else line(g_stop_msg);
+    }
+    while (!g_say_abandon) sleep_ms(50);
+    line(g_abandon_msg);
+}
+
+static std::string bar(double part) {
+    const int n = std::max(0, std::min(20, (int)(part * 20)));
+    return "[" + std::string(n, '#') + std::string(20 - n, '-') + "]";
+}
+static std::string percent(double part) { return std::to_string(std::max(0, std::min(100, (int)(part * 100)))) + "%"; }
+
+// all devices together, as the live lines, the title and the log's line say it
+struct Sum { double rate = 0, part = -1, left = 0; uint64_t credited = 0, keys = 0, failed = 0; int pieces = 0; std::string hung; };
+static Sum sum_of(const std::vector<std::unique_ptr<Worker>> &ws) {
+    Sum s;
+    double all = 0, done = 0;
+    for (auto &w : ws) {
+        s.credited += w->credited;
+        s.keys += w->credited_keys;
+        s.failed += w->failed;
+        if (w->dead) continue;
+        if (w->hung) { s.hung += (s.hung.empty() ? "" : ", ") + w->tag(); continue; }
+        s.rate += w->rate;
+        if (!w->runKeys) continue;
+        all += (double)w->runKeys;
+        done += (double)w->runDone;
+        s.left = std::max(s.left, w->left());
+        s.pieces += w->runPieces;
+    }
+    if (all > 0) s.part = done / all;                      // -1: nothing held now
+    return s;
+}
+
+static std::vector<std::string> live_lines(const std::vector<std::unique_ptr<Worker>> &ws, const Sum &s, double secs) {
+    std::vector<std::string> out;
+    auto cell = [](std::string t, size_t n) { return t.size() < n ? std::string(n - t.size(), ' ') + t : t; };
+    auto held = [&](double part, double left) {
+        return part < 0 ? std::string("waiting for a piece") : bar(part) + cell(percent(part), 5) + (left > 0 ? "  " + fmt_clock(left) + " left" : std::string());
+    };
+    const std::string tail = std::to_string(s.credited) + (s.credited == 1 ? " piece" : " pieces") + (s.failed ? ", " + std::to_string(s.failed) + " refused" : "") +
+                             "  |  uptime " + fmt_clock(secs) + (g_power < 100 ? "  |  power " + std::to_string(g_power.load()) + "%" : std::string());
+    const std::string speed = s.rate > 0 ? fmt_speed(s.rate) : "starting";
+    if (ws.size() == 1) {
+        Worker &w = *ws[0];
+        out.push_back((g_stop ? std::string("Stopping") : w.hung ? w.named() + " HANGS" : speed) + "  " +
+                      (w.hung ? std::string() : w.dead ? std::string("done  ") : held(s.part, s.left) + "  ") + "|  " + tail);
+        return out;
+    }
+    for (auto &w : ws) {
+        std::string l = w->tag() + std::string(w->tag().size() < 7 ? 7 - w->tag().size() : 1, ' ');
+        if (w->dead) l += g_stop || g_found ? "done" : "stopped";
+        else if (w->hung) l += "HANGS (" + (bus_of(w->gi).empty() ? w->gi.name : "PCI " + bus_of(w->gi)) + ")";
+        else l += cell(w->rate > 0 ? fmt_speed(w->rate) : "starting", 9) + "  " + held(w->runKeys ? (double)w->runDone / (double)w->runKeys : -1, w->left());
+        out.push_back(l);
+    }
+    out.push_back("Total  " + cell(g_stop ? "stopping" : speed, 9) + "  |  " + tail);
+    return out;
+}
+
+// short: a tab shows ~25 characters
+static std::string title_of(const Sum &s) {
+    return "bbsearch | " + (g_stop ? std::string("stopping") : s.rate > 0 ? fmt_speed(s.rate) : std::string("starting")) + (s.part < 0 ? "" : " | " + percent(s.part)) +
+           (g_power < 100 ? " | power " + std::to_string(g_power.load()) + "%" : std::string()) + (s.hung.empty() ? "" : " | " + s.hung + " hangs");
+}
+
 int run_pool(const Options &o) {
-    say_version(o);
+    const double began = now_s();
+    term_start();
+    struct End { ~End() { term_end(); } } end;             // however this returns
+    g_brief = term_live() && !o.verbose;
+    if (term_live()) std::thread(words_loop).detach();
+    if (g_brief) { term_line("bbsearch " BBSEARCH_VERSION); if (!o.note.empty()) say(o.note); }
+    else say_version(o);
     // before any device: where a find is kept, and that a find can be sealed
     std::string why;
     if (!dir_ready(o.outdir, why)) { say("--out: " + why + ". A found key is saved there: give a directory this user can write."); return 2; }
@@ -1793,8 +1914,12 @@ int run_pool(const Options &o) {
         w->n = (int)ws.size();
         w->gi = g;
         w->who = who_of(o, g);
-        say(describe(g));
-        if (!open_tested(o, *w)) { say(w->tag() + ": left out."); return; }
+        if (!g_brief) say(describe(g));
+        else term_set({head(w->tag(), brief_name(g) + ", testing...")});
+        const bool good = open_tested(o, *w);
+        term_set({});
+        if (!good) { say(w->tag() + (g_brief ? " (" + brief_name(g) + ")" : std::string()) + ": left out."); return; }
+        if (g_brief) term_line(head(w->tag(), brief_name(g) + ", self-test OK"));
         ws.push_back(std::move(w));
     };
     for (auto &g : pick_cards(o)) add(g);
@@ -1814,15 +1939,23 @@ int run_pool(const Options &o) {
         json p = json::parse(r.body, nullptr, false);
         if (r.status == 200 && p.is_object() && !val(p, "puzzle", 0)) say("Pool: no puzzle is open there now.");
         else if (r.status == 200 && p.is_object())
-            say("Pool: puzzle #" + std::to_string(val(p, "puzzle", 0)) + " (" + val(p, "address", std::string("?")) + "), " +
+            if (g_brief) {
+                term_line(head("Puzzle", "#" + std::to_string(val(p, "puzzle", 0)) + ", " + val(p, "prize_btc", json(0)).dump() + " BTC. The pool: " + fmt_speed(val(p, "speed", 0.0)) + " from " + std::to_string(val(p, "active", 0)) + " searchers"));
+                term_line(head("Prize", val(p, "finder_btc", json(0)).dump() + " BTC to the finder" +
+                    (val(p, "work_btc", 0.0) > 0 ? ", " + val(p, "work_btc", json(0)).dump() + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string())));
+            } else say("Pool: puzzle #" + std::to_string(val(p, "puzzle", 0)) + " (" + val(p, "address", std::string("?")) + "), " +
                 fmt_rate(val(p, "speed", 0.0)) + " from " + std::to_string(val(p, "active", 0)) + " searchers; a find pays " +
                 val(p, "finder_btc", json(0)).dump() + " BTC to the finder" +
                 (val(p, "work_btc", 0.0) > 0 ? " and " + val(p, "work_btc", json(0)).dump() + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string()) +
                 ", of " + val(p, "prize_btc", json(0)).dump() + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
-    say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + searches_on(ws) + ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first, however long they take).");
-    say("Power " + std::to_string(g_power.load()) + "% (--power; keys 1..5 in a terminal: 10, 25, 50, 75, 100%).");
+    if (g_brief) {
+        term_line(head("Payout", norm_addr(o.addr) + (o.worker.empty() ? "" : ", worker " + o.worker)));
+        term_line(head("Keys", "1..5 power 10, 25, 50, 75, 100% (now " + std::to_string(g_power.load()) + "%), Ctrl-C stops"));
+        term_line("");
+    } else say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + searches_on(ws) + ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first, however long they take).");
+    if (!g_brief) say("Power " + std::to_string(g_power.load()) + "% (--power; keys 1..5 in a terminal: 10, 25, 50, 75, 100%).");
     // Ctrl-C again: the process ends ABANDON_S after it, wherever this run is then
     std::thread([] {
         no_signals_here();
@@ -1869,7 +2002,9 @@ int run_pool(const Options &o) {
             p->dead = true;
         });
     }
-    double lastLine = now_s(), lastStats = 0;
+    double lastLine = now_s(), lastStats = 0, lastDraw = 0, lastCredit = -1e18;
+    uint64_t toldCredit = 0;        // the pieces credited that a line has said (a terminal)
+    double lastTitle = 0;
     const double started = now_s();
     // --stats: the devices' state (kind: gpu or cpu; the processor has no PCI bus) as JSON every 2 s (a rig's monitor reads it: HiveOS h-stats.sh)
     auto write_stats = [&] {
@@ -1954,28 +2089,28 @@ int run_pool(const Options &o) {
         if (now_s() - lastStats >= 2) {
             lastStats = now_s();
             if (!o.stats.empty()) write_stats();
-            // the window's title: what a glance at the taskbar should tell
-            double total = 0;
-            uint64_t pieces = 0;
-            for (auto &w : ws) if (!w->dead) { total += w->hung ? 0.0 : (double)w->rate; pieces += w->credited; }
-            set_title("bbsearch - " + (total > 0 ? fmt_rate(total) : std::string("starting")) + " - power " + std::to_string(g_power.load()) +
-                      "% - " + std::to_string(pieces) + " pieces" + (g_stop ? " - stopping" : ""));
         }
-        if (now_s() - lastLine >= 30 && !g_stop && !g_found) {
-            lastLine = now_s();
-            double total = 0;
-            uint64_t pieces = 0, keys = 0;
-            std::string per;
-            for (auto &w : ws) {
-                if (w->dead) continue;
-                const bool h = w->hung;
-                total += h ? 0.0 : (double)w->rate;
-                pieces += w->credited;
-                keys += w->credited_keys;
-                if (ws.size() > 1 || h) per += "  " + (h ? w->named() + " HANGS" : w->tag() + " " + fmt_rate(w->rate));
+        const Sum sum = sum_of(ws);
+        g_doing = sum.pieces;
+        g_doing_left = sum.left;
+        // the window's title: what a glance at the taskbar should tell
+        if (now_s() - lastTitle >= 1) { lastTitle = now_s(); set_title(title_of(sum)); }
+        if (term_live()) {
+            // a terminal: the state live, a line only for what happened (credits at most once a minute)
+            if (sum.credited > toldCredit && now_s() - lastCredit >= 60 && !g_stop && !g_found) {
+                const uint64_t n = sum.credited - toldCredit;
+                toldCredit = sum.credited;
+                lastCredit = now_s();
+                say("+" + std::to_string(n) + (n == 1 ? " piece" : " pieces") + " credited, total " + std::to_string(sum.credited) + " (" + fmt_count((double)sum.keys) + " keys)");
             }
+            if (now_s() - lastDraw >= 1) { lastDraw = now_s(); term_set(live_lines(ws, sum, now_s() - began)); }
+        } else if (now_s() - lastLine >= 30 && !g_stop && !g_found) {
+            lastLine = now_s();
+            std::string per;
+            for (auto &w : ws)
+                if (!w->dead && (ws.size() > 1 || w->hung)) per += "  " + (w->hung ? w->named() + " HANGS" : w->tag() + " " + fmt_rate(w->rate));
             const int pw = g_power;
-            say(fmt_rate(total) + ", " + std::to_string(pieces) + " pieces credited (" + fmt_count((double)keys) + " keys)" + per +
+            say(fmt_rate(sum.rate) + (sum.part < 0 ? "" : ", pack " + percent(sum.part)) + ", " + std::to_string(sum.credited) + " pieces credited (" + fmt_count((double)sum.keys) + " keys)" + per +
                 (pw < 100 ? "  power " + std::to_string(pw) + "%" : std::string("")));
         }
     }
@@ -2036,14 +2171,16 @@ int run_pool(const Options &o) {
         sleep_ms(100);
     }
     if (!o.stats.empty() && stuck.empty()) write_stats();
-    say("Sending what is left to send...");
+    if (term_live()) term_set({"Sending the last reports to the pool..."});
+    else say("Sending what is left to send...");
     // after Ctrl-C a pool that is away for a moment does not cost a finished pack (Ctrl-C again ends the wait)
     rq.finish(g_finish && !g_hurry ? 120 : 30);
     if (resend.joinable()) resend.join();
-    uint64_t pieces = 0, failed = 0;
-    for (auto &w : ws) { pieces += w->credited; failed += w->failed; }
-    for (auto *w : stuck) { pieces += w->credited; failed += w->failed; }
-    say("Done: " + std::to_string(pieces) + " pieces credited" + (failed ? ", " + std::to_string(failed) + " refused" : std::string("")) + ".");
+    uint64_t pieces = 0, failed = 0, keys = 0;
+    for (auto &w : ws) { pieces += w->credited; failed += w->failed; keys += w->credited_keys; }
+    for (auto *w : stuck) { pieces += w->credited; failed += w->failed; keys += w->credited_keys; }
+    set_title("bbsearch | done");
+    say("Done: " + std::to_string(pieces) + " pieces credited (" + fmt_count((double)keys) + " keys)" + (failed ? ", " + std::to_string(failed) + " refused" : std::string("")) + " in " + fmt_clock(now_s() - began) + ".");
     if (g_abandon) quit_abandoned();
     g_can_abandon = false;
     const int code = g_exit ? g_exit.load() : (g_found || g_stop) ? 0 : 1;   // 1: every card dropped out (faults)

@@ -13,6 +13,7 @@
 #include "net.hpp"
 #include "pool.hpp"
 #include "secp.hpp"
+#include "term.hpp"
 #include "util.hpp"
 #ifdef _WIN32
 #include <windows.h>
@@ -68,6 +69,8 @@ static void usage() {
         "                  directory); a find the pool has not answered is sent again at the next start\n"
         "  --stats FILE    each device's speed and credited pieces as JSON every 2 s (for a rig's monitor, e.g. HiveOS)\n"
         "  --server URL    the pool (default https://puzzle.bumblebeam.org)\n"
+        "  --verbose       every detail at the start on a terminal too (a log has them always); it may be given beside\n"
+        "                  bbsearch.conf\n"
         "  --no-proofs     never take the pool's BPRX proof tasks (a block searched again for a check, no credit)\n"
         "  --list          list the cards and the processor, and exit\n"
         "  --selftest      test what searches (planted keys must be found exactly) and exit\n"
@@ -87,7 +90,7 @@ static void usage() {
                       "                  a display, " GRID_DEFAULT " on one: lower keeps the desktop smoother)\n" : "");
 }
 
-static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished and reported first, however long they take. Ctrl-C again quits now and gives them back unfinished (no credit for them).\n";
+static const char STOP_MSG[] = "\nStopping: the pieces in progress are finished first. Ctrl-C again quits now, without credit for them.\n";
 static const char SHORT_MSG[] = "\nStopping: pieces in progress that are nearly done (90 s at most) are finished and reported if time allows, the others go back to the pool.\n";
 static const char ABANDON_MSG[] = "\nQuitting now: the pieces not finished go back to the pool...\n";
 static const char LEAVE_FIND_MSG[] = "\nQuitting now, with a find not at the pool yet...\n";
@@ -102,7 +105,7 @@ static std::atomic<int> g_close_code{-1};      // the program has ended: a key c
 // Ctrl-C or mouse selection we had left off)
 static HANDLE g_in = nullptr;
 static DWORD g_in_mode = 0;
-static void console_restore() { if (g_in) SetConsoleMode(g_in, g_in_mode); }
+static void console_restore() { term_restore(); if (g_in) SetConsoleMode(g_in, g_in_mode); }
 static BOOL WINAPI on_ctrl(DWORD ev) {
     const bool closing = ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT;
     // a second Ctrl-C gives back what is not finished and ends within 2 s (run_pool), and more of them change nothing; one before
@@ -113,8 +116,8 @@ static BOOL WINAPI on_ctrl(DWORD ev) {
         if (g_close_code < 0 && g_can_abandon) {
             g_hurry = true;
             if (!g_abandon.exchange(true)) {
-                fputs(abandon_msg(), stdout);
-                fflush(stdout);
+                if (term_live()) g_say_abandon = true;
+                else { fputs(abandon_msg(), stdout); fflush(stdout); }
             }
             if (closing) Sleep(4500);
             return TRUE;
@@ -125,8 +128,8 @@ static BOOL WINAPI on_ctrl(DWORD ev) {
     if (closing) g_hurry = true;
     else g_finish = true;
     g_stop = true;
-    fputs(stop_msg(), stdout);
-    fflush(stdout);
+    if (term_live()) g_say_stop = true;
+    else { fputs(stop_msg(), stdout); fflush(stdout); }
     // a closed console window ends the process ~5 s after this returns: time for the releases and reports in flight
     // (the pieces held ahead go back at once, not searched first)
     if (closing) Sleep(4500);
@@ -138,11 +141,12 @@ static void on_sig(int sig) {
     // a second one gives back what is not finished and ends within 2 s (run_pool), and more of them change nothing; one
     // outside the search ends at once
     if (g_stop) {
-        if (!g_can_abandon) { keys_restore(); _exit(130); }
+        if (!g_can_abandon) { if (term_live() && write(1, "\n", 1) < 0) {} keys_restore(); _exit(130); }
         // a closed terminal's hang-up may come twice (the shell's and the system's), or after a Ctrl-C: up to 90 s then, no quit
         if (sig == SIGHUP) { g_finish = false; return; }
         g_hurry = true;
         if (g_abandon.exchange(true)) return;      // before the words: a full pipe blocks the write
+        if (term_live()) { g_say_abandon = true; return; }
         const char *m = abandon_msg();
         if (write(1, m, strlen(m)) < 0) {}
         return;
@@ -151,6 +155,7 @@ static void on_sig(int sig) {
     // SIGTERM (a service manager, docker stop) may kill soon after: the pieces held ahead go back at once
     if (sig == SIGTERM) g_hurry = true;
     g_stop = true;
+    if (term_live()) { g_say_stop = true; return; }
     const char *m = stop_msg();
     if (write(1, m, strlen(m)) < 0) {}
 }
@@ -192,8 +197,7 @@ static void key_loop() {
         if (c == 3) { on_ctrl(CTRL_C_EVENT); continue; }    // Ctrl+C where the console does not make a signal of it
         if (c >= '1' && c <= '5') {
             g_power = POWER_STEPS[c - '1'];
-            printf("Power %d%%\n", g_power.load());
-            fflush(stdout);
+            say("Power " + std::to_string(g_power.load()) + "%.");
         }
     }
 }
@@ -232,8 +236,7 @@ static void key_loop() {
         }
         if (c >= '1' && c <= '5') {
             g_power = POWER_STEPS[c - '1'];
-            printf("Power %d%%\n", g_power.load());
-            fflush(stdout);
+            say("Power " + std::to_string(g_power.load()) + "%.");
         }
     }
 }
@@ -314,6 +317,7 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
                 }
             }
         }
+        else if (a == "--verbose") o.verbose = true;
         else if (a == "--no-proofs") o.no_proofs = true;
         else if (a == "--list") o.list = true;
         else if (a == "--selftest") o.selftest_only = true;
@@ -507,6 +511,7 @@ static int run(int argc, char **argv) {
     if (const char *e = getenv("BB_TEST_TRANSPORT_PUB")) o.transport_pub = e;
 #endif
     std::vector<std::string> args(argv + 1, argv + argc);
+    if (args.size() == 1 && args[0] == "--verbose") { o.verbose = true; args.clear(); }
     if (args.empty()) {
         // started without options (a double click): the settings file next to the program, asked for the first time
 #ifdef _WIN32
@@ -603,6 +608,8 @@ static void quit_hard(int code) {
 }
 
 int main(int argc, char **argv) {
+    g_stop_msg = stop_msg;
+    g_abandon_msg = abandon_msg;
     g_quit_stuck = quit_stuck;
     g_quit_at_once = quit_at_once;
     g_quit_hard = quit_hard;

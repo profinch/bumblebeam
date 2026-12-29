@@ -56,9 +56,25 @@ std::string fmt_rate(double r) {
     else snprintf(b, sizeof b, "%.0f keys/s", r);
     return b;
 }
-std::string fmt_count(double n) {
+// three digits at least and the unit's letter: 9.87 G, 98.7 G, 987 G
+static std::string si(double n) {
+    static const char *U[] = {"", " k", " M", " G", " T", " P", " E"};
+    int u = 0;
+    while (n >= 999.5 && u < 6) { n /= 1000; u++; }
+    char b[48];
+    snprintf(b, sizeof b, "%.*f%s", !u || n >= 99.95 ? 0 : n >= 9.995 ? 1 : 2, n, U[u]);
+    return b;
+}
+std::string fmt_count(double n) { return si(n); }
+std::string fmt_speed(double r) {
+    return si(r) + "/s";
+}
+std::string fmt_clock(double s) {
+    const long long t = s > 0 ? (long long)s : 0;
     char b[64];
-    if (n < 1e6) snprintf(b, sizeof b, "%.0f", n); else snprintf(b, sizeof b, "%.2e", n);
+    if (t < 3600) snprintf(b, sizeof b, "%lld:%02lld", t / 60, t % 60);
+    else if (t < 86400) snprintf(b, sizeof b, "%lld:%02lld:%02lld", t / 3600, t / 60 % 60, t % 60);
+    else snprintf(b, sizeof b, "%lldd %lld:%02lld:%02lld", t / 86400, t / 3600 % 24, t / 60 % 60, t % 60);
     return b;
 }
 std::string fmt_dur(double s) {

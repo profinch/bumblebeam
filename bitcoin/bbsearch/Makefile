@@ -31,7 +31,7 @@ VERSION  ?= 0.4.1
 
 KSRC = kernel/search.cu kernel/field.cuh kernel/hash.cuh
 # COMMON: every build; HSRC: with the card back end (NVIDIA and AMD). The processor's back end (gpu_cpu.cpp, cpu/) is in every one
-COMMON = host/main.cpp host/bprx.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp host/secp.cpp host/util.cpp host/pool.cpp host/seal.cpp host/nvml.cpp
+COMMON = host/main.cpp host/bprx.cpp host/gpu_common.cpp host/gpu_cpu.cpp host/cpu/hash.cpp host/cpu/hash_arm.cpp host/secp.cpp host/util.cpp host/term.cpp host/pool.cpp host/seal.cpp host/nvml.cpp
 HSRC = $(COMMON) host/gpu.cpp host/cudrv.cpp host/hipdrv.cpp host/fatbin.cpp host/fatbin_hip.cpp
 HDRS = $(wildcard host/*.hpp host/cpu/*.hpp)
 FATBIN = kernel/build/kernel.fatbin

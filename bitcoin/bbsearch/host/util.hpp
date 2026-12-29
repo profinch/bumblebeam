@@ -9,8 +9,10 @@ double now_s();                               // monotonic seconds
 int64_t unix_now();
 void sleep_ms(int ms);
 std::string fmt_rate(double keys_per_s);      // "3.21 G keys/s"
-std::string fmt_count(double n);              // "1.23e12"
+std::string fmt_speed(double keys_per_s);     // "3.21 G/s": the live lines and the window's title
+std::string fmt_count(double n);              // "137 G" (keys)
 std::string fmt_dur(double s);
+std::string fmt_clock(double s);               // "1:33", "2:05:09", "3d 2:05:09"
 // writes a new file readable by the owner only (0600; on Windows a DACL of the owner and SYSTEM alone), flushed to
 // the disk; never replaces a file; false with the reason
 bool write_private(const std::string &path, const std::string &text, std::string &why);

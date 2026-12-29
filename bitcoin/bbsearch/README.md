@@ -67,6 +67,7 @@ with a self-test: keys planted across its threads must all be found and nothing 
 | `--grid N` | thread blocks per multiprocessor, 1..64 (default 32 on a card without a display, 8 with one on Linux, 4 on Windows); on a Mac threadgroups per GPU core (default 8; 4 if the desktop stutters, ~20% slower) |
 | `--out DIR` | where finds and the cards' names in the pool are kept (default the current directory; next to the program when started without options) |
 | `--stats FILE` | each device's speed and pieces as JSON every 2 s, for a rig's monitor (`kind`: `gpu` or `cpu`; `index` counts within a kind, so the processor's is 0 as the first card's; `bus` a card's PCI bus; `hung` true while it hangs, its `rate` then 0; `unsaved` true while a found key is in memory only) |
+| `--verbose` | the start with every detail on a terminal too (also alone, beside bbsearch.conf) |
 | `--no-proofs` | never take the pool's BPRX proof tasks (a block searched again as a check, no credit; only while the pool runs BPRX) |
 | `--list`, `--selftest`, `--bench` | the cards, a line each, then the processor's (exit code 1 without a card, with `--cpu` without a usable processor); the self-test of what searches; self-test and speed (cards in pool pieces of 2^33 keys, the processor in runs of 2^26) |
 
@@ -82,6 +83,11 @@ version (and the settings file, if one was read).
 clocks up for ~15 s after the last kernel, so short pauses save almost nothing; with the cycle an RTX 3090 at a 260 W
 limit draws 79 W at 10%, ~120 W at 25% and 257 W at 100%, and the speed falls with the share exactly.
 
+**What it shows.** On a terminal a short start, then lines for what happens (credits, power, errors) and under them a live
+line: speed, the part of the pack in progress done, its time left, the pieces credited, the uptime; with several
+devices a line each and the total. In a file, a pipe or a service: every detail of the start, then a line every 30 s.
+`--verbose` shows the start's details on a terminal too.
+
 **Stopping.** Ctrl-C finishes and reports the pieces in progress, however long they take (at
 full power, whatever `--power` says; it says the time left), and the pieces each card holds ahead (it asks for ~20 s of
 them at a time: they are searched to the end, or given back if they would take more than 90 s); a piece given back
@@ -89,7 +95,7 @@ unsearched counts against the payout address's daily limit. Ctrl-C again quits n
 pieces are still reported if the pool answers, and the program ends after ~2 s at most whether or not a card or the pool
 does (exit code 130). A closed window or SIGTERM gives the held pieces back at
 once, and it, as a hang-up, finishes only a piece in progress that takes at most 90 s more. On Windows a window of its own waits for a key before it
-closes, its title shows the speed, power and pieces, a click in it does not pause the search (QuickEdit off), and the
+closes, its title shows the speed, how much of the pack is done and a power below 100%, a click in it does not pause the search (QuickEdit off), and the
 computer does not sleep while it searches. Under `nohup` a closed SSH session does not stop it.
 
 **A card that hangs.** A card whose search (or its self-test after a piece went wrong) gives no sign of life for 2
@@ -245,6 +251,8 @@ and loaded through the driver, so `make` needs no CUDA toolkit once `kernel/buil
   address by the hidden check keys; then it finds the key, and the find is taken.
 - `tests/answers-e2e.js` (a test build, no card needed): answers with fields missing or of a wrong type (a report's, a
   lease's, a find's) are asked again and never end the program; a hang-up that comes twice still finishes the piece.
+- `tests/term-e2e.js` (a test build, no card needed, python3): what a terminal shows, in a pseudo-terminal: the live lines,
+  the short start, Ctrl-C, narrow and resized windows; and a log's lines without a terminal.
 - `tests/stop-e2e.js` (a test build, no card needed): Ctrl-C finishes a long piece and it is credited, SIGTERM gives it
   back; Ctrl-C again gives it back and ends within ~2 s, also with a silent pool, a hung device or an output nobody reads;
   pressed more often it does the same.

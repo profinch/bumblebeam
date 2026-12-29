@@ -3,6 +3,21 @@
 bbsearch is the native client of the BumbleBeam puzzle pool (puzzle.bumblebeam.org) for NVIDIA and AMD cards (one
 program for Linux and Windows), Apple silicon Macs and processors, tags `bbsearch-vX.Y.Z`. How it works and how it is built: [README.md](README.md).
 
+## Unreleased
+
+What it shows:
+- **On a terminal the state is live**: one line at the bottom, redrawn every second, with the speed, how much of the
+  pack in progress is done and the time left, the pieces credited and the uptime (several devices: a line each and
+  the total). The line every 30 s that said `0 pieces credited` for minutes is gone there; what scrolls is what happened:
+  credits (at most a line a minute), the power, errors. The start is short; `--verbose` (also beside bbsearch.conf) gives
+  its details back.
+- **The window's title is short** (Windows): `bbsearch | 745 M/s | 49%`, the power only below 100%, a card that hangs
+  named, `stopping`, `done`. It stayed at `0 pieces - stopping` after the end.
+- **Ctrl-C** says once what it does and, on a terminal, the time left. `Done` says the keys and the time too.
+- A log (a file, a pipe, a service, HiveOS) keeps its lines, now with the progress: `745.0 M keys/s, pack 49%, 32 pieces
+  credited (275 G keys)`. Counts of keys are written 275 G, not 2.75e+11.
+  Test: `tests/term-e2e.js`.
+
 ## 0.4.1 (2026-12-29)
 
 A card that hangs, and which card is which:

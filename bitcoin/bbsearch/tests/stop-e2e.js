@@ -133,7 +133,7 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   const all = (r, s) => r.status.length > 0 && r.status.every((x) => x === s);
   console.log('1) Ctrl-C with more time left than another stop gives');
   ok(one.code === 0 && one.ms > 3000 && all(one, 'done'), 'the piece was searched to its end and credited (' + (one.ms / 1000).toFixed(1) + ' s), then it ended normally', one);
-  ok(/however long they take\. Ctrl-C again quits now/.test(one.log) && /finishing the piece in progress \(.* left; Ctrl-C again quits now and gives it back/.test(one.log), 'it said what it does, the time left and what a second Ctrl-C does', one);
+  ok(/are finished first\. Ctrl-C again quits now/.test(one.log) && /finishing the piece in progress \(.* left\)/.test(one.log), 'it said what it does, the time left and what a second Ctrl-C does', one);
   if (term) {
     console.log('2) SIGTERM with as much left');
     ok(term.code === 0 && term.ms < 3000 && all(term, 'released'), 'the piece went back at once', term);
@@ -161,7 +161,7 @@ const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
   console.log('10) reports that wait to be sent again');
   ok(late.code === 130 && late.ms < 2800 && late.status.length > 3 && late.status.every((x) => x === 'done' || x === 'released') && late.status.filter((x) => x === 'done').length > 3, 'they go at the second Ctrl-C: every piece credited or given back', late);
   console.log('11) packs');
-  ok(pack1.code === 0 && all(pack1, 'done') && new RegExp('Done: ' + 8 * pack1.status.length + ' pieces credited').test(pack1.log) && /finishing the 8 pieces in progress \(.*gives them back/.test(pack1.log), 'a pack of 8: 8 pieces credited', pack1);
+  ok(pack1.code === 0 && all(pack1, 'done') && new RegExp('Done: ' + 8 * pack1.status.length + ' pieces credited').test(pack1.log) && /finishing the 8 pieces in progress \(.* left\)/.test(pack1.log), 'a pack of 8: 8 pieces credited', pack1);
   ok(pack2.code === 130 && all(pack2, 'released') && new RegExp('  ' + 64 * pack2.status.length + ' unfinished piece\\(s\\) given back').test(pack2.log), 'a pack of 64: 64 given back', pack2);
   console.log('12) Ctrl-C again while fingerprints are made');
   ok(tree.code === 130 && tree.ms < 2600 && all(tree, 'done') && /TEST: a tree/.test(tree.log) && tree.reports.length > 0 && tree.reports.every((x) => !x.bprx), 'the finished piece is reported without them, and credited', tree);

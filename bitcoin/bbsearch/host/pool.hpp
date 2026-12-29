@@ -24,6 +24,7 @@ struct Options {
     std::string worker;               // this machine's name on the searcher's page (its cards grouped under it); empty: none
     std::string transport_pub;        // test builds only (BB_TEST): another server key than the pool's
     bool selftest_only = false, bench = false, list = false;
+    bool verbose = false;             // --verbose: the start's details on a terminal too (a log has them always)
     bool no_proofs = false;           // --no-proofs: no BPRX proof tasks asked for
 };
 
@@ -31,6 +32,11 @@ extern std::atomic<bool> g_stop;      // Ctrl-C: the pieces in progress are fini
 extern std::atomic<bool> g_hurry;     // a stop with little time (a closed window, SIGTERM): the pieces held go back at once
 extern std::atomic<bool> g_finish;    // Ctrl-C: the piece in progress is finished however long it takes (another stop: up to 90 s)
 extern std::atomic<bool> g_abandon;   // Ctrl-C again: what is not finished goes back to the pool, the end within ABANDON_S
+// set by main: what a first and a second Ctrl-C say. Said by the signal handler itself, but while the live lines are on
+// (term.hpp) by run_pool's thread, once the handler asks for it here
+extern const char *(*g_stop_msg)();
+extern const char *(*g_abandon_msg)();
+extern std::atomic<bool> g_say_stop, g_say_abandon;
 void say(const std::string &s);         // a line of the log, with the time
 extern std::atomic<bool> g_can_abandon;  // run_pool is there to do that (else a second Ctrl-C ends the process itself)
 extern std::atomic<int> g_sending;    // finds being sent
