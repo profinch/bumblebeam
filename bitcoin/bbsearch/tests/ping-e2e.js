@@ -16,7 +16,7 @@ const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   '
 
 // name, ping_s in the lease (undefined: no field), in the ping's answer, pings answered 502, the gaps expected (s)
 const CASES = [
-  ['no ping_s (today\'s pool): 20 s', undefined, undefined, false, [5, 20, 20]],
+  ['no ping_s (an older pool): 20 s', undefined, undefined, false, [5, 20, 20]],
   ['ping_s 8 in the lease', 8, undefined, false, [5, 8, 8, 8]],
   ['ping_s 30 in the lease, 6 in a ping\'s answer: the last one counts', 30, 6, false, [5, 6, 6, 6]],
   ['ping_s 1: not under 5 s', 1, undefined, false, [5, 5, 5, 5]],
@@ -42,7 +42,8 @@ function proxy(port, lease, ping, down) {
             let out = Buffer.concat(parts);
             const put = q.url === '/api/pool/lease' ? lease : isPing ? ping : undefined;
             if (a.statusCode === 200 && q.url === '/api/pool/lease' && !leased) leased = Date.now();
-            if (a.statusCode === 200 && put !== undefined) { const j = JSON.parse(out); for (const x of j.leases || [j]) x.ping_s = put; out = Buffer.from(JSON.stringify(j)); }
+            // the pool's own ping_s (in both answers) is taken out: only the case's counts
+            if (a.statusCode === 200 && (isPing || q.url === '/api/pool/lease')) { const j = JSON.parse(out); delete j.ping_s; for (const x of j.leases || [j]) { delete x.ping_s; if (put !== undefined) x.ping_s = put; } out = Buffer.from(JSON.stringify(j)); }
             w.writeHead(a.statusCode, Object.assign({}, a.headers, { 'content-length': out.length })); w.end(out);
           });
         });
