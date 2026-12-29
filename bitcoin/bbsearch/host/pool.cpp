@@ -1909,8 +1909,8 @@ static std::vector<std::string> live_lines(const std::vector<std::unique_ptr<Wor
     for (auto &w : ws) {
         std::string l = pad(w->tag(), 8) + (bus ? TERM_DIM + pad(bus_of(w->gi), bus) + TERM_END "  " : "");
         const std::string hw = sensors_of(*w);
-        if (w->dead) l += g_stop || g_found ? "done" : TERM_BAD "stopped" TERM_END;
-        else if (w->hung) l += TERM_BAD "HANGS" TERM_END;
+        if (w->dead) l += g_stop || g_found ? cell("done", 9) : TERM_BAD + cell("stopped", 9) + TERM_END;
+        else if (w->hung) l += TERM_BAD + cell("HANGS", 9) + TERM_END;
         else l += cell(w->rate > 0 ? fmt_speed(w->rate) : "starting", 9) + "  " + held(w->runKeys ? (double)w->runDone / (double)w->runKeys : -1, w->left()) + (hw.empty() ? "" : "  " + hw);
         out.push_back(l);
     }
@@ -2008,7 +2008,7 @@ int run_pool(const Options &o) {
         w->gi = g;
         w->who = who_of(o, g);
         if (!g_brief) say(describe(g));
-        else term_set({pad(w->tag(), table ? 8 : 10) + brief_name(g) + TERM_DIM ", testing..." TERM_END});
+        else term_set({pad(w->tag(), table ? 8 : 10) + (table ? pad(bus_of(g).empty() ? "-" : bus_of(g), tab.pci) + "  " : "") + brief_name(g) + TERM_DIM ", testing..." TERM_END});
         const bool good = open_tested(o, *w);
         term_set({});
         if (!good) { say(w->tag() + (g_brief ? " (" + brief_name(g) + ")" : std::string()) + ": left out."); return; }

@@ -39,7 +39,7 @@ const live = (l) => l.filter((x) => LIVE.test(x));
     run(small, { acts: '8:cols60,12:cols110,13:stop,16:snap,17:^C' }),
     CARD ? run(large, { args: ['--gpus', '0'], acts: '12:snap,13:^C' }) : null,
     run(small, {}),
-    CARD ? run(small, { args: ['--cpu', '--gpu', '--threads', '2'], acts: '12:snap,13:^C' }) : null,
+    CARD ? run(small, { args: ['--cpu', '--gpu', '--threads', '2'], acts: '0.6:snap,0.9:snap,1.2:snap,1.6:snap,12:snap,13:^C' + Array.from({ length: 20 }, (_, i) => ',' + (13.1 + i / 5).toFixed(1) + ':snap').join('') }) : null,
   ]);
   console.log('1) a terminal');
   if (one.snaps.length < 2 || !one.snaps[1]) { console.log(JSON.stringify(one).slice(0, 2000)); process.exit(1); }
@@ -60,8 +60,11 @@ const live = (l) => l.filter((x) => LIVE.test(x));
   ok(log.code === 0 && !log.log.includes('\x1b') && !log.log.includes('\r') && /CPU: self-test passed/.test(log.log) && /keys\/s, pack \d+%, \d+ pieces credited \(.* keys\)/.test(log.log), 'a log: its lines, the progress in them, no escapes', log.log.split('\n'));
   if (both) {
     console.log('5) a card and the processor');
-    const s = both.snaps[0];
+    const s = both.snaps[4], all = both.snaps.flat();
     show(s);
+    const at = (l, w) => l.indexOf(w), top = s.find((l) => /^Device /.test(l)) || '', test = all.filter((l) => /, testing\.\.\.$/.test(l)), done = all.filter((l) => /^(GPU 0|CPU) .* done$/.test(l)), rate = s.find((l) => /^GPU 0 .*\/s /.test(l)) || '';
+    ok(test.length > 0 && test.every((l) => /^GPU/.test(l) ? at(l, 'RTX') === at(top, 'Model') || !/RTX/.test(l) : at(l, 'AMD') === at(top, 'Model') || !/AMD/.test(l)), 'a device being tested: its name under Model', test);
+    ok(done.every((l) => l.length === at(rate, '/s') + 2), 'done: under the speeds (' + done.length + ' seen)', done.concat(rate));
     ok(/^GPU 0 +[0-9a-f:.]*0 /.test(s[s.length - 3]) && /^CPU /.test(s[s.length - 2]) && /^Total /.test(s[s.length - 1]) && live(s).length === 2, 'a live line each, and the total');
     ok(s.some((l) => /^Device +PCI +Model/.test(l)) && s.some((l) => /^GPU 0 .* OK +OK$/.test(l)) && s.some((l) => /^CPU .* threads .* OK +OK$/.test(l)), 'the table');
     ok(both.code === 0 && live(both.end).length === 0, 'all gone at the end', both.end);
