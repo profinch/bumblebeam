@@ -2479,14 +2479,18 @@ function createPool(o) {
   every(300000, dropIdle);
   every(25000, () => { for (const res of live) liveWrite(res, ': keep\n\n'); });
 
-  // ---------- the oldest bbsearch taken ----------
+  // ---------- the oldest bbsearch and 3BMiner taken ----------
   // POOL_BBSEARCH_MIN (e.g. 0.3.3; empty: none): a native client older than it (User-Agent bbsearch/<version>) gets no
   // piece and no credit, 426 with the reason (every bbsearch release, 0.2.2 on, stops on a lease's 426 with its words, exit code 3; a
   // report's 426 it counts as refused and does not send again). Only leases and reports: a find (/found and the rest,
-  // finds.js) is taken from any version, and browsers, boards and anything else are not looked at. Checked before the
-  // body is read: a refused client costs no database work
+  // finds.js) is taken from any version, and browsers and anything else are not looked at. Checked before the
+  // body is read: a refused client costs no database work.
+  // POOL_3BMINER_MIN (e.g. 1.4.0; empty: none): the same for a board's firmware (3BMiner/<version>; since 1.3.2 at
+  // least it stops on a lease's 426 and shows the words' first ~95 characters) and for a head's own (3BMiner-head/<version>,
+  // docs/head.md). A head does not tell the versions of the boards behind it: an old board on a new head is not seen
   const BBSEARCH_MIN = String(process.env.POOL_BBSEARCH_MIN || '').trim();
-  if (BBSEARCH_MIN && !/^\d+(\.\d+){1,3}$/.test(BBSEARCH_MIN)) throw new Error('POOL_BBSEARCH_MIN: a version such as 0.3.3, or empty');
+  const BOARD_MIN = String(process.env.POOL_3BMINER_MIN || '').trim();
+  for (const [name, v] of [['POOL_BBSEARCH_MIN', BBSEARCH_MIN], ['POOL_3BMINER_MIN', BOARD_MIN]]) if (v && !/^\d+(\.\d+){1,3}$/.test(v)) throw new Error(name + ': a version such as 0.3.3, or empty');
   const BBSEARCH_RELEASES = 'https://github.com/profinch/bumblebeam/releases';
   // -1, 0, 1 as version a is below, equal to or above b (missing parts are 0)
   function versionCmp(a, b) {
@@ -2494,12 +2498,13 @@ function createPool(o) {
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; }
     return 0;
   }
-  // [426, { error }] for a bbsearch below the minimum, else null
+  // [426, { error }] for a bbsearch, a board or a head below its minimum, else null
   function tooOld(ua) {
-    if (!BBSEARCH_MIN) return null;
-    const m = /^bbsearch\/(\d+(?:\.\d+){1,3})\b/.exec(String(ua || '').slice(0, 300));
-    if (!m || versionCmp(m[1], BBSEARCH_MIN) >= 0) return null;
-    return [426, { error: 'bbsearch ' + m[1] + ' is no longer taken by the pool: update to bbsearch ' + BBSEARCH_MIN + ' or newer (' + BBSEARCH_RELEASES + ')', min: BBSEARCH_MIN, releases: BBSEARCH_RELEASES }];
+    if (!BBSEARCH_MIN && !BOARD_MIN) return null;
+    const m = /^(bbsearch|3BMiner|3BMiner-head)\/v?(\d+(?:\.\d+){1,3})\b/.exec(String(ua || '').slice(0, 300));
+    const min = m && (m[1] === 'bbsearch' ? BBSEARCH_MIN : BOARD_MIN);
+    if (!min || versionCmp(m[2], min) >= 0) return null;
+    return [426, { error: m[1] + ' ' + m[2] + ' is no longer taken by the pool: update to ' + min + ' or newer (' + BBSEARCH_RELEASES + ')', min, releases: BBSEARCH_RELEASES }];
   }
 
   // ---------- HTTP ----------
@@ -2533,7 +2538,7 @@ function createPool(o) {
     const p = url.pathname;
     try {
       if (await finds.handle(req, res, url, send, readJson, client)) return true;
-      if (req.method === 'GET' && p === '/api/pool') { send(res, 200, Object.assign(stats(), { bbsearch_min: BBSEARCH_MIN || null }), 5); return true; }
+      if (req.method === 'GET' && p === '/api/pool') { send(res, 200, Object.assign(stats(), { bbsearch_min: BBSEARCH_MIN || null, board_min: BOARD_MIN || null }), 5); return true; }
       if (req.method === 'GET' && p === '/api/pool/live') { liveOpen(req, res, client); return true; }
       if (req.method === 'GET' && p === '/api/pool/top') { send(res, 200, top(), 30); return true; }
       if (req.method === 'GET' && p === '/api/pool/history') { send(res, 200, history(url.searchParams.get('range') || '24h'), 60); return true; }

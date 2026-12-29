@@ -148,6 +148,7 @@ services:
       POOL_EARLY_BIRD: ${PUZZLE_POOL_EARLY_BIRD:-}
       POOL_EARLY_BIRD_PIECES: ${PUZZLE_POOL_EARLY_BIRD_PIECES:-}
       POOL_BBSEARCH_MIN: ${PUZZLE_POOL_BBSEARCH_MIN:-}       # the oldest bbsearch taken (e.g. 0.3.3); empty: any
+      POOL_3BMINER_MIN: ${PUZZLE_POOL_3BMINER_MIN:-}         # the oldest 3BMiner firmware taken (e.g. 1.4.0); empty: any
       # BPRX shadow mode (bitcoin/puzzle/BPRX-CLIENTS.md): 1 = on; nothing published, credit untouched
       POOL_BPRX: ${PUZZLE_POOL_BPRX:-}
       POOL_BPRX_THREADS: ${PUZZLE_POOL_BPRX_THREADS:-}
