@@ -47,7 +47,7 @@ static std::atomic<int64_t> g_skew{0};        // the pool's clock minus ours, s 
 const char *(*g_stop_msg)() = nullptr;
 const char *(*g_abandon_msg)() = nullptr;
 std::atomic<bool> g_say_stop{false}, g_say_abandon{false};
-static bool g_brief = false;                   // a terminal without --verbose: a short start, no line for what goes well
+static bool g_brief = false;                   // a terminal: the start as a header (run_pool) in place of the log's lines
 
 // the pool's time now: its deadlines (a lease's expires) are in its clock, and a computer's clock may be hours off
 static int64_t srv_now() { return unix_now() + g_skew; }
@@ -488,6 +488,8 @@ struct Worker {
     std::atomic<int> runPieces{0};
     double left() const { const double r = rate, k = (double)runKeys - (double)runDone; return r > 0 && k > 0 ? k / r : 0; }
     std::atomic<bool> fault{false}, dead{false};
+    int planted = 0;                   // the keys its self-test planted and found
+    std::shared_ptr<Sensor> sensor;    // an NVIDIA card's temperature and power (the live lines)
     std::atomic<bool> bprxOk{false};   // passed the BPRX self-test: counts and sends fingerprints
     std::atomic<int> solved{0};        // a report said this puzzle is solved: the pieces held of it go back
     std::atomic<int> pingBack{0};   // s between pings while they get no answer (doubled up to PING_MAX_S); 0: they do
@@ -1117,6 +1119,7 @@ static bool card_test(Worker &w, bool brief = false) {
     std::string rep;
     const bool ok = w.gpu->selftest(rep);
     if (!ok || !brief) say(w.tag() + ": self-test " + (ok ? "passed: " : "FAILED: ") + rep);
+    w.planted = ok && rep.compare(0, 4, "all ") == 0 ? atoi(rep.c_str() + 4) : 0;
     w.bprxOk = false;
     if (ok && w.gpu->can_bprx()) {
         // BPRX fingerprints are sent only by a device that gets the known answer (credit never depends on them)
@@ -1666,8 +1669,8 @@ static bool open_gpu(const Options &o, Worker &w, bool allowBlackwell = true) {
     const double t0 = now_s();
     if (!w.gi.cpu && card_fails()) { say(w.tag() + ": cannot use it: a test"); return false; }
     if (!w.gpu->open(w.gi, o.grid, why)) { say(w.tag() + ": cannot use it: " + why); return false; }
-    if (!g_brief && !w.gi.cpu && now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
-    if (!g_brief && w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
+    if (!w.gi.cpu && now_s() - t0 > 3) say(w.tag() + ": kernels compiled for this card in " + fmt_dur(now_s() - t0) + " (once: the driver keeps them).");
+    if (w.gpu->blackwell) say(w.tag() + ": the kernels tuned for Blackwell.");
     if (!w.gpu->bw_note.empty()) say(w.tag() + ": " + w.gpu->bw_note + ".");
     return true;
 }
@@ -1785,19 +1788,38 @@ static std::string searches_on(const std::vector<std::unique_ptr<Worker>> &ws) {
     return cards == ws.size() ? c : c + (cards ? " and " : "") + "the processor";
 }
 
-// "RTX 3060 Laptop, 6 GB": a device in the short start
+static std::string pad(const std::string &s, size_t n) { return s.size() < n ? s + std::string(n - s.size(), ' ') : s; }
+
+// "RTX 3060 Laptop"
 static std::string brief_name(const GpuInfo &g) {
     std::string n = g.name;
     for (const char *p : {"NVIDIA ", "GeForce ", "AMD Radeon "}) if (n.compare(0, strlen(p), p) == 0) n.erase(0, strlen(p));
     if (ends_with(n, " GPU")) n.erase(n.size() - 4);
     if (n.find(" with ") != std::string::npos) n.erase(n.find(" with "));        // "AMD Ryzen 9 5900HX with Radeon Graphics"
-    if (g.cpu) return n + ", " + std::to_string(g.sms) + (g.sms == 1 ? " thread" : " threads");
-    char b[32];
-    snprintf(b, sizeof b, ", %.0f GB", g.mem / 1073741824.0);
-    return n + b;
+    return n;
 }
 
-// a line of the short start: its name, then the words
+// a device's technical side, a cell each
+struct Tech { std::string pci, mem, units, arch, display; };
+static Tech tech_of(const GpuInfo &g) {
+    Tech t;
+    t.pci = bus_of(g);
+    if (g.cpu) { t.units = std::to_string(g.sms) + (g.sms == 1 ? " thread" : " threads"); return t; }
+    char b[48];
+    snprintf(b, sizeof b, "%.0f GB", g.mem / 1073741824.0);
+    t.mem = b;
+#if defined(__APPLE__)
+    t.units = std::to_string(g.sms) + " cores";
+    t.arch = "family " + std::to_string(g.major);
+#else
+    t.units = std::to_string(g.sms) + (g.vendor == 1 ? " CUs" : " SMs");
+    t.arch = (g.vendor == 1 ? "gfx " : "compute ") + std::to_string(g.major) + "." + std::to_string(g.minor);
+#endif
+    t.display = g.watchdog ? "display" : "no display";
+    return t;
+}
+
+// a line of the header: its name, then the words
 static std::string head(const std::string &name, const std::string &text) {
     return name + std::string(name.size() < 9 ? 9 - name.size() : 1, ' ') + " " + text;
 }
@@ -1822,9 +1844,19 @@ static void words_loop() {
     line(g_abandon_msg);
 }
 
-static std::string bar(double part) {
-    const int n = std::max(0, std::min(20, (int)(part * 20)));
-    return "[" + std::string(n, '#') + std::string(20 - n, '-') + "]";
+static std::string bar(double part, int size) {
+    const int n = std::max(0, std::min(size, (int)(part * size)));
+    return "[" + std::string(n, '#') + TERM_DIM + std::string(size - n, '-') + TERM_END "]";
+}
+// "78 C  92 W", red while heat slows the card; empty when not known (or not read for 10 s: NVML is stuck)
+static std::string sensors_of(const Worker &w) {
+    const auto &s = w.sensor;
+    if (!s || w.hung || now_s() - s->at > 10) return "";
+    std::string t;
+    if (s->temp >= 0) t = std::to_string(s->temp.load()) + " C";
+    if (s->hot && !t.empty()) t = TERM_BAD + t + ", slowed by heat" TERM_END;
+    if (s->watts >= 0) t += (t.empty() ? "" : "  ") + std::to_string(s->watts.load()) + " W";
+    return t;
 }
 static std::string percent(double part) { return std::to_string(std::max(0, std::min(100, (int)(part * 100)))) + "%"; }
 
@@ -1850,30 +1882,40 @@ static Sum sum_of(const std::vector<std::unique_ptr<Worker>> &ws) {
     return s;
 }
 
-static std::vector<std::string> live_lines(const std::vector<std::unique_ptr<Worker>> &ws, const Sum &s, double secs) {
+static std::vector<std::string> live_lines(const std::vector<std::unique_ptr<Worker>> &ws, const Sum &s, double secs, bool wide = true) {
     std::vector<std::string> out;
+    // a window too narrow for them: shorter bars and gaps
+    auto fit = [&](std::vector<std::string> v) {
+        if (wide) for (auto &l : v) if ((int)term_len(l) >= term_width()) return live_lines(ws, s, secs, false);
+        return v;
+    };
+    const std::string sep = wide ? "  |  " : " | ";
     auto cell = [](std::string t, size_t n) { return t.size() < n ? std::string(n - t.size(), ' ') + t : t; };
     auto held = [&](double part, double left) {
-        return part < 0 ? std::string("waiting for a piece") : bar(part) + cell(percent(part), 5) + (left > 0 ? "  " + fmt_clock(left) + " left" : std::string());
+        return part < 0 ? std::string("waiting for a piece") : bar(part, wide ? 20 : 10) + cell(percent(part), 5) + "  " + cell(fmt_clock(left), 4) + " left";
     };
     const std::string tail = std::to_string(s.credited) + (s.credited == 1 ? " piece" : " pieces") + (s.failed ? ", " + std::to_string(s.failed) + " refused" : "") +
-                             "  |  uptime " + fmt_clock(secs) + (g_power < 100 ? "  |  power " + std::to_string(g_power.load()) + "%" : std::string());
+                             sep + "uptime " + fmt_clock(secs) + (g_power < 100 ? sep + "power " + std::to_string(g_power.load()) + "%" : std::string());
     const std::string speed = s.rate > 0 ? fmt_speed(s.rate) : "starting";
     if (ws.size() == 1) {
-        Worker &w = *ws[0];
-        out.push_back((g_stop ? std::string("Stopping") : w.hung ? w.named() + " HANGS" : speed) + "  " +
-                      (w.hung ? std::string() : w.dead ? std::string("done  ") : held(s.part, s.left) + "  ") + "|  " + tail);
-        return out;
+        const Worker &w = *ws[0];
+        const std::string hw = sensors_of(w);
+        out.push_back((w.hung ? TERM_BAD + w.named() + " HANGS" TERM_END : (g_stop ? std::string("Stopping") : speed) + "  " + (w.dead ? std::string("done") : held(s.part, s.left))) +
+                      (hw.empty() ? "" : sep + hw) + sep + tail);
+        return fit(std::move(out));
     }
+    size_t bus = 0;
+    for (auto &w : ws) bus = std::max(bus, bus_of(w->gi).size());
     for (auto &w : ws) {
-        std::string l = w->tag() + std::string(w->tag().size() < 7 ? 7 - w->tag().size() : 1, ' ');
-        if (w->dead) l += g_stop || g_found ? "done" : "stopped";
-        else if (w->hung) l += "HANGS (" + (bus_of(w->gi).empty() ? w->gi.name : "PCI " + bus_of(w->gi)) + ")";
-        else l += cell(w->rate > 0 ? fmt_speed(w->rate) : "starting", 9) + "  " + held(w->runKeys ? (double)w->runDone / (double)w->runKeys : -1, w->left());
+        std::string l = pad(w->tag(), 8) + (bus ? TERM_DIM + pad(bus_of(w->gi), bus) + TERM_END "  " : "");
+        const std::string hw = sensors_of(*w);
+        if (w->dead) l += g_stop || g_found ? "done" : TERM_BAD "stopped" TERM_END;
+        else if (w->hung) l += TERM_BAD "HANGS" TERM_END;
+        else l += cell(w->rate > 0 ? fmt_speed(w->rate) : "starting", 9) + "  " + held(w->runKeys ? (double)w->runDone / (double)w->runKeys : -1, w->left()) + (hw.empty() ? "" : "  " + hw);
         out.push_back(l);
     }
-    out.push_back("Total  " + cell(g_stop ? "stopping" : speed, 9) + "  |  " + tail);
-    return out;
+    out.push_back(pad("Total", 8 + (bus ? bus + 2 : 0)) + cell(g_stop ? "stopping" : speed, 9) + sep + tail);
+    return fit(std::move(out));
 }
 
 // short: a tab shows ~25 characters
@@ -1882,11 +1924,56 @@ static std::string title_of(const Sum &s) {
            (g_power < 100 ? " | power " + std::to_string(g_power.load()) + "%" : std::string()) + (s.hung.empty() ? "" : " | " + s.hung + " hangs");
 }
 
+// one device: its name, then what it is and its tests under it, dim
+static void head_one(const Worker &w) {
+    const Tech t = tech_of(w.gi);
+    std::string l;
+    for (const std::string &x : {t.pci.empty() ? t.pci : "PCI " + t.pci, t.units, t.arch, t.display, w.gi.cpu ? w.gi.detail : std::string()})
+        if (!x.empty()) l += (l.empty() ? "" : " | ") + x;
+    term_line(head(w.tag(), brief_name(w.gi) + (t.mem.empty() ? "" : ", " + t.mem)));
+    term_line(head("", TERM_DIM + l + TERM_END));
+    term_line(head("", TERM_DIM "self-test " TERM_OK "OK" TERM_DIM + (w.planted ? " (" + std::to_string(w.planted) + " planted keys found)" : std::string()) + " | BPRX " +
+                       (w.bprxOk ? TERM_OK "OK" : "off") + TERM_END));
+}
+
+// several: a table, a row each as its tests end
+struct Table {
+    size_t pci = 3, name = 5, mem = 6, units = 5, arch = 4;
+    void fit(const GpuInfo &g) {
+        const Tech t = tech_of(g);
+        auto up = [](size_t &n, const std::string &x) { n = std::max(n, x.size()); };
+        up(pci, t.pci); up(name, brief_name(g)); up(mem, t.mem); up(units, t.units); up(arch, t.arch);
+    }
+    std::string row(const std::string &d, const std::string &n, const Tech &t) const {
+        return pad(d, 8) + pad(t.pci, pci) + "  " + pad(n, name) + "  " + pad(t.mem, mem) + "  " + pad(t.units, units) + "  " + pad(t.arch, arch) + "  " + pad(t.display, 10) + "  ";
+    }
+    void top() const { term_line(TERM_DIM + row("Device", "Model", {"PCI", "Memory", "Units", "Arch", "Display"}) + "Test  BPRX" TERM_END); }
+    void line(const Worker &w) const {
+        Tech t = tech_of(w.gi);
+        for (std::string *x : {&t.pci, &t.mem, &t.arch, &t.display}) if (x->empty()) *x = "-";
+        t.display = t.display == "display" ? "yes" : t.display == "no display" ? "no" : t.display;
+        term_line(row(w.tag(), brief_name(w.gi), t) + TERM_OK "OK" TERM_END "    " + (w.bprxOk ? TERM_OK "OK" TERM_END : TERM_DIM "off" TERM_END));
+        if (w.gi.cpu) term_line(pad("", 8) + TERM_DIM + w.gi.detail + TERM_END);
+    }
+};
+
+static std::string full_path(const std::string &p) {
+#ifdef _WIN32
+    char b[1024];
+    return _fullpath(b, p.c_str(), sizeof b) ? std::string(b) : p;
+#else
+    char *r = realpath(p.c_str(), nullptr);
+    const std::string s = r ? r : p;
+    free(r);
+    return s;
+#endif
+}
+
 int run_pool(const Options &o) {
     const double began = now_s();
     term_start();
     struct End { ~End() { term_end(); } } end;             // however this returns
-    g_brief = term_live() && !o.verbose;
+    g_brief = term_live();
     if (term_live()) std::thread(words_loop).detach();
     if (g_brief) { term_line("bbsearch " BBSEARCH_VERSION); if (!o.note.empty()) say(o.note); }
     else say_version(o);
@@ -1909,20 +1996,26 @@ int run_pool(const Options &o) {
         }
     }
     std::vector<std::unique_ptr<Worker>> ws;
+    const auto picked = pick_cards(o);
+    Table tab;
+    for (auto &g : picked) tab.fit(g);
+    if (wants_cpu(o)) for (auto &g : cpu_list(o.threads, why)) tab.fit(g);
+    const bool table = picked.size() + (wants_cpu(o) ? 1 : 0) > 1;
+    if (g_brief && table) tab.top();
     auto add = [&](const GpuInfo &g) {
         std::unique_ptr<Worker> w(new Worker());
         w->n = (int)ws.size();
         w->gi = g;
         w->who = who_of(o, g);
         if (!g_brief) say(describe(g));
-        else term_set({head(w->tag(), brief_name(g) + ", testing...")});
+        else term_set({pad(w->tag(), table ? 8 : 10) + brief_name(g) + TERM_DIM ", testing..." TERM_END});
         const bool good = open_tested(o, *w);
         term_set({});
         if (!good) { say(w->tag() + (g_brief ? " (" + brief_name(g) + ")" : std::string()) + ": left out."); return; }
-        if (g_brief) term_line(head(w->tag(), brief_name(g) + ", self-test OK"));
+        if (g_brief) { if (table) tab.line(*w); else head_one(*w); }
         ws.push_back(std::move(w));
     };
-    for (auto &g : pick_cards(o)) add(g);
+    for (auto &g : picked) add(g);
     if (wants_cpu(o)) for (auto &g : pick_cpu(o, (int)ws.size())) add(g);
     // from bbsearch.conf: what could search here too and does not, said once a start (a yes or no line ends it)
     if (!o.conf.empty() && !ws.empty()) {
@@ -1933,6 +2026,7 @@ int run_pool(const Options &o) {
             say("There is a card here too that does not search: gpu = yes in bbsearch.conf for both (gpu = no: not said again).");
     }
     if (ws.empty()) { say(std::string("Nothing to search with.") + (wants_cpu(o) ? "" : std::string(" ") + TRY_CPU)); if (resend.joinable()) resend.join(); return 1; }
+    if (g_brief && table) term_line("");
     // the pool's state, once, so the searcher sees what it joins
     {
         HttpResp r = http_request("GET", o.server + "/api/pool", "", 20);
@@ -1941,6 +2035,7 @@ int run_pool(const Options &o) {
         else if (r.status == 200 && p.is_object())
             if (g_brief) {
                 term_line(head("Puzzle", "#" + std::to_string(val(p, "puzzle", 0)) + ", " + val(p, "prize_btc", json(0)).dump() + " BTC. The pool: " + fmt_speed(val(p, "speed", 0.0)) + " from " + std::to_string(val(p, "active", 0)) + " searchers"));
+                term_line(head("", TERM_DIM + val(p, "address", std::string("?")) + TERM_END));
                 term_line(head("Prize", val(p, "finder_btc", json(0)).dump() + " BTC to the finder" +
                     (val(p, "work_btc", 0.0) > 0 ? ", " + val(p, "work_btc", json(0)).dump() + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string())));
             } else say("Pool: puzzle #" + std::to_string(val(p, "puzzle", 0)) + " (" + val(p, "address", std::string("?")) + "), " +
@@ -1952,6 +2047,7 @@ int run_pool(const Options &o) {
     }
     if (g_brief) {
         term_line(head("Payout", norm_addr(o.addr) + (o.worker.empty() ? "" : ", worker " + o.worker)));
+        term_line(head("Files", full_path(o.outdir) + TERM_DIM + (o.conf.empty() ? " (finds)" : " (settings, finds)") + TERM_END));
         term_line(head("Keys", "1..5 power 10, 25, 50, 75, 100% (now " + std::to_string(g_power.load()) + "%), Ctrl-C stops"));
         term_line("");
     } else say("Searching for payout address " + norm_addr(o.addr) + (o.worker.empty() ? "" : " as worker " + o.worker) + " on " + searches_on(ws) + ". Found keys go to " + o.outdir + ". Ctrl-C stops (pieces in progress are finished first, however long they take).");
@@ -1994,6 +2090,7 @@ int run_pool(const Options &o) {
                 (more ? " (and " + std::to_string(more) + " more of it since the last line)" : "") + ".");
         });
     }
+    if (g_brief) for (auto &w : ws) w->sensor = nvml_sensor(w->gi);
     for (auto &w : ws) {
         Worker *p = w.get();
         p->th = std::thread([&o, &rq, p] {
@@ -2091,6 +2188,7 @@ int run_pool(const Options &o) {
             if (!o.stats.empty()) write_stats();
         }
         const Sum sum = sum_of(ws);
+        for (auto &w : ws) if (w->sensor) w->sensor->paused = (bool)w->hung;
         g_doing = sum.pieces;
         g_doing_left = sum.left;
         // the window's title: what a glance at the taskbar should tell
@@ -2180,7 +2278,7 @@ int run_pool(const Options &o) {
     for (auto &w : ws) { pieces += w->credited; failed += w->failed; keys += w->credited_keys; }
     for (auto *w : stuck) { pieces += w->credited; failed += w->failed; keys += w->credited_keys; }
     set_title("bbsearch | done");
-    say("Done: " + std::to_string(pieces) + " pieces credited (" + fmt_count((double)keys) + " keys)" + (failed ? ", " + std::to_string(failed) + " refused" : std::string("")) + " in " + fmt_clock(now_s() - began) + ".");
+    say("Done: " + std::to_string(pieces) + (pieces == 1 ? " piece" : " pieces") + " credited (" + fmt_count((double)keys) + " keys)" + (failed ? ", " + std::to_string(failed) + " refused" : std::string("")) + " in " + fmt_clock(now_s() - began) + ".");
     if (g_abandon) quit_abandoned();
     g_can_abandon = false;
     const int code = g_exit ? g_exit.load() : (g_found || g_stop) ? 0 : 1;   // 1: every card dropped out (faults)

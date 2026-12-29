@@ -9,8 +9,11 @@ What it shows:
 - **On a terminal the state is live**: one line at the bottom, redrawn every second, with the speed, how much of the
   pack in progress is done and the time left, the pieces credited and the uptime (several devices: a line each and
   the total). The line every 30 s that said `0 pieces credited` for minutes is gone there; what scrolls is what happened:
-  credits (at most a line a minute), the power, errors. The start is short; `--verbose` (also beside bbsearch.conf) gives
-  its details back.
+  credits (at most a line a minute), the power, errors. An NVIDIA card's temperature and power are in its live line (NVML,
+  every 2 s; red while heat slows it).
+- **The start is a header** on a terminal: a card's PCI address, units and tests dim under its name, several devices as a
+  table, then the puzzle, the prize, the payout address, where the finds and settings are, the keys. `NO_COLOR` turns the
+  colours off.
 - **The window's title is short** (Windows): `bbsearch | 745 M/s | 49%`, the power only below 100%, a card that hangs
   named, `stopping`, `done`. It stayed at `0 pieces - stopping` after the end.
 - **Ctrl-C** says once what it does and, on a terminal, the time left. `Done` says the keys and the time too.

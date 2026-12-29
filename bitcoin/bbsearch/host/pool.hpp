@@ -24,7 +24,6 @@ struct Options {
     std::string worker;               // this machine's name on the searcher's page (its cards grouped under it); empty: none
     std::string transport_pub;        // test builds only (BB_TEST): another server key than the pool's
     bool selftest_only = false, bench = false, list = false;
-    bool verbose = false;             // --verbose: the start's details on a terminal too (a log has them always)
     bool no_proofs = false;           // --no-proofs: no BPRX proof tasks asked for
 };
 

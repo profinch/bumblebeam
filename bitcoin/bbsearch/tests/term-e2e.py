@@ -9,7 +9,7 @@ acts = [(float(a.split(':', 1)[0]), a.split(':', 1)[1]) for a in sys.argv[3].spl
 
 class Screen:
     def __init__(self):
-        self.lines, self.r, self.c = [''], 0, 0
+        self.lines, self.r, self.c, self.hidden = [''], 0, 0, False
 
     def put(self, ch):
         if self.c == cols:
@@ -25,11 +25,14 @@ class Screen:
             self.lines.append('')
 
     def feed(self, t):
-        for m in re.finditer(r'\x1b\[(\d*)([A-Za-z])|\r|\n|[^\x1b]', t):
+        for m in re.finditer(r'\x1b\[(\??\d*)([A-Za-z])|\r|\n|[^\x1b]', t):
             x = m.group(0)
             if x == '\r': self.c = 0
             elif x == '\n': self.newline()
             elif x[0] != '\x1b': self.put(x)
+            elif m.group(2) == 'm': pass
+            elif m.group(2) == 'K': self.lines[self.r] = self.lines[self.r][:self.c]
+            elif m.group(1) == '?25': self.hidden = m.group(2) == 'l'
             elif m.group(2) == 'A': self.r = max(0, self.r - int(m.group(1) or 1))
             elif m.group(2) == 'J':
                 self.lines[self.r] = self.lines[self.r][:self.c]
@@ -61,4 +64,4 @@ while True:
     raw += len(b)
     scr.feed(b.decode('utf-8', 'replace'))
 st = os.waitpid(pid, 0)[1]
-print(json.dumps({'snaps': snaps, 'end': scr.lines, 'bytes': raw, 'code': os.WEXITSTATUS(st) if os.WIFEXITED(st) else -os.WTERMSIG(st)}))
+print(json.dumps({'snaps': snaps, 'end': scr.lines, 'hidden': scr.hidden, 'bytes': raw, 'code': os.WEXITSTATUS(st) if os.WIFEXITED(st) else -os.WTERMSIG(st)}))

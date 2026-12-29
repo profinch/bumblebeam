@@ -36,6 +36,7 @@ std::string xid_meaning(unsigned long long xid) {
 
 bool nvml_start(const std::vector<GpuInfo> &, std::function<void(size_t, unsigned long long)>) { return false; }
 void nvml_state(const GpuInfo &, double, std::function<void(const std::string &)>) {}
+std::shared_ptr<Sensor> nvml_sensor(const GpuInfo &) { return nullptr; }
 
 #else
 
@@ -267,6 +268,32 @@ static std::string state_of(const GpuInfo &g) {
     // its load is no sign: the driver's sample may still hold the launches before the hang
     if (why.empty()) return s + ". Nothing here names the cause: the card itself, its power, riser or clocks (another slot and cable tell which)";
     return s + ". Points to " + why;
+}
+
+std::shared_ptr<Sensor> nvml_sensor(const GpuInfo &g) {
+    if (!is_nvidia_card(g) || !nv_starting) return nullptr;
+    auto s = std::make_shared<Sensor>();
+    const std::string id = pci_id(g);
+    std::thread([s, id] {
+        while (!nv_ok) { if (nv_none || s.use_count() == 1) return; sleep_ms(200); }
+        nvmlDevice_t d = nullptr;
+        {
+            std::lock_guard<std::mutex> l(xid_m);
+            for (auto &h : handles) if (h.first == id) d = h.second;
+        }
+        if (!d) return;
+        for (; s.use_count() > 1; sleep_ms(2000)) {
+            if (s->paused) continue;
+            unsigned int t = 0, p = 0;
+            unsigned long long rs = 0;
+            const bool tOk = nv.Temperature && nv.Temperature(d, 0, &t) == NVML_SUCCESS, pOk = nv.Power && nv.Power(d, &p) == NVML_SUCCESS;
+            s->temp = tOk ? (int)t : -1;
+            s->watts = pOk ? (int)((p + 500) / 1000) : -1;
+            s->hot = nv.Reasons && nv.Reasons(d, &rs) == NVML_SUCCESS && (rs & 0x60);
+            s->at = now_s();
+        }
+    }).detach();
+    return s;
 }
 
 void nvml_state(const GpuInfo &g, double timeout_s, std::function<void(const std::string &)> done) {

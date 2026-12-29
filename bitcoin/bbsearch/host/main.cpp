@@ -69,8 +69,6 @@ static void usage() {
         "                  directory); a find the pool has not answered is sent again at the next start\n"
         "  --stats FILE    each device's speed and credited pieces as JSON every 2 s (for a rig's monitor, e.g. HiveOS)\n"
         "  --server URL    the pool (default https://puzzle.bumblebeam.org)\n"
-        "  --verbose       every detail at the start on a terminal too (a log has them always); it may be given beside\n"
-        "                  bbsearch.conf\n"
         "  --no-proofs     never take the pool's BPRX proof tasks (a block searched again for a check, no credit)\n"
         "  --list          list the cards and the processor, and exit\n"
         "  --selftest      test what searches (planted keys must be found exactly) and exit\n"
@@ -141,7 +139,7 @@ static void on_sig(int sig) {
     // a second one gives back what is not finished and ends within 2 s (run_pool), and more of them change nothing; one
     // outside the search ends at once
     if (g_stop) {
-        if (!g_can_abandon) { if (term_live() && write(1, "\n", 1) < 0) {} keys_restore(); _exit(130); }
+        if (!g_can_abandon) { if (term_live() && write(1, "\x1b[?25h\n", 7) < 0) {} keys_restore(); _exit(130); }
         // a closed terminal's hang-up may come twice (the shell's and the system's), or after a Ctrl-C: up to 90 s then, no quit
         if (sig == SIGHUP) { g_finish = false; return; }
         g_hurry = true;
@@ -317,7 +315,6 @@ static int parse_args(const std::vector<std::string> &args, Options &o) {
                 }
             }
         }
-        else if (a == "--verbose") o.verbose = true;
         else if (a == "--no-proofs") o.no_proofs = true;
         else if (a == "--list") o.list = true;
         else if (a == "--selftest") o.selftest_only = true;
@@ -511,7 +508,6 @@ static int run(int argc, char **argv) {
     if (const char *e = getenv("BB_TEST_TRANSPORT_PUB")) o.transport_pub = e;
 #endif
     std::vector<std::string> args(argv + 1, argv + argc);
-    if (args.size() == 1 && args[0] == "--verbose") { o.verbose = true; args.clear(); }
     if (args.empty()) {
         // started without options (a double click): the settings file next to the program, asked for the first time
 #ifdef _WIN32
