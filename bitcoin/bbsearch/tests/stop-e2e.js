@@ -54,7 +54,15 @@ function proxy(port, mute, refuse = 0, ctl = {}, pack = 0) {
   });
 }
 // starts a search; signals(p) once it searches for `after` ms; ms: from the last signal to the end
-async function run(st, { mute, refuse, pack, blocked, env, after = 3000, signals }) {
+async function run(st, how) {
+  for (let i = 1; ; i++) {
+    const r = await run1(st, how);
+    if (r.still < 400 || i === 5) return r;
+    console.log(`  (the computer stood still for ${r.still} ms at an end: that case again in 5 s)`);
+    await wait(5000);
+  }
+}
+async function run1(st, { mute, refuse, pack, blocked, env, after = 3000, signals }) {
   const ctl = {};
   const px = await proxy(Number(new URL(st.base).port), mute, refuse, ctl, pack), out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-stop-'));
   const fifo = path.join(out, 'fifo');
@@ -85,8 +93,14 @@ async function run(st, { mute, refuse, pack, blocked, env, after = 3000, signals
   if (blocked) fs.closeSync(fd);
   px.s.closeAllConnections(); px.s.close();
   fs.rmSync(out, { recursive: true, force: true });
-  return { code, ms: ended - t, status, log: log.slice(log.indexOf('Searching for')) };
+  return { code, ms: ended - t - stoodIn(t + 2000, ended), still: ended - t < 6000 ? stoodIn(t, ended) : 0, status, log: log.slice(log.indexOf('Searching for')) };
 }
+// times the whole computer stood still (this process, idle, did not run either; a Mac under load, for 1-2 s): a quick end
+// in such a moment is tried again a little later, and only what fell past bbsearch's own 2 s is not counted as its own
+const stood = [];
+let tick = Date.now();
+setInterval(() => { const n = Date.now(); if (n - tick > 250) stood.push([tick, n]); tick = n; }, 50).unref();
+const stoodIn = (a, b) => stood.reduce((x, [p, q]) => x + Math.max(0, Math.min(b, q) - Math.max(a, p)), 0);
 const twice = async (p) => { sigint(p); await wait(1000); sigint(p); };
 
 (async () => {
