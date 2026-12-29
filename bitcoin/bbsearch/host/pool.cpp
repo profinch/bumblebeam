@@ -48,7 +48,7 @@ static std::mutex g_out;
 // the pool's time now: its deadlines (a lease's expires) are in its clock, and a computer's clock may be hours off
 static int64_t srv_now() { return unix_now() + g_skew; }
 
-static void say(const std::string &s) {
+void say(const std::string &s) {
     std::lock_guard<std::mutex> l(g_out);
     time_t t = time(nullptr);
     struct tm lt;

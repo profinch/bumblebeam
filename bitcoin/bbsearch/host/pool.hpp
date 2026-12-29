@@ -31,6 +31,7 @@ extern std::atomic<bool> g_stop;      // Ctrl-C: the pieces in progress are fini
 extern std::atomic<bool> g_hurry;     // a stop with little time (a closed window, SIGTERM): the pieces held go back at once
 extern std::atomic<bool> g_finish;    // Ctrl-C: the piece in progress is finished however long it takes (another stop: up to 90 s)
 extern std::atomic<bool> g_abandon;   // Ctrl-C again: what is not finished goes back to the pool, the end within ABANDON_S
+void say(const std::string &s);         // a line of the log, with the time
 extern std::atomic<bool> g_can_abandon;  // run_pool is there to do that (else a second Ctrl-C ends the process itself)
 extern std::atomic<int> g_sending;    // finds being sent
 extern std::atomic<int> g_unsaved;    // finds in memory only (not sealed or not saved yet): a quit loses them

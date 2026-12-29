@@ -1,6 +1,7 @@
-// Runs of pieces end to end, on a real card, against the puzzle site's local stack (#40 in pieces of 2^30): bbsearch
+// Runs of pieces end to end, on a real card, against the puzzle site's local stack (#40 in pieces of 2^30, or 2^28 on a slow card): bbsearch
 // asks for its pieces in runs and reports them in runs, so it makes far fewer requests than pieces; every piece is
-// credited; a stop gives back the pieces held ahead (none left open).
+// credited; a stop gives back the pieces held ahead (none left open). On a Mac every 300th launch counts as one the system
+// took for its screen: that piece is searched again, none is lost.
 // Needs a CUDA card (or a Mac) and the test build: make test-linux (or BIN=path). Run: node tests/runs-e2e.js
 'use strict';
 const path = require('path');
@@ -10,12 +11,13 @@ const { FINDER } = require(T + 'engine.js');
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), http = require('http');
 const BIN = process.env.BIN || path.join(__dirname, '..', process.platform === 'darwin' ? 'bbsearch-mac-test' : 'bbsearch-test');
+const MAC = process.platform === 'darwin';
 let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 400))); };
 
 function run(server, out, secs) {
   return new Promise((res) => {
-    const p = spawn(BIN, ['--addr', FINDER, '--server', server, '--transport-pub', TRANSPORT_PUB, '--out', out, '--gpus', '0'], { env: Object.assign({}, process.env, { HOME: out }) });
+    const p = spawn(BIN, ['--addr', FINDER, '--server', server, '--transport-pub', TRANSPORT_PUB, '--out', out, '--gpus', '0'], { env: Object.assign({}, process.env, { HOME: out }, MAC ? { BB_TEST_GPU_TAKEN: '300' } : {}) });
     let log = '';
     const on = (d) => { log += d; };
     p.stdout.on('data', on); p.stderr.on('data', on);
@@ -54,8 +56,10 @@ function proxy(port) {
 
 (async () => {
   if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-linux first'); process.exit(2); }
-  const env = { POOL_CHUNK_BITS: '30', POOL_TEST_PUZZLE: '40' };
-  {
+  // reports go in runs only when pieces end closer than the 3 s they are gathered: on a slow card (a piece of 2^30 every
+  // few seconds) the same again with pieces a quarter of that
+  for (const bits of [30, 28]) {
+    const env = { POOL_CHUNK_BITS: String(bits), POOL_TEST_PUZZLE: '40' };
     const st = await stack(env);
     const port = Number(new URL(st.base).port);
     const px = await proxy(port);
@@ -65,6 +69,13 @@ function proxy(port) {
     const pool = await (await fetch(st.base + '/api/pool')).json();
     const credited = pool.chunks_done;
     console.log('pieces credited ' + credited + ', requests ' + JSON.stringify(px.n));
+    if (bits === 30 && r.code === 0 && credited > 0 && credited < 45 / 3 * 1.5 && !px.n.reportRuns) {
+      console.log('a slow card (' + (45 / credited).toFixed(1) + ' s a piece): again with pieces of 2^28');
+      px.s.close();
+      await st.stop();
+      fs.rmSync(out, { recursive: true, force: true });
+      continue;
+    }
     ok(r.code === 0, 'bbsearch stopped cleanly', r.code);
     // a slow card (a laptop's 3060: ~12 in the time) credits fewer; the ratios below are what the test is about
     ok(credited >= 8, 'pieces credited', credited);
@@ -86,6 +97,7 @@ function proxy(port) {
       const failed = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'failed'").get().n;
       const released = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE status = 'released'").get().n;
       db.close();
+      if (MAC) ok(/took the GPU for its screen/.test(r.log) && !/piece failed|self-test FAILED/.test(r.log), 'launches the system took: searched again');
       ok(open === 0, 'no lease left open', open);
       ok(failed === 0, 'no piece failed its checks', failed);
       // a stop searches the pieces held to the end: none given back (each would count against the payout address)
@@ -94,6 +106,7 @@ function proxy(port) {
     px.s.close();
     await st.stop();
     fs.rmSync(out, { recursive: true, force: true });
+    break;
   }
   console.log(`\n${fail ? 'FAILED' : 'all ok'}: ${pass} ok, ${fail} failed`);
   process.exit(fail ? 1 : 0);

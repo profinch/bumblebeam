@@ -8,6 +8,7 @@
 #include <string.h>
 #include <algorithm>
 #include <stdexcept>
+#include "pool.hpp"
 #include "util.hpp"
 
 // kernel/build/search.metal.src: search.metal with field.metal.h and hash.metal.h inlined (make metalsrc)
@@ -31,6 +32,11 @@ static const uint32_t METAL_B = 512;
 static const int G2K = 48;
 // a launch is paced to this many seconds: the GPU also draws the screen, which stays smooth at this length
 static const double LAUNCH_S = 0.05;
+// the system takes the GPU from a program when the screen needs it (its launch fails with "Impacting Interactivity"): no
+// fault of the GPU's. The search is done again, up to so many times, with launches half as long each time, to LAUNCH_MIN_S
+static const int TAKEN_MAX = 5;
+static const double LAUNCH_MIN_S = 0.0125;
+struct Taken : std::runtime_error { using std::runtime_error::runtime_error; };
 
 namespace {
 
@@ -55,6 +61,10 @@ public:
                               const std::function<void(const Found &)> &onFound) override;
     bool can_bprx() const override { return true; }
 private:
+    std::vector<Found> search_once(const U256 &from, uint64_t count, const std::vector<H160> &targets,
+                                   const std::function<bool(const Progress &)> &onProgress, bool *stopped,
+                                   const std::function<void(const Found &)> &onFound);
+    double launchS = LAUNCH_S, toldTaken = -1e18;
     Mtl *m = nullptr;                   // the Metal objects
 };
 
@@ -199,9 +209,54 @@ MetalGpu::~MetalGpu() {
     }
 }
 
+// a launch's end: throws when it failed
+static void check_launch(id<MTLCommandBuffer> cb, const char *what) {
+    if (cb.status != MTLCommandBufferStatusError) return;
+    const std::string why = ns_err(cb.error), text = std::string("the GPU failed ") + what + ": " + why;
+    // (InnocentVictim: a launch dropped along with another one)
+    if (why.find("ImpactingInteractivity") != std::string::npos || why.find("InnocentVictim") != std::string::npos) throw Taken(text);
+    throw std::runtime_error(text);
+}
+
 std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std::vector<H160> &targets,
                                     const std::function<bool(const Progress &)> &onProgress, bool *stopped,
                                     const std::function<void(const Found &)> &onFound) {
+    // over all the tries: each key found is told once, and the progress only grows (a key a call while a try is behind)
+    std::vector<std::pair<uint64_t, uint32_t>> told;
+    uint64_t shown = 0;
+    auto once = [&](const Found &f) {
+        const std::pair<uint64_t, uint32_t> k{f.index, f.target};
+        if (std::find(told.begin(), told.end(), k) != told.end()) return;
+        told.push_back(k);
+        onFound(f);
+    };
+    auto grows = [&](const Progress &p) {
+        Progress q = p;
+        if (q.done < q.total) q.done = std::min(q.total - 1, std::max(q.done, shown + 1));
+        shown = std::max(shown, q.done);
+        return onProgress(q);
+    };
+    for (int i = 1;; i++) {
+        try {
+            return search_once(from, count, targets, onProgress ? std::function<bool(const Progress &)>(grows) : nullptr, stopped,
+                               onFound ? std::function<void(const Found &)>(once) : nullptr);
+        } catch (Taken &e) {
+            if (i >= TAKEN_MAX) throw;
+            launchS = std::max(LAUNCH_MIN_S, launchS / 2);
+            ipl = std::max(1.0, ipl / 2);
+            if (now_s() - toldTaken > 600) {
+                toldTaken = now_s();
+                say("The Mac took the GPU for its screen for a moment: the piece is searched again, in shorter launches.");
+            }
+            for (double t = now_s() + 0.5 * i; now_s() < t && !g_abandon;) sleep_ms(50);
+            if (g_abandon) { if (stopped) *stopped = true; return {}; }
+        }
+    }
+}
+
+std::vector<Found> MetalGpu::search_once(const U256 &from, uint64_t count, const std::vector<H160> &targets,
+                                         const std::function<bool(const Progress &)> &onProgress, bool *stopped,
+                                         const std::function<void(const Found &)> &onFound) {
     if (stopped) *stopped = false;
     std::vector<Found> found;
     if (!count) return found;
@@ -257,6 +312,7 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
 
     // the first centres: from*G + (B + t*(2B+1))*G
     uint32_t bxy[16];
+    id<MTLCommandBuffer> initCb = nil;
     {
         Affine base = secp::mul_g(from);
         base.x.words32(bxy);
@@ -273,6 +329,7 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         [e dispatchThreads:MTLSizeMake(threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
         [e endEncoding];
         [cb commit];          // the queue runs it before the first walk
+        initCb = cb;
     }
 
     const uint64_t kpi = keys_per_iter();
@@ -320,8 +377,13 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         id<MTLCommandBuffer> cb = m->cb[cur];
         [cb waitUntilCompleted];
         m->cb[cur] = nil;
-        if (cb.status == MTLCommandBufferStatusError)
-            throw std::runtime_error("the GPU failed a launch: " + ns_err(cb.error));
+        if (initCb) { check_launch(initCb, "a launch"); initCb = nil; }
+        check_launch(cb, "a launch");
+#ifdef BB_TEST
+        // BB_TEST_GPU_TAKEN=n: every n-th launch counts as one the system took
+        static int launches = 0;
+        if (const char *e = getenv("BB_TEST_GPU_TAKEN")) if (atoi(e) > 0 && ++launches % atoi(e) == 0) throw Taken("TEST: taken");
+#endif
         const double tn = now_s();
         // the GPU's own time on this launch
         const double busy = std::max(1e-6, cb.GPUEndTime - cb.GPUStartTime);
@@ -330,7 +392,7 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         lastBusy = busy;
         // learnt only from searches of a full pass at least: a short one (the BPRX self-test, a small proof task) says
         // nothing of a full launch
-        if (per > 0 && count >= kpi) ipl = std::max(1.0, std::min(256.0, LAUNCH_S / per));
+        if (per > 0 && count >= kpi) ipl = std::max(1.0, std::min(256.0, launchS / per));
         const uint32_t nh = *(uint32_t *)m->nhits[cur].contents;
         const Hit *hh = (const Hit *)m->hits[cur].contents;
         if (nh > MAX_HITS && bad.empty()) bad = "too many hits in one launch (" + std::to_string(nh) + ")";
@@ -390,7 +452,7 @@ std::vector<Found> MetalGpu::search(const U256 &from, uint64_t count, const std:
         [e endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
-        if (cb.status == MTLCommandBufferStatusError) throw std::runtime_error("the GPU failed the chain check's launch: " + ns_err(cb.error));
+        check_launch(cb, "the chain check's launch");
         const uint32_t nb = *(uint32_t *)m->nbad.contents;
         if (nb) bad = "the chain check found " + std::to_string(nb) + " of " + std::to_string(threads) + " threads off their keys (the GPU computed wrong results)";
     }

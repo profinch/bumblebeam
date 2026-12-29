@@ -40,6 +40,8 @@ A card that hangs, and which card is which:
   (credited, refused, given back, `--stats`); a pack counted as one. Their BPRX fingerprints (~10 s for a pack) are made
   on threads of their own, so pings go on, and a report never waits more than 2 minutes for them, nor at a second Ctrl-C:
   it goes without, credited all the same. After Ctrl-C the last reports have 2 minutes to reach the pool (30 s before).
+- Mac: when the system takes the GPU for its screen ("Impacting Interactivity"), the piece is searched again, in shorter
+  launches; it was given back, and at the start the self-test could fail on it.
 - An answer of the pool with a field of a wrong type no longer ends the program (nor the pool's state while no puzzle is
   open there). A closed terminal, whose hang-up may come twice, no longer drops the piece in progress.
 - HiveOS: a restart waits up to 6 minutes (2 before) for the previous run to finish its pieces, then stops it (not while

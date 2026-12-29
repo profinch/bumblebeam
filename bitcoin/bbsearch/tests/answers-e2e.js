@@ -4,7 +4,7 @@
 // end the program). 3) leases with expires, hold, pieces and ping_s of a wrong type: the pieces are searched, or asked for
 // again. 4) a hang-up that comes twice (a closed terminal) finishes the piece in progress; so does one after a Ctrl-C.
 // 5) a find answered { seal: "x" } and { seal: 1, iv: 5 }: sent again until the pool has it.
-// All side by side, ~40 s. No card needed. Needs a test build (see stop-e2e.js). Run: node tests/answers-e2e.js
+// All side by side, ~40 s. No card needed. Needs a test build (see stop-e2e.js; on Windows WINRUN too, and no 4). Run: node tests/answers-e2e.js
 'use strict';
 const path = require('path');
 const T = path.join(__dirname, '..', '..', 'puzzle', 'tests') + '/';
@@ -12,7 +12,8 @@ const { stack, TRANSPORT_PUB } = require(T + 'stack.js');
 const { FINDER } = require(T + 'engine.js');
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), http = require('http');
-const WIN = process.platform === 'win32';
+const WIN = process.platform === 'win32', WINRUN = process.env.WINRUN || '';
+const sigint = (p) => { if (WIN) p.stdin.write('c'); else p.kill('SIGINT'); };
 const BIN = process.env.BIN || (process.platform === 'darwin' ? ['bbsearch-mac-test'] : ['bbsearch-nogpu-test', 'bbsearch-test']).map((n) => path.join(__dirname, '..', n)).find((p, i, a) => fs.existsSync(p) || i === a.length - 1);
 let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 900))); };
@@ -49,8 +50,9 @@ function proxy(port, change) {
 }
 async function run(st, change, signals) {
   const px = await proxy(Number(new URL(st.base).port), change), out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-ans-'));
-  const p = spawn(BIN, ['--cpu', '--threads', '1', '--addr', FINDER, '--server', px.base, '--transport-pub', TRANSPORT_PUB, '--out', out], { env: Object.assign({}, process.env, { HOME: out }) });
+  const p = spawn(WINRUN || BIN, (WINRUN ? [BIN] : []).concat(['--cpu', '--threads', '1', '--addr', FINDER, '--server', px.base, '--transport-pub', TRANSPORT_PUB, '--out', out]), { env: Object.assign({}, process.env, { HOME: out }) });
   let log = '', how = null;
+  p.stdin.on('error', () => { });
   p.stdout.on('data', (d) => { log += d; }); p.stderr.on('data', (d) => { log += d; });
   const done = new Promise((r) => p.on('exit', (c, g) => { how = c === null ? g : c; r(); }));
   const kill = setTimeout(() => p.kill('SIGKILL'), 75000);
@@ -65,10 +67,11 @@ async function run(st, change, signals) {
   fs.rmSync(out, { recursive: true, force: true });
   return { how, status, n: px.seen.n, log: log.slice(-1500) };
 }
-const later = (ms, sig) => async (p) => { await wait(ms); p.kill(sig || 'SIGINT'); };
+const later = (ms) => async (p) => { await wait(ms); sigint(p); };
 const none = () => undefined;
 
 (async () => {
+  if (WIN && !WINRUN) { console.log('WINRUN=winrun.exe is needed (tests/winrun.c)'); process.exit(2); }
   if (!fs.existsSync(BIN)) { console.log('no ' + BIN + ': make test-linux-nogpu first'); process.exit(2); }
   const E = { POOL_TEST_PUZZLE: '50', POOL_LEASES_PER_MINUTE: '100000' };
   const [small, mid, find] = await Promise.all([stack(Object.assign({ POOL_CHUNK_BITS: '22' }, E)), stack(Object.assign({ POOL_CHUNK_BITS: '26' }, E)), stack({ POOL_CHUNK_BITS: '14', POOL_LEASES_PER_MINUTE: '100000' })]);
