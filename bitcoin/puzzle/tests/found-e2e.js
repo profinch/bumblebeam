@@ -121,6 +121,8 @@ scenario('offline at the find: sealed and kept at once, the file and /send offer
   Object.assign(s.out.cfg, { found: 'ok', check: 'ok', calAll: 'ok' });
   await s.page.eval("window.__off = false; window.dispatchEvent(new Event('online')); 1");
   ok(await told(s.page, 'bb-win', 20000), 'back online: stamped and sent by itself');
+  // the find goes first, its .ots after it (stamped once the server has the find): the second sending a moment later
+  for (let i = 0; i < 100 && !s.out.ev.opened.some((x) => x.ots); i++) await sleep(100);
   const last = s.out.ev.opened[s.out.ev.opened.length - 1];
   ok(last && last.ots && K.otsRead(K.unb64(last.ots)).digest === last.commitment, '... with the .ots (the key still in this page\'s memory, sealed again with it)');
   await clean(s, 'F1');
@@ -297,7 +299,7 @@ scenario('the file sent from another device on /send: delivered, its state and r
   const p2 = await b.page(390);
   await p2.send('Page.addScriptToEvaluateOnNewDocument', { source: RECEIPT_KEY });
   await p2.go(s.st.base + '/send');
-  ok(await waitFor(p2, "!!document.getElementById('sf-file')", 10000), '/send opens (on a phone\'s width)');
+  ok(await waitFor(p2, "document.readyState === 'complete' && !!document.getElementById('sf-file')", 10000), '/send opens (on a phone\'s width)');
   await p2.eval(`(function(){ var dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(f))}], 'find.bbfind', { type: 'application/json' })); var i = document.getElementById('sf-file'); i.files = dt.files; i.dispatchEvent(new Event('change')); return 1; })()`);
   ok(await waitFor(p2, "!document.getElementById('sf-acts').hidden", 5000), 'the file read: what it is shown before anything is sent');
   ok(/#20/.test(await p2.eval("document.getElementById('sf-what').innerText")), '... puzzle #20');

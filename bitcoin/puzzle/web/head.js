@@ -133,17 +133,156 @@
   }
   var form = $('search'), input = $('search-input');
   var ADDR = /^(bc1[02-9ac-hj-np-z]{11,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/i;
-  if (form && input) {
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var v = input.value.trim();
-      if (!v) return;
-      if (!ADDR.test(v)) { form.classList.add('bad'); input.setAttribute('aria-invalid', 'true'); return; }
+  // The address search: from the first letter the field unfolds downwards (ui/ .search-drop) with the searchers of the
+  // top 50, the pool's public list, whose address has what is typed: seven in sight, the rest in the list's scroll.
+  // Anyone else is shown for a whole address only (the pool knows whether it is one, by its checksum), never for a part
+  // of it. With nobody to show it stays shut, and only Enter says why.
+  function search() {
+    var drop = document.createElement('div'), list = document.createElement('ul'), live = document.createElement('span'), shown = [], top = null, seen = {}, opts = [], on = -1, seq = 0;
+    list.className = 'search-list'; list.id = 'search-list'; drop.className = 'search-drop'; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Searchers');
+    form.classList.add('live'); drop.appendChild(list); form.appendChild(drop);
+    live.className = 'search-live'; live.setAttribute('role', 'status'); form.appendChild(live);
+    [['role', 'combobox'], ['aria-autocomplete', 'list'], ['aria-controls', 'search-list'], ['aria-expanded', 'false']].forEach(function (x) { input.setAttribute(x[0], x[1]); });
+    function typed() { var v = input.value.trim(); return /^bc1/i.test(v) ? v.toLowerCase() : v; }
+    // a whole address, by its own checksum, worked out here (engine/tx.js is not on every page): a part of one, typed
+    // or being deleted, is never sent to the pool
+    async function whole(v) {
+      if (!ADDR.test(v)) return false;
+      var i, k, c, A = /^bc1/.test(v) ? 'qpzry9x8gf2tvdw0s3jn54khce6mua7l' : '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+      if (/^bc1/.test(v)) {
+        var G = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3], d = [3, 3, 0, 2, 3]; // "bc", spread
+        for (i = 3; i < v.length; i++) d.push(A.indexOf(v[i]));
+        for (c = 1, i = 0; i < d.length; i++) { var t = c >>> 25; c = (c & 0x1ffffff) << 5 ^ d[i]; for (k = 0; k < 5; k++) if (t >>> k & 1) c ^= G[k]; }
+        return (v.length === 42 || v.length === 62) && c === (d[5] ? 0x2bc830a3 : 1); // version 0: bech32, later ones: bech32m
+      }
+      var b = new Uint8Array(25); // base58check: 21 bytes and the first 4 of their double SHA-256
+      for (i = 0; i < v.length; i++) { c = A.indexOf(v[i]); for (k = 24; k >= 0; k--) { c += b[k] * 58; b[k] = c & 255; c >>= 8; } if (c) return false; }
+      for (i = 0; v[i] === '1'; i++) if (b[i]) return false; // as many zero bytes in front as there are 1s
+      if (b[i] === 0) return false;
+      try { var h = await crypto.subtle.digest('SHA-256', b.slice(0, 21)); h = new Uint8Array(await crypto.subtle.digest('SHA-256', h)); } catch (_) { return false; }
+      return h[0] === b[21] && h[1] === b[22] && h[2] === b[23] && h[3] === b[24];
+    }
+    function get(u) { return fetch(u, { cache: 'no-cache' }); }
+    // the top 50 with v in their address, by rank: { l }; the list is asked for once a minute at most
+    function players(v) {
+      if (!top || Date.now() - top.t > 60000) {
+        top = { t: Date.now(), p: get('/api/pool/top').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+          .then(function (t) { return { l: t.players.map(function (p, i) { return { addr: p.addr, rank: i + 1, keys: p.keys }; }) }; })
+          .catch(function () { top = null; return { l: [], down: true }; }) };
+      }
+      return top.p.then(function (r) { return { down: r.down, l: r.l.filter(function (p) { return p.addr.toLowerCase().indexOf(v) >= 0; }) }; });
+    }
+    // a whole address: { addr, rank, keys } (merged into another: that one); the pool not answering: only { addr }, its
+    // page says the rest. Kept a minute
+    function look(v) {
+      var k = seen[v];
+      if (k && Date.now() - k.t < 60000) return k.p;
+      var p = get('/api/pool/me?addr=' + encodeURIComponent(v)).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.json().then(function (m) { return m.merged_into ? { addr: m.merged_into } : { addr: v, rank: m.puzzle_rank, keys: m.puzzle_keys || m.keys || 0 }; });
+      }).catch(function () { delete seen[v]; return { addr: v }; });
+      seen[v] = { t: Date.now(), p: p };
+      return p;
+    }
+    function short(a) { return a.length > 24 ? a.slice(0, 12) + '…' + a.slice(-6) : a; }
+    // 2.46 × 10^12 keys, as the pool page writes them
+    function keysOf(n) {
+      var d = document.createElement('small'), e = n >= 1e6 ? Math.floor(Math.log10(n)) : 0;
+      d.textContent = n == null ? '' : !n ? 'no keys yet' : (e ? (n / Math.pow(10, e)).toFixed(2).replace(/\.?0+$/, '') + ' × 10' : n);
+      if (e) { var u = document.createElement('sup'); u.textContent = e; d.appendChild(u); }
+      if (n) d.appendChild(document.createTextNode(' keys'));
+      return d;
+    }
+    function isOpen() { return form.classList.contains('open'); }
+    // the drop's height follows what is in it, so it unfolds, grows and shrinks smoothly (ui/)
+    // (folding: the field stays one box with the drop until the drop is gone, only then it gets its lower corners back)
+    var SEEN = 7, folding = 0;
+    function fit(open) {
+      if (open || isOpen()) {
+        clearTimeout(folding); form.classList.toggle('folding', !open);
+        if (!open) folding = setTimeout(function () { form.classList.remove('folding'); }, 240);
+      }
+      form.classList.toggle('open', open); input.setAttribute('aria-expanded', String(open));
+      var o = list.querySelectorAll('[role="option"]'), last = o[SEEN - 1];
+      list.style.maxHeight = o.length > SEEN ? list.clientTop + last.offsetTop + last.offsetHeight + 1 + 'px' : '';
+      list.classList.toggle('deep', o.length > SEEN); edge();
+      drop.style.height = open ? list.offsetHeight + 'px' : '0px';
+    }
+    // the last row in sight fades while there is more under it
+    function edge() { list.classList.toggle('below', list.classList.contains('deep') && list.scrollTop + list.clientHeight < list.scrollHeight - 4); }
+    function close() { fit(false); on = -1; shown = []; input.removeAttribute('aria-activedescendant'); }
+    function mark(i) {
+      on = i;
+      Array.prototype.forEach.call(list.querySelectorAll('[role="option"]'), function (li, k) { li.classList.toggle('active', k === i); li.setAttribute('aria-selected', k === i); });
+      if (i >= 0) { input.setAttribute('aria-activedescendant', 'search-o' + i); $('search-o' + i).scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
+    }
+    function draw(l, say) {
+      var low = typed().toLowerCase(), wide = form.offsetWidth > 620, n = 0;
+      opts = l; list.textContent = ''; list.scrollTop = 0;
+      l.forEach(function (o, i) {
+        var li = document.createElement('li'), r = document.createElement('i'), a = document.createElement('span');
+        li.id = 'search-o' + i; li.setAttribute('role', 'option'); li.setAttribute('data-a', o.addr);
+        r.textContent = o.rank ? '#' + o.rank : '';
+        // the letters typed, lit up where the address has them
+        var t = wide ? o.addr : short(o.addr), at = low ? t.toLowerCase().indexOf(low) : -1;
+        if (at >= 0) { a.appendChild(document.createTextNode(t.slice(0, at))); var b = document.createElement('b'); b.textContent = t.slice(at, at + low.length); a.appendChild(b); a.appendChild(document.createTextNode(t.slice(at + low.length))); } else a.textContent = t;
+        li.appendChild(r); li.appendChild(a); li.appendChild(keysOf(o.keys)); list.appendChild(li);
+        // one after the other, only those that were not there a letter ago
+        if (shown.indexOf(o.addr) < 0 && i < SEEN) { li.classList.add('in'); li.style.animationDelay = (n++ * 45) + 'ms'; }
+      });
+      if (say) { var p = document.createElement('li'); p.className = 'say in'; p.setAttribute('role', 'presentation'); p.textContent = say; list.appendChild(p); }
+      live.textContent = say || (l.length ? l.length + (l.length === 1 ? ' searcher' : ' searchers') : ''); // for screen readers
+      shown = l.map(function (o) { return o.addr; });
+      mark(-1);
+      if (document.activeElement === input && list.children.length) fit(true); else close();
+    }
+    function bad(is) { form.classList.toggle('bad', is); if (is) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
+    // what the field holds now: resolves once it is drawn (undefined: something else was typed meanwhile). asked: by
+    // Enter, so the reason for an empty list is said
+    async function find(asked) {
+      var v = typed(), mine = ++seq;
+      bad(false);
+      if (!v) { opts = []; close(); return; }
+      var is = await whole(v), one = is && mine === seq ? await look(v) : null;
+      if (mine !== seq) return;
+      if (one) { draw([one]); return true; }
+      var r = await players(v.toLowerCase());
+      if (mine !== seq) return;
+      if (!r.l.length && !asked) { opts = []; close(); return true; }
+      draw(r.l, r.l.length ? '' : r.down ? 'The pool is not answering right now. Try again in a moment.' : v.length >= 26 ? 'Not a whole Bitcoin address: check it, letter by letter.' : 'Nobody in the top 50 has this in their address. Paste a whole address to open any searcher.');
+      return true;
+    }
+    function open(a) {
+      input.value = ''; opts = []; bad(false); close(); input.blur(); seq++;
       // nav.js keeps a running search alive on the way there
-      if (window.BBNav) window.BBNav.go('/pool/' + encodeURIComponent(v)); else location.href = '/pool/' + encodeURIComponent(v);
+      if (window.BBNav) window.BBNav.go('/pool/' + encodeURIComponent(a)); else location.href = '/pool/' + encodeURIComponent(a);
+    }
+    var wait = 0;
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (on >= 0 && opts[on]) { open(opts[on].addr); return; }
+      clearTimeout(wait);
+      var v = typed();
+      if (await whole(v)) { open(v); return; } // at once, whatever the pool answers
+      if (v !== typed() || !v || !(await find(true))) return;
+      if (opts.length === 1) open(opts[0].addr);
+      else if (opts.length) mark(0); // several: the first is marked, Enter again opens it
+      else bad(true);
     });
-    input.addEventListener('input', function () { form.classList.remove('bad'); input.removeAttribute('aria-invalid'); });
+    input.addEventListener('input', function () { seq++; mark(-1); bad(false); clearTimeout(wait); if (typed()) wait = setTimeout(find, 120); else find(); });
+    input.addEventListener('focus', function () { find(); });
+    input.addEventListener('blur', close);
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && isOpen()) { e.preventDefault(); seq++; opts = []; close(); return; }
+      if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !isOpen() || !opts.length) return;
+      e.preventDefault(); mark((on + (e.key === 'ArrowDown' ? 1 : on < 0 ? 0 : -1) + opts.length) % opts.length);
+    });
+    list.addEventListener('scroll', edge);
+    list.addEventListener('mousedown', function (e) { e.preventDefault(); }); // the field keeps the cursor, or the list would close first
+    list.addEventListener('click', function (e) { var li = e.target.closest('[role="option"]'); if (li) open(li.getAttribute('data-a')); });
+    window.addEventListener('resize', function () { if (isOpen()) fit(true); });
   }
+  if (form && input) search();
   // set before the pool pages are drawn, so no part shows and then goes: html[data-pool] "all" on /pool, "own" on
   // /pool/<this browser's address>, "other" on someone else's. nav.js and pool.js call it again after a change
   function poolMode() {
@@ -153,11 +292,12 @@
     var a = m ? (/^bc1/i.test(m[1]) ? m[1].toLowerCase() : m[1]) : null;
     var mode = p === '/pool' ? 'all' : m ? (a === saved || a === run ? 'own' : 'other') : null;
     if (mode) document.documentElement.setAttribute('data-pool', mode); else document.documentElement.removeAttribute('data-pool');
-    var pl = document.querySelector('.top .main-nav a[href="/pool"]'), my = document.getElementById('nav-my');
-    if (mode) {
-      var own = mode === 'own' && my && !my.hidden && my.getAttribute('href') === '/pool/' + a;
-      if (pl) pl.classList.toggle('active', !own);
-      if (my) my.classList.toggle('active', !!own);
+    // the pool's second row: Overview on /pool, My stats (once this browser has an address) on its own page, neither on
+    // someone else's
+    var my = $('nav-my');
+    if (my) {
+      if (saved && ADDR.test(saved)) { my.hidden = false; my.setAttribute('href', '/pool/' + encodeURIComponent(saved)); }
+      tab(my, mode === 'own' && !my.hidden && my.getAttribute('href') === '/pool/' + a);
     }
     // /pool's way in (pooldash.js)
     var won = null;
@@ -165,6 +305,7 @@
     if (mode === 'all') document.documentElement.setAttribute('data-pool-st', run || won || (window.BBPool && window.BBPool.running()) ? 'run' : saved && ADDR.test(saved) ? 'back' : 'new');
     return mode;
   }
+  function tab(el, on) { el.classList.toggle('on', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); }
   window.BBPoolMode = poolMode;
   poolMode();
   // reserve the home table's height before its rows come: the open-puzzle count this browser saw last (puzzle.css)
@@ -180,19 +321,6 @@
     });
   };
 
-  var my = $('nav-my'), mine = addr();
-  if (my && mine && ADDR.test(mine)) {
-    my.hidden = false;
-    my.href = '/pool/' + encodeURIComponent(mine);
-    if (location.pathname === '/pool/' + mine) {
-      my.classList.add('active');
-      var cta = document.querySelector('.cta-top'); if (cta) cta.classList.remove('active');
-      var pl = document.querySelector('.main-nav a[href="/pool"]'); if (pl) pl.classList.remove('active');
-    }
-  }
-
-  poolMode(); // again, now that My stats has its link
-
   var won = null;
   try { won = localStorage.getItem('bb-win'); } catch (_) { /* no storage */ }
   if (won) { var top = document.querySelector('.top .cta-top'); if (top) top.textContent = '★ Your key'; }
@@ -202,6 +330,16 @@
   var me = document.querySelector('script[src*="/head.js"]'), rv = me && /[?&]v=([^&]+)/.exec(me.getAttribute('src') || '');
   function footVer() { var fv = $('foot-ver'); if (fv && rv && rv[1] !== 'dev') fv.textContent = 'release ' + decodeURIComponent(rv[1]); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', footVer); else footVer();
+
+  // the 404 page of an address cut short in a link (/pool/bc1qhk): says so
+  function notFound() {
+    var t = document.querySelector('.nf-t');
+    if (!t || !/^\/pool\/./.test(location.pathname)) return;
+    document.querySelector('.page-title').textContent = 'Not a Bitcoin address';
+    document.title = 'Not a Bitcoin address | BumbleBeam Puzzle';
+    t.textContent = 'This link has no whole Bitcoin address in it. Check it, letter by letter, or paste the address into the search above.';
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', notFound); else notFound();
 
   load();
   every(load, 60000);

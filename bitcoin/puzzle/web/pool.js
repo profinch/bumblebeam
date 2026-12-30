@@ -1251,7 +1251,7 @@
     var bad = !pageAddr;
     if (bad) mode = 'other';
     var title = mode === 'own' ? 'Your search' : bad ? 'Not a Bitcoin address' : 'Searcher ' + short(pageAddr);
-    if (bad && window.BBNoData) window.BBNoData($('me-tiles'), 'Not a Bitcoin address: check the link');
+    if (bad) document.documentElement.setAttribute('data-pool', 'bad'); // only the note that says so (puzzle.css)
     $('s-title').textContent = title;
     document.title = (mode === 'own' ? 'Your search, ' + short(pageAddr) : title) + ' | BumbleBeam Puzzle';
     $('s-addr').textContent = pageAddr || '\u00a0';
@@ -1280,7 +1280,7 @@
       // a puzzle's own address is nobody's payout address
       if (isPuzzle(pageAddr)) { this.parentNode.textContent = 'This is the address of puzzle #' + window.BBPuzzles.of(pageAddr) + ', not a searcher\'s: no share of a prize can go to it.'; return; }
       window.BB.addr(pageAddr);
-      var nav = document.getElementById('nav-my'); if (nav) { nav.hidden = false; nav.href = '/pool/' + pageAddr; }
+      window.BBPoolMode(); // My stats is in the menu now
       whose(); invite(); me(); paint(); sChart(); devices();
     });
     mergeWire();

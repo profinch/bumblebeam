@@ -854,6 +854,101 @@ scenario('/pool: the "key found" block is hidden in the HTML and shown only for 
   await page.close();
 });
 
+scenario('the address search: results as you type, a word when there are none, and only a whole address opens', async (b, st) => {
+  const A = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', B = '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2', C = 'bc1qwar0srrr7xfkvy5l643lydnw9re59gtzzwf5md';
+  // the pool's top 50: three with an address of use here, then 47 more
+  const ALL = [B, A, C].concat(Array.from({ length: 47 }, (_, i) => '3Q' + String(i).padStart(3, '0') + 'zXw7kv8f3t4bc7')).map((addr, i) => ({ addr, keys: i ? 1 : 2.46e12 }));
+  const TOP = `(function(){ var f = window.fetch, ALL = ${JSON.stringify(ALL)}; window.__asked = []; window.fetch = function (u) { u = String(u); if (/\\/api\\/pool\\//.test(u)) window.__asked.push(u); if (!/\\/api\\/pool\\/top$/.test(u)) return f.apply(this, arguments);
+    return Promise.resolve(new Response(JSON.stringify({ puzzle: 71, players: ALL }), { status: 200, headers: { 'content-type': 'application/json' } })); }; })();`;
+  const { page, errors } = await open(b, st, '/rules', [TOP]);
+  const type = (v) => page.eval(`(function(){ var i = document.getElementById('search-input'); i.focus(); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const enter = () => page.eval("document.getElementById('search').requestSubmit(); 1");
+  const key = (k) => page.eval(`document.getElementById('search-input').dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true })); 1`);
+  const seen = () => page.eval("JSON.stringify([document.getElementById('search').classList.contains('open') ? 'open' : 'closed', [].map.call(document.querySelectorAll('#search-list [role=option]'), function (l) { return l.dataset.a + ' ' + l.querySelector('i').textContent + ' ' + l.querySelector('small').textContent; }), (document.querySelector('#search-list .say:not(.cap)') || {}).textContent || '', document.getElementById('search').classList.contains('bad'), location.pathname])").then(JSON.parse);
+  ok(await waitFor(page, "document.readyState === 'complete' && !!document.getElementById('search-list')", 15000), 'loaded');
+  await type(''); await sleep(400); eq((await seen())[0] + (await page.eval('window.__asked.length')), 'closed0', 'nothing typed: shut, the pool is not asked');
+  await type('b'); await sleep(500); const one = await seen(); ok(one[0] === 'open' && one[1].length > 3, 'one letter: open', one[1].length);
+  await type('bc1qw'); await sleep(500);
+  eq(JSON.stringify((await seen()).slice(0, 2)), JSON.stringify(['open', [A + ' #2 1 keys', C + ' #3 1 keys']]), 'five letters: the searchers that have them, with their places');
+  await enter(); await sleep(200);
+  ok((await seen())[4] === '/rules' && (await page.eval("document.querySelector('#search-list .active').dataset.a")) === A, 'Enter with several: nothing opens, the first is marked');
+  await key('ArrowDown');
+  eq(await page.eval("document.querySelector('#search-list .active').dataset.a"), C, 'an arrow moves on');
+  await type('BC1QZZZ'); await sleep(500);
+  let v = await seen();
+  ok(v[0] === 'closed' && !v[3], 'none has it: shut', v);
+  await enter(); await sleep(300); v = await seen();
+  ok(v[0] === 'open' && !v[1].length && /^Nobody in the top 50/.test(v[2]) && v[3] && v[4] === '/rules', 'Enter then: says so, marked wrong, stays here', v);
+  const L = 'bc1qhkeejpqfes3azl'; // cut short: no searcher of the top has it
+  for (const x of [L, 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5', B.slice(0, -1) + '3', 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv']) {
+    await type(x); await enter(); await sleep(400); v = await seen();
+    ok(v[3] && v[4] === '/rules' && /whole|^Nobody in the top 50/.test(v[2]), x.slice(0, 12) + '… (' + x.length + ' letters): not opened, the word under the field: ' + v[2], v);
+  }
+  await type(''); await sleep(500); eq((await seen())[0], 'closed', 'emptied: shut');
+  await type('zXw7k'); await sleep(600); await key('Escape'); eq((await seen())[0], 'closed', 'Escape: shut');
+  await type('zXw7k'); await sleep(600); v = await seen();
+  ok(v[0] === 'open' && v[1].length === 47 && !v[2] && !v[3], 'letters many have: all of them, by rank', v[2]);
+  const box = () => page.eval("(function(){ var l = document.getElementById('search-list'), o = l.querySelectorAll('[role=option]'), b = l.getBoundingClientRect(); return JSON.stringify([[].filter.call(o, function (x) { var r = x.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }).length, l.classList.contains('below')]); })()");
+  eq(await box(), '[7,true]', 'seven in sight, the last one fading');
+  await page.eval("var l = document.getElementById('search-list'); l.scrollTop = l.scrollHeight; 1"); await sleep(200);
+  ok(/false/.test(await box()), 'scrolled to the end: no fade');
+  for (let i = 0; i < 9; i++) await key('ArrowDown');
+  ok(await page.eval("(function(){ var a = document.querySelector('#search-list .active').getBoundingClientRect(), b = document.getElementById('search-list').getBoundingClientRect(); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; })()"), 'the arrows take the scroll along');
+  const early = await page.eval("new Promise(function (ok) { var f = document.getElementById('search'), d = f.querySelector('.search-drop'), bad = 0; document.getElementById('search-input').blur(); var t0 = performance.now(); (function s() { if (d.offsetHeight > 4 && parseFloat(getComputedStyle(f).borderBottomLeftRadius) > 0) bad++; if (performance.now() - t0 < 600) requestAnimationFrame(s); else ok(bad); })(); })");
+  eq(early, 0, 'folding: the field gets its lower corners back only once the list is gone');
+  ok((await seen())[0] === 'closed' && (await page.eval("document.querySelector('.search-drop').offsetHeight")) <= 1, 'left: folded up');
+  await type(A.slice(0, -1)); await enter();
+  ok(await waitFor(page, `location.pathname === '/pool/${A}' && document.getElementById('s-bad') && document.getElementById('s-bad').offsetHeight === 0`, 10000), 'a top address without its last letter, Enter: that searcher');
+  await type('bc1qrp33g0q5c'); await sleep(500); v = await seen();
+  ok(v[0] === 'closed' && !(await page.eval("window.__asked.some(function (u) { return /rp33g0q5c$/.test(u); })")), 'a part of an address outside the top: nothing shown, nothing asked', v);
+  await type('bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3'); await sleep(600);
+  ok(/no keys yet/.test((await seen())[1][0]), 'a whole address outside the top: found at the pool, no keys yet');
+  // typed letter by letter, and taken away again: the pool is asked for the whole address alone
+  for (const x of ['1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy', 'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr']) {
+    await page.eval(`(async function () { var i = document.getElementById('search-input'), x = '${x}'; window.__asked = []; i.focus();
+      for (var n = 24; n <= 2 * x.length - 24; n++) { i.value = x.slice(0, n <= x.length ? n : 2 * x.length - n); i.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(function (r) { setTimeout(r, 135); }); } return 1; })()`);
+    eq(await page.eval("window.__asked.filter(function (u) { return !/\\/top$/.test(u); }).join()"), '/api/pool/me?addr=' + x, x.slice(0, 5) + '… letter by letter: one question, for the whole address');
+  }
+  await type('bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3'); await sleep(600);
+  await page.eval("document.querySelector('#search-list [role=option]').click(); 1");
+  ok(await waitFor(page, "/^\\/pool\\/bc1qrp33/.test(location.pathname) && document.readyState === 'complete'", 10000), 'a click opens it');
+  await page.go(st.base + '/rules'); await waitFor(page, "document.readyState === 'complete'", 8000);
+  await page.eval("(function () { var f = window.fetch; window.fetch = function (u) { return /pool\\/me[?]/.test(String(u)) ? new Promise(function () {}) : f.apply(this, arguments); }; })(); 1");
+  await type(A); await enter();
+  ok(await waitFor(page, `location.pathname === '/pool/${A}'`, 3000), 'Enter on a whole address opens it even with the pool not answering');
+  await waitFor(page, "document.readyState === 'complete'", 8000);
+  for (const x of [A.slice(0, -1), L, 'bc1qhkeej']) {
+    await page.go(st.base + '/pool/' + x);
+    ok(await waitFor(page, "document.querySelector('.page-title').textContent === 'Not a Bitcoin address'", 8000), 'the link /pool/' + x + ': "Not a Bitcoin address"');
+    eq(await page.eval("[].filter.call(document.querySelectorAll('main > *'), function (e) { return e.offsetHeight > 0; }).length"), 2, '... the title and one note, no empty numbers');
+  }
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+});
+
+scenario('the menu: each section\'s own second row, the same after a move inside the page', async (b, st) => {
+  const A = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', B = 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3';
+  const POOL = 'Overview My stats Rules Proof';
+  const WANT = [['/', 'Puzzles', ''], ['/puzzle/71', 'Puzzles', ''], ['/pool', 'Pool', POOL, 'Overview'], ['/pool/' + A, 'Pool', POOL, 'My stats'], ['/pool/' + B, 'Pool', POOL, ''], ['/rules', 'Pool', POOL, 'Rules'],
+    ['/proof', 'Pool', POOL, 'Proof'], ['/bench', 'Benchmark', ''], ['/learn', 'Learn', 'How it works Play', 'How it works'], ['/play', 'Learn', 'How it works Play', 'Play'], ['/donate', '', '']];
+  const { page, errors } = await open(b, st, '/rules');
+  const menu = () => page.eval("(function(){ var t = function (q) { return [].map.call(document.querySelectorAll(q), function (a) { return a.textContent; }).join(' '); }; return [location.pathname, t('.top .main-nav a'), t('.top .main-nav a.active'), t('.top .subtabs a:not([hidden])'), t('.top .subtabs a.on'), t('.top .subtabs a[aria-current=page]')].join('|'); })()");
+  const want = (w) => [w[0], 'Puzzles Pool Benchmark Learn', w[1], w[2], w[3] || '', w[3] || ''].join('|');
+  await page.eval("localStorage.removeItem('bb-addr'); 1"); await page.go(st.base + '/rules');
+  await waitFor(page, "document.readyState === 'complete'", 8000);
+  eq(await menu(), '/rules|Puzzles Pool Benchmark Learn|Pool|Overview Rules Proof|Rules|Rules', 'no address yet: no My stats');
+  await page.eval(`localStorage.setItem('bb-addr', '${A}'); 1`);
+  for (const w of WANT) { await page.go(st.base + w[0]); await waitFor(page, "document.readyState === 'complete'", 8000); eq(await menu(), want(w), w[0] + ': loaded'); }
+  await page.eval('window.__same = 1');
+  for (const w of WANT) {
+    await page.eval(`BBNav.go('${w[0]}', true, true); 1`);
+    await waitFor(page, `location.pathname === '${w[0]}'`, 8000); await sleep(250);
+    eq(await menu() + (await page.eval('window.__same')), want(w) + '1', w[0] + ': moved to without a load');
+  }
+  ok(!errors.length, 'no script errors', errors);
+  await page.close();
+});
+
 (async () => {
   const b = await launch();
   for (const sc of scenarios) {

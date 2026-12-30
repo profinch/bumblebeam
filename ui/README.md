@@ -78,6 +78,8 @@ class, so a page without it looks exactly as before; a site turns one on when it
 | Class | What |
 |---|---|
 | `.search.bad` | the header's search holding something it cannot open |
+| `.subtabs` | quiet tabs under the main ones: buttons (a page's own choice), or as `<nav class="subtabs">` last in the `.top` header a section's own menu of links (`.on` + `aria-current="page"`: the page shown) |
+| `.search.live`, `.search-drop`, `.search-list` | the search field unfolds downwards with its results as you type (`li[role=option]`: a place, a name, a `small` note; `.deep`, `.below`: more rows than in sight, the last one fading), or a line that says why there are none (`li.say`) |
 | `.foot .pill-status` | the footer's status pill with the help cursor (the pool's own rule, now shared) |
 | `.log` | a few lines of what a long job is doing, scrolling; empty = not shown |
 | `.actions-row` | buttons in a row with a note after them |

@@ -31,17 +31,15 @@
     });
   }
   function menu(doc) {
-    var mine = document.getElementById('nav-my');
     var fresh = {};
     // Start and Pool both link to /pool: each keeps its own mark
     function key(a) { return (a.classList.contains('cta-top') ? 'cta ' : '') + a.getAttribute('href'); }
-    Array.prototype.forEach.call(doc.querySelectorAll('.top .cta-top, .top .main-nav a:not(#nav-my)'), function (a) { fresh[key(a)] = a.classList.contains('active'); });
-    Array.prototype.forEach.call(document.querySelectorAll('.top .cta-top, .top .main-nav a:not(#nav-my)'), function (a) { a.classList.toggle('active', !!fresh[key(a)]); });
-    if (mine) {
-      var me = !mine.hidden && location.pathname === mine.getAttribute('href');
-      mine.classList.toggle('active', me);
-      if (me) { var cta = document.querySelector('.top .cta-top'); if (cta) cta.classList.remove('active'); var pl = document.querySelector('.top .main-nav a[href="/pool"]'); if (pl) pl.classList.remove('active'); }
-    }
+    Array.prototype.forEach.call(doc.querySelectorAll('.top .cta-top, .top .main-nav a'), function (a) { fresh[key(a)] = a.classList.contains('active'); });
+    Array.prototype.forEach.call(document.querySelectorAll('.top .cta-top, .top .main-nav a'), function (a) { a.classList.toggle('active', !!fresh[key(a)]); });
+    // the second row is the next page's own (or none); My stats in it is head.js's poolMode()
+    var was = document.querySelector('.top .subtabs'), is = doc.querySelector('.top .subtabs');
+    if (was) was.remove();
+    if (is) document.querySelector('.top').appendChild(document.adoptNode(is));
   }
 
   // the next page could not be had (offline, our server down): nothing of this page changed yet

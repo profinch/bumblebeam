@@ -103,14 +103,18 @@ bb-logo::before {
 .main-nav a:hover { color: var(--text); text-decoration: none; }
 .main-nav a.active { color: var(--text); border-bottom-color: var(--accent); }
 /* opt-in: quiet tabs, a second row under the main ones (a page's own choice: a network, a direction): smaller, the
-   chosen one underlined as the main tabs are; an .end button sits at the right (a swap ⇄) */
+   chosen one underlined as the main tabs are; an .end button sits at the right (a swap ⇄). Links as well as buttons:
+   <nav class="subtabs"> last in the .top header is a section's own menu, ending where the main one does */
 .subtabs { display: flex; align-items: flex-end; gap: 22px; border-bottom: 1px solid var(--border-dim); }
-.subtabs button { padding: 4px 0 7px; margin-bottom: -1px; background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer;
+.subtabs :is(a, button) { padding: 4px 0 7px; margin-bottom: -1px; background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer;
   font: 700 11px var(--font-mono); letter-spacing: 0.04em; color: var(--muted); white-space: nowrap; }
-.subtabs button:hover { color: var(--text); }
-.subtabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.subtabs :is(a, button):hover { color: var(--text); text-decoration: none; }
+.subtabs :is(a, button).on { color: var(--text); border-bottom-color: var(--accent); }
 .subtabs button.end { margin-left: auto; padding-left: 6px; padding-right: 2px; font-size: 14px; letter-spacing: 0; border-bottom-color: transparent; }
 .subtabs button.end:hover { color: var(--accent); }
+.top .subtabs { max-width: var(--page-width); margin: 8px auto 0; justify-content: flex-end; }
+.top .subtabs a { padding-left: 1px; padding-right: 1px; }
+@media (max-width: 820px) { .top .subtabs { justify-content: flex-start; } }
 
 /* "Start mining" sits in the menu as a button, not a tab */
 .main-nav a.nav-cta {
@@ -601,6 +605,45 @@ tr.bad > td:not(:first-child) { box-shadow: none; }
 
 /* the header's search with something it cannot open: <form class="search bad"> */
 .search.bad { border-color: rgba(var(--red-rgb), 0.6); }
+/* the search unfolds downwards with its results, one box with the field: <form class="search live [open]">…<div class="search-drop"><ul
+   class="search-list"><li role="option"><i>place</i><span>name</span><small>note</small></li><li class="say">a word</li></ul></div></form>;
+   the script gives .search-drop its height (the list's, or 0) and new lines .in with a delay each */
+.search.live { position: relative; z-index: 30; transition: border-color 0.2s, border-radius 0.15s; }
+.search.live.open, .search.live.folding { /* .folding: the drop on its way up, the field still one box with it */
+  background: var(--field-fill); background-color: var(--bg); border-color: rgba(var(--accent-rgb), 0.6); border-bottom-color: transparent; border-radius: 8px 8px 0 0;
+  box-shadow: none;
+}
+.search-drop {
+  position: absolute; left: -1px; right: -1px; top: 100%; height: 0; overflow: hidden; visibility: hidden;
+  background: var(--field-fill); background-color: var(--bg); border: 1px solid rgba(var(--accent-rgb), 0.6); border-top: 0; border-radius: 0 0 10px 10px;
+  box-sizing: content-box; box-shadow: 0 18px 36px rgba(0, 0, 0, 0.45);
+  clip-path: inset(0 -60px -60px -60px); /* no shadow over the field */
+  transition: height 0.22s ease-in, visibility 0s 0.22s;
+}
+.search.live.open.bad, .search.live.folding.bad { border-color: rgba(var(--red-rgb), 0.7); border-bottom-color: transparent; }
+.search.bad .search-drop { border-color: rgba(var(--red-rgb), 0.7); }
+.search.open .search-drop { visibility: visible; transition: height 0.38s cubic-bezier(0.2, 1.25, 0.35, 1), visibility 0s; }
+.search-list { position: relative; margin: 0 6px 0 12px; padding: 6px 6px 8px 0; list-style: none; border-top: 1px solid rgba(var(--accent-rgb), 0.25); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(var(--accent-rgb), 0.5) transparent; }
+/* .deep: more rows than are in sight (the script sets max-height); .below: not at its end, the last row in sight fades (the scrollbar's strip kept solid) */
+.search-list.deep { padding-bottom: 0; }
+.search-list.below {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)), linear-gradient(#000, #000); -webkit-mask-size: 100% 100%, 8px 100%; -webkit-mask-position: 0 0, right 0; -webkit-mask-repeat: no-repeat;
+  mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0, 0, 0, 0.15)), linear-gradient(#000, #000); mask-size: 100% 100%, 8px 100%; mask-position: 0 0, right 0; mask-repeat: no-repeat;
+}
+.search-list [role="option"] { display: flex; align-items: center; gap: 12px; margin: 0 -6px; padding: 8px 6px; border-radius: 6px; font: 13px/1.4 var(--font-mono); color: var(--text-dim); cursor: pointer; }
+.search-list i { flex: none; min-width: 32px; font: 12px var(--font-mono); color: var(--muted); }
+.search-list .active i, .search-list [role="option"]:hover i { color: var(--accent); }
+.search-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-list b { color: var(--accent); }
+.search-list small { flex: none; font: 11px var(--font-mono); color: var(--muted); }
+.search-list sup { font-size: 8px; line-height: 0; }
+.search-list [role="option"].active, .search-list [role="option"]:hover { background: rgba(var(--accent-rgb), 0.12); color: var(--text); }
+.search-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* what the list holds, for screen readers */
+.search-list .say { padding: 8px 0 6px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.search-list .in { animation: search-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+@keyframes search-in { from { opacity: 0; transform: translateY(-12px); } }
+@media (max-width: 560px) { .search-list small { display: none; } }
+@media (prefers-reduced-motion: reduce) { .search-drop, .search.open .search-drop { transition: none; } .search-list .in { animation: none; } }
 
 /* a log: a few lines of what a long job is doing, scrolling, empty = not shown */
 .log { margin: 12px 0 0; padding: 10px 12px; max-height: 180px; overflow: auto; white-space: pre-wrap; background: var(--surface3); border: 1px solid var(--border-dim); border-radius: 6px; font: 11px/1.5 var(--font-mono); color: var(--text-dim); scrollbar-width: thin; scrollbar-color: rgba(var(--accent-rgb), 0.45) transparent; }

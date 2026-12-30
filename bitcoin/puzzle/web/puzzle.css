@@ -836,6 +836,8 @@ html[data-pool-st="run"] #g-back-s { height: 96px; } /* and this browser's searc
 .s-addr-row .cp.done { color: #34d399; }
 @media (max-width: 560px) { .s-addr { font-size: 12px; } }
 .log .star { color: var(--accent); }
+html:not([data-pool="bad"]) #s-bad { display: none; }
+html[data-pool="bad"] main > :not(.page-head, #s-bad, #nav-stuck) { display: none; }
 .note.s-other { display: none; margin-bottom: 16px; }
 html[data-pool="other"] .note.s-other { display: block; }
 html[data-pool="other"] #run-panel, html[data-pool="other"] #dev-panel, html[data-pool="other"] #inv-panel, html[data-pool="other"] #claim { display: none; }

@@ -252,7 +252,7 @@ no storage…", "Test the card now, while paused…"; poolfault "gpu-wrong after
    address and not a puzzle's own (`BBPuzzles.of`), saved (`BB.addr`), `bb-start` = `/pool/<addr>`, then `BBNav.go`.
    A never-used address is warned once (`/api/address/<a>` → `tx_count 0`, `bb-warned-<a>`).
 2. `/pool/<addr>` (`searcher.html` by nginx, `default.conf:291`): `whose()` (862) decides `own` (the saved address or
-   the running one: `head.js:136 poolMode`) or `other`; only `own` searches. `attach()` (878) wires the buttons, reads
+   the running one: `head.js` `poolMode`), `other`, or `bad` (its checksum fails: one note, no numbers); only `own` searches. `attach()` (878) wires the buttons, reads
    `/api/pool/me` and `/api/pool`, starts if `bb-start` (or `BB.startAt` without storage) names this path, or resumes
    a pause; with `bb-auto` on, one's own page opened afresh starts by itself unless a tab of this browser holds the shared
    Web Lock `bb-searching` (searching, starting, paused or lost: `taken('*')`, asked after 3 s so tabs restored at the
