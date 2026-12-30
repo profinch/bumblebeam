@@ -12,7 +12,7 @@ const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   '
 
 // a run in a folder of its own, ended once it searches (or by itself)
 function run(card, args, conf, state) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-conf-')), exe = path.join(dir, 'bbsearch');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-conf-')), exe = path.join(dir, process.platform === 'win32' ? 'bbsearch.exe' : 'bbsearch');
   fs.copyFileSync(BIN, exe); fs.chmodSync(exe, 0o755);
   if (conf != null) fs.writeFileSync(path.join(dir, 'bbsearch.conf'), conf);
   if (state) fs.writeFileSync(path.join(dir, 'bbsearch-state.json'), JSON.stringify(state));

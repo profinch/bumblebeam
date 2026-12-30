@@ -84,7 +84,7 @@ limit draws 79 W at 10%, ~120 W at 25% and 257 W at 100%, and the speed falls wi
 
 **What it shows.** On a terminal a header (the devices with their PCI addresses, a table when several), then lines for what happens (credits, power, errors) and under them a live
 line: speed, the part of the pack in progress done, its time left, an NVIDIA card's temperature and power, the pieces credited, the uptime; with several
-devices a line each and the total. In a file, a pipe or a service: plain lines, one every 30 s with the state. `NO_COLOR` set: no colours.
+devices a line each and the total. In a file, a pipe, a service or in the background: plain lines, one every 30 s with the state. `NO_COLOR` set: no colours.
 
 **Stopping.** Ctrl-C finishes and reports the pieces in progress, however long they take (at
 full power, whatever `--power` says; it says the time left), and the pieces each card holds ahead (it asks for ~20 s of

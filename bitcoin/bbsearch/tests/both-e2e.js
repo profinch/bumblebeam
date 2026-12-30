@@ -12,6 +12,8 @@ const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), http = require('http');
 const BIN = process.env.BIN || path.join(__dirname, '..', process.platform === 'darwin' ? 'bbsearch-mac-test' : 'bbsearch-test');
 const SECS = 40;
+const WINRUN = process.platform === 'win32' && process.env.WINRUN;      // Windows: a real Ctrl-C (tests/winrun.c)
+const sigint = (p) => { if (WINRUN) p.stdin.write('c'); else p.kill('SIGINT'); };
 let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 500))); };
 
@@ -54,11 +56,11 @@ function proxy(port) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bbs-both-')), stats = path.join(out, 'stats.json');
   let live = null;
   const r = await new Promise((res) => {
-    const p = spawn(BIN, ['--cpu', '--gpus', '0', '--addr', FINDER, '--server', px.base, '--transport-pub', TRANSPORT_PUB, '--out', out, '--stats', stats], { env: Object.assign({}, process.env, { HOME: out }) });
+    const p = spawn(WINRUN || BIN, (WINRUN ? [BIN] : []).concat(['--cpu', '--gpus', '0', '--addr', FINDER, '--server', px.base, '--transport-pub', TRANSPORT_PUB, '--out', out, '--stats', stats]), { env: Object.assign({}, process.env, { HOME: out }) });
     let log = '';
     const on = (d) => { log += d; };
     p.stdout.on('data', on); p.stderr.on('data', on);
-    setTimeout(() => { try { live = JSON.parse(fs.readFileSync(stats, 'utf8')); } catch (_) { } p.kill('SIGINT'); }, SECS * 1000);
+    setTimeout(() => { try { live = JSON.parse(fs.readFileSync(stats, 'utf8')); } catch (_) { } sigint(p); }, SECS * 1000);
     const kill = setTimeout(() => p.kill('SIGKILL'), (SECS + 100) * 1000);
     p.on('exit', (code) => { clearTimeout(kill); res({ code, log }); });
   });

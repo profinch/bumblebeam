@@ -12,17 +12,19 @@ const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), http = require('http');
 const BIN = process.env.BIN || path.join(__dirname, '..', process.platform === 'darwin' ? 'bbsearch-mac-test' : 'bbsearch-test');
 const MAC = process.platform === 'darwin';
+const WINRUN = process.platform === 'win32' && process.env.WINRUN;      // Windows: a real Ctrl-C (tests/winrun.c)
+const sigint = (p) => { if (WINRUN) p.stdin.write('c'); else p.kill('SIGINT'); };
 let pass = 0, fail = 0;
 const ok = (c, n, x) => { if (c) pass++; else fail++; console.log((c ? '  ok   ' : '  FAIL ') + n + (c || x === undefined ? '' : ' ' + JSON.stringify(x).slice(0, 400))); };
 
 function run(server, out, secs) {
   return new Promise((res) => {
-    const p = spawn(BIN, ['--addr', FINDER, '--server', server, '--transport-pub', TRANSPORT_PUB, '--out', out, '--gpus', '0'], { env: Object.assign({}, process.env, { HOME: out }, MAC ? { BB_TEST_GPU_TAKEN: '300' } : {}) });
+    const p = spawn(WINRUN || BIN, (WINRUN ? [BIN] : []).concat(['--addr', FINDER, '--server', server, '--transport-pub', TRANSPORT_PUB, '--out', out, '--gpus', '0']), { env: Object.assign({}, process.env, { HOME: out }, MAC ? { BB_TEST_GPU_TAKEN: '300' } : {}) });
     let log = '';
     const on = (d) => { log += d; };
     p.stdout.on('data', on); p.stderr.on('data', on);
     // Ctrl-C after `secs`: the piece in progress is finished, the pieces held ahead given back
-    const stop = setTimeout(() => p.kill('SIGINT'), secs * 1000);
+    const stop = setTimeout(() => sigint(p), secs * 1000);
     const kill = setTimeout(() => p.kill('SIGKILL'), (secs + 60) * 1000);
     p.on('exit', (code) => { clearTimeout(stop); clearTimeout(kill); res({ code, log }); });
   });

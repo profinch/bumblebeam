@@ -139,7 +139,7 @@ static void on_sig(int sig) {
     // a second one gives back what is not finished and ends within 2 s (run_pool), and more of them change nothing; one
     // outside the search ends at once
     if (g_stop) {
-        if (!g_can_abandon) { if (term_live() && write(1, "\x1b[?25h\n", 7) < 0) {} keys_restore(); _exit(130); }
+        if (!g_can_abandon) { term_restore(); keys_restore(); _exit(130); }
         // a closed terminal's hang-up may come twice (the shell's and the system's), or after a Ctrl-C: up to 90 s then, no quit
         if (sig == SIGHUP) { g_finish = false; return; }
         g_hurry = true;
@@ -474,7 +474,8 @@ static void win_setup() {
         g_in_mode = m | ENABLE_EXTENDED_FLAGS;
         g_in = in;
         atexit(console_restore);
-        SetConsoleMode(in, (m & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS | ENABLE_PROCESSED_INPUT);
+        // no mouse input either: with it Windows Terminal gives the mouse to the program, and no text can be selected there
+        SetConsoleMode(in, (m & ~(ENABLE_QUICK_EDIT_MODE | ENABLE_MOUSE_INPUT)) | ENABLE_EXTENDED_FLAGS | ENABLE_PROCESSED_INPUT);
     }
     // no sleep while searching (the display may still turn off); for this thread, which lives as long as the search
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
@@ -598,6 +599,7 @@ static void quit_hard(int code) {
     console_restore();
     TerminateProcess(GetCurrentProcess(), (UINT)code);
 #else
+    term_restore();
     keys_restore();
     _exit(code);
 #endif

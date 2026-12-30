@@ -52,7 +52,7 @@ static bool g_brief = false;                   // a terminal: the start as a hea
 // the pool's time now: its deadlines (a lease's expires) are in its clock, and a computer's clock may be hours off
 static int64_t srv_now() { return unix_now() + g_skew; }
 
-void say(const std::string &s) {
+static std::string stamped(const std::string &s) {
     time_t t = time(nullptr);
     struct tm lt;
 #ifdef _WIN32
@@ -62,8 +62,9 @@ void say(const std::string &s) {
 #endif
     char b[16];
     strftime(b, sizeof b, "%H:%M:%S", &lt);
-    term_line(std::string(b) + "  " + s);
+    return std::string(b) + "  " + s;
 }
+void say(const std::string &s) { term_line(stamped(s)); }
 
 static std::string norm_addr(std::string a) {
     while (!a.empty() && isspace((unsigned char)a.back())) a.pop_back();
@@ -112,6 +113,12 @@ static void note_date(int64_t date) {
 }
 
 // ua: the User-Agent tag of the device it is for (Traits::ua)
+// the server's words, for a terminal or a log: printable ASCII only (an escape would reach the terminal)
+static std::string plain(std::string s) {
+    for (char &c : s) if (c < 0x20 || c > 0x7e) c = '?';
+    return s;
+}
+
 static Answer api_post(const Options &o, const std::string &path, const json &body, const char *ua, int timeout_s = 30) {
     Answer a;
     HttpResp r = http_request("POST", o.server + path, body.dump(), timeout_s, ua);
@@ -121,7 +128,7 @@ static Answer api_post(const Options &o, const std::string &path, const json &bo
     if (a.body.is_discarded()) a.body = json();
     if (a.status == 200) a.api = a.body.is_object();
     else a.api = a.body.is_object() && a.body.contains("error") && a.body["error"].is_string();
-    if (a.status != 200) a.error = a.api ? a.body["error"].get<std::string>() : "HTTP " + std::to_string(a.status) + " (not the pool's answer)";
+    if (a.status != 200) a.error = a.api ? plain(a.body["error"].get<std::string>()) : "HTTP " + std::to_string(a.status) + " (not the pool's answer)";
     else if (!a.api) a.error = "an answer that is not the pool's (a proxy, or a network's login page?)";
     // the clock only from the API's own answer: a portal's page may carry any Date
     if (a.api) note_date(r.date);
@@ -486,7 +493,12 @@ struct Worker {
     // one after another; keys 0: none now
     std::atomic<uint64_t> runKeys{0}, runDone{0};
     std::atomic<int> runPieces{0};
-    double left() const { const double r = rate, k = (double)runKeys - (double)runDone; return r > 0 && k > 0 ? k / r : 0; }
+    // the run asked for ahead and not begun: a stop searches it too, when it takes at most 90 s (draining())
+    std::atomic<uint64_t> nextKeys{0};
+    std::atomic<int> nextPieces{0};
+    bool then_next() const { const double r = rate, k = (double)nextKeys; return g_stop && !g_found && !g_hurry && k > 0 && r > 0 && k / r <= 90; }
+    double all() const { return (double)runKeys + (then_next() ? (double)nextKeys : 0.0); }
+    double left() const { const double r = rate, k = all() - (double)runDone; return r > 0 && k > 0 ? k / r : 0; }
     std::atomic<bool> fault{false}, dead{false};
     int planted = 0;                   // the keys its self-test planted and found
     std::shared_ptr<Sensor> sensor;    // an NVIDIA card's temperature and power (the live lines)
@@ -671,7 +683,7 @@ private:
                     one.body = x[1];
                     if (one.status == 200) one.api = one.body.is_object();
                     else one.api = one.body.is_object() && one.body.contains("error") && one.body["error"].is_string();
-                    if (one.status != 200) one.error = one.api ? one.body["error"].get<std::string>() : "HTTP " + std::to_string(one.status);
+                    if (one.status != 200) one.error = one.api ? plain(one.body["error"].get<std::string>()) : "HTTP " + std::to_string(one.status);
                 } else { one.status = 0; one.error = "no answer for it in the run"; }
                 again[i] = settle(js[i], one);
             }
@@ -946,7 +958,7 @@ static void send_find(const Options &o, Find &f) {
                 std::string ans;
                 if (seal_open(f.s, r.body, ans, why)) a = json::parse(ans, nullptr, false);
                 taken = a.is_object() && val(a, "ok", false) == true;
-                if (!taken) err = a.is_object() ? "the pool's answer without ok: " + find_view(a).dump().substr(0, 200) : "an answer that is not the pool's (" + why + ")";
+                if (!taken) err = a.is_object() ? "the pool's answer without ok: " + plain(find_view(a).dump().substr(0, 200)) : "an answer that is not the pool's (" + why + ")";
             } else {
                 taken = looks_sealed(r.body);
                 if (!taken) err = "an answer that is not the pool's (not sealed)";
@@ -960,9 +972,9 @@ static void send_find(const Options &o, Find &f) {
                     json cj = json::parse(c.body, nullptr, false);
                     if (c.status == 200 && cj.is_object() && val(cj, "recorded", false)) view = find_view(cj);
                 }
-                std::string status = view.is_object() ? val(view, "status", std::string()) : "";
+                std::string status = view.is_object() ? plain(val(view, "status", std::string())) : "";
                 say("The pool has the find" + (status.empty() ? std::string(".") : " (" + status + ")."));
-                if (view.is_object()) say("Its answer: " + view.dump());
+                if (view.is_object()) say("Its answer: " + plain(view.dump()));
                 json note = {{"taken", iso_utc(unix_now())}, {"commitment", f.commitment}};
                 if (view.is_object()) note["find"] = view;
                 std::string w2;
@@ -976,7 +988,7 @@ static void send_find(const Options &o, Find &f) {
         } else {
             json e = json::parse(r.body, nullptr, false);
             const bool api = e.is_object() && e.contains("error") && e["error"].is_string();
-            err = r.status ? (api ? e["error"].get<std::string>() : "HTTP " + std::to_string(r.status)) : r.error;
+            err = r.status ? (api ? plain(e["error"].get<std::string>()) : "HTTP " + std::to_string(r.status)) : r.error;
             if (api && r.status >= 400 && r.status < 500 && r.status != 403 && r.status != 408 && r.status != 429) {
                 say("The pool refused the find: " + err + ". It is kept in " + where + "; send it to support@bumblebeam.org.");
                 std::string w2;
@@ -1203,7 +1215,15 @@ static void work(const Options &o, Requests &rq, Worker &w) {
             {
                 std::lock_guard<std::mutex> l(w.m);
                 if (w.hung || w.letGo) back = true;      // letGo: Ctrl-C again, nobody takes them in any more
-                else w.heldNext.insert(w.heldNext.end(), ids.begin(), ids.end());
+                else {
+                    w.heldNext.insert(w.heldNext.end(), ids.begin(), ids.end());
+                    uint64_t k = 0;
+                    int c = 0;
+                    if (r.ok && !r.L.proof) { k = r.L.count; c = r.L.pieces; }
+                    for (auto &x : r.more) { k += x.count; c += x.pieces; }
+                    w.nextPieces = c;
+                    w.nextKeys = k;
+                }
             }
             if (back) { release_ids(rq, w, ids); r = LeaseResult(); r.msg = "given back: the " + std::string(w.dev().dev) + " hung"; r.wait = 0; }
             w.asking--;
@@ -1218,6 +1238,8 @@ static void work(const Options &o, Requests &rq, Worker &w) {
         if (nextProof && !n.ok) proofRefused();
         std::lock_guard<std::mutex> l(w.m);
         w.heldNext.clear();
+        w.nextKeys = 0;
+        w.nextPieces = 0;
         return n;
     };
     // the end of a search for the watchdog; true: it hung meanwhile (the pieces it held ahead went back then; the one it
@@ -1828,13 +1850,17 @@ static std::string head(const std::string &name, const std::string &text) {
 // their time as the run's loop last saw them
 static std::atomic<int> g_doing{0};
 static std::atomic<double> g_doing_left{0};
+static std::atomic<bool> g_looping{false};          // the main loop runs: it counts what is being searched
+static std::atomic<bool> g_doing_stop{false};       // counted after the stop: the runs asked for ahead are in them
 static void words_loop() {
     no_signals_here();
     auto line = [](const char *(*f)()) { const std::string s = trim(f ? f() : ""); if (!s.empty()) say(s); };
     while (!g_say_stop && !g_say_abandon) sleep_ms(50);
     if (g_say_stop && !g_say_abandon) {
-        const int n = g_doing;
-        const double left = g_doing_left;
+        int n = g_doing;
+        double left = g_doing_left;
+        for (int i = 0; i < 40 && g_looping && !g_doing_stop && !g_say_abandon; i++) sleep_ms(50);
+        if (g_doing_stop && g_doing > 0) { n = g_doing; left = g_doing_left; }      // (small pieces: between two of them, 0)
         if (g_finish && !g_unsaved && !g_sending && n > 0)
             say("Stopping: finishing " + std::to_string(n) + (n == 1 ? " piece" : " pieces") + (left > 0 ? ", " + fmt_dur(left) + " left" : std::string()) +
                 ". Ctrl-C again quits now, without credit for " + (n == 1 ? "it." : "them."));
@@ -1873,10 +1899,10 @@ static Sum sum_of(const std::vector<std::unique_ptr<Worker>> &ws) {
         if (w->hung) { s.hung += (s.hung.empty() ? "" : ", ") + w->tag(); continue; }
         s.rate += w->rate;
         if (!w->runKeys) continue;
-        all += (double)w->runKeys;
+        all += w->all();
         done += (double)w->runDone;
         s.left = std::max(s.left, w->left());
-        s.pieces += w->runPieces;
+        s.pieces += w->runPieces + (w->then_next() ? w->nextPieces.load() : 0);
     }
     if (all > 0) s.part = done / all;                      // -1: nothing held now
     return s;
@@ -1911,7 +1937,7 @@ static std::vector<std::string> live_lines(const std::vector<std::unique_ptr<Wor
         const std::string hw = sensors_of(*w);
         if (w->dead) l += g_stop || g_found ? cell("done", 9) : TERM_BAD + cell("stopped", 9) + TERM_END;
         else if (w->hung) l += TERM_BAD + cell("HANGS", 9) + TERM_END;
-        else l += cell(w->rate > 0 ? fmt_speed(w->rate) : "starting", 9) + "  " + held(w->runKeys ? (double)w->runDone / (double)w->runKeys : -1, w->left()) + (hw.empty() ? "" : "  " + hw);
+        else l += cell(w->rate > 0 ? fmt_speed(w->rate) : "starting", 9) + "  " + held(w->runKeys ? (double)w->runDone / w->all() : -1, w->left()) + (hw.empty() ? "" : "  " + hw);
         out.push_back(l);
     }
     out.push_back(pad("Total", 8 + (bus ? bus + 2 : 0)) + cell(g_stop ? "stopping" : speed, 9) + sep + tail);
@@ -2034,15 +2060,15 @@ int run_pool(const Options &o) {
         if (r.status == 200 && p.is_object() && !val(p, "puzzle", 0)) say("Pool: no puzzle is open there now.");
         else if (r.status == 200 && p.is_object())
             if (g_brief) {
-                term_line(head("Puzzle", "#" + std::to_string(val(p, "puzzle", 0)) + ", " + val(p, "prize_btc", json(0)).dump() + " BTC. The pool: " + fmt_speed(val(p, "speed", 0.0)) + " from " + std::to_string(val(p, "active", 0)) + " searchers"));
-                term_line(head("", TERM_DIM + val(p, "address", std::string("?")) + TERM_END));
-                term_line(head("Prize", val(p, "finder_btc", json(0)).dump() + " BTC to the finder" +
-                    (val(p, "work_btc", 0.0) > 0 ? ", " + val(p, "work_btc", json(0)).dump() + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string())));
-            } else say("Pool: puzzle #" + std::to_string(val(p, "puzzle", 0)) + " (" + val(p, "address", std::string("?")) + "), " +
+                term_line(head("Puzzle", "#" + std::to_string(val(p, "puzzle", 0)) + ", " + plain(plain(val(p, "prize_btc", json(0)).dump())) + " BTC. The pool: " + fmt_speed(val(p, "speed", 0.0)) + " from " + std::to_string(val(p, "active", 0)) + " searchers"));
+                term_line(head("", TERM_DIM + plain(val(p, "address", std::string("?"))) + TERM_END));
+                term_line(head("Prize", plain(plain(val(p, "finder_btc", json(0)).dump())) + " BTC to the finder" +
+                    (val(p, "work_btc", 0.0) > 0 ? ", " + plain(plain(val(p, "work_btc", json(0)).dump())) + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string())));
+            } else say("Pool: puzzle #" + std::to_string(val(p, "puzzle", 0)) + " (" + plain(val(p, "address", std::string("?"))) + "), " +
                 fmt_rate(val(p, "speed", 0.0)) + " from " + std::to_string(val(p, "active", 0)) + " searchers; a find pays " +
-                val(p, "finder_btc", json(0)).dump() + " BTC to the finder" +
-                (val(p, "work_btc", 0.0) > 0 ? " and " + val(p, "work_btc", json(0)).dump() + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string()) +
-                ", of " + val(p, "prize_btc", json(0)).dump() + " BTC.");
+                plain(plain(val(p, "finder_btc", json(0)).dump())) + " BTC to the finder" +
+                (val(p, "work_btc", 0.0) > 0 ? " and " + plain(plain(val(p, "work_btc", json(0)).dump())) + " BTC to the top " + std::to_string(val(p, "work_top", 50)) + " searchers by keys" : std::string()) +
+                ", of " + plain(plain(val(p, "prize_btc", json(0)).dump())) + " BTC.");
         else say("Pool: no answer yet (" + (r.status ? "HTTP " + std::to_string(r.status) : r.error) + "); searching starts anyway.");
     }
     if (g_brief) {
@@ -2118,6 +2144,7 @@ int run_pool(const Options &o) {
     bool toldWhy = false;
     double lastPass = now_s(), abandonAt = 0;
     bool letGo = false;             // Ctrl-C again, and the searches had their time to return
+    g_looping = true;
     while (true) {
         // the end: every device done; at a stop or a find, a hung one is not waited for
         bool all = true;
@@ -2187,23 +2214,31 @@ int run_pool(const Options &o) {
             lastStats = now_s();
             if (!o.stats.empty()) write_stats();
         }
+        const bool stopping = g_stop;
         const Sum sum = sum_of(ws);
         for (auto &w : ws) if (w->sensor) w->sensor->paused = (bool)w->hung;
         g_doing = sum.pieces;
         g_doing_left = sum.left;
+        if (stopping) g_doing_stop = true;
         // the window's title: what a glance at the taskbar should tell
         if (now_s() - lastTitle >= 1) { lastTitle = now_s(); set_title(title_of(sum)); }
-        if (term_live()) {
-            // a terminal: the state live, a line only for what happened (credits at most once a minute)
-            if (sum.credited > toldCredit && now_s() - lastCredit >= 60 && !g_stop && !g_found) {
+        if (term_front()) {
+            // a terminal: the state live, a line only for what happened (credits at most once a minute), both through
+            // the drawing thread: a terminal may take nothing, and this thread is the watchdog's
+            if (now_s() - lastDraw >= 1) {
+                lastDraw = now_s();
                 const uint64_t n = sum.credited - toldCredit;
-                toldCredit = sum.credited;
-                lastCredit = now_s();
-                say("+" + std::to_string(n) + (n == 1 ? " piece" : " pieces") + " credited, total " + std::to_string(sum.credited) + " (" + fmt_count((double)sum.keys) + " keys)");
+                const bool tell = n > 0 && now_s() - lastCredit >= 60 && !g_stop && !g_found;
+                if (term_draw(live_lines(ws, sum, now_s() - began), !tell ? "" : stamped("+" + std::to_string(n) + (n == 1 ? " piece" : " pieces") +
+                        " credited, total " + std::to_string(sum.credited) + " (" + fmt_count((double)sum.keys) + " keys)")) && tell) {
+                    toldCredit = sum.credited;
+                    lastCredit = now_s();
+                }
             }
-            if (now_s() - lastDraw >= 1) { lastDraw = now_s(); term_set(live_lines(ws, sum, now_s() - began)); }
         } else if (now_s() - lastLine >= 30 && !g_stop && !g_found) {
+            // a log, or a terminal while bbsearch is in the background
             lastLine = now_s();
+            toldCredit = sum.credited;
             std::string per;
             for (auto &w : ws)
                 if (!w->dead && (ws.size() > 1 || w->hung)) per += "  " + (w->hung ? w->named() + " HANGS" : w->tag() + " " + fmt_rate(w->rate));
@@ -2212,6 +2247,7 @@ int run_pool(const Options &o) {
                 (pw < 100 ? "  power " + std::to_string(pw) + "%" : std::string("")));
         }
     }
+    g_doing_stop = true;
     // a device that still hangs is not waited for: its thread is left (its context too: tearing that down would hang
     // as well), and the program quits at once below, without the destructors that would wait for it
     // the last --stats with every device (a hung one still a row of its own) before the stuck ones are let go
@@ -2288,6 +2324,7 @@ int run_pool(const Options &o) {
         // a find still being sealed or sent (by a card that came back with it) is waited for: Ctrl-C again quits anyway
         if (g_sending || g_unsaved) say("Waiting for the find to reach the pool before quitting...");
         while (g_sending || g_unsaved) sleep_ms(200);
+        term_end();                 // (the process ends without this function's return)
         g_stuck = true;
         if (g_quit_stuck) g_quit_stuck(code);
         fflush(stdout);

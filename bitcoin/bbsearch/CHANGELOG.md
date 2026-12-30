@@ -17,6 +17,11 @@ What it shows:
 - **The window's title is short** (Windows): `bbsearch | 745 M/s | 49%`, the power only below 100%, a card that hangs
   named, `stopping`, `done`. It stayed at `0 pieces - stopping` after the end.
 - **Ctrl-C** says once what it does and, on a terminal, the time left. `Done` says the keys and the time too.
+- In the background (`bbsearch &`, Ctrl-Z and `bg`) a terminal gets the log's lines, nothing is redrawn over what runs in
+  front. A terminal that takes no output for a while (Ctrl-S, a dead ssh link, text selected in a Windows console) no longer
+  holds up the watchdog and `--stats` with the live lines.
+- **Text can be selected in Windows Terminal** while bbsearch runs: it took the mouse for itself (Shift was needed).
+- The pool's words reach a terminal or a log as plain text (control characters as `?`).
 - A log (a file, a pipe, a service, HiveOS) keeps its lines, now with the progress: `745.0 M keys/s, pack 49%, 32 pieces
   credited (275 G keys)`. Counts of keys are written 275 G, not 2.75e+11.
   Test: `tests/term-e2e.js`.
