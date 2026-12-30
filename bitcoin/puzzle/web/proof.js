@@ -139,7 +139,16 @@
   }
 
   // ---------- load ----------
-  var list = [];
+  // the server draws the finds into the page, so its buttons are there before this list: a press before it waits for it,
+  // and one after it could not be read asks again
+  var list = [], loaded = null, loading = false, ready = false, gone = false;
+  window.addEventListener('bb:leave', function () { gone = true; }, { once: true });
+  function load() {
+    loading = true;
+    loaded = getJson('/api/pool/finds').then(function (r) { if (gone) return; draw(r.finds || []); ready = true; }).catch(function () {
+      if (!gone && $('finds-none')) $('finds-none').textContent = 'Our server cannot be reached right now: the finds could not be read. Try again in a minute.';
+    }).then(function () { loading = false; });
+  }
   function draw(finds) {
     list = finds;
     var h = window.BBRender.proof(finds).html.finds;
@@ -151,18 +160,35 @@
   $('finds').addEventListener('click', function (e) {
     if (e.target.closest('button.cp[data-copy]')) return; // ui's copy buttons handle themselves (bb.js)
     var sec = e.target.closest('.proof-find'); if (!sec) return;
-    var f = list.filter(function (x) { return x.commitment === sec.dataset.id; })[0]; if (!f) return;
-    if (e.target.closest('[data-verify]')) verify(f, sec.querySelector('.proof-checks'));
-    if (e.target.closest('[data-bytes]')) V.saveFile(new File([K.preimage(BigInt(f.key), K.commitPayout(f), f.salt)], 'puzzle-find-' + f.commitment.slice(0, 12) + '.bin', { type: 'application/octet-stream' }));
+    var id = sec.dataset.id, wantV = !!e.target.closest('[data-verify]'), wantB = !!e.target.closest('[data-bytes]');
+    if (!wantV && !wantB) return;
+    if (ready) { act(id, wantV); return; }
+    var box = sec.querySelector('.proof-checks');
+    if (wantV) { box.hidden = false; box.innerHTML = line('wait', 'Checking', 'in this browser…'); }
+    if (!loading) load();
+    loaded.then(function () {
+      if (gone) return;
+      if (ready) act(id, wantV);
+      else { box.hidden = false; box.innerHTML = line('bad', 'Finds', 'our server cannot be reached right now, try again in a minute'); }
+    });
   });
+  function act(id, check) {
+    var f = list.filter(function (x) { return x.commitment === id; })[0];
+    var sec = [].filter.call(document.querySelectorAll('.proof-find'), function (x) { return x.dataset.id === id; })[0]; if (!f || !f.key || !sec) return;
+    if (check) verify(f, sec.querySelector('.proof-checks'));
+    else V.saveFile(new File([K.preimage(BigInt(f.key), K.commitPayout(f), f.salt)], 'puzzle-find-' + f.commitment.slice(0, 12) + '.bin', { type: 'application/octet-stream' }));
+  }
   // ---------- a receipt file, checked here ----------
   // the card's saved file ({ …, signed_receipt: { body, sig, pub } }), or a bare signed receipt
+  var rcs = 0;
   async function checkReceipt(file) {
-    var out = $('rc-out'), rows = [];
-    out.hidden = false; out.innerHTML = line('wait', 'Checking', 'in this browser…');
+    var out = $('rc-out'), rows = [], n = ++rcs; // a newer file's result is never written over
+    delete out.dataset.result; out.hidden = false; out.innerHTML = line('wait', 'Checking', 'in this browser…');
     $('rc-name').textContent = file.name;
-    var j = null;
-    try { j = JSON.parse(await file.text()); } catch (e) { out.innerHTML = line('bad', 'File', 'not a receipt: it does not read as JSON'); return; }
+    var j = null, txt = null;
+    try { txt = await file.text(); } catch (e) { /* not read: said below */ }
+    if (n !== rcs) return;
+    try { j = JSON.parse(txt); } catch (e) { out.innerHTML = line('bad', 'File', 'not a receipt: it does not read as JSON'); return; }
     var rc = j && j.signed_receipt ? j.signed_receipt : j && j.body && j.sig ? j : null, b = rc && rc.body;
     if (!b) { out.innerHTML = line('bad', 'File', 'not a receipt: it holds no signed receipt'); return; }
     var sigOk = K.receiptVerify(rc), pubOk = rc.pub === K.RECEIPT_PUB;
@@ -172,6 +198,7 @@
     rows.push(line('info', 'Puzzle', '#' + esc(b.puzzle) + ', signed at ' + esc(at)));
     // 0, not "0 BTC to" an address: the pool's own sweep (no finder), or a receipt with no share (a second find of
     // the key, or a sweep not listed here)
+    if (!ready) { out.innerHTML = rows.join('') + line('wait', 'Checking', 'the finds on this page…'); if (!loading) load(); await loaded; if (n !== rcs || gone) return; }
     var f = list.filter(function (x) { return x.commitment === b.commitment; })[0], none = Number(b.finder_sats) === 0;
     rows.push(line('info', 'To the finder', !none ? '<span class="accent-text">' + esc(K.btc(Number(b.finder_sats))) + ' BTC</span> to ' + esc(b.payout)
       : f && window.BBRender.swept(f) ? 'none: no finder, ' + ((f.shares || []).length ? 'its bonus' : 'the prize') + ' went to the pool (' + esc(b.payout) + ')'
@@ -187,7 +214,7 @@
       if (j.to_you && j.to_you !== K.btc(Number(b.finder_sats)) + ' BTC') differ.push('the share');
       rows.push(line(differ.length ? 'bad' : 'ok', 'Other rows', differ.length ? esc(differ.join(', ')) + ' in the file differ from the signed part: only the signed part counts' : 'they match the signed part'));
     }
-    rows.push(line(f ? 'ok' : 'warn', 'On this page', f ? 'the find of puzzle #' + esc(f.puzzle) + ', ' + esc(f.status === 'pending' ? 'waiting for the prize to be spent' : f.status === 'claimed' ? 'claimed by the pool transaction' : 'spent by a transaction not from the pool') : 'no find with this commitment here'));
+    rows.push(line(f ? 'ok' : 'warn', 'On this page', !ready ? 'the finds could not be read: our server cannot be reached right now' : f ? 'the find of puzzle #' + esc(f.puzzle) + ', ' + esc(f.status === 'pending' ? 'waiting for the prize to be spent' : f.status === 'claimed' ? 'claimed by the pool transaction' : 'spent by a transaction not from the pool') : 'no find with this commitment here'));
     out.innerHTML = rows.join('');
     out.dataset.result = sigOk && pubOk && !differ.length ? 'ok' : 'bad';
   }
@@ -197,5 +224,5 @@
   rcBox.addEventListener('dragleave', function () { rcBox.classList.remove('drop'); });
   rcBox.addEventListener('drop', function (e) { e.preventDefault(); rcBox.classList.remove('drop'); var f = e.dataTransfer && e.dataTransfer.files[0]; if (f) checkReceipt(f); });
 
-  getJson('/api/pool/finds').then(function (r) { draw(r.finds || []); }).catch(function () { $('finds-none').textContent = 'Our server cannot be reached right now: the finds could not be read. Try again in a minute.'; });
+  load();
 })();

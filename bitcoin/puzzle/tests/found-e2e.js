@@ -662,7 +662,7 @@ scenario(NEEDS_S + '/play without a payout address, given in time: the claim to 
   ok(await waitFor(s.page, "/The prize is spent: " + K.btc(SHARE20).replace('.', '\\.') + " BTC went to your address/.test(document.getElementById('p-claim').innerText)", 10000), '"The prize is spent: ' + K.btc(SHARE20) + ' BTC went to your address"');
   // /proof verifies it, and its committed data is what the commitment was made over (no address)
   await s.page.go(s.st.base + '/proof');
-  await waitFor(s.page, "!!document.querySelector('[data-verify]') && !document.querySelector('[data-verify]').disabled");
+  await waitFor(s.page, "document.readyState === 'complete' && !!document.querySelector('[data-verify]') && !document.querySelector('[data-verify]').disabled");
   await s.page.eval("document.querySelector('[data-verify]').click(); 1");
   await waitFor(s.page, "document.querySelector('.proof-checks').dataset.result");
   const v = await s.page.eval("({ result: document.querySelector('.proof-checks').dataset.result, text: document.querySelector('.proof-checks').innerText })");
@@ -845,7 +845,7 @@ scenario('/proof: a published find verifies in the browser; tampered ones are fl
   async function verifyWith(tamper, work) {
     await s.page.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__tamper = ${JSON.stringify(tamper || null)}; (function(){ var f = window.fetch; window.fetch = function (u, o) { return f.apply(this, arguments).then(function (r) { if (!window.__tamper || String(u).indexOf('/api/pool/finds') < 0 || /\\.ots$/.test(String(u))) return r; return r.json().then(function (j) { var x = j.finds[0], t = window.__tamper; Object.keys(t).forEach(function (k) { x[k] = t[k]; }); return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } }); }); }); }; })();` });
     await s.page.go(s.st.base + '/proof');
-    await waitFor(s.page, "!!document.querySelector('[data-verify]') && !document.querySelector('[data-verify]').disabled");
+    await waitFor(s.page, "document.readyState === 'complete' && !!document.querySelector('[data-verify]') && !document.querySelector('[data-verify]').disabled");
     if (work != null) await s.page.eval(`window.BBKit.workSats = function () { return ${Number(work)}; }; 1`);
     await s.page.eval("document.querySelector('[data-verify]').click(); 1");
     await waitFor(s.page, "document.querySelector('.proof-checks').dataset.result");
@@ -865,7 +865,32 @@ scenario('/proof: a published find verifies in the browser; tampered ones are fl
   ok(rf.result === 'ok' && /Signature\s+it holds/.test(rf.text), 'a saved receipt checked on /proof: the signature holds', rf.text);
   rf = await checkFile(true);
   ok(rf.result === 'bad' && /does not hold/.test(rf.text), 'a receipt with its share changed: the signature does not hold', rf.text);
-  let v = await verifyWith(null);
+  let v;
+  // Verify pressed while the page's list is still on its way (the server draws the finds, buttons and all): done once it is there
+  const early = async (how) => {
+    await s.page.send('Page.addScriptToEvaluateOnNewDocument', { source: "(function(){ var how = sessionStorage.getItem('t-finds'), f = window.fetch; if (!how) return; window.fetch = function (u) { var a = arguments, t = this; if (!/\\/api\\/pool\\/finds$/.test(String(u))) return f.apply(t, a); return new Promise(function (r) { setTimeout(r, 2500); }).then(function () { return sessionStorage.getItem('t-finds') === 'down' ? Promise.reject(new TypeError('down')) : f.apply(t, a); }); }; })()" });
+    // the server keeps a filled page some seconds: until it is the one with the find
+    for (let i = 0; i < 100 && !/data-verify>/.test(await fetch(s.st.base + '/proof').then((r) => r.text())); i++) await sleep(300);
+    await s.page.eval(`sessionStorage.setItem('t-finds', '${how}'); 1`);
+    await s.page.go(s.st.base + '/proof');
+    ok(await waitFor(s.page, "document.readyState === 'complete' && !!document.querySelector('[data-verify]:not([disabled])')"), 'the finds are drawn before the list (' + how + ')');
+    const drawn = await s.page.eval("performance.now() < 2400 && !!document.querySelector('[data-verify]:not([disabled])')");
+    await s.page.eval("document.querySelector('[data-verify]').click(); 1");
+    const now = await s.page.eval("document.querySelector('.proof-checks').innerText");
+    ok(drawn, '... by the server, the list not there yet');
+    ok(/Checking/.test(now), '... Verify pressed at once: "Checking"', now);
+    await waitFor(s.page, how === 'down' ? "/cannot be reached/.test(document.querySelector('.proof-checks').innerText)" : "document.querySelector('.proof-checks').dataset.result");
+    const r = await s.page.eval("({ result: document.querySelector('.proof-checks').dataset.result || '', text: document.querySelector('.proof-checks').innerText })");
+    await s.page.eval("sessionStorage.removeItem('t-finds'); 1");
+    return r;
+  };
+  v = await early('slow');
+  ok(v.result === 'ok', '... every check passes once the list is there', v.text);
+  v = await early('down');
+  ok(!v.result && /our server cannot be reached/.test(v.text), '... our server not answering: said so', v.text);
+  await s.page.eval("document.querySelector('[data-verify]').click(); 1");
+  ok(await waitFor(s.page, "document.querySelector('.proof-checks').dataset.result === 'ok'"), '... and once it answers again, the next press checks it, with no reload');
+  v = await verifyWith(null);
   eq(v.result, 'ok', 'Verify: every check passes', v.text);
   ok(/Transaction\s+signed with the key, .*the coins as our server lists them \(neither mempool\.bumblebeam\.org nor mempool\.space answered\)/.test(v.text) && /Prize spent\s+neither mempool\.bumblebeam\.org nor mempool\.space answered/.test(v.text) && /<li class="warn"><b>Prize spent/.test(await s.page.eval("document.querySelector('.proof-checks').innerHTML")),
     '... neither mempool.bumblebeam.org nor mempool.space answering: the coins as our server lists them, "Prize spent" a warning, both named', v.text);
